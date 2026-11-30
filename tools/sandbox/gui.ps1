@@ -1395,6 +1395,16 @@ Step 'A locked layer refuses edits and stays locked when saved' {
     Enable-AnimationTools $process
     Invoke-Named $process $words['tool-move-rail']
     $moveTool = Save-Screen 'lock-move-tool'
+    # The move tool's settings are off while the layer is locked.
+    $fieldsOff = -not (Read-Automation {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        $match = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $words['motion-x'])
+        @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $match) | Where-Object {
+            $pattern = $null
+            $_.TryGetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern, [ref]$pattern) -or
+                $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)
+        } | Where-Object { $_.Current.IsEnabled }).Count -gt 0
+    } 15 'whether the X field is on')
     [Native]::Drag(@(($paper.Left + [int]($w * 0.5)), ($paper.Left + [int]($w * 0.7))),
         @(($paper.Top + [int]($h * 0.5)), ($paper.Top + [int]($h * 0.5))))
     $moveNotice = Test-Named $process $words['draw-layer-locked']
@@ -1454,6 +1464,7 @@ Step 'A locked layer refuses edits and stays locked when saved' {
     $groupRow = (Find-Element $process { param($n) $n -eq 'Group 1' } 15 'the group row').Current.BoundingRectangle
     $groupMiddle = $groupRow.Y + $groupRow.Height / 2
     $groupMarked = @($groupMarks | Where-Object { [Math]::Abs($_ - $groupMiddle) -le 30 }).Count -eq 1
+    $fainter = Test-Named $process $words['layer-locked-by-group']
     Stop-Apps
     Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
 
@@ -1470,13 +1481,14 @@ Step 'A locked layer refuses edits and stays locked when saved' {
     Stop-Apps
 
     $detail = ("ink {0} at x {1}; mark {2}; after a stroke: ink {3}, notice {4}; after the move tool: x {5}, notice {6}; " +
-        "merge enabled {7}; locked in file {8}; marks with a locked group {9}, one on its row {11}; mark after reopening {10}; " +
+        "merge enabled {7}; locked in file {8}; marks with a locked group {9}, one on its row {11}, fainter in it {12}; " +
+        "motion fields off {13}; mark after reopening {10}; " +
         "$lockShot; $drawShot; $moveTool; $moveShot; $mergeShot; $groupShot; $reopenShot") -f $drawn.Count, $drawn.Centre, $mark,
-        $afterDraw.Count, $drawNotice, $afterMove.Centre, $moveNotice, $mergeEnabled, $lockedInFile, $groupMarks.Count, $reopenedMark, $groupMarked
+        $afterDraw.Count, $drawNotice, $afterMove.Centre, $moveNotice, $mergeEnabled, $lockedInFile, $groupMarks.Count, $reopenedMark, $groupMarked, $fainter, $fieldsOff
     $unchanged = $drawn.Count -gt 0 -and [Math]::Abs($afterDraw.Count - $drawn.Count) -le $drawn.Count * 0.02 -and
         [Math]::Abs($afterMove.Centre - $drawn.Centre) -le 3
     if (-not ($unchanged -and $mark -and $drawNotice -and $moveNotice -and -not $mergeEnabled -and
-            $lockedInFile -eq 1 -and $groupMarks.Count -eq 2 -and $groupMarked -and $reopenedMark)) {
+            $lockedInFile -eq 1 -and $groupMarks.Count -eq 2 -and $groupMarked -and $fainter -and $fieldsOff -and $reopenedMark)) {
         throw $detail
     }
     $detail
