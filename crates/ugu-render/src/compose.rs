@@ -26,7 +26,7 @@ use vello_cpu::peniko::Fill;
 use vello_cpu::{Pixmap, RasterizerSettings, RenderContext, RenderSettings, Resources};
 
 use crate::composite::{self, Overlay, Put, Source};
-use crate::dab::{self, Dab};
+use crate::dab::{self, Assets, Dab};
 use crate::document::{DocumentRenderer, Purpose, drawn_from, tiles_reached};
 use crate::live::LiveStroke;
 use crate::mask::Runs;
@@ -199,8 +199,9 @@ impl Split {
     }
 
     /// Adds a committed stroke to the edited layer as drawing it again would:
-    /// painted over, or erased from, what is there. Returns the pixels it
-    /// changed.
+    /// painted over, or erased from, what is there. `assets` holds the image
+    /// its tip is, if it is one. Returns the pixels it changed.
+    #[allow(clippy::too_many_arguments)]
     pub fn stamp(
         &mut self,
         stamp: &mut Stamp,
@@ -209,6 +210,7 @@ impl Split {
         wobble: Wobble,
         frames: u32,
         clip: Option<&Mask>,
+        assets: &Assets,
     ) -> Option<PixelRect> {
         let pen = Pen::new(stroke, wobble, frames);
         if !erase {
@@ -219,7 +221,9 @@ impl Split {
             unreachable!("a paint layer's pixels are tiles");
         };
         let surface = Arc::make_mut(surface);
-        stamp.apply_stroke(surface, stroke, erase, &pen, self.frame, clip, drawn, 1)
+        stamp.apply_stroke(
+            surface, stroke, erase, &pen, self.frame, clip, drawn, 1, assets,
+        )
     }
 
     /// Takes note that a full render of the edited layer draws what lies in
@@ -291,6 +295,7 @@ impl Split {
     /// of `helpers` each (added to as needed and kept for next time, as a
     /// new one is slow to draw its first large stroke), and laid in order,
     /// as the symmetry ruler commits several together.
+    #[allow(clippy::too_many_arguments)]
     pub fn stamp_strokes(
         &mut self,
         stamp: &mut Stamp,
@@ -299,6 +304,7 @@ impl Split {
         wobble: Wobble,
         frames: u32,
         threads: usize,
+        assets: &Assets,
     ) -> Option<PixelRect> {
         let pens: Vec<Pen> = strokes
             .iter()
@@ -392,6 +398,7 @@ impl Split {
                     clip,
                     area,
                     dab_threads,
+                    assets,
                 )
             };
             changed = match (changed, rect) {
@@ -794,12 +801,14 @@ impl Stamp {
         clip: Option<&Mask>,
         drawn: PixelRect,
         threads: usize,
+        assets: &Assets,
     ) -> Option<PixelRect> {
         match stroke.brush.engine {
             BrushEngine::Line => {}
             BrushEngine::Pixel => return apply_pixels(surface, stroke, erase, pen, frame, clip),
             BrushEngine::Airbrush | BrushEngine::Spray => {
-                return self.apply_dabs(surface, stroke, erase, pen, frame, clip, threads);
+                let look = dab::look(&stroke.brush, dab::stored_tip(&stroke.brush, assets));
+                return self.apply_dabs(surface, stroke, erase, pen, frame, clip, threads, &look);
             }
         }
         let rect = self.line_coverage(stroke, pen, frame, surface.size(), drawn)?;
@@ -898,6 +907,7 @@ impl Stamp {
         frame: u32,
         clip: Option<&Mask>,
         threads: usize,
+        look: &dab::Look,
     ) -> Option<PixelRect> {
         dab::stroke_dabs(
             &stroke.points,
@@ -918,7 +928,6 @@ impl Stamp {
         self.buffer.clear();
         self.buffer.resize(width * (rect[3] - top) as usize * 4, 0);
         let [r, g, b, _] = if erase { [0; 4] } else { stroke.color.0 };
-        let look = dab::look(&stroke.brush);
         self.painter.paint(
             &mut self.buffer,
             width,
@@ -1575,7 +1584,17 @@ mod tests {
             fade: 70.0,
             ..brush
         };
+        let (tip, tip_image) = crate::tip::tests::sample_asset();
+        let image_tip = Brush {
+            tip: ugu_core::store::TipShape::Image {
+                asset: tip,
+                angle: 20.0,
+                follow: true,
+            },
+            ..find("soft-airbrush")
+        };
         let brushes = [
+            image_tip,
             pen,
             fading,
             find("soft-airbrush"),
@@ -1589,6 +1608,11 @@ mod tests {
             .into_iter()
             .flat_map(|brush| histories().map(|history| (history, brush)))
         {
+            history
+                .edit("Tip", |_| {
+                    vec![ugu_core::edit::Change::InsertAsset(tip, tip_image.clone())]
+                })
+                .unwrap();
             for layer in paint_layers(&history) {
                 // Drawn plainly and cut to the selection `history` keeps.
                 let selection = ugu_core::ops::MaskId(0);
@@ -1610,6 +1634,7 @@ mod tests {
                             layer_wobble(document, layer),
                             document.frames,
                             clip.and_then(|id| document.store.masks.get(&id)),
+                            &document.store.assets,
                         )
                         .unwrap();
                     let mut shown = canvas(history.document());
@@ -1671,7 +1696,15 @@ mod tests {
             let wobble = layer_wobble(document, layer);
             let (mut split, _) = split(&history, layer, frame);
             let pen = crate::stroke::Pen::new(&wide, wobble, document.frames);
-            let mut live = LiveStroke::new([900, 760], pen, split.frame, wide.color.0, false, None);
+            let mut live = LiveStroke::new(
+                [900, 760],
+                pen,
+                split.frame,
+                wide.color.0,
+                false,
+                None,
+                None,
+            );
             for seen in 1..=wide.points.len() {
                 live.update(&wide.points[..seen]);
             }
@@ -1685,6 +1718,7 @@ mod tests {
                     wobble,
                     document.frames,
                     None,
+                    &Default::default(),
                 )
                 .unwrap();
             let mut committed = canvas(document);
@@ -1800,6 +1834,7 @@ mod tests {
                     layer_wobble(document, layer),
                     document.frames,
                     None,
+                    &Default::default(),
                 );
                 let mut shown = canvas(document);
                 composite(&split, &[], whole(document), &mut shown);
@@ -2005,6 +2040,7 @@ mod tests {
                     layer_wobble(document, layer),
                     document.frames,
                     None,
+                    &Default::default(),
                 )
                 .unwrap();
             let mut shown = canvas(history.document());
@@ -2415,6 +2451,7 @@ mod tests {
                     layer_wobble(document, first),
                     document.frames,
                     None,
+                    &Default::default(),
                 )
                 .unwrap();
             let reach = split.shown(changed, document.canvas).unwrap();
@@ -2438,7 +2475,15 @@ mod tests {
         let (split, _) = split(&history, first, 3);
         let line = stroke([10.0, 10.0], [100.0, 60.0], [0, 0, 0, 255], 5);
         let pen = crate::stroke::Pen::new(&line, layer_wobble(document, first), document.frames);
-        let mut live = LiveStroke::new([120, 80], pen, split.frame, [0, 0, 0, 255], false, None);
+        let mut live = LiveStroke::new(
+            [120, 80],
+            pen,
+            split.frame,
+            [0, 0, 0, 255],
+            false,
+            None,
+            None,
+        );
         live.update(&line.points).unwrap();
         let mut whole_shown = canvas(document);
         composite(&split, &[&live], whole(document), &mut whole_shown);
@@ -2511,7 +2556,15 @@ mod tests {
                     let wobble = layer_wobble(history.document(), layer);
                     let frames = history.document().frames;
                     let rect = split
-                        .stamp(&mut Stamp::default(), &line, false, wobble, frames, None)
+                        .stamp(
+                            &mut Stamp::default(),
+                            &line,
+                            false,
+                            wobble,
+                            frames,
+                            None,
+                            &Default::default(),
+                        )
                         .expect("it reaches the canvas");
                     let changed = split.refresh_outline(&[], rect);
                     let size = history.document().canvas;
@@ -2567,7 +2620,15 @@ mod tests {
         let mut stamp = Stamp::default();
         let mut expected = None;
         for &(stroke, erase, clip) in &listed {
-            let rect = one_by_one.stamp(&mut stamp, stroke, erase, wobble, document.frames, clip);
+            let rect = one_by_one.stamp(
+                &mut stamp,
+                stroke,
+                erase,
+                wobble,
+                document.frames,
+                clip,
+                &Default::default(),
+            );
             expected = match (expected, rect) {
                 (Some(a), Some(b)) => Some(union(a, b)),
                 (a, b) => a.or(b),
@@ -2584,6 +2645,7 @@ mod tests {
                 wobble,
                 document.frames,
                 threads,
+                &Default::default(),
             );
             assert_eq!(rect, expected);
             let mut seen = canvas(document);
@@ -2620,7 +2682,7 @@ mod tests {
             .map(|line| {
                 let pen =
                     crate::stroke::Pen::new(line, layer_wobble(document, first), document.frames);
-                let mut live = LiveStroke::new([120, 80], pen, 0, line.color.0, false, None);
+                let mut live = LiveStroke::new([120, 80], pen, 0, line.color.0, false, None, None);
                 live.update(&line.points).unwrap();
                 live
             })

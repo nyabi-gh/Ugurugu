@@ -201,6 +201,8 @@ enum Step<'a> {
         stroke: &'a Stroke,
         pen: Pen,
         erase: bool,
+        /// The image the stroke's tip is, if it is one.
+        tip: Option<&'a ugu_core::store::Asset>,
         /// The selection the stroke was drawn in.
         clip: Option<Arc<Ready>>,
     },
@@ -1367,7 +1369,9 @@ impl Raster {
         let mut index = first;
         for step in ahead {
             match step {
-                Step::Draw { stroke, erase, .. } => {
+                Step::Draw {
+                    stroke, erase, tip, ..
+                } => {
                     let list = &dabs[index];
                     if !list.is_empty() {
                         if !jobs.is_empty()
@@ -1384,7 +1388,7 @@ impl Raster {
                             self.held += usize::from(width) * usize::from(height) * 4;
                         }
                         let [r, g, b, _] = if *erase { [0; 4] } else { stroke.color.0 };
-                        let look = dab::look(&stroke.brush);
+                        let look = dab::look(&stroke.brush, *tip);
                         jobs.push((index, placement, look, [r, g, b]));
                     }
                     index += 1;
@@ -1409,7 +1413,7 @@ impl Raster {
             }
             let pixels = Arc::get_mut(buffer).expect("just made");
             pixels.resize(*width, *height);
-            let task = (pixels, &self.placed[slot], *look, *rgb);
+            let task = (pixels, &self.placed[slot], look, *rgb);
             tasks.push(std::sync::Mutex::new(task));
         }
         let threads = self.threads.min(tasks.len()).max(1);
@@ -1425,7 +1429,7 @@ impl Raster {
                 let width = usize::from(pixels.width());
                 let bytes = pixels.data_as_u8_slice_mut();
                 bytes.fill(0);
-                painter.paint(bytes, width, placed, *look, *rgb, per_task);
+                painter.paint(bytes, width, placed, look, *rgb, per_task);
             }
         };
         if threads == 1 {
@@ -1590,7 +1594,7 @@ fn placed(
     placed.extend(dabs.iter().map(|dab| Dab {
         center: [dab.center[0] * scale + dx, dab.center[1] * scale + dy],
         diameter: dab.diameter * scale,
-        alpha: dab.alpha,
+        ..*dab
     }));
     let [left, top, right, bottom] = dab::bounds(placed);
     let [width, height] = size.map(f64::from);
@@ -2066,6 +2070,7 @@ fn collect<'a>(
                     stroke,
                     pen: Pen::new(stroke, wobble, document.frames),
                     erase: matches!(op, Op::Erase { .. }),
+                    tip: dab::stored_tip(&stroke.brush, &store.assets),
                     clip,
                 });
             }

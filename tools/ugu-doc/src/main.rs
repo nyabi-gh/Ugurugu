@@ -1768,7 +1768,8 @@ fn live(
     };
     let frames = document.frames;
     let pen = Pen::new(&stroke, wobble, frames);
-    let mut live = LiveStroke::new(size, pen, split.frame, color, false, None);
+    let tip = ugu_render::dab::stored_tip(&stroke.brush, &document.store.assets);
+    let mut live = LiveStroke::new(size, pen, split.frame, color, false, tip, None);
     let union = |a: Option<[u32; 4]>, b: Option<[u32; 4]>| match (a, b) {
         (Some(a), Some(b)) => Some([
             a[0].min(b[0]),
@@ -1821,6 +1822,7 @@ fn live(
         wobble,
         frames,
         8,
+        &document.store.assets,
     );
     if let Some(rect) = committed {
         let rect = if split.has_outline() {
@@ -1958,6 +1960,7 @@ fn splits(document: &Document, threads: u16) {
                 wobble,
                 frames,
                 usize::from(threads),
+                &history.document().store.assets,
             )
             .and_then(|rect| split.shown(rect, history.document().canvas))
         {

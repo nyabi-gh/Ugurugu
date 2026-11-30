@@ -428,7 +428,7 @@ impl<'a> Moved<'a> {
 
 /// The unit direction of the stroke at sample `index`, from the samples on
 /// either side.
-fn tangent(samples: &[Sample], index: usize) -> [f64; 2] {
+pub(crate) fn tangent(samples: &[Sample], index: usize) -> [f64; 2] {
     let before = samples[index.saturating_sub(1)].position;
     let after = samples[(index + 1).min(samples.len() - 1)].position;
     let length = distance(before, after);

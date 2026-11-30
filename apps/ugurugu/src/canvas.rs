@@ -1981,6 +1981,7 @@ impl Canvas {
             self.key().frame,
             template.color.0,
             live.erase,
+            ugu_render::dab::stored_tip(&template.brush, &document.store.assets),
             spare,
         )
         .with_clip(live.clip.as_ref().map(|selection| selection.mask().clone()))
@@ -2155,6 +2156,7 @@ impl Canvas {
                                 wobble,
                                 document.frames,
                                 threads,
+                                &document.store.assets,
                             ),
                         );
                         strokes.clear();

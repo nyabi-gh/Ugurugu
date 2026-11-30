@@ -13,9 +13,12 @@
 //! Vello makes a gradient table for every soft dab. Aliased pixels are those
 //! whose centres the shape covers, as Qt paints them for 2.2.13.
 
+use std::sync::Arc;
+
 use crate::stroke::{self, Pen, Sample};
+use crate::tip::Tip;
 use ugu_core::motion::noise;
-use ugu_core::store::{Brush, BrushEngine, Point, TipShape};
+use ugu_core::store::{Asset, Brush, BrushEngine, Point, TipShape};
 
 /// Samples of an airbrush or spray stroke, as in 2.2.13.
 pub const MAX_DABS: usize = 50_000;
@@ -28,10 +31,12 @@ pub struct Dab {
     pub center: [f64; 2],
     pub diameter: f64,
     pub alpha: u8,
+    /// An image tip's turn, in radians clockwise; 0 for other dabs.
+    pub angle: f64,
 }
 
 /// How all the dabs of a stroke are drawn.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Look {
     Solid {
         square: bool,
@@ -41,10 +46,33 @@ pub enum Look {
     Soft {
         hardness: f64,
     },
+    /// The tip's coverage, its longer side the dab's diameter.
+    Image(Arc<Tip>),
 }
 
-pub fn look(brush: &Brush) -> Look {
+/// A document's stored images, by id.
+pub type Assets = std::collections::HashMap<ugu_core::ops::AssetId, Asset>;
+
+/// The image in `assets` that `brush`'s tip is, if it is one.
+pub fn stored_tip<'a>(brush: &Brush, assets: &'a Assets) -> Option<&'a Asset> {
+    brush.tip_image().and_then(|id| assets.get(&id))
+}
+
+/// How `brush`'s dabs are drawn; `tip` is the image its tip names, if it
+/// names one.
+pub fn look(brush: &Brush, tip: Option<&Asset>) -> Look {
     let square = brush.tip == TipShape::Square;
+    if let TipShape::Image { asset, .. } = brush.tip
+        && brush.engine == BrushEngine::Airbrush
+    {
+        return Look::Image(match tip {
+            Some(image) => crate::tip::of(asset, image),
+            None => {
+                tracing::warn!("a brush tip is missing");
+                Arc::new(Tip::empty())
+            }
+        });
+    }
     match brush.engine {
         BrushEngine::Airbrush if !square && brush.hardness < 0.995 => Look::Soft {
             hardness: f64::from(brush.hardness).clamp(0.0, 0.98),
@@ -105,6 +133,18 @@ pub fn dabs_of(
     let mut center = |index: usize| moved.at(index);
     match brush.engine {
         BrushEngine::Airbrush => {
+            let turn = |index: usize| match brush.tip {
+                TipShape::Image { angle, follow, .. } => {
+                    let along = if follow {
+                        let [x, y] = stroke::tangent(samples, index);
+                        y.atan2(x)
+                    } else {
+                        0.0
+                    };
+                    f64::from(angle).to_radians() + along
+                }
+                TipShape::Round | TipShape::Square => 0.0,
+            };
             let range = range.filter(|&index| stroke::sample_shown(shown, index));
             out.extend(range.filter_map(|index| {
                 let sample = &samples[index];
@@ -113,6 +153,7 @@ pub fn dabs_of(
                     center: center(index),
                     diameter: (base * pen.size_scale(sample)).max(0.5),
                     alpha,
+                    angle: turn(index),
                 })
             }));
         }
@@ -151,6 +192,7 @@ pub fn dabs_of(
                         center: [x + angle.cos() * radius, y + angle.sin() * radius],
                         diameter: (size * scale.max(0.1)).max(0.5),
                         alpha,
+                        angle: 0.0,
                     });
                 }
             }
@@ -178,7 +220,7 @@ impl Painter {
         buffer: &mut [u8],
         width: usize,
         dabs: &[Dab],
-        look: Look,
+        look: &Look,
         rgb: [u8; 3],
         threads: usize,
     ) {
@@ -186,7 +228,7 @@ impl Painter {
         if height == 0 {
             return;
         }
-        if let Look::Soft { hardness } = look {
+        if let Look::Soft { hardness } = *look {
             self.prepare(hardness);
         }
         let falloff = &self.falloff[..];
@@ -232,7 +274,7 @@ fn paint_band(
     width: usize,
     rows: std::ops::Range<usize>,
     dabs: &[Dab],
-    look: Look,
+    look: &Look,
     rgb: [u8; 3],
     falloff: &[u8],
 ) {
@@ -259,6 +301,8 @@ fn paint_band(
             antialias: true,
         } => dabs.iter().for_each(|dab| smooth_square(band, dab, rgb)),
         Look::Soft { .. } => dabs.iter().for_each(|dab| soft(band, dab, rgb, falloff)),
+        Look::Image(tip) if tip.size() == [0, 0] => {}
+        Look::Image(tip) => dabs.iter().for_each(|dab| image(band, dab, rgb, tip)),
     }
 }
 
@@ -471,6 +515,51 @@ fn soft(band: &mut Band, dab: &Dab, rgb: [u8; 3], falloff: &[u8]) {
     }
 }
 
+/// `tip` turned by the dab's angle, its longer side the dab's diameter,
+/// each pixel covered by the tip at its centre, read between the two
+/// halvings nearest a texel a pixel, and by how far inside the tip's edge
+/// the centre is, up to half a pixel either way.
+fn image(band: &mut Band, dab: &Dab, rgb: [u8; 3], tip: &Tip) {
+    let [tip_width, tip_height] = tip.size().map(|edge| edge as f64);
+    let scale = dab.diameter / tip_width.max(tip_height);
+    let levels = tip.levels_for(scale as f32);
+    let (sin, cos) = dab.angle.sin_cos();
+    let [half_width, half_height] = [tip_width * scale * 0.5, tip_height * scale * 0.5];
+    let reach_x = cos.abs() * half_width + sin.abs() * half_height + 0.5;
+    let reach_y = sin.abs() * half_width + cos.abs() * half_height + 0.5;
+    let [x, y] = dab.center;
+    let alpha = f64::from(dab.alpha);
+    let columns = rows(x - reach_x, x + reach_x, band.width);
+    // Texels of the first level, from the tip's top left, at a pixel's
+    // centre: turned back by the angle, then scaled.
+    let to_tip = |dx: f64, dy: f64| {
+        [
+            (cos * dx + sin * dy) / scale + tip_width * 0.5,
+            (cos * dy - sin * dx) / scale + tip_height * 0.5,
+        ]
+    };
+    let edge = |at: f64, length: f64| (at.min(length - at) * scale + 0.5).clamp(0.0, 1.0);
+    for line in band.within(rows(y - reach_y, y + reach_y, band.rows.end)) {
+        let dy = line as f64 + 0.5 - y;
+        let pixels = band.row(line);
+        for column in columns.clone() {
+            let [u, v] = to_tip(column as f64 + 0.5 - x, dy);
+            let inside = edge(u, tip_width) * edge(v, tip_height);
+            if inside == 0.0 {
+                continue;
+            }
+            let covered = f64::from(tip.coverage([u as f32, v as f32], levels));
+            let alpha = (alpha * inside * covered / 255.0).round() as u16;
+            if alpha > 0 {
+                over(
+                    &mut pixels[column * 4..column * 4 + 4],
+                    premultiplied(rgb, alpha),
+                );
+            }
+        }
+    }
+}
+
 /// Left, top, right, bottom of `dabs`; empty (inverted) without any.
 pub fn bounds(dabs: &[Dab]) -> [f64; 4] {
     dabs.iter().fold(
@@ -539,7 +628,7 @@ mod tests {
         assert!((dabs[0].diameter - 58.72).abs() < 1e-4);
         assert_eq!(dabs[0].alpha, 15);
         assert_eq!(dabs.last().unwrap().alpha, 25);
-        assert_eq!(look(&pen.brush), Look::Soft { hardness: 0.0 });
+        assert_eq!(look(&pen.brush, None), Look::Soft { hardness: 0.0 });
     }
 
     #[test]
@@ -558,7 +647,7 @@ mod tests {
     /// `dab` alone on a clear buffer of `size`.
     fn painted(dab: Dab, look: Look, size: usize) -> Vec<u8> {
         let mut buffer = vec![0; size * size * 4];
-        Painter::default().paint(&mut buffer, size, &[dab], look, [255, 255, 255], 1);
+        Painter::default().paint(&mut buffer, size, &[dab], &look, [255, 255, 255], 1);
         buffer
     }
 
@@ -572,6 +661,7 @@ mod tests {
             center: [9.3, 8.6],
             diameter: 11.0,
             alpha: 200,
+            angle: 0.0,
         };
         for square in [false, true] {
             let look = Look::Solid {
@@ -601,6 +691,7 @@ mod tests {
                 center: [10.25, 9.7],
                 diameter: 11.0,
                 alpha: 255,
+                angle: 0.0,
             };
             let look = Look::Solid {
                 square,
@@ -622,6 +713,7 @@ mod tests {
             center: [16.0, 16.0],
             diameter: 30.0,
             alpha: 240,
+            angle: 0.0,
         };
         let alphas = alphas(&painted(dab, Look::Soft { hardness: 0.4 }, 32));
         let row: Vec<u8> = alphas[16 * 32 + 16..16 * 32 + 32].to_vec();
@@ -645,13 +737,14 @@ mod tests {
             center: [4.0, 4.0],
             diameter: 6.0,
             alpha: 128,
+            angle: 0.0,
         };
         let look = Look::Solid {
             square: false,
             antialias: false,
         };
         let mut buffer = vec![0; 8 * 8 * 4];
-        Painter::default().paint(&mut buffer, 8, &[dab, dab], look, [255, 0, 0], 1);
+        Painter::default().paint(&mut buffer, 8, &[dab, dab], &look, [255, 0, 0], 1);
         // 128 + 128 × 127 / 255.
         assert_eq!(
             &buffer[(4 * 8 + 4) * 4..(4 * 8 + 4) * 4 + 4],
@@ -670,6 +763,7 @@ mod tests {
                     center: [(t * 37.3) % 420.0 - 10.0, (t * 53.7) % 340.0 - 10.0],
                     diameter: 4.0 + (t * 17.1) % 150.0,
                     alpha: (40 + index * 3) as u8,
+                    angle: t * 0.7,
                 }
             })
             .collect();
@@ -691,12 +785,16 @@ mod tests {
                 antialias: true,
             },
             Look::Soft { hardness: 0.3 },
+            Look::Image(Arc::new(Tip::new(
+                [37, 23],
+                (0..37 * 23).map(|index| (index * 7 % 256) as u8).collect(),
+            ))),
         ];
         let [width, height] = [400, 320];
         for look in looks {
             let paint = |threads| {
                 let mut buffer = vec![0; width * height * 4];
-                Painter::default().paint(&mut buffer, width, &dabs, look, [200, 90, 30], threads);
+                Painter::default().paint(&mut buffer, width, &dabs, &look, [200, 90, 30], threads);
                 buffer
             };
             let one = paint(1);
@@ -705,6 +803,103 @@ mod tests {
                 assert!(paint(threads) == one, "{look:?} on {threads} threads");
             }
         }
+    }
+
+    /// A tip `size` wide and tall, solid throughout.
+    fn solid_tip(size: [usize; 2]) -> Look {
+        Look::Image(Arc::new(Tip::new(size, vec![255; size[0] * size[1]])))
+    }
+
+    #[test]
+    fn an_image_dab_covers_its_tip_s_area_its_longer_side_the_diameter() {
+        let look = solid_tip([4, 2]);
+        for (angle, area) in [(0.0, 20.0 * 10.0), (0.6, 20.0 * 10.0)] {
+            let dab = Dab {
+                center: [16.3, 15.8],
+                diameter: 20.0,
+                alpha: 255,
+                angle,
+            };
+            let alphas = alphas(&painted(dab, look.clone(), 32));
+            let covered: f64 = alphas.iter().map(|&alpha| f64::from(alpha) / 255.0).sum();
+            assert!((covered - area).abs() < area * 0.01, "{angle} {covered}");
+        }
+        // Turned a quarter, it is tall: column 16 is covered from top to
+        // bottom and row 15 only near the middle.
+        let upright = Dab {
+            center: [16.0, 16.0],
+            diameter: 20.0,
+            alpha: 255,
+            angle: std::f64::consts::FRAC_PI_2,
+        };
+        let alphas = alphas(&painted(upright, look, 32));
+        assert_eq!(alphas[7 * 32 + 16], 255);
+        assert_eq!(alphas[24 * 32 + 16], 255);
+        assert_eq!(alphas[16 * 32 + 22], 0);
+    }
+
+    #[test]
+    fn an_image_dab_much_smaller_than_its_tip_reads_a_halving() {
+        // A checkerboard of single texels reads as half covered at any size
+        // well under the tip's, not as whichever texel a centre falls on.
+        let size = 64;
+        let alpha = (0..size * size)
+            .map(|index| {
+                if (index % size + index / size) % 2 == 0 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let look = Look::Image(Arc::new(Tip::new([size, size], alpha)));
+        let dab = Dab {
+            center: [8.0, 8.0],
+            diameter: 9.7,
+            alpha: 255,
+            angle: 0.3,
+        };
+        let alphas = alphas(&painted(dab, look, 16));
+        assert!(
+            alphas[8 * 16 + 8].abs_diff(128) <= 2,
+            "{}",
+            alphas[8 * 16 + 8]
+        );
+    }
+
+    #[test]
+    fn image_dabs_turn_with_the_stroke_when_they_follow_it() {
+        let mut pen = pen("soft-airbrush", 0.0);
+        pen.brush.tip = TipShape::Image {
+            asset: ugu_core::ops::AssetId([1; 32]),
+            angle: 90.0,
+            follow: true,
+        };
+        let down: Vec<Input> = [(10.0, 10.0), (10.0, 90.0)]
+            .map(|(x, y)| Input {
+                x,
+                y,
+                pressure: 1.0,
+            })
+            .to_vec();
+        let samples = stroke::Resampler::at_most(&down, pen.dab_spacing(0), MAX_DABS, 0.0);
+        let mut out = Vec::new();
+        dabs_into(&samples, &pen, 0, 255, &mut out);
+        // Going down is a quarter turn clockwise, and the tip's own another.
+        assert!(
+            out.iter()
+                .all(|dab| (dab.angle - std::f64::consts::PI).abs() < 1e-9)
+        );
+        pen.brush.tip = TipShape::Image {
+            asset: ugu_core::ops::AssetId([1; 32]),
+            angle: 90.0,
+            follow: false,
+        };
+        dabs_into(&samples, &pen, 0, 255, &mut out);
+        assert!(
+            out.iter()
+                .all(|dab| (dab.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9)
+        );
     }
 
     #[test]

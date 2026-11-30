@@ -16,7 +16,7 @@
 //! they too are walked once up to the samples that no longer move.
 
 use ugu_core::motion::{Breaks, Walk};
-use ugu_core::store::{BrushEngine, Mask, Point};
+use ugu_core::store::{Asset, BrushEngine, Mask, Point};
 use vello_cpu::Pixmap;
 use vello_cpu::color::{AlphaColor, Srgb};
 
@@ -92,17 +92,20 @@ struct Filled {
 }
 
 impl LiveStroke {
-    /// `color` is the stroke's own, straight.
+    /// `color` is the stroke's own, straight. `tip` is the image the pen's
+    /// tip is, if it is one.
     /// `spare` is what a previous stroke drew into, from `into_spare`, used
     /// again: allocating and freeing a document's worth of pixels for every
     /// stroke, or a large shape's for every frame it is dragged, costs
     /// milliseconds.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         size: [u16; 2],
         pen: Pen,
         frame: u32,
         color: [u8; 4],
         erase: bool,
+        tip: Option<&Asset>,
         spare: Option<Spare>,
     ) -> Self {
         let Spare {
@@ -120,7 +123,7 @@ impl LiveStroke {
             ..pen
         };
         let dabs = matches!(pen.brush.engine, BrushEngine::Airbrush | BrushEngine::Spray)
-            .then(|| dab::look(&pen.brush));
+            .then(|| dab::look(&pen.brush, tip));
         let spacing = match dabs {
             Some(_) => pen.dab_spacing(frame),
             None => stroke::spacing(pen.width),
@@ -237,8 +240,10 @@ impl LiveStroke {
             return None;
         }
         self.walk(&samples);
-        if let Some(look) = self.dabs {
-            return self.update_dabs(&samples, look);
+        if let Some(look) = self.dabs.take() {
+            let changed = self.update_dabs(&samples, &look);
+            self.dabs = Some(look);
+            return changed;
         }
         // A sample is fixed once the two after it are regular samples: its
         // circle is cut by the band to the next, which turns with the one after.
@@ -368,7 +373,7 @@ impl LiveStroke {
     /// `update` for an airbrush or spray. A sample's dabs no longer move once
     /// the sample after it is a regular sample; on a broken line, once the
     /// segment after it no longer changes either.
-    fn update_dabs(&mut self, samples: &[stroke::Sample], look: Look) -> Option<PixelRect> {
+    fn update_dabs(&mut self, samples: &[stroke::Sample], look: &Look) -> Option<PixelRect> {
         let waits = if self.breaks.is_some() { 2 } else { 1 };
         let fixed = self.resampler.settled().saturating_sub(waits);
         let [r, g, b, alpha] = self.color;
@@ -724,7 +729,7 @@ mod tests {
             };
             pen.brush.tip = tip;
             let points = points();
-            let mut live = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None);
+            let mut live = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None);
             let mut seen: Option<PixelRect> = None;
             for count in 1..=points.len() {
                 seen = union(seen, live.update(&points[..count]));
@@ -781,12 +786,13 @@ mod tests {
             .collect();
         for end in [121, 141] {
             let points = &points[..end];
-            let mut drawn = LiveStroke::new([200, 120], pen(true), 2, [0, 0, 0, 255], false, None);
+            let mut drawn =
+                LiveStroke::new([200, 120], pen(true), 2, [0, 0, 0, 255], false, None, None);
             for count in 1..=points.len() {
                 drawn.update(&points[..count]);
             }
             let mut at_once =
-                LiveStroke::new([200, 120], pen(true), 2, [0, 0, 0, 255], false, None);
+                LiveStroke::new([200, 120], pen(true), 2, [0, 0, 0, 255], false, None, None);
             at_once.update(points);
             let (drawn, at_once) = (live_coverage(&drawn), live_coverage(&at_once));
             let apart = drawn
@@ -814,7 +820,7 @@ mod tests {
             };
             pen.brush = ugu_core::brush::find("pixel-pencil").unwrap().brush;
             let points = points();
-            let mut live = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None);
+            let mut live = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None);
             let mut seen: Option<PixelRect> = None;
             let mut before = vec![0; 200 * 120];
             for count in 1..=points.len() {
@@ -851,9 +857,9 @@ mod tests {
         let mask = selection.mask().clone();
         let pen = pen(true);
         let points = points();
-        let mut cut = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None)
+        let mut cut = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None)
             .with_clip(Some(mask.clone()));
-        let mut whole = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None);
+        let mut whole = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None);
         for count in 1..=points.len() {
             cut.update(&points[..count]);
             whole.update(&points[..count]);
@@ -879,11 +885,11 @@ mod tests {
     fn the_tail_is_replaced_not_added_to() {
         let pen = pen(true);
         let points = points();
-        let mut stepwise = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None);
+        let mut stepwise = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None);
         for count in 1..=points.len() {
             stepwise.update(&points[..count]);
         }
-        let mut at_once = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None);
+        let mut at_once = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None);
         at_once.update(&points);
         let most = live_coverage(&stepwise)
             .iter()
@@ -899,7 +905,7 @@ mod tests {
     fn a_stroke_on_a_used_coverage_covers_what_it_does_on_a_new_one() {
         let pen = pen(true);
         let points = points();
-        let mut first = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None);
+        let mut first = LiveStroke::new([200, 120], pen, 2, [0, 0, 0, 255], false, None, None);
         for count in 1..=points.len() {
             first.update(&points[..count]);
         }
@@ -918,8 +924,9 @@ mod tests {
                 ..*point
             })
             .collect();
-        let mut reused = LiveStroke::new([200, 120], pen, 3, [0, 0, 0, 255], false, Some(spare));
-        let mut fresh = LiveStroke::new([200, 120], pen, 3, [0, 0, 0, 255], false, None);
+        let mut reused =
+            LiveStroke::new([200, 120], pen, 3, [0, 0, 0, 255], false, None, Some(spare));
+        let mut fresh = LiveStroke::new([200, 120], pen, 3, [0, 0, 0, 255], false, None, None);
         for count in 1..=other.len() {
             reused.update(&other[..count]);
             fresh.update(&other[..count]);
@@ -950,7 +957,7 @@ mod tests {
             };
             let points = points();
             let color = [30, 120, 200, 230];
-            let mut live = LiveStroke::new([200, 120], pen, 2, color, false, None);
+            let mut live = LiveStroke::new([200, 120], pen, 2, color, false, None, None);
             let mut seen: Option<PixelRect> = None;
             for count in 1..=points.len() {
                 seen = union(seen, live.update(&points[..count]));
@@ -972,8 +979,8 @@ mod tests {
                 );
             }
             let mut whole = vec![0; 200 * 120 * 4];
-            let look = dab::look(&pen.brush);
-            dab::Painter::default().paint(&mut whole, 200, &dabs, look, [30, 120, 200], 1);
+            let look = dab::look(&pen.brush, None);
+            dab::Painter::default().paint(&mut whole, 200, &dabs, &look, [30, 120, 200], 1);
             let [left, top, right, bottom] = seen.unwrap();
             for y in 0..120 {
                 for x in 0..200 {
@@ -992,7 +999,7 @@ mod tests {
     fn a_brush_at_half_opacity_draws_the_whole_stroke_at_half_alpha() {
         let mut pen = pen(true);
         pen.brush.opacity = 0.5;
-        let mut live = LiveStroke::new([200, 120], pen, 2, [200, 0, 0, 255], false, None);
+        let mut live = LiveStroke::new([200, 120], pen, 2, [200, 0, 0, 255], false, None, None);
         let points = points();
         for count in 1..=points.len() {
             live.update(&points[..count]);
@@ -1011,7 +1018,7 @@ mod tests {
     #[test]
     fn a_translucent_live_stroke_does_not_darken_where_it_overlaps() {
         let pen = pen(true);
-        let mut live = LiveStroke::new([200, 120], pen, 2, [200, 0, 0, 100], false, None);
+        let mut live = LiveStroke::new([200, 120], pen, 2, [200, 0, 0, 100], false, None, None);
         let points = points();
         for count in 1..=points.len() {
             live.update(&points[..count]);

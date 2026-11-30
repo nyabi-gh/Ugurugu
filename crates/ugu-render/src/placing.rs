@@ -82,8 +82,13 @@ impl Split {
                 self.stamp_fill(coverage, clip, antialias, color, false),
             );
         }
+        // Text is drawn with line strokes, which have no image tips.
+        let assets = Default::default();
         for stroke in strokes {
-            now = union(now, self.stamp(stamp, stroke, false, wobble, frames, clip));
+            now = union(
+                now,
+                self.stamp(stamp, stroke, false, wobble, frames, clip, &assets),
+            );
         }
         // Placed text is not in the document, so a split drawn again would
         // come back without it and be marked again: it widens what the
