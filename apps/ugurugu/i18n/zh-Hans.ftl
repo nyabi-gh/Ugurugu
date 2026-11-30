@@ -362,6 +362,7 @@ layer-outline-choose-color = 选择描边颜色
 layer-visible = 图层可见
 layer-hidden = 图层已隐藏
 layer-locked = 图层已锁定
+layer-locked-by-group = 此图层所在的组已锁定
 layer-wobbles = 图层会抖动
 layer-select-drawn-tip = 按住 Ctrl 单击可选择图层上绘制的部分。Shift 添加到选区，Alt 从选区中减去。
 layer-select-drawn-group = 此方式只能选择绘画图层上绘制的部分，不能选择组。

@@ -20,11 +20,14 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     let layer = session.current_layer();
     let shown = session.pose(layer);
     let key = session.key_here(layer);
+    // The session refuses these edits too; disabled, the panel says so
+    // before a value is typed.
+    let locked = session.document().locked(layer);
     widgets::panel_heading(ui, tr("motion"));
     // As tall either way, so that what follows holds still while playing
     // through frames with and without keys.
     let width = ui.available_width();
-    let tallest = [tr("motion-keyed"), tr("motion-unkeyed")]
+    let tallest = [tr("motion-keyed"), tr("motion-unkeyed"), tr("edit-locked")]
         .map(|text| {
             ui.painter()
                 .layout(
@@ -41,7 +44,9 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     ui.allocate_ui(egui::vec2(width, tallest), |ui| {
         ui.set_min_height(tallest);
         ui.label(
-            egui::RichText::new(if key.is_some() {
+            egui::RichText::new(if locked {
+                tr("edit-locked")
+            } else if key.is_some() {
                 tr("motion-keyed")
             } else {
                 tr("motion-unkeyed")
@@ -51,49 +56,53 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
         );
     });
     let mut pose = shown;
-    let mut fields = Vec::new();
-    let mut row = |ui: &mut egui::Ui,
-                   label: &str,
-                   value: &mut f32,
-                   range: std::ops::RangeInclusive<f32>,
-                   suffix: &str| {
-        widgets::form_row(ui, label, |ui| {
-            fields.push(widgets::number(ui, value, range, suffix, 1, 96.0, label));
-        });
-    };
     let offset = limits::OFFSET as f32;
     let mut x = pose.offset[0] as f32;
     let mut y = pose.offset[1] as f32;
     let mut rotation = pose.rotation as f32;
     let mut scale = pose.scale as f32 * 100.0;
     let mut opacity = pose.opacity as f32 * 100.0;
-    row(ui, tr("motion-x"), &mut x, -offset..=offset, " px");
-    row(ui, tr("motion-y"), &mut y, -offset..=offset, " px");
-    let turn = limits::ROTATION as f32;
-    row(ui, tr("motion-rotation"), &mut rotation, -turn..=turn, "°");
-    let (low, high) = (*limits::SCALE.start() as f32, *limits::SCALE.end() as f32);
-    row(
-        ui,
-        tr("motion-scale"),
-        &mut scale,
-        low * 100.0..=high * 100.0,
-        "%",
-    );
-    // Named apart from the layer's own opacity, which a screen reader
-    // also finds.
-    widgets::form_row(ui, tr("motion-opacity"), |ui| {
-        fields.push(widgets::number(
-            ui,
-            &mut opacity,
-            0.0..=100.0,
-            "%",
-            1,
-            96.0,
-            tr("motion-opacity-name"),
-        ));
-    });
     let mut flip = pose.flip;
-    let flipped = widgets::check_row(ui, tr("motion-flip"), tr("motion-flip"), &mut flip);
+    let mut fields = Vec::new();
+    let flipped = ui
+        .add_enabled_ui(!locked, |ui| {
+            let mut row = |ui: &mut egui::Ui,
+                           label: &str,
+                           value: &mut f32,
+                           range: std::ops::RangeInclusive<f32>,
+                           suffix: &str| {
+                widgets::form_row(ui, label, |ui| {
+                    fields.push(widgets::number(ui, value, range, suffix, 1, 96.0, label));
+                });
+            };
+            row(ui, tr("motion-x"), &mut x, -offset..=offset, " px");
+            row(ui, tr("motion-y"), &mut y, -offset..=offset, " px");
+            let turn = limits::ROTATION as f32;
+            row(ui, tr("motion-rotation"), &mut rotation, -turn..=turn, "°");
+            let (low, high) = (*limits::SCALE.start() as f32, *limits::SCALE.end() as f32);
+            row(
+                ui,
+                tr("motion-scale"),
+                &mut scale,
+                low * 100.0..=high * 100.0,
+                "%",
+            );
+            // Named apart from the layer's own opacity, which a screen reader
+            // also finds.
+            widgets::form_row(ui, tr("motion-opacity"), |ui| {
+                fields.push(widgets::number(
+                    ui,
+                    &mut opacity,
+                    0.0..=100.0,
+                    "%",
+                    1,
+                    96.0,
+                    tr("motion-opacity-name"),
+                ));
+            });
+            widgets::check_row(ui, tr("motion-flip"), tr("motion-flip"), &mut flip)
+        })
+        .inner;
     // Only what was edited here is taken back: the fields hold f32, and a
     // pose dragged on the canvas is not one.
     let [moved_x, moved_y, turned, scaled, faded] = [0, 1, 2, 3, 4].map(|at| fields[at].changed());
@@ -130,7 +139,7 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
 
     ui.add_space(theme::space::S);
     widgets::panel_heading(ui, tr("ease"));
-    ui.add_enabled_ui(key.is_some(), |ui| {
+    ui.add_enabled_ui(key.is_some() && !locked, |ui| {
         let mut ease = key.map_or(Ease::Linear, |key| key.ease);
         let changed = widgets::segmented(
             ui,
@@ -151,7 +160,7 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     ui.add_space(theme::space::S);
     widgets::panel_heading(ui, tr("pivot"));
     let pivot = canvas.pivot();
-    ui.add_enabled_ui(pivot.is_some(), |ui| {
+    ui.add_enabled_ui(pivot.is_some() && !locked, |ui| {
         let [mut x, mut y] = pivot.unwrap_or_default().map(|value| value as f32);
         let offset = limits::OFFSET as f32;
         let mut fields = Vec::new();
@@ -198,7 +207,12 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
         };
         let tip = widgets::with_key(text, &keys.text(Action::ToggleKey));
         let others = [tr("key-add"), tr("key-remove")];
-        if widgets::text_icon_button_as_wide(ui, glyph, text, &tip, &others).clicked() {
+        let toggled = ui
+            .add_enabled_ui(!locked, |ui| {
+                widgets::text_icon_button_as_wide(ui, glyph, text, &tip, &others).clicked()
+            })
+            .inner;
+        if toggled {
             canvas.toggle_key();
         }
         let tip = widgets::with_key(tr("key-previous"), &keys.text(Action::PreviousKey));
@@ -221,7 +235,7 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
         }
         if ui
             .add_enabled(
-                canvas.copied_key().is_some(),
+                canvas.copied_key().is_some() && !locked,
                 egui::Button::new(tr("key-paste")),
             )
             .on_hover_text(tr("key-paste-tip"))
@@ -240,6 +254,7 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
 
 #[cfg(test)]
 mod tests {
+    use egui::accesskit::Role;
     use egui::{Pos2, RawInput, Rect, vec2};
     use ugu_core::document::Document;
     use ugu_platform::clock::Ticks;
@@ -310,6 +325,59 @@ mod tests {
         assert!(canvas.edit(|session| session.undo()).unwrap());
         assert!(canvas.session().key_here(layer).is_none(), "one step");
     }
+    #[test]
+    fn a_locked_layer_s_motion_cannot_be_edited_and_says_why() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let keys = Keymap::default();
+        let mut canvas = Canvas::new(Document::new([400, 300]), |_| {});
+        canvas.set_tool(Tool::Move).unwrap();
+        let layer = canvas.session().current_layer();
+        canvas
+            .edit(|session| session.update_layer(layer, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 600.0))),
+                ..RawInput::default()
+            },
+            |ui| settings(ui, &mut canvas, &keys),
+        );
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        // A field's row label shares its name; the control is what is meant,
+        // and a label is found by its value.
+        let control = |name: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.role() != Role::Label && node.label() == Some(name))
+                .map(|(_, node)| node)
+                .unwrap_or_else(|| panic!("no {name}"))
+        };
+        let text = |name: &str| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::Label && node.value() == Some(name))
+        };
+        for name in [
+            tr("motion-x"),
+            tr("motion-y"),
+            tr("motion-rotation"),
+            tr("motion-scale"),
+            tr("motion-opacity-name"),
+            tr("motion-flip"),
+            tr("pivot-centre"),
+            tr("key-add"),
+        ] {
+            assert!(control(name).is_disabled(), "{name}");
+        }
+        assert!(
+            !control(tr("key-next")).is_disabled(),
+            "moving between keys"
+        );
+        assert!(text(tr("edit-locked")), "why");
+    }
+
     #[test]
     fn the_settings_keep_their_place_on_frames_with_and_without_a_key() {
         let ctx = egui::Context::default();

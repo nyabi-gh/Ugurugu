@@ -362,6 +362,7 @@ layer-outline-choose-color = Choose the outline color
 layer-visible = Layer is visible
 layer-hidden = Layer is hidden
 layer-locked = Layer is locked
+layer-locked-by-group = Locked by the group holding it
 layer-wobbles = Layer wobbles
 layer-select-drawn-tip = Ctrl+click to select what the layer shows. Shift adds to the selection, Alt takes away from it.
 layer-select-drawn-group = Only what a paint layer shows can be selected this way, not a group.

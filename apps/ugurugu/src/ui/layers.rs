@@ -136,6 +136,8 @@ struct Row {
     clipped: bool,
     reference: bool,
     locked: bool,
+    /// Locked by a group holding it rather than by itself.
+    locked_by_group: bool,
     /// For a paint layer, whether it wobbles.
     wobbles: Option<bool>,
     /// Whether it has keys, and whether it is an animation folder.
@@ -172,6 +174,7 @@ fn flatten(
             clipped: layer.clip_to_below(),
             reference: layer.reference,
             locked: layer.locked,
+            locked_by_group: !layer.locked && document.locked(layer.id),
             wobbles: match &layer.kind {
                 LayerKind::Paint(paint) => {
                     Some(paint.wobble.unwrap_or(document.wobble).amount > 0.0)
@@ -701,13 +704,20 @@ impl LayerDock {
             text_right = wobble.left() - 6.0;
         }
         // Marks, not buttons: locked, moved by keys, and an animation folder.
-        for (shown, glyph, name) in [
-            (row.locked, Glyph::Lock, tr("layer-locked")),
-            (row.keyed, Glyph::Key, tr("layer-keyed")),
+        for (shown, glyph, name, color) in [
+            (row.locked, Glyph::Lock, tr("layer-locked"), theme::muted()),
+            (
+                row.locked_by_group,
+                Glyph::Lock,
+                tr("layer-locked-by-group"),
+                theme::disabled(),
+            ),
+            (row.keyed, Glyph::Key, tr("layer-keyed"), theme::muted()),
             (
                 row.folder,
                 Glyph::AnimationFolder,
                 tr("layer-animation-folder"),
+                theme::muted(),
             ),
         ] {
             if !shown {
@@ -717,7 +727,7 @@ impl LayerDock {
                 egui::pos2(text_right - 8.0, card.center().y),
                 Vec2::splat(14.0),
             );
-            icons::paint(&painter, mark, glyph, dim(theme::muted()), 0.0);
+            icons::paint(&painter, mark, glyph, dim(color), 0.0);
             ui.interact(mark, response.id.with(name), Sense::hover())
                 .on_hover_text(name)
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, name));
@@ -1355,6 +1365,44 @@ mod tests {
     use ugu_core::document::Document;
 
     use super::*;
+
+    #[test]
+    fn a_layer_in_a_locked_group_is_marked_as_locked_by_it() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let layer = canvas.session().current_layer();
+        canvas.edit(|session| session.add_group()).unwrap();
+        let (group, _) = canvas.session().document().position(layer).unwrap();
+        let group = group.expect("the layer is in the new group");
+        canvas
+            .edit(|session| session.update_layer(group, "Lock layer", |group| group.locked = true))
+            .unwrap();
+        let mut dock = LayerDock::default();
+        let mut refusal = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                ..RawInput::default()
+            },
+            |ui| {
+                ui.allocate_ui(vec2(300.0, 500.0), |ui| {
+                    dock.show(ui, &mut canvas, &mut refusal);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let count = |name: &str| {
+            tree.nodes
+                .iter()
+                // A mark is a label, named by its value.
+                .filter(|(_, node)| node.label().or(node.value()) == Some(name))
+                .count()
+        };
+        assert_eq!(count(tr("layer-locked")), 1, "the group");
+        assert_eq!(count(tr("layer-locked-by-group")), 1, "the layer in it");
+    }
 
     #[test]
     fn delete_never_covers_the_other_layer_buttons() {

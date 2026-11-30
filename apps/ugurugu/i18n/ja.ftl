@@ -362,6 +362,7 @@ layer-outline-choose-color = 輪郭線の色を選択
 layer-visible = レイヤーは表示されています
 layer-hidden = レイヤーは非表示です
 layer-locked = レイヤーはロックされています
+layer-locked-by-group = このレイヤーが入っているグループがロックされています
 layer-wobbles = レイヤーはゆらいでいます
 layer-select-drawn-tip = Ctrl+クリックでレイヤーに描かれた部分を選択します。Shift で選択範囲に追加し、Alt で除きます。
 layer-select-drawn-group = この方法で選択できるのは、グループではなくペイントレイヤーに描かれた部分だけです。

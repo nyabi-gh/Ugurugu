@@ -360,6 +360,7 @@ layer-outline-choose-color | Choose the outline color | 외곽선 색 선택 | �
 layer-visible | Layer is visible | 레이어가 표시되어 있습니다 | レイヤーは表示されています | 图层可见
 layer-hidden | Layer is hidden | 레이어가 숨겨져 있습니다 | レイヤーは非表示です | 图层已隐藏
 layer-locked | Layer is locked | 레이어가 잠겨 있습니다 | レイヤーはロックされています | 图层已锁定
+layer-locked-by-group | Locked by the group holding it | 이 레이어가 속한 그룹이 잠겨 있습니다 | このレイヤーが入っているグループがロックされています | 此图层所在的组已锁定
 layer-wobbles | Layer wobbles | 레이어가 우글거립니다 | レイヤーはゆらいでいます | 图层会抖动
 layer-select-drawn-tip | Ctrl+click to select what the layer shows. Shift adds to the selection, Alt takes away from it. | Ctrl+클릭하면 레이어에 그려진 부분을 선택합니다. Shift는 선택 영역에 더하고 Alt는 뺍니다. | Ctrl+クリックでレイヤーに描かれた部分を選択します。Shift で選択範囲に追加し、Alt で除きます。 | 按住 Ctrl 单击可选择图层上绘制的部分。Shift 添加到选区，Alt 从选区中减去。
 layer-select-drawn-group | Only what a paint layer shows can be selected this way, not a group. | 이 방법으로는 그룹이 아니라 페인트 레이어에 그려진 부분만 선택할 수 있습니다. | この方法で選択できるのは、グループではなくペイントレイヤーに描かれた部分だけです。 | 此方式只能选择绘画图层上绘制的部分，不能选择组。

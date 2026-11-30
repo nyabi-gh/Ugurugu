@@ -362,6 +362,7 @@ layer-outline-choose-color = 외곽선 색 선택
 layer-visible = 레이어가 표시되어 있습니다
 layer-hidden = 레이어가 숨겨져 있습니다
 layer-locked = 레이어가 잠겨 있습니다
+layer-locked-by-group = 이 레이어가 속한 그룹이 잠겨 있습니다
 layer-wobbles = 레이어가 우글거립니다
 layer-select-drawn-tip = Ctrl+클릭하면 레이어에 그려진 부분을 선택합니다. Shift는 선택 영역에 더하고 Alt는 뺍니다.
 layer-select-drawn-group = 이 방법으로는 그룹이 아니라 페인트 레이어에 그려진 부분만 선택할 수 있습니다.
