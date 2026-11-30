@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Nyabi (nyabi-gh)
+
+//! Edit > Register as Brush Tip: the current layer's alpha on the frame
+//! shown, inside the selection if there is one, made a brush of the user's
+//! (decisions.md, B3-218).
+
+use ugu_core::brush::{Category, Preset, PresetId};
+use ugu_core::store::{Brush, BrushEngine, Mask, TipShape};
+use ugu_render::document::DocumentRenderer;
+use ugu_render::plan::{Reference, RenderPlan};
+use ugu_session::{MyBrush, Tool};
+use vello_cpu::Pixmap;
+
+use super::Canvas;
+
+/// The longer side of a tip; a larger one is made smaller.
+pub const TIP_EDGE: u32 = 512;
+
+#[derive(Debug, PartialEq)]
+pub enum TipError {
+    /// Nothing is drawn there.
+    Empty,
+    Image(ugu_io::import::ImportError),
+    Edit(ugu_core::edit::EditError),
+}
+
+/// The alpha of premultiplied `pixels`, `width` wide, inside `mask` (all of
+/// them without one), cut to where it is not clear: its size and straight
+/// RGBA, black where covered. `None` when all of it is clear.
+pub fn cut_alpha(pixels: &[u8], width: usize, mask: Option<&Mask>) -> Option<([u32; 2], Vec<u8>)> {
+    let height = pixels.len() / 4 / width.max(1);
+    let alpha = |x: usize, y: usize| {
+        let inside = mask.is_none_or(|mask| mask.contains(x as i32, y as i32));
+        if inside {
+            pixels[(y * width + x) * 4 + 3]
+        } else {
+            0
+        }
+    };
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            if alpha(x, y) > 0 {
+                left = left.min(x);
+                right = right.max(x + 1);
+                top = top.min(y);
+                bottom = bottom.max(y + 1);
+            }
+        }
+    }
+    if right <= left {
+        return None;
+    }
+    let mut straight = Vec::with_capacity((right - left) * (bottom - top) * 4);
+    for y in top..bottom {
+        for x in left..right {
+            straight.extend([0, 0, 0, alpha(x, y)]);
+        }
+    }
+    Some(([(right - left) as u32, (bottom - top) as u32], straight))
+}
+
+/// What the status bar says when making a tip fails.
+pub fn notice(error: &TipError) -> String {
+    match error {
+        TipError::Empty => crate::i18n::tr("brush-tip-empty").to_owned(),
+        TipError::Image(error) => format!("{} {error}", crate::i18n::tr("brush-tip-failed")),
+        TipError::Edit(error) => format!("{} {error}", crate::i18n::tr("brush-tip-failed")),
+    }
+}
+
+/// A brush of the user's with the tip `asset`, `id` and `name`, at a size
+/// near the tip's own.
+pub fn brush_of(
+    id: u32,
+    name: String,
+    asset: (ugu_core::ops::AssetId, ugu_core::store::Asset),
+) -> MyBrush {
+    let (tip, image) = asset;
+    let [width, height] = image.size;
+    MyBrush {
+        preset: Preset {
+            id: PresetId::Mine(id),
+            category: Category::Mine,
+            brush: Brush {
+                engine: BrushEngine::Airbrush,
+                tip: TipShape::Image {
+                    asset: tip,
+                    angle: 0.0,
+                    follow: false,
+                },
+                opacity: 1.0,
+                flow: 1.0,
+                spacing: 0.25,
+                size_dynamics: 0.5,
+                antialias: true,
+                ..Brush::DEFAULT
+            },
+            size: width.max(height).clamp(4, 128) as f32,
+        },
+        name,
+        tip: image,
+    }
+}
+
+impl Canvas {
+    /// Adds the current layer's alpha as a brush of the user's and makes it
+    /// the brush. The layer is drawn here, on the window's thread: the
+    /// command is chosen by hand, and a canvas-sized layer is drawn in tens
+    /// of milliseconds.
+    pub fn register_brush_tip(&mut self) -> Result<(), TipError> {
+        let session = &self.tab.session;
+        let document = session.document();
+        let layer = session.current_layer();
+        let frame = session.frame();
+        let plan = RenderPlan::reference(document, Reference::Layer(layer), frame);
+        let [width, height] = document.canvas.map(|edge| edge as u16);
+        let mut pixels = Pixmap::new(width, height);
+        DocumentRenderer::new(crate::cache::worker_threads()).render_plan(
+            document,
+            &plan,
+            frame,
+            None,
+            &mut pixels,
+        );
+        let mask = session.selection().map(|selection| selection.mask());
+        let (size, straight) = cut_alpha(pixels.data_as_u8_slice(), usize::from(width), mask)
+            .ok_or(TipError::Empty)?;
+        let asset =
+            ugu_io::import::from_rgba(size, straight, [TIP_EDGE; 2]).map_err(TipError::Image)?;
+        let name = document
+            .layer(layer)
+            .map_or_else(String::new, |layer| layer.name.clone());
+        // Choosing the brush tool applies a pending transform, so it comes
+        // before anything changes.
+        self.set_tool(Tool::Pen).map_err(TipError::Edit)?;
+        let tools = &mut self.tools;
+        let id = tools
+            .mine
+            .iter()
+            .filter_map(|mine| match mine.preset.id {
+                PresetId::Mine(number) => Some(number),
+                PresetId::Builtin(_) => None,
+            })
+            .max()
+            .map_or(1, |most| most + 1);
+        let mine = brush_of(id, name, asset);
+        let preset = mine.preset;
+        tools.mine.push(mine);
+        tools.choose_preset(false, Tool::Pen, preset);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_alpha_is_cut_to_what_is_drawn_inside_the_selection() {
+        // 4×3, drawn at (1, 0) and (2, 2); the selection leaves out (2, 2).
+        let mut pixels = vec![0; 4 * 3 * 4];
+        pixels[4..8].copy_from_slice(&[10, 20, 30, 200]);
+        pixels[(2 * 4 + 2) * 4..(2 * 4 + 2) * 4 + 4].copy_from_slice(&[0, 0, 0, 90]);
+        assert_eq!(
+            cut_alpha(&pixels, 4, None),
+            Some((
+                [2, 3],
+                [
+                    [0, 0, 0, 200],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 90],
+                ]
+                .concat()
+            ))
+        );
+        let left = Mask {
+            bounds: [0, 0, 2, 3],
+            bits: vec![0b1100_0000; 3].into(),
+        };
+        assert_eq!(
+            cut_alpha(&pixels, 4, Some(&left)),
+            Some(([1, 1], vec![0, 0, 0, 200]))
+        );
+        assert_eq!(cut_alpha(&[0; 16], 2, None), None);
+    }
+
+    #[test]
+    fn a_brush_from_a_tip_is_an_airbrush_in_range_at_about_its_size() {
+        let asset =
+            ugu_io::import::from_rgba([600, 300], vec![255; 600 * 300 * 4], [TIP_EDGE; 2]).unwrap();
+        assert_eq!(asset.1.size, [512, 256]);
+        let mine = brush_of(3, "Leaf".to_owned(), asset);
+        assert!(ugu_core::store::brush_in_range(&mine.preset.brush));
+        assert_eq!(mine.preset.id, PresetId::Mine(3));
+        assert_eq!(mine.preset.size, 128.0);
+    }
+}

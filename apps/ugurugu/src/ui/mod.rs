@@ -490,6 +490,26 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
             0,
         )
         .on_hover_text(tr("stroke-fade-tip"));
+        if let ugu_core::store::TipShape::Image { angle, follow, .. } = settings.preset.brush.tip {
+            let (mut turned, mut following) = (angle, follow);
+            slider_row(
+                ui,
+                tr("tip-angle"),
+                tr("tip-angle-name"),
+                &mut turned,
+                0.0..=359.0,
+                "°",
+                0,
+            );
+            widgets::check_row(ui, tr("tip-follow"), tr("tip-follow-name"), &mut following)
+                .on_hover_text(tr("tip-follow-tip"));
+            if (turned, following) != (angle, follow) {
+                canvas
+                    .tools_mut()
+                    .turn_tip(settings.preset.id, turned, following);
+                settings.preset = canvas.brushes().get(tool).preset;
+            }
+        }
     }
     // A shape is not drawn by hand, so nothing steadies it.
     if tool != Tool::Shape {

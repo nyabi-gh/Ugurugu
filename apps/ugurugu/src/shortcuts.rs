@@ -427,6 +427,7 @@ actions! {
     Cut "cutSelection" "edit-cut" [ctrl(Key::X)] [shift(Key::Delete)];
     Copy "copySelection" "edit-copy" [ctrl(Key::C)] [ctrl(Key::Insert)];
     Paste "paste" "edit-paste" [ctrl(Key::V)] [shift(Key::Insert)];
+    RegisterBrushTip "registerBrushTip" "edit-register-brush-tip" [] [];
     ImageSize "resizeImage" "edit-image-size" [ctrl_alt(Key::I)] [];
     CanvasSize "resizeCanvas" "edit-canvas-size" [ctrl_alt(Key::C)] [];
     Background "background" "edit-background" [ctrl_shift(Key::B)] [];

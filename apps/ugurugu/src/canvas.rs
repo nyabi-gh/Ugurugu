@@ -41,6 +41,7 @@ use crate::i18n::tr;
 use crate::input::{CanvasInput, Gesture};
 
 mod brush_size;
+pub mod brush_tip;
 mod clipboard;
 mod cursor;
 mod onion;
@@ -494,7 +495,7 @@ impl Canvas {
 
     /// Makes `preset` the brush, or with `Tool::Eraser` the eraser, of the
     /// document's mode.
-    pub fn choose_preset(&mut self, tool: Tool, preset: &'static ugu_core::brush::Preset) {
+    pub fn choose_preset(&mut self, tool: Tool, preset: ugu_core::brush::Preset) {
         let pixel_mode = self.tab.session.pixel_mode();
         self.tools.choose_preset(pixel_mode, tool, preset);
     }
@@ -1981,7 +1982,8 @@ impl Canvas {
             self.key().frame,
             template.color.0,
             live.erase,
-            ugu_render::dab::stored_tip(&template.brush, &document.store.assets),
+            ugu_render::dab::stored_tip(&template.brush, &document.store.assets)
+                .or(live.tip.as_ref().map(|(_, asset)| asset)),
             spare,
         )
         .with_clip(live.clip.as_ref().map(|selection| selection.mask().clone()))
@@ -4390,7 +4392,7 @@ mod tests {
             press(x, y)
         };
         for brush in ["ink-pen", "soft-airbrush"] {
-            canvas.choose_preset(Tool::Pen, ugu_core::brush::find(brush).unwrap());
+            canvas.choose_preset(Tool::Pen, *ugu_core::brush::find(brush).unwrap());
             for width in [128.0, 512.0] {
                 canvas.brushes_mut().pen.width = width;
                 for per_frame in [1u32, 16] {

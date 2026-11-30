@@ -49,6 +49,8 @@ pub const EDIT: &[Entry] = &[
     Do(A::Copy),
     Do(A::Paste),
     Gap,
+    Do(A::RegisterBrushTip),
+    Gap,
     Do(A::ImageSize),
     Do(A::CanvasSize),
     Do(A::Background),
@@ -398,6 +400,8 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         | A::FlipHorizontal
         | A::FlipVertical => selected,
         A::Restyle => restyle::available(canvas),
+        // Pixel mode draws with its pixel brushes alone.
+        A::RegisterBrushTip => has_layer(canvas) && !session.pixel_mode(),
         A::Transform => selected && !pending,
         // Enter also places text, as it did before shortcuts could change.
         A::ApplyTransform => {
@@ -663,6 +667,11 @@ pub fn run(
         }
         A::CanvasSize => {
             canvas.begin_sizing();
+        }
+        A::RegisterBrushTip => {
+            if let Err(error) = canvas.register_brush_tip() {
+                canvas.set_notice(crate::canvas::brush_tip::notice(&error));
+            }
         }
         A::Background => background::open(canvas, panels),
         A::PixelMode => {

@@ -7,9 +7,9 @@
 
 use std::collections::HashMap;
 
-use ugu_core::brush::{self, Preset};
-use ugu_core::ops::{Rgba8, Sampling};
-use ugu_core::store::BrushEngine;
+use ugu_core::brush::{self, Preset, PresetId};
+use ugu_core::ops::{AssetId, Rgba8, Sampling};
+use ugu_core::store::{self, Asset, BrushEngine, TipShape};
 
 use crate::{FillSettings, ShapeKind, ShapeSettings, TextSettings, Tool, ToolSettings};
 
@@ -93,7 +93,7 @@ pub struct Brushes {
     pub pen: ToolSettings,
     pub eraser: ToolSettings,
     /// By preset id.
-    pub remembered: HashMap<&'static str, Kept>,
+    pub remembered: HashMap<PresetId, Kept>,
 }
 
 impl Brushes {
@@ -108,13 +108,13 @@ impl Brushes {
 
     /// The first pixel brush and eraser at their own sizes.
     pub fn pixel() -> Self {
-        let first = |presets: &'static [Preset]| {
-            presets
+        let first = |presets: &[Preset]| {
+            *presets
                 .iter()
                 .find(|preset| is_pixel(preset))
                 .expect("a pixel preset of each")
         };
-        let at_size = |preset: &'static Preset| ToolSettings {
+        let at_size = |preset: Preset| ToolSettings {
             preset,
             width: preset.size,
             stabilizer: 0.0,
@@ -163,7 +163,7 @@ impl Brushes {
     /// Makes `preset` the brush, or with `Tool::Eraser` the eraser. Each
     /// preset keeps its own width, stabilizer and opacity, starting from its
     /// size, none and its own, as width and stabilizer do in 2.2.13.
-    pub fn choose(&mut self, tool: Tool, preset: &'static Preset) {
+    pub fn choose(&mut self, tool: Tool, preset: Preset) {
         let settings = match tool {
             Tool::Eraser => &mut self.eraser,
             Tool::Pen
@@ -183,8 +183,8 @@ impl Brushes {
             .insert(settings.preset.id, Kept::from(settings));
         let kept = self
             .remembered
-            .remove(preset.id)
-            .unwrap_or_else(|| Kept::of(preset));
+            .remove(&preset.id)
+            .unwrap_or_else(|| Kept::of(&preset));
         settings.preset = preset;
         settings.width = kept.width;
         settings.stabilizer = kept.stabilizer;
@@ -218,6 +218,18 @@ pub struct Tools {
     pub transform_sampling: Sampling,
     pub text: TextSettings,
     pub colors: ColorHistory,
+    /// The user's own brushes, in the order shown.
+    pub mine: Vec<MyBrush>,
+}
+
+/// One of the user's own brushes: an airbrush whose tip is `tip`
+/// (decisions.md, B3-218).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MyBrush {
+    /// Its id is `PresetId::Mine` and its category `Category::Mine`.
+    pub preset: Preset,
+    pub name: String,
+    pub tip: Asset,
 }
 
 impl Default for Tools {
@@ -237,6 +249,7 @@ impl Default for Tools {
             transform_sampling: Sampling::Smooth,
             text: TextSettings::DEFAULT,
             colors: ColorHistory::default(),
+            mine: Vec::new(),
         }
     }
 }
@@ -255,6 +268,59 @@ impl Tools {
         }
     }
 
+    /// Turns the tip of the user's brush `id` to `angle` degrees clockwise,
+    /// and further by the stroke's direction when `follow`, for the brush
+    /// too when it is that one. The user's brushes are brushes only, out of
+    /// pixel mode.
+    pub fn turn_tip(&mut self, id: PresetId, angle: f32, follow: bool) {
+        let Some(mine) = self.mine.iter_mut().find(|mine| mine.preset.id == id) else {
+            return;
+        };
+        let TipShape::Image { asset, .. } = mine.preset.brush.tip else {
+            return;
+        };
+        let angle = angle.rem_euclid(360.0);
+        mine.preset.brush.tip = TipShape::Image {
+            asset,
+            angle: if store::limits::TIP_ANGLE.contains(&angle) {
+                angle
+            } else {
+                0.0
+            },
+            follow,
+        };
+        if self.plain.pen.preset.id == id {
+            self.plain.pen.preset = mine.preset;
+        }
+    }
+
+    /// Renames the user's brush `id`.
+    pub fn rename_mine(&mut self, id: PresetId, name: String) {
+        if let Some(mine) = self.mine.iter_mut().find(|mine| mine.preset.id == id) {
+            mine.name = name;
+        }
+    }
+
+    /// Deletes the user's brush `id`; a brush or eraser that was it becomes
+    /// the first built-in one. Strokes drawn with it keep their tip, which
+    /// their documents hold.
+    pub fn delete_mine(&mut self, id: PresetId) {
+        self.mine.retain(|mine| mine.preset.id != id);
+        self.plain.remembered.remove(&id);
+        if self.plain.pen.preset.id == id {
+            self.plain.choose(Tool::Pen, brush::BRUSHES[0]);
+            self.plain.remembered.remove(&id);
+        }
+    }
+
+    /// The image a brush of the user's with the tip `id` draws with.
+    pub fn tip(&self, id: AssetId) -> Option<&Asset> {
+        self.mine
+            .iter()
+            .find(|mine| mine.preset.brush.tip_image() == Some(id))
+            .map(|mine| &mine.tip)
+    }
+
     /// What the current tool strokes with in such a document.
     pub fn stroke(&self, pixel_mode: bool) -> &ToolSettings {
         self.brushes(pixel_mode).get(self.tool)
@@ -262,14 +328,14 @@ impl Tools {
 
     /// Makes `preset` the brush, or with `Tool::Eraser` the eraser, of the
     /// brushes for `pixel_mode`; pixel mode takes pixel presets alone.
-    pub fn choose_preset(&mut self, pixel_mode: bool, tool: Tool, preset: &'static Preset) {
-        if pixel_mode && !is_pixel(preset) {
+    pub fn choose_preset(&mut self, pixel_mode: bool, tool: Tool, preset: Preset) {
+        if pixel_mode && !is_pixel(&preset) {
             return;
         }
         self.brushes_mut(pixel_mode).choose(tool, preset);
         // Pixel art fills without blending edges too; it can be turned on
         // again. Pixel mode never blends them.
-        if !pixel_mode && is_pixel(preset) && tool != Tool::Eraser {
+        if !pixel_mode && is_pixel(&preset) && tool != Tool::Eraser {
             self.fill.antialias = false;
         }
     }

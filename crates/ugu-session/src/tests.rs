@@ -354,7 +354,7 @@ fn the_eraser_commits_an_erase_operation() {
 
 #[test]
 fn each_preset_keeps_its_width_and_stabilizer_and_draws_with_its_brush() {
-    let find = |id| ugu_core::brush::find(id).unwrap();
+    let find = |id| *ugu_core::brush::find(id).unwrap();
     let mut session = session();
     let mut tools = Tools::default();
     tools.plain.pen.width = 11.0;
@@ -393,6 +393,86 @@ fn each_preset_keeps_its_width_and_stabilizer_and_draws_with_its_brush() {
     tools.choose_preset(session.pixel_mode(), Tool::Eraser, find("kneaded-eraser"));
     draw(&mut session, &tools, 20.0, 30.0);
     assert_eq!(brush(&session), find("kneaded-eraser").brush);
+}
+
+#[test]
+fn a_brush_of_the_user_s_brings_its_tip_image_with_its_first_stroke() {
+    let tip = ugu_core::ops::AssetId([6; 32]);
+    let image = ugu_core::store::Asset {
+        size: [2, 2],
+        png: vec![1].into(),
+    };
+    let preset = ugu_core::brush::Preset {
+        id: ugu_core::brush::PresetId::Mine(1),
+        category: ugu_core::brush::Category::Mine,
+        brush: Brush {
+            tip: ugu_core::store::TipShape::Image {
+                asset: tip,
+                angle: 0.0,
+                follow: false,
+            },
+            ..ugu_core::brush::find("soft-airbrush").unwrap().brush
+        },
+        size: 30.0,
+    };
+    let mut session = session();
+    let mut tools = Tools::default();
+    tools.mine.push(crate::MyBrush {
+        preset,
+        name: "Leaf".to_owned(),
+        tip: image.clone(),
+    });
+    tools.choose_preset(session.pixel_mode(), Tool::Pen, preset);
+    draw(&mut session, &tools, 10.0, 60.0);
+    assert_eq!(session.document().store.assets.get(&tip), Some(&image));
+    assert_eq!(session.document().validate(), Ok(()));
+    // The second stroke finds it there.
+    draw(&mut session, &tools, 20.0, 50.0);
+    assert!(session.undo().unwrap());
+    assert!(session.undo().unwrap());
+    assert!(session.document().store.assets.is_empty());
+}
+
+#[test]
+fn a_brush_of_the_user_s_turns_is_renamed_and_deleted_with_the_brush_in_use() {
+    let tip = ugu_core::ops::AssetId([7; 32]);
+    let preset = ugu_core::brush::Preset {
+        id: ugu_core::brush::PresetId::Mine(4),
+        category: ugu_core::brush::Category::Mine,
+        brush: Brush {
+            tip: ugu_core::store::TipShape::Image {
+                asset: tip,
+                angle: 0.0,
+                follow: false,
+            },
+            ..ugu_core::brush::find("soft-airbrush").unwrap().brush
+        },
+        size: 30.0,
+    };
+    let mut tools = Tools::default();
+    tools.mine.push(crate::MyBrush {
+        preset,
+        name: "Leaf".to_owned(),
+        tip: ugu_core::store::Asset {
+            size: [1, 1],
+            png: vec![1].into(),
+        },
+    });
+    tools.choose_preset(false, Tool::Pen, preset);
+    tools.turn_tip(preset.id, -90.0, true);
+    let turned = ugu_core::store::TipShape::Image {
+        asset: tip,
+        angle: 270.0,
+        follow: true,
+    };
+    assert_eq!(tools.mine[0].preset.brush.tip, turned);
+    assert_eq!(tools.plain.pen.preset.brush.tip, turned);
+    tools.rename_mine(preset.id, "Twig".to_owned());
+    assert_eq!(tools.mine[0].name, "Twig");
+    tools.delete_mine(preset.id);
+    assert!(tools.mine.is_empty());
+    assert_eq!(tools.plain.pen.preset, ugu_core::brush::BRUSHES[0]);
+    assert!(!tools.plain.remembered.contains_key(&preset.id));
 }
 
 #[test]
@@ -2051,7 +2131,7 @@ fn placed_text_is_applied_as_one_step_in_the_pen_colour() {
 fn letters_are_outlined_with_an_even_line_whatever_brush_is_chosen() {
     let mut session = session();
     let mut tools = Tools::default();
-    tools.plain.pen.preset = ugu_core::brush::find("soft-airbrush").unwrap();
+    tools.plain.pen.preset = *ugu_core::brush::find("soft-airbrush").unwrap();
     tools.plain.pen.width = 9.0;
     tools.color = Rgba8([200, 10, 10, 255]);
     set_tool(&mut session, &mut tools, Tool::Text).unwrap();
@@ -2450,7 +2530,7 @@ fn a_pixel_stroke_is_whole_pixels_wide_and_never_antialiased() {
     tools.choose_preset(
         session.pixel_mode(),
         Tool::Pen,
-        ugu_core::brush::find("pixel-pencil").unwrap(),
+        *ugu_core::brush::find("pixel-pencil").unwrap(),
     );
     assert!(!tools.fill.antialias, "pixel art fills aliased");
     tools.plain.pen.width = 2.6;
@@ -2551,8 +2631,8 @@ fn pixel_mode_is_one_step_and_strokes_take_the_pixel_brushes() {
     );
 
     // Pixel mode takes pixel presets alone.
-    tools.choose_preset(true, Tool::Pen, &ugu_core::brush::BRUSHES[0]);
-    assert!(is_pixel(tools.pixel.pen.preset));
+    tools.choose_preset(true, Tool::Pen, ugu_core::brush::BRUSHES[0]);
+    assert!(is_pixel(&tools.pixel.pen.preset));
 
     // Undone, the mode goes and the brushes out of it were never touched.
     session.undo().unwrap();
@@ -2574,7 +2654,7 @@ fn documents_in_and_out_of_pixel_mode_keep_their_own_brushes() {
     let mut plain = session();
     let mut pixel = session();
     pixel.set_pixel_mode(true).unwrap();
-    tools.choose_preset(plain.pixel_mode(), Tool::Pen, &ugu_core::brush::BRUSHES[3]);
+    tools.choose_preset(plain.pixel_mode(), Tool::Pen, ugu_core::brush::BRUSHES[3]);
     tools.plain.pen.width = 17.0;
     tools.pixel.pen.width = 4.0;
     for _ in 0..2 {
@@ -2598,7 +2678,7 @@ fn documents_in_and_out_of_pixel_mode_keep_their_own_brushes() {
     }
 
     // A pixel brush chosen out of pixel mode is the user's and stays.
-    let pencil = ugu_core::brush::find("pixel-pencil").unwrap();
+    let pencil = *ugu_core::brush::find("pixel-pencil").unwrap();
     tools.choose_preset(false, Tool::Pen, pencil);
     assert_eq!(tools.plain.pen.preset.id, pencil.id);
     assert!(!tools.fill.antialias, "pixel art fills aliased");
@@ -2635,7 +2715,7 @@ fn a_stroke_takes_the_tool_s_opacity_and_each_preset_keeps_its_own() {
     let drawn = session.document().store.strokes.values().next().unwrap();
     assert_eq!(drawn.brush.opacity, 0.4);
 
-    let other = &ugu_core::brush::BRUSHES[2];
+    let other = ugu_core::brush::BRUSHES[2];
     let first = tools.plain.pen.preset;
     tools.plain.choose(Tool::Pen, other);
     assert_eq!(tools.plain.pen.opacity, other.brush.opacity);
@@ -3496,7 +3576,7 @@ fn only_a_stroke_drawn_by_hand_with_the_brush_fades() {
     drawing.cancel_stroke();
 
     tools.tool = Tool::Pen;
-    tools.plain.pen.preset = ugu_core::brush::find("pixel-pencil").unwrap();
+    tools.plain.pen.preset = *ugu_core::brush::find("pixel-pencil").unwrap();
     drawing.begin_stroke(&tools, at(10.0, 10.0, 0.0)).unwrap();
     assert_eq!(brush_of(&drawing).fade, 0.0);
 }

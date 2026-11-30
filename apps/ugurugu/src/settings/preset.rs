@@ -64,6 +64,9 @@ pub fn write(tools: &Tools, wobble: Wobble) -> Vec<u8> {
     if let Some(tools) = tools.as_object_mut() {
         tools.remove("tablet");
     }
+    // The user's own brushes stay in their settings (decisions.md,
+    // B3-218): their ids would name other brushes, or none, elsewhere.
+    tools::leave_out_mine(&mut tools);
     let preset = json!({
         "format": FORMAT,
         "version": VERSION,
@@ -180,7 +183,7 @@ mod tests {
         };
         tools.color = Rgba8([0, 0, 255, 255]);
         tools.plain.pen = ToolSettings {
-            preset: &brush::BRUSHES[3],
+            preset: brush::BRUSHES[3],
             width: 21.0,
             stabilizer: 0.3,
             opacity: 0.6,
@@ -215,6 +218,26 @@ mod tests {
             read(&bytes, Tools::default(), Wobble::classic(1.0)),
             Ok((tools, wobble))
         );
+    }
+
+    #[test]
+    fn a_brush_of_the_user_s_is_not_in_a_preset() {
+        let asset = ugu_io::import::from_rgba([1, 1], vec![0, 0, 0, 255], [8, 8]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(2, "Mine".to_owned(), asset);
+        let mut tools = tools();
+        tools.mine.push(mine.clone());
+        tools.choose_preset(false, ugu_session::Tool::Pen, mine.preset);
+        tools.plain.pen.width = 77.0;
+        let written = String::from_utf8(write(&tools, wobble())).unwrap();
+        assert!(!written.contains("mine-"), "{written}");
+        // The reader's own brush 2, another one, stays out of it.
+        let mut reader = Tools::default();
+        let mut other = mine.clone();
+        other.name = "Other".to_owned();
+        reader.mine.push(other);
+        let (read, _) = read(written.as_bytes(), reader.clone(), wobble()).unwrap();
+        assert_eq!(read.plain.pen.preset, reader.plain.pen.preset);
+        assert_eq!(read.plain.pen.width, reader.plain.pen.width);
     }
 
     #[test]

@@ -10,10 +10,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2};
-use ugu_core::brush::{BRUSHES, Category, ERASERS, Preset};
+use ugu_core::brush::{BRUSHES, Category, ERASERS, Preset, PresetId};
 use ugu_core::document::{Document, LayerKind};
-use ugu_core::ops::{Op, Rgba8, StrokeId, Wobble};
-use ugu_core::store::{self, BrushEngine, Point};
+use ugu_core::ops::{AssetId, Op, Rgba8, StrokeId, Wobble};
+use ugu_core::store::{self, Asset, BrushEngine, Point};
 use ugu_render::document::{DocumentRenderer, Purpose};
 use ugu_session::Tool;
 use vello_cpu::Pixmap;
@@ -22,12 +22,13 @@ use crate::canvas::Canvas;
 use crate::i18n::tr;
 use crate::{theme, widgets};
 
-const CATEGORIES: [Category; 5] = [
+const CATEGORIES: [Category; 6] = [
     Category::Pen,
     Category::Marker,
     Category::Airbrush,
     Category::Spray,
     Category::Pixel,
+    Category::Mine,
 ];
 /// 2.2.13's previews in points, and the space above them in their cards.
 const BRUSH_PREVIEW: [f32; 2] = [116.0, 28.0];
@@ -44,6 +45,35 @@ fn category_name(category: Category) -> &'static str {
         Category::Airbrush => tr("brush-airbrush"),
         Category::Spray => tr("brush-spray"),
         Category::Pixel => tr("brush-pixel"),
+        Category::Mine => tr("brush-mine"),
+    }
+}
+
+/// A preset as the panel shows it: the user's own with their name and tip.
+struct Shown<'a> {
+    preset: Preset,
+    name: &'a str,
+    tip: Option<(AssetId, &'a Asset)>,
+}
+
+impl<'a> Shown<'a> {
+    fn builtin(preset: &Preset) -> Self {
+        let PresetId::Builtin(id) = preset.id else {
+            unreachable!("built-in presets have built-in ids");
+        };
+        Self {
+            preset: *preset,
+            name: tr(id),
+            tip: None,
+        }
+    }
+
+    fn mine(mine: &'a ugu_session::MyBrush) -> Self {
+        Self {
+            preset: mine.preset,
+            name: &mine.name,
+            tip: mine.preset.brush.tip_image().map(|id| (id, &mine.tip)),
+        }
     }
 }
 
@@ -51,13 +81,25 @@ fn category_name(category: Category) -> &'static str {
 pub struct Presets {
     /// The brush category shown; `None` follows the current brush.
     category: Option<Category>,
-    /// Preview frames by preset and frame, for `scale` pixels per point,
-    /// pen pressure on or off and strokes in `ink`, the theme's text.
-    previews: HashMap<(&'static str, u32), egui::TextureHandle>,
+    /// Preview frames by preset, its tip and frame, for `scale` pixels per
+    /// point, pen pressure on or off and strokes in `ink`, the theme's text.
+    /// The tip tells apart a brush of the user's from a later one given the
+    /// id of one deleted.
+    previews: HashMap<(PresetId, Option<AssetId>, u32), egui::TextureHandle>,
     scale: f32,
     pressure: bool,
     ink: egui::Color32,
     renderer: Option<DocumentRenderer>,
+    /// The name being typed for a brush of the user's, by its id.
+    renaming: Option<(PresetId, String)>,
+    /// A brush of the user's whose deletion waits for a second click.
+    deleting: Option<PresetId>,
+}
+
+/// What the menu of a brush of the user's asked for.
+enum Change {
+    Rename(PresetId, String),
+    Delete(PresetId),
 }
 
 impl Presets {
@@ -87,7 +129,8 @@ impl Presets {
             | Tool::Symmetry => canvas.brushes().pen.preset,
             Tool::Eraser => canvas.brushes().eraser.preset,
         };
-        let presets: Vec<&'static Preset> = match tool {
+        let tools = canvas.tools();
+        let presets: Vec<Shown> = match tool {
             // Pixel mode has the pixel ones alone, with no tabs.
             Tool::Pen
             | Tool::Select
@@ -101,6 +144,7 @@ impl Presets {
                 BRUSHES
                     .iter()
                     .filter(|preset| preset.brush.engine == BrushEngine::Pixel)
+                    .map(Shown::builtin)
                     .collect()
             }
             Tool::Pen
@@ -144,32 +188,47 @@ impl Presets {
                 if widgets::segmented(ui, &mut picked, &tabs, columns).changed() {
                     self.category = Some(picked);
                 }
-                BRUSHES
-                    .iter()
-                    .filter(|preset| preset.category == shown)
-                    .collect()
+                if shown == Category::Mine {
+                    tools.mine.iter().map(Shown::mine).collect()
+                } else {
+                    BRUSHES
+                        .iter()
+                        .filter(|preset| preset.category == shown)
+                        .map(Shown::builtin)
+                        .collect()
+                }
             }
             Tool::Eraser => ERASERS
                 .iter()
                 .filter(|preset| {
                     !canvas.session().pixel_mode() || preset.brush.engine == BrushEngine::Pixel
                 })
+                .map(Shown::builtin)
                 .collect(),
         };
+        if presets.is_empty() {
+            ui.label(egui::RichText::new(tr("brush-mine-empty")).color(theme::muted()));
+            return;
+        }
         let brush = tool != Tool::Eraser;
         let columns = if brush { 2 } else { 3 };
         let gap = 4.0;
         let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
         let mut chosen = None;
+        let mut change = None;
         egui::Grid::new(("presets", brush))
             .spacing([gap, gap])
             .show(ui, |ui| {
-                for (index, preset) in presets.iter().enumerate() {
-                    if self
-                        .card(ui, preset, preset.id == current.id, width)
-                        .clicked()
-                    {
-                        chosen = Some(*preset);
+                for (index, shown) in presets.iter().enumerate() {
+                    let selected = shown.preset.id == current.id;
+                    let card = self.card(ui, shown, selected, width);
+                    if card.clicked() {
+                        chosen = Some(shown.preset);
+                    }
+                    if shown.preset.category == Category::Mine {
+                        card.context_menu(|ui| {
+                            change = change.take().or(self.mine_menu(ui, shown));
+                        });
                     }
                     if (index + 1) % columns == 0 {
                         ui.end_row();
@@ -179,16 +238,58 @@ impl Presets {
         if let Some(preset) = chosen {
             canvas.choose_preset(tool, preset);
         }
+        match change {
+            Some(Change::Rename(id, name)) => canvas.tools_mut().rename_mine(id, name),
+            Some(Change::Delete(id)) => canvas.tools_mut().delete_mine(id),
+            None => {}
+        }
+    }
+
+    /// The menu of a brush of the user's: its name to change, and deleting
+    /// it, which takes a second click.
+    fn mine_menu(&mut self, ui: &mut egui::Ui, shown: &Shown) -> Option<Change> {
+        let id = shown.preset.id;
+        if self
+            .renaming
+            .as_ref()
+            .is_none_or(|(renamed, _)| *renamed != id)
+        {
+            self.renaming = Some((id, shown.name.to_owned()));
+        }
+        let (_, name) = self.renaming.as_mut()?;
+        ui.label(tr("brush-name"));
+        let edit = ui.add(
+            egui::TextEdit::singleline(name)
+                .char_limit(ugu_core::document::limits::LAYER_NAME_CHARS)
+                .desired_width(160.0),
+        );
+        let typed = name.trim().to_owned();
+        let mut change = None;
+        if edit.lost_focus() && !typed.is_empty() && typed != shown.name {
+            change = Some(Change::Rename(id, typed));
+        }
+        ui.separator();
+        if self.deleting == Some(id) {
+            if ui.button(tr("brush-delete-confirm")).clicked() {
+                self.deleting = None;
+                self.renaming = None;
+                ui.close();
+                return Some(Change::Delete(id));
+            }
+        } else if ui.button(tr("brush-delete")).clicked() {
+            self.deleting = Some(id);
+        }
+        change
     }
 
     fn card(
         &mut self,
         ui: &mut egui::Ui,
-        preset: &'static Preset,
+        shown: &Shown,
         selected: bool,
         width: f32,
     ) -> egui::Response {
-        let eraser = is_eraser(preset);
+        let eraser = is_eraser(&shown.preset);
         let ([preview_width, preview_height], top) = if eraser {
             (ERASER_PREVIEW, 5.0)
         } else {
@@ -196,7 +297,7 @@ impl Presets {
         };
         let height = top + preview_height + 3.0 + 16.0 + 3.0;
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-        let name = tr(preset.id);
+        let name = shown.name;
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, name)
         });
@@ -227,7 +328,7 @@ impl Presets {
             edge,
             StrokeKind::Inside,
         );
-        let texture = self.preview(ui.ctx(), preset, frame);
+        let texture = self.preview(ui.ctx(), &shown.preset, shown.tip, frame);
         let shown = Vec2::new(preview_width.min(width - 8.0), preview_height);
         let image = Rect::from_center_size(
             pos2(rect.center().x, rect.top() + top + shown.y * 0.5),
@@ -255,21 +356,24 @@ impl Presets {
         response.on_hover_text(name)
     }
 
-    /// `preset`'s stroke on `frame`, drawn once at the screen's scale.
+    /// `preset`'s stroke on `frame`, drawn once at the screen's scale;
+    /// `tip` is the image its tip is, if it is one.
     fn preview(
         &mut self,
         ctx: &egui::Context,
-        preset: &'static Preset,
+        preset: &Preset,
+        tip: Option<(AssetId, &Asset)>,
         frame: u32,
     ) -> egui::TextureHandle {
-        if let Some(texture) = self.previews.get(&(preset.id, frame)) {
+        let key = (preset.id, tip.map(|(id, _)| id), frame);
+        if let Some(texture) = self.previews.get(&key) {
             return texture.clone();
         }
         let scale = self.scale;
         let document = if is_eraser(preset) {
             eraser_preview(preset, scale)
         } else {
-            brush_preview(preset, scale, self.pressure)
+            brush_preview(preset, tip, scale, self.pressure)
         };
         let size = document.canvas;
         let mut pixmap = Pixmap::new(size[0] as u16, size[1] as u16);
@@ -285,7 +389,7 @@ impl Presets {
             image,
             egui::TextureOptions::LINEAR,
         );
-        self.previews.insert((preset.id, frame), texture.clone());
+        self.previews.insert(key, texture.clone());
         texture
     }
 }
@@ -309,9 +413,13 @@ fn text_color(alpha: u8) -> Rgba8 {
 }
 
 fn seed(preset: &Preset) -> u64 {
-    preset.id.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    })
+    preset
+        .id
+        .key()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        })
 }
 
 fn points(points: impl Iterator<Item = ([f32; 2], f32)>, scale: f32) -> Arc<[Point]> {
@@ -333,7 +441,12 @@ fn with_ops(mut document: Document, ops: Vec<Op>) -> Document {
 
 /// 2.2.13's brush preview: a gentle curve across the card, pressing
 /// hardest in the middle when pen pressure is on, at most 14 points wide.
-fn brush_preview(preset: &Preset, scale: f32, pressure: bool) -> Document {
+fn brush_preview(
+    preset: &Preset,
+    tip: Option<(AssetId, &Asset)>,
+    scale: f32,
+    pressure: bool,
+) -> Document {
     let mut document = preview_document(BRUSH_PREVIEW, scale);
     let samples = 26;
     let curve = (0..samples).map(|index| {
@@ -358,6 +471,9 @@ fn brush_preview(preset: &Preset, scale: f32, pressure: bool) -> Document {
         seed: seed(preset),
     };
     document.store.strokes.insert(StrokeId(0), stroke);
+    if let Some((id, asset)) = tip {
+        document.store.assets.insert(id, asset.clone());
+    }
     with_ops(
         document,
         vec![Op::Paint {
@@ -432,10 +548,10 @@ mod tests {
             scale: 1.0,
             ..Presets::default()
         };
-        let kept = presets.preview(&ctx, &BRUSHES[0], 0).id();
-        assert_eq!(presets.preview(&ctx, &BRUSHES[0], 0).id(), kept);
+        let kept = presets.preview(&ctx, &BRUSHES[0], None, 0).id();
+        assert_eq!(presets.preview(&ctx, &BRUSHES[0], None, 0).id(), kept);
         presets.forget_textures();
-        assert_ne!(presets.preview(&ctx, &BRUSHES[0], 0).id(), kept);
+        assert_ne!(presets.preview(&ctx, &BRUSHES[0], None, 0).id(), kept);
     }
 
     #[test]
@@ -443,7 +559,7 @@ mod tests {
         for scale in [1.0, 1.5] {
             for preset in &BRUSHES {
                 for pressure in [true, false] {
-                    let document = brush_preview(preset, scale, pressure);
+                    let document = brush_preview(preset, None, scale, pressure);
                     document.validate().unwrap();
                     assert!(drawn(&document) > 0, "{}", preset.id);
                 }
@@ -465,9 +581,12 @@ mod tests {
     fn without_pen_pressure_a_preview_is_wider() {
         let ink = BRUSHES
             .iter()
-            .find(|preset| preset.id == "ink-pen")
+            .find(|preset| preset.id == PresetId::Builtin("ink-pen"))
             .unwrap();
         // Pressure under 1 only thins the stroke.
-        assert!(drawn(&brush_preview(ink, 1.0, false)) > drawn(&brush_preview(ink, 1.0, true)));
+        assert!(
+            drawn(&brush_preview(ink, None, 1.0, false))
+                > drawn(&brush_preview(ink, None, 1.0, true))
+        );
     }
 }

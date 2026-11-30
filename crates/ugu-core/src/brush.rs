@@ -3,7 +3,7 @@
 
 //! The built-in brushes and erasers, with 2.2.13's values
 //! (`BrushPresetCatalog`, `EraserPresetCatalog`), and 3.0's pixel pencils and
-//! erasers.
+//! erasers; the user's own brushes are presets too.
 
 use crate::store::{Brush, BrushEngine, TipShape};
 
@@ -14,12 +14,51 @@ pub enum Category {
     Airbrush,
     Spray,
     Pixel,
+    /// The user's own brushes (decisions.md, B3-218).
+    Mine,
+}
+
+/// A preset's name in the settings: a built-in one's also names its
+/// translation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PresetId {
+    Builtin(&'static str),
+    Mine(u32),
+}
+
+impl PresetId {
+    const MINE: &'static str = "mine-";
+
+    /// As the settings write it.
+    pub fn key(self) -> String {
+        match self {
+            Self::Builtin(id) => id.to_owned(),
+            Self::Mine(number) => format!("{}{number}", Self::MINE),
+        }
+    }
+
+    /// The id `key` names: a built-in preset's, or one of the user's that
+    /// may or may not exist.
+    pub fn parse(key: &str) -> Option<Self> {
+        if let Some(text) = key.strip_prefix(Self::MINE) {
+            let number: u32 = text.parse().ok()?;
+            // Only as `key` writes it, so each id has one key.
+            return (number.to_string() == text).then_some(Self::Mine(number));
+        }
+        find(key).map(|preset| preset.id)
+    }
+}
+
+impl std::fmt::Display for PresetId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.key())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preset {
     /// Stable, for settings and translations.
-    pub id: &'static str,
+    pub id: PresetId,
     pub category: Category,
     pub brush: Brush,
     pub size: f32,
@@ -105,7 +144,7 @@ const ROUND_PIXEL: Brush = Brush {
 
 const fn preset(id: &'static str, category: Category, brush: Brush, size: f32) -> Preset {
     Preset {
-        id,
+        id: PresetId::Builtin(id),
         category,
         brush,
         size,
@@ -225,12 +264,12 @@ pub const ERASERS: [Preset; 5] = [
     preset("round-pixel-eraser", Pixel, ROUND_PIXEL, 8.0),
 ];
 
-/// The brush or eraser with `id`.
+/// The built-in brush or eraser with `id`.
 pub fn find(id: &str) -> Option<&'static Preset> {
     BRUSHES
         .iter()
         .chain(&ERASERS)
-        .find(|preset| preset.id == id)
+        .find(|preset| matches!(preset.id, PresetId::Builtin(own) if own == id))
 }
 
 #[cfg(test)]
@@ -245,6 +284,13 @@ mod tests {
             .chain(&ERASERS)
             .map(|preset| preset.id)
             .collect();
+        for id in &ids {
+            assert_eq!(PresetId::parse(&id.key()), Some(*id));
+        }
+        assert_eq!(PresetId::parse("mine-7"), Some(PresetId::Mine(7)));
+        for bad in ["mine-07", "mine-", "mine-x", "nothing"] {
+            assert_eq!(PresetId::parse(bad), None, "{bad}");
+        }
         assert!(
             BRUSHES
                 .iter()

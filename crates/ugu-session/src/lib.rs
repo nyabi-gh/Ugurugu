@@ -28,10 +28,11 @@ use std::sync::Arc;
 use ugu_core::brush::{self, Preset};
 use ugu_core::command;
 use ugu_core::document::{Document, Layer, LayerId, LayerKind, limits};
+use ugu_core::edit::Change;
 use ugu_core::edit::{EditError, Outcome};
 use ugu_core::history::{History, LayerRevisions, StateId};
-use ugu_core::ops::{Affine, Rgba8, Sampling, Wobble};
-use ugu_core::store::{self, Brush, BrushEngine, Point, Stroke};
+use ugu_core::ops::{Affine, AssetId, Rgba8, Sampling, Wobble};
+use ugu_core::store::{self, Asset, Brush, BrushEngine, Point, Stroke};
 
 pub use crate::animating::Posing;
 pub use crate::filling::{FillError, FillSettings, Reads};
@@ -40,7 +41,7 @@ pub use crate::selecting::{Lasso, ShapeKind};
 pub use crate::shaping::{Drag, Shape, ShapeFill, ShapePaint, ShapeSettings, outline};
 use crate::stabilizer::Stabilizer;
 pub use crate::symmetry::Symmetry;
-pub use crate::tools::{Brushes, ColorHistory, Kept, Tools, is_pixel};
+pub use crate::tools::{Brushes, ColorHistory, Kept, MyBrush, Tools, is_pixel};
 pub use crate::transforming::{Ended, Pending};
 use ugu_core::selection::Selection;
 
@@ -101,7 +102,7 @@ pub struct ToolSettings {
     /// The brush tool's fade length, 0 for none; see `Brush::fade`.
     pub fade: f32,
     /// What the stroke is drawn with.
-    pub preset: &'static Preset,
+    pub preset: Preset,
 }
 
 impl ToolSettings {
@@ -112,7 +113,7 @@ impl ToolSettings {
         stabilizer: 0.0,
         opacity: brush::BRUSHES[0].brush.opacity,
         fade: 0.0,
-        preset: &brush::BRUSHES[0],
+        preset: brush::BRUSHES[0],
     };
     /// 2.2.13's hard eraser.
     pub const ERASER: Self = Self {
@@ -121,7 +122,7 @@ impl ToolSettings {
         stabilizer: 0.0,
         opacity: brush::ERASERS[0].brush.opacity,
         fade: 0.0,
-        preset: &brush::ERASERS[0],
+        preset: brush::ERASERS[0],
     };
 }
 
@@ -177,6 +178,9 @@ pub struct LiveStroke {
     pub fill: Option<Vec<[f64; 2]>>,
     /// The strokes the symmetry ruler draws with this one, drawn after it.
     pub copies: Vec<CopiedStroke>,
+    /// The image the stroke's tip is, when the document does not hold it
+    /// yet; it goes in with the stroke.
+    pub tip: Option<(AssetId, Asset)>,
 }
 
 /// A stroke the symmetry ruler repeats as the one drawn by hand goes.
@@ -614,6 +618,11 @@ impl Session {
                 }
             })
             .collect();
+        let tip = template
+            .brush
+            .tip_image()
+            .filter(|id| !self.document().store.assets.contains_key(id))
+            .and_then(|id| tools.tip(id).map(|asset| (id, asset.clone())));
         let mut live = LiveStroke {
             layer: self.layer,
             erase,
@@ -631,6 +640,7 @@ impl Session {
             outlined: true,
             fill: None,
             copies,
+            tip,
         };
         live.copy_last();
         self.live = Some(live);
@@ -715,6 +725,15 @@ impl Session {
                     Some(selection) => Some(selecting::stored_mask(group, selection)?),
                     None => None,
                 };
+                if let Some((id, asset)) = live.tip {
+                    group.apply(|document| {
+                        if document.store.assets.contains_key(&id) {
+                            Vec::new()
+                        } else {
+                            vec![Change::InsertAsset(id, asset)]
+                        }
+                    })?;
+                }
                 for stroke in strokes {
                     group.apply(|document| {
                         command::draw(document, live.layer, stroke, live.erase, clip)

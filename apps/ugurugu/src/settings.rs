@@ -28,6 +28,7 @@ use crate::layout::Layout;
 use crate::shortcuts::Shortcuts;
 use ugu_platform::placement::Placement;
 
+mod mine;
 pub mod preset;
 mod tools;
 
@@ -156,12 +157,13 @@ impl Settings {
     /// Reads settings from `text`, the defaults when it holds none.
     #[cfg(test)]
     fn parse(text: &str) -> Self {
-        Self::read(text).unwrap_or_default()
+        Self::read(text, &|_| None).unwrap_or_default()
     }
 
-    /// Reads settings from `text`. A value that cannot be read is left at
+    /// Reads settings from `text`, and the tips of the user's brushes by
+    /// their file names with `tips`. A value that cannot be read is left at
     /// its default and logged; `None` when `text` is no JSON object at all.
-    fn read(text: &str) -> Option<Self> {
+    fn read(text: &str, tips: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Self> {
         let mut settings = Self::default();
         // Notepad may have saved it with a byte order mark.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -246,8 +248,12 @@ impl Settings {
         // When the last update check finished, before 3.3.2 checked at
         // every start.
         object.remove("updateChecked");
+        // Before the tools, which may have one of them chosen.
+        if let Some(value) = object.remove(mine::KEY) {
+            settings.tools.mine = mine::parse(&value, tips);
+        }
         if let Some(value) = object.remove("tools") {
-            settings.tools = tools::parse(&value);
+            settings.tools = tools::read(&value, settings.tools.clone());
         }
         if let Some(value) = object.remove("colorHistory") {
             settings.tools.colors = tools::parse_history(&value);
@@ -327,6 +333,9 @@ impl Settings {
             object.insert("checkForUpdates".to_owned(), false.into());
         }
         object.insert("tools".to_owned(), tools::to_json(&self.tools));
+        if !self.tools.mine.is_empty() {
+            object.insert(mine::KEY.to_owned(), mine::to_json(&self.tools.mine));
+        }
         if !self.tools.colors.colors().is_empty() {
             object.insert(
                 "colorHistory".to_owned(),
@@ -438,7 +447,9 @@ fn load(path: &Path) -> (Settings, Option<PathBuf>) {
             return (Settings::default(), None);
         }
     };
-    if let Some(settings) = text.as_deref().and_then(Settings::read) {
+    let folder = mine::tip_folder(path);
+    let tips = |name: &str| std::fs::read(folder.join(name)).ok();
+    if let Some(settings) = text.as_deref().and_then(|text| Settings::read(text, &tips)) {
         return (settings, None);
     }
     match set_aside(path) {
@@ -504,6 +515,7 @@ fn write_changes_over(
             let kept = set_aside(path)?;
             tracing::warn!(?kept, "the settings file had become unreadable; it is kept");
         }
+        mine::sync_tips(&mine::tip_folder(path), &current, &settings.tools.mine)?;
         return write_text(path, &to_text(current));
     };
     for key in base.keys().chain(current.keys()) {
@@ -514,6 +526,7 @@ fn write_changes_over(
             };
         }
     }
+    mine::sync_tips(&mine::tip_folder(path), &merged, &settings.tools.mine)?;
     write_text(path, &to_text(merged))
 }
 

@@ -147,6 +147,11 @@ fn error(error: image::ImageError) -> ImportError {
     }
 }
 
+/// The id a stored image with `png` has: its SHA-256.
+pub fn asset_id(png: &[u8]) -> AssetId {
+    AssetId(Sha256::digest(png).into())
+}
+
 /// Straight RGBA pixels of `size` as an asset no larger than `fit`.
 pub fn from_rgba(
     size: [u32; 2],
@@ -217,7 +222,7 @@ fn to_asset(
     writer
         .finish()
         .map_err(|error| ImportError::Damaged(error.to_string()))?;
-    let id = AssetId(Sha256::digest(&png).into());
+    let id = asset_id(&png);
     Ok((
         id,
         Asset {

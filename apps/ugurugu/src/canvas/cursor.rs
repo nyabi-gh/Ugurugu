@@ -141,7 +141,7 @@ mod tests {
     fn a_pixel_brush_outlines_the_pixels_a_press_covers_and_follows_the_stroke() {
         let mut canvas = canvas();
         let pixel = ugu_core::brush::find("pixel-pencil").unwrap();
-        canvas.choose_preset(Tool::Pen, pixel);
+        canvas.choose_preset(Tool::Pen, *pixel);
         canvas.brushes_mut().pen.width = 1.0;
         let pointer = canvas.to_client([10.4, 20.7]);
         let Some(BrushCursor::Pixels { outline, .. }) = canvas.brush_cursor(pointer) else {

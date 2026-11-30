@@ -6,7 +6,7 @@
 //! into it, an unknown one is left at its default, and either is logged.
 
 use serde_json::{Map, Value, json};
-use ugu_core::brush::{self, Preset};
+use ugu_core::brush::{self, Preset, PresetId};
 use ugu_core::ops::{Rgba8, Sampling};
 use ugu_core::store::limits::{FADE, STROKE_WIDTH};
 use ugu_session::{
@@ -124,42 +124,52 @@ pub(super) fn parse_color(text: &str) -> Option<Rgba8> {
 
 /// The preset named `id` among `presets`, a pixel one when `pixel_only`,
 /// else `kept`.
-fn preset(
+fn preset<'a>(
     id: Option<&Value>,
-    presets: &'static [Preset],
+    presets: impl IntoIterator<Item = &'a Preset>,
     pixel_only: bool,
-    kept: &'static Preset,
-) -> &'static Preset {
+    kept: Preset,
+) -> Preset {
     let Some(id) = id else {
         return kept;
     };
+    let named = id.as_str().and_then(PresetId::parse);
     presets
-        .iter()
-        .find(|preset| id.as_str() == Some(preset.id) && (!pixel_only || is_pixel(preset)))
+        .into_iter()
+        .find(|preset| Some(preset.id) == named && (!pixel_only || is_pixel(preset)))
+        .copied()
         .unwrap_or_else(|| {
             tracing::warn!(%id, "unknown preset in the settings");
             kept
         })
 }
 
-pub(super) fn parse(value: &Value) -> Tools {
+#[cfg(test)]
+fn parse(value: &Value) -> Tools {
     read(value, Tools::default())
 }
 
 /// `brushes` with what `value` holds taken over them: `brush`, `eraser` and
-/// every preset's width, stabilizer and opacity in `presets`.
-fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool) -> Brushes {
+/// every preset's width, stabilizer and opacity in `presets`. `mine` are the
+/// user's own brushes.
+fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool, mine: &[Preset]) -> Brushes {
     // Every preset's, the ones in use included; one at its own is the same
     // as one not kept.
     for settings in [brushes.pen, brushes.eraser] {
         let kept = Kept::from(&settings);
-        if kept != Kept::of(settings.preset) {
+        if kept != Kept::of(&settings.preset) {
             brushes.remembered.insert(settings.preset.id, kept);
         }
     }
     if let Some(presets) = object(value, "presets") {
         for (id, kept) in presets {
-            let Some(preset) = brush::find(id).filter(|preset| !pixel_only || is_pixel(preset))
+            let named = PresetId::parse(id);
+            let Some(preset) = brush::BRUSHES
+                .iter()
+                .chain(&brush::ERASERS)
+                .chain(mine)
+                .find(|preset| Some(preset.id) == named)
+                .filter(|preset| !pixel_only || is_pixel(preset))
             else {
                 tracing::warn!(id, "unknown preset in the settings");
                 continue;
@@ -178,12 +188,12 @@ fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool) -> Brushe
             brushes.remembered.insert(preset.id, kept);
         }
     }
-    let settings_of = |chosen: &'static Preset, base: ToolSettings| {
+    let settings_of = |chosen: Preset, base: ToolSettings| {
         let kept = brushes
             .remembered
-            .get(chosen.id)
+            .get(&chosen.id)
             .copied()
-            .unwrap_or_else(|| Kept::of(chosen));
+            .unwrap_or_else(|| Kept::of(&chosen));
         ToolSettings {
             preset: chosen,
             width: kept.width,
@@ -196,7 +206,7 @@ fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool) -> Brushe
     let brush = object(value, "brush");
     let pen = preset(
         brush.and_then(|brush| brush.get("preset")),
-        &brush::BRUSHES,
+        brush::BRUSHES.iter().chain(mine),
         pixel_only,
         brushes.pen.preset,
     );
@@ -224,8 +234,8 @@ fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool) -> Brushe
     if let Some(eraser) = eraser_value {
         boolean(eraser, "antialias", &mut brushes.eraser.antialias);
     }
-    brushes.remembered.remove(pen.id);
-    brushes.remembered.remove(eraser.id);
+    brushes.remembered.remove(&pen.id);
+    brushes.remembered.remove(&eraser.id);
     brushes
 }
 
@@ -248,12 +258,12 @@ fn read_before_pixel(before: &Map<String, Value>, tools: &mut Tools) {
     );
     for (tool, chosen) in [(Tool::Pen, pen), (Tool::Eraser, eraser)] {
         let replaced = *tools.plain.get(tool);
-        if !is_pixel(replaced.preset) {
+        if !is_pixel(&replaced.preset) {
             continue;
         }
         *tools.pixel.get_mut(tool) = replaced;
         tools.plain.choose(tool, chosen);
-        tools.plain.remembered.remove(replaced.preset.id);
+        tools.plain.remembered.remove(&replaced.preset.id);
     }
     boolean(before, "fillAntialias", &mut tools.fill.antialias);
 }
@@ -271,9 +281,10 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
             None => tracing::warn!(%text, "the brush colour in the settings is not #rrggbbaa"),
         }
     }
-    tools.plain = read_brushes(value, tools.plain, false);
+    let mine: Vec<Preset> = tools.mine.iter().map(|mine| mine.preset).collect();
+    tools.plain = read_brushes(value, tools.plain, false, &mine);
     if let Some(pixel) = top.get("pixel") {
-        tools.pixel = read_brushes(pixel, tools.pixel, true);
+        tools.pixel = read_brushes(pixel, tools.pixel, true, &mine);
     }
 
     if let Some(selection) = object(value, "selection") {
@@ -338,7 +349,7 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
 /// `brush`, `eraser` and `presets` of `brushes`.
 fn brushes_to_json(brushes: &Brushes) -> Map<String, Value> {
     let mut presets = Map::new();
-    let mut kept: Vec<(&str, Kept)> = brushes
+    let mut kept: Vec<(PresetId, Kept)> = brushes
         .remembered
         .iter()
         .map(|(id, kept)| (*id, *kept))
@@ -349,7 +360,7 @@ fn brushes_to_json(brushes: &Brushes) -> Map<String, Value> {
     }
     for (id, kept) in kept {
         presets.insert(
-            id.to_owned(),
+            id.key(),
             json!({
                 "width": kept.width,
                 "stabilizer": kept.stabilizer,
@@ -362,19 +373,37 @@ fn brushes_to_json(brushes: &Brushes) -> Map<String, Value> {
     object.insert(
         "brush".to_owned(),
         json!({
-            "preset": brushes.pen.preset.id,
+            "preset": brushes.pen.preset.id.key(),
             "antialias": brushes.pen.antialias,
         }),
     );
     object.insert(
         "eraser".to_owned(),
         json!({
-            "preset": brushes.eraser.preset.id,
+            "preset": brushes.eraser.preset.id.key(),
             "antialias": brushes.eraser.antialias,
         }),
     );
     object.insert("presets".to_owned(), presets.into());
     object
+}
+
+/// `value`, as `to_json` writes it, without the user's own brushes: the
+/// brush is left as the reader has it, and nothing is kept for them. Pixel
+/// mode has none of them.
+pub(super) fn leave_out_mine(value: &mut Value) {
+    let is_mine = |key: &str| matches!(PresetId::parse(key), Some(PresetId::Mine(_)));
+    if let Some(brush) = value.get_mut("brush").and_then(Value::as_object_mut)
+        && brush
+            .get("preset")
+            .and_then(Value::as_str)
+            .is_some_and(is_mine)
+    {
+        brush.remove("preset");
+    }
+    if let Some(presets) = value.get_mut("presets").and_then(Value::as_object_mut) {
+        presets.retain(|key, _| !is_mine(key));
+    }
 }
 
 pub(super) fn to_json(tools: &Tools) -> Value {
@@ -461,7 +490,7 @@ mod tests {
         };
         tools.color = Rgba8([10, 20, 30, 40]);
         tools.plain.pen = ToolSettings {
-            preset: &brush::BRUSHES[4],
+            preset: brush::BRUSHES[4],
             width: 33.5,
             stabilizer: 0.4,
             opacity: 0.45,
@@ -469,7 +498,7 @@ mod tests {
             antialias: true,
         };
         tools.plain.eraser = ToolSettings {
-            preset: &brush::ERASERS[2],
+            preset: brush::ERASERS[2],
             width: 80.0,
             stabilizer: 0.0,
             opacity: brush::ERASERS[2].brush.opacity,
@@ -559,7 +588,7 @@ mod tests {
         let tools = parse(&json!({
             "tool": "laser",
             "brush": { "preset": "no-such-brush", "color": "red", "antialias": 1 },
-            "eraser": { "preset": brush::BRUSHES[1].id },
+            "eraser": { "preset": brush::BRUSHES[1].id.key() },
             "presets": {
                 "ink-pen": { "width": 9000, "stabilizer": -2 },
                 "nothing": { "width": 5 },
@@ -594,7 +623,7 @@ mod tests {
         assert_eq!(read(&json!({}), kept.clone()), kept);
         let tools = read(
             &json!({
-                "brush": { "preset": brush::BRUSHES[1].id },
+                "brush": { "preset": brush::BRUSHES[1].id.key() },
                 "fill": { "tolerance": 9 },
             }),
             kept.clone(),
@@ -607,10 +636,10 @@ mod tests {
         assert_eq!(tools.text, kept.text);
         // The brush left keeps its width for when it is chosen again.
         assert_eq!(
-            tools.plain.remembered.get(kept.plain.pen.preset.id),
+            tools.plain.remembered.get(&kept.plain.pen.preset.id),
             Some(&Kept::from(&kept.plain.pen))
         );
-        assert!(!tools.plain.remembered.contains_key(brush::BRUSHES[1].id));
+        assert!(!tools.plain.remembered.contains_key(&brush::BRUSHES[1].id));
         assert_eq!(tools.pixel, kept.pixel);
     }
 
@@ -618,8 +647,8 @@ mod tests {
     fn pixel_mode_keeps_pixel_presets_alone() {
         let tools = parse(&json!({
             "pixel": {
-                "brush": { "preset": brush::BRUSHES[1].id },
-                "presets": { (brush::BRUSHES[1].id): { "width": 30 } },
+                "brush": { "preset": brush::BRUSHES[1].id.key() },
+                "presets": { (brush::BRUSHES[1].id.key()): { "width": 30 } },
             },
         }));
         assert_eq!(tools.pixel, Brushes::pixel());
@@ -630,16 +659,16 @@ mod tests {
         let pencil = brush::find("pixel-pencil").unwrap();
         let eraser = brush::find("pixel-eraser").unwrap();
         let tools = parse(&json!({
-            "brush": { "preset": pencil.id, "color": "#102030ff" },
-            "eraser": { "preset": eraser.id },
+            "brush": { "preset": pencil.id.key(), "color": "#102030ff" },
+            "eraser": { "preset": eraser.id.key() },
             "presets": {
-                (pencil.id): { "width": 2, "stabilizer": 0 },
-                (brush::BRUSHES[3].id): { "width": 17, "stabilizer": 0.5 },
+                (pencil.id.key()): { "width": 2, "stabilizer": 0 },
+                (brush::BRUSHES[3].id.key()): { "width": 17, "stabilizer": 0.5 },
             },
             "fill": { "antialias": false },
             "beforePixel": {
-                "brush": brush::BRUSHES[3].id,
-                "eraser": brush::ERASERS[1].id,
+                "brush": brush::BRUSHES[3].id.key(),
+                "eraser": brush::ERASERS[1].id.key(),
                 "fillAntialias": true,
             },
         }));
@@ -654,7 +683,7 @@ mod tests {
         assert_eq!(tools.pixel.eraser.preset.id, eraser.id);
         assert!(tools.fill.antialias);
         assert_eq!(tools.color, Rgba8([0x10, 0x20, 0x30, 0xff]));
-        assert!(!tools.plain.remembered.contains_key(pencil.id));
+        assert!(!tools.plain.remembered.contains_key(&pencil.id));
         // Written again, the old key is gone and nothing changes.
         let written = to_json(&tools);
         assert_eq!(written.get("beforePixel"), None);
