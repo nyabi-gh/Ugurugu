@@ -394,7 +394,8 @@ impl Block {
             .map(|row| match tip {
                 TipShape::Square => (0, side),
                 _ if side <= 2 => (0, side),
-                TipShape::Round => {
+                // Only airbrush strokes have image tips.
+                TipShape::Round | TipShape::Image { .. } => {
                     let radius = f64::from(side) / 2.0;
                     let y = f64::from(row) + 0.5 - radius;
                     let limit = radius * radius - 0.5 - y * y;

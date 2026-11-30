@@ -13,7 +13,7 @@ use std::io::{Seek, Write};
 use ugu_core::document::{Document, Layer, LayerId, LayerKind};
 use ugu_core::keys::{Ease, Keys};
 use ugu_core::ops::{AssetId, Blend, MaskId, MotionStyle, Op, Sampling, StrokeId, Wobble};
-use ugu_core::store::{BrushEngine, Mask, Point, TipShape};
+use ugu_core::store::{BrushEngine, Mask, Point, Store, TipShape};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -140,6 +140,7 @@ pub fn write_with<W: Write + Seek>(
 ) -> Result<W, WriteError> {
     let mut used = Used::default();
     used.layers(&document.layers);
+    used.tips(&document.store);
 
     let manifest = Manifest {
         format: FORMAT.to_owned(),
@@ -175,6 +176,15 @@ pub fn write_with<W: Write + Seek>(
                         tip: match stroke.brush.tip {
                             TipShape::Round => TipDto::Round,
                             TipShape::Square => TipDto::Square,
+                            TipShape::Image {
+                                asset,
+                                angle,
+                                follow,
+                            } => TipDto::Image(ImageTipDto {
+                                image: hex(&asset.0),
+                                angle,
+                                follow,
+                            }),
                         },
                         opacity: stroke.brush.opacity,
                         flow: stroke.brush.flow,
@@ -282,6 +292,15 @@ struct Used {
 }
 
 impl Used {
+    /// The images the tips of the strokes used are.
+    fn tips(&mut self, store: &Store) {
+        let tips = self
+            .strokes
+            .iter()
+            .filter_map(|id| store.strokes[id].brush.tip_image());
+        self.assets.extend(tips);
+    }
+
     fn layers(&mut self, layers: &[Layer]) {
         for layer in layers {
             match &layer.kind {

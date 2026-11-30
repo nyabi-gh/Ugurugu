@@ -240,6 +240,7 @@ impl Change {
                     return Err(EditError::IdInUse);
                 }
                 store::check_stroke(id, &stroke).map_err(EditError::Store)?;
+                store.check_tip(id, &stroke).map_err(EditError::Store)?;
                 store.strokes.insert(id, stroke);
                 Self::RemoveStroke(id)
             }
@@ -268,6 +269,13 @@ impl Change {
                 Self::RemoveAsset(id)
             }
             Self::RemoveAsset(id) => {
+                let user = store
+                    .strokes
+                    .iter()
+                    .find(|(_, stroke)| stroke.brush.tip_image() == Some(id));
+                if let Some((&user, _)) = user {
+                    return Err(EditError::Store(StoreError::StrokeTip(user)));
+                }
                 let asset = store.assets.remove(&id).ok_or(EditError::NoSuchData)?;
                 Self::InsertAsset(id, asset)
             }

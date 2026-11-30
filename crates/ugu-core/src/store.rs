@@ -27,6 +27,8 @@ pub mod limits {
     pub const DENSITY: std::ops::RangeInclusive<f32> = 0.05..=4.0;
     /// A stroke's fade length in pixels; 0 is none.
     pub const FADE: std::ops::RangeInclusive<f32> = 0.0..=2000.0;
+    /// An image tip's turn, in degrees clockwise.
+    pub const TIP_ANGLE: std::ops::Range<f32> = 0.0..360.0;
     pub const ASSET_PIXELS: u64 = 4096 * 4096;
     /// All images together. Opening a file decodes each in full to check
     /// it, so this bounds that work; the byte limit alone admits thousands
@@ -56,11 +58,20 @@ pub enum BrushEngine {
     Pixel,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TipShape {
     Round,
     /// Square ends and mitred corners for lines, square dabs and particles.
     Square,
+    /// Airbrush dabs shaped by an image's alpha, its longer side the
+    /// stroke's width (decisions.md, B3-218).
+    Image {
+        asset: AssetId,
+        /// See `limits::TIP_ANGLE`.
+        angle: f32,
+        /// Turned further by the stroke's direction at each dab.
+        follow: bool,
+    },
 }
 
 /// The brush a stroke was drawn with: 2.2.13's `BrushSettings`, with its
@@ -118,6 +129,14 @@ impl Brush {
         antialias: false,
         fade: 0.0,
     };
+
+    /// The stored image the tip is, if it is one.
+    pub fn tip_image(&self) -> Option<AssetId> {
+        match self.tip {
+            TipShape::Image { asset, .. } => Some(asset),
+            TipShape::Round | TipShape::Square => None,
+        }
+    }
 
     /// Whether spray particles land elsewhere on each frame.
     pub fn scatters_each_frame(&self) -> bool {
@@ -281,6 +300,8 @@ pub enum StoreError {
     StrokePoint(StrokeId),
     StrokeWidth(StrokeId),
     StrokeBrush(StrokeId),
+    /// The stroke's tip is an image the store does not hold.
+    StrokeTip(StrokeId),
     TooManyPoints(usize),
     MaskSize(MaskId),
     MaskBounds(MaskId),
@@ -296,6 +317,7 @@ impl std::fmt::Display for StoreError {
             Self::StrokePoint(id) => write!(f, "stroke {} has a point out of range", id.0),
             Self::StrokeWidth(id) => write!(f, "stroke {} has an invalid width", id.0),
             Self::StrokeBrush(id) => write!(f, "stroke {} has a brush setting out of range", id.0),
+            Self::StrokeTip(id) => write!(f, "stroke {} has a missing brush tip image", id.0),
             Self::TooManyPoints(count) => write!(f, "{count} points is over the limit"),
             Self::MaskSize(id) => write!(f, "mask {} does not match its bounds", id.0),
             Self::MaskBounds(id) => write!(f, "mask {} lies outside the largest canvas", id.0),
@@ -325,6 +347,7 @@ impl Store {
     pub fn validate(&self) -> Result<(), StoreError> {
         for (&id, stroke) in &self.strokes {
             check_stroke(id, stroke)?;
+            self.check_tip(id, stroke)?;
         }
         for (&id, mask) in &self.masks {
             check_mask(id, mask)?;
@@ -333,6 +356,14 @@ impl Store {
             check_asset(id, asset)?;
         }
         self.check_totals()
+    }
+
+    /// Whether the image `stroke`'s tip is, if any, is held.
+    pub fn check_tip(&self, id: StrokeId, stroke: &Stroke) -> Result<(), StoreError> {
+        match stroke.brush.tip_image() {
+            Some(asset) if !self.assets.contains_key(&asset) => Err(StoreError::StrokeTip(id)),
+            _ => Ok(()),
+        }
     }
 
     /// Checks the totals only, for a store whose items were checked as they
@@ -403,6 +434,12 @@ pub fn brush_in_range(brush: &Brush) -> bool {
         && limits::FADE.contains(&brush.fade)
         // Its blocks are one size along the stroke, so it could only stop.
         && (brush.engine != BrushEngine::Pixel || brush.fade == 0.0)
+        && match brush.tip {
+            TipShape::Round | TipShape::Square => true,
+            TipShape::Image { angle, .. } => {
+                brush.engine == BrushEngine::Airbrush && limits::TIP_ANGLE.contains(&angle)
+            }
+        }
 }
 
 /// Every mask is a selection of the canvas it was made on, so it lies
@@ -653,6 +690,64 @@ mod tests {
             },
         );
         assert_eq!(store.validate(), Err(StoreError::AssetSize(id)));
+    }
+}
+
+#[cfg(test)]
+mod image_tips {
+    use super::*;
+
+    fn tipped(engine: BrushEngine, angle: f32) -> Stroke {
+        Stroke {
+            points: vec![Point {
+                x: 1.0,
+                y: 1.0,
+                pressure: 1.0,
+            }]
+            .into(),
+            color: Rgba8([0, 0, 0, 255]),
+            width: 6.0,
+            brush: Brush {
+                engine,
+                tip: TipShape::Image {
+                    asset: AssetId([9; 32]),
+                    angle,
+                    follow: false,
+                },
+                ..Brush::DEFAULT
+            },
+            seed: 1,
+        }
+    }
+
+    #[test]
+    fn an_image_tip_is_an_airbrush_s_turned_less_than_a_full_turn() {
+        let ok = |engine, angle| brush_in_range(&tipped(engine, angle).brush);
+        assert!(ok(BrushEngine::Airbrush, 0.0));
+        assert!(ok(BrushEngine::Airbrush, 359.5));
+        assert!(!ok(BrushEngine::Airbrush, 360.0));
+        assert!(!ok(BrushEngine::Airbrush, -1.0));
+        assert!(!ok(BrushEngine::Airbrush, f32::NAN));
+        for engine in [BrushEngine::Line, BrushEngine::Spray, BrushEngine::Pixel] {
+            assert!(!ok(engine, 0.0), "{engine:?}");
+        }
+    }
+
+    #[test]
+    fn a_stroke_s_tip_image_must_be_stored() {
+        let mut store = Store::default();
+        store
+            .strokes
+            .insert(StrokeId(1), tipped(BrushEngine::Airbrush, 0.0));
+        assert_eq!(store.validate(), Err(StoreError::StrokeTip(StrokeId(1))));
+        store.assets.insert(
+            AssetId([9; 32]),
+            Asset {
+                size: [2, 2],
+                png: vec![1].into(),
+            },
+        );
+        assert_eq!(store.validate(), Ok(()));
     }
 }
 

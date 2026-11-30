@@ -42,6 +42,11 @@ pub fn copy(document: &Document, layer: LayerId, selection: Arc<Selection>) -> O
             Reference::Stroke(id) => {
                 if let Some(stroke) = document.store.strokes.get(&id) {
                     store.strokes.insert(id, stroke.clone());
+                    if let Some(tip) = stroke.brush.tip_image()
+                        && let Some(asset) = document.store.assets.get(&tip)
+                    {
+                        store.assets.insert(tip, asset.clone());
+                    }
                 }
             }
             Reference::Mask(id) => {
@@ -88,6 +93,14 @@ pub fn paste(
 ) -> (LayerId, Vec<Change>, Option<Selection>) {
     let mut changes = Vec::new();
     let store = &document.store;
+    // Before the strokes, whose tips may be among them.
+    let mut sorted: Vec<_> = clip.store.assets.iter().collect();
+    sorted.sort_by_key(|(id, _)| **id);
+    for (&id, asset) in sorted {
+        if !store.assets.contains_key(&id) {
+            changes.push(Change::InsertAsset(id, asset.clone()));
+        }
+    }
     let mut free_strokes = crate::command::free_stroke_ids(store);
     let mut strokes = HashMap::new();
     let mut sorted: Vec<_> = clip.store.strokes.iter().collect();
@@ -115,13 +128,6 @@ pub fn paste(
             new
         };
         masks.insert(id, to);
-    }
-    let mut sorted: Vec<_> = clip.store.assets.iter().collect();
-    sorted.sort_by_key(|(id, _)| **id);
-    for (&id, asset) in sorted {
-        if !store.assets.contains_key(&id) {
-            changes.push(Change::InsertAsset(id, asset.clone()));
-        }
     }
     let mut ops: Vec<Op> = clip
         .layer
@@ -446,6 +452,51 @@ mod tests {
         assert_eq!(document.store.strokes[&StrokeId(0)], stroke(70.0));
         // The selection is the part of the copied one on this canvas.
         assert_eq!(selection.unwrap().mask().bounds, [0, 0, 80, 25]);
+    }
+
+    #[test]
+    fn a_copy_carries_the_images_its_strokes_tips_are() {
+        let tip = AssetId([5; 32]);
+        let image = Asset {
+            size: [3, 2],
+            png: Arc::from(&b"png"[..]),
+        };
+        let mut tipped = stroke(10.0);
+        tipped.brush.engine = crate::store::BrushEngine::Airbrush;
+        tipped.brush.tip = crate::store::TipShape::Image {
+            asset: tip,
+            angle: 0.0,
+            follow: false,
+        };
+        let mut source = History::new(Document::new([100, 60]), false);
+        source
+            .edit("Draw", |document| {
+                let mut changes = vec![Change::InsertAsset(tip, image.clone())];
+                changes.extend(command::draw(
+                    document,
+                    LayerId(1),
+                    tipped.clone(),
+                    false,
+                    None,
+                ));
+                changes
+            })
+            .unwrap();
+        let clip = copy(
+            source.document(),
+            LayerId(1),
+            top([0.0, 0.0, 100.0, 25.0], [100, 60]),
+        )
+        .unwrap();
+        assert_eq!(clip.store.assets.get(&tip), Some(&image));
+        let mut other = History::new(Document::new([100, 60]), false);
+        other
+            .edit("Paste", |document| {
+                paste(document, &clip, None, 1, "Layer 2".to_owned()).1
+            })
+            .unwrap();
+        assert_eq!(other.document().store.assets.get(&tip), Some(&image));
+        assert_eq!(other.document().validate(), Ok(()));
     }
 
     #[test]

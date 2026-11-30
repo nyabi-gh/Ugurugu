@@ -114,6 +114,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 |---|---|---|---|
 | 획 `brush` | `size_dynamics`, `wobble_scale` | M2 | 굵기 필압 0~1, 흔들림 배율 0~2 |
 | 획 `brush` | `fade` | 3.6.0 | 시작부터 가늘어져 끝나는 길이, 0 초과 2000 이하 px. 0이면 쓰지 않는다 |
+| 획 `brush` | `tip`의 `{"image": {"image", "angle", "follow"}}` | 3.7.2 | 이미지 팁(decisions.md 6절). `image`는 `images`의 한 항목(SHA-256)이고, 그 항목은 이 팁만 쓰여도 저장한다. `angle`은 시계 방향 0 이상 360 미만 도, `follow`는 획 방향을 더할지. `airbrush` 엔진에만 있고, 없는 이미지를 가리키면 읽지 않는다. 3.7.1 이하는 모르는 값이라 손상된 파일로 거절한다 |
 | 획 `brush` | `engine`(`line`·`airbrush`·`spray`·`pixel`), `tip`(`round`·`square`), `opacity`, `flow`, `hardness`, `spacing`, `scatter`, `particle_size`, `density`, `opacity_dynamics`, `size_jitter`, `animated_jitter`, `antialias` | M4-6 | 2.2.13 `BrushSettings`의 모든 필드. `pixel`은 M5-16 픽셀 연필 |
 | 문서·레이어·`isolated`의 `wobble` | `amount`, `style`(`classic`·`smooth`·`stepped`), `poses`, `detail`, `linked`, `randomness`, `broken`, `break_amount`, `break_range` | M2(`style`), M4-7(나머지) | 2.2.13 `MotionSettings`. `poses`는 1~60을 그대로 두고 렌더할 때 프레임 수로 줄인다 |
 | 문서 | `pixel` | M6-17 | 문서 단위 픽셀 모드(decisions.md 픽셀 모드). 꺼져 있으면 쓰지 않으므로 그 파일의 바이트는 전과 같다. render revision은 그대로 |

@@ -398,9 +398,17 @@ impl<R: Read + Seek> Entries<R> {
                         EngineDto::Spray => BrushEngine::Spray,
                         EngineDto::Pixel => BrushEngine::Pixel,
                     },
-                    tip: match stroke.brush.tip {
+                    tip: match &stroke.brush.tip {
                         TipDto::Round => TipShape::Round,
                         TipDto::Square => TipShape::Square,
+                        TipDto::Image(tip) => TipShape::Image {
+                            asset: AssetId(
+                                parse_hex::<32>(&tip.image)
+                                    .ok_or_else(|| corrupt("brush tip image id"))?,
+                            ),
+                            angle: tip.angle,
+                            follow: tip.follow,
+                        },
                     },
                     opacity: stroke.brush.opacity,
                     flow: stroke.brush.flow,

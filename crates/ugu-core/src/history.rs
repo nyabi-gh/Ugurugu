@@ -521,6 +521,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_stroke_needs_its_tip_image_stored_and_keeps_it_while_stored() {
+        let tip = crate::ops::AssetId([4; 32]);
+        let image = crate::store::Asset {
+            size: [2, 2],
+            png: vec![1].into(),
+        };
+        let mut tipped = stroke(3.0);
+        tipped.brush.engine = BrushEngine::Airbrush;
+        tipped.brush.tip = crate::store::TipShape::Image {
+            asset: tip,
+            angle: 0.0,
+            follow: false,
+        };
+        let mut history = History::new(Document::new([20, 20]), false);
+        let before = history.document().clone();
+        let alone = history.edit("Draw", |document| {
+            draw(document, LayerId(1), tipped.clone(), false, None)
+        });
+        assert!(matches!(
+            alone,
+            Err(EditError::Store(crate::store::StoreError::StrokeTip(_)))
+        ));
+        assert_eq!(*history.document(), before);
+        history
+            .edit("Draw", |document| {
+                let mut changes = vec![Change::InsertAsset(tip, image.clone())];
+                changes.extend(draw(document, LayerId(1), tipped.clone(), false, None));
+                changes
+            })
+            .unwrap();
+        let removed = history.edit("Remove", |_| vec![Change::RemoveAsset(tip)]);
+        assert!(matches!(
+            removed,
+            Err(EditError::Store(crate::store::StoreError::StrokeTip(_)))
+        ));
+        assert_eq!(history.undo(), Ok(true));
+        assert_eq!(*history.document(), before);
+    }
+
     fn draw_at(history: &mut History, x: f32) {
         history
             .edit("Draw stroke", |document| {

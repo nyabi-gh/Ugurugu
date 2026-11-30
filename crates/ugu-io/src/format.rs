@@ -310,11 +310,23 @@ fn is_no_fade(fade: &f32) -> bool {
     *fade == 0.0
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TipDto {
     Round,
     Square,
+    /// `{"image": {...}}`, which 3.7 and before refuse as unknown.
+    Image(ImageTipDto),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageTipDto {
+    /// An entry of `images`.
+    pub image: String,
+    /// Degrees, clockwise.
+    pub angle: f32,
+    pub follow: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

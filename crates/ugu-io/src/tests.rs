@@ -8,7 +8,7 @@ use ugu_core::ops::{
     Affine, AssetId, Blend, MaskId, Motion, MotionStyle, Op, Outline, PaintLayer, Rgba8, Sampling,
     Section, StrokeId, Wobble,
 };
-use ugu_core::store::{Asset, Brush, BrushEngine, Mask, Point, Stroke};
+use ugu_core::store::{Asset, Brush, BrushEngine, Mask, Point, Stroke, TipShape};
 
 use sha2::{Digest, Sha256};
 
@@ -1076,4 +1076,94 @@ fn a_stroke_that_fades_reads_back_and_is_named_as_required() {
         read_bytes(bytes).unwrap().0.store.strokes[&id].brush.fade,
         250.0
     );
+}
+
+/// The sample with stroke 1, an airbrush stroke, given an image tip that
+/// nothing else in the document uses.
+fn with_image_tip() -> (Document, AssetId) {
+    let mut document = sample_as_saved();
+    let (tip, image) =
+        crate::import::from_rgba([2, 1], [[0, 0, 0, 255], [0, 0, 0, 40]].concat(), [2, 1]).unwrap();
+    document.store.assets.insert(tip, image);
+    let stroke = document.store.strokes.get_mut(&StrokeId(1)).unwrap();
+    assert_eq!(stroke.brush.engine, BrushEngine::Airbrush);
+    stroke.brush.tip = TipShape::Image {
+        asset: tip,
+        angle: 30.5,
+        follow: true,
+    };
+    assert_eq!(document.validate(), Ok(()));
+    (document, tip)
+}
+
+#[test]
+fn an_image_tip_reads_back_with_its_image() {
+    let (document, tip) = with_image_tip();
+    let bytes = written(&document);
+    assert!(
+        entries(&bytes)
+            .iter()
+            .any(|(name, _)| *name == image_entry(&hex(&tip.0))),
+        "the tip's image was not written"
+    );
+    let document_json = entries(&bytes)
+        .into_iter()
+        .find(|(name, _)| name == DOCUMENT)
+        .unwrap()
+        .1;
+    let expected = format!(
+        r#""tip":{{"image":{{"image":"{}","angle":30.5,"follow":true}}}}"#,
+        hex(&tip.0)
+    );
+    assert!(
+        String::from_utf8(document_json)
+            .unwrap()
+            .contains(&expected),
+        "{expected}"
+    );
+    assert_eq!(read_bytes(bytes).unwrap().0, document);
+}
+
+#[test]
+fn an_image_tip_without_its_image_or_off_the_airbrush_is_refused() {
+    let (document, tip) = with_image_tip();
+    let without: Vec<_> = entries(&written(&document))
+        .into_iter()
+        .filter(|(name, _)| *name != image_entry(&hex(&tip.0)))
+        .map(|(name, data)| {
+            if name != DOCUMENT {
+                return (name, data);
+            }
+            let mut dto: DocumentDto = serde_json::from_slice(&data).unwrap();
+            dto.images.retain(|image| image.id != hex(&tip.0));
+            (name, serde_json::to_vec(&dto).unwrap())
+        })
+        .collect();
+    assert!(matches!(
+        read_bytes(archive(&without)),
+        Err(ReadError::Invalid(_))
+    ));
+    let mut spray = document.clone();
+    spray
+        .store
+        .strokes
+        .get_mut(&StrokeId(1))
+        .unwrap()
+        .brush
+        .engine = BrushEngine::Spray;
+    assert!(matches!(
+        read_bytes(written(&spray)),
+        Err(ReadError::Invalid(_))
+    ));
+    let mut turned = document;
+    let stroke = turned.store.strokes.get_mut(&StrokeId(1)).unwrap();
+    stroke.brush.tip = TipShape::Image {
+        asset: tip,
+        angle: 360.0,
+        follow: false,
+    };
+    assert!(matches!(
+        read_bytes(written(&turned)),
+        Err(ReadError::Invalid(_))
+    ));
 }
