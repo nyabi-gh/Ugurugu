@@ -24,7 +24,12 @@ pub const FILL_BEHIND_FEATURE: &str = "fill-behind";
 /// A line around a layer, which 3.5 would leave out.
 pub const LAYER_OUTLINE_FEATURE: &str = "layer-outline";
 pub const BRUSH_FADE_FEATURE: &str = "brush-fade";
-pub const FEATURES: [&str; 7] = [
+/// A locked layer, which 3.7.1 would take for a damaged file.
+pub const LAYER_LOCK_FEATURE: &str = "layer-lock";
+/// Strokes drawn with an image tip, which 3.7.1 would take for a damaged
+/// file.
+pub const IMAGE_TIP_FEATURE: &str = "image-tip";
+pub const FEATURES: [&str; 9] = [
     KEYS_FEATURE,
     CELS_FEATURE,
     FRAMES_FEATURE,
@@ -32,6 +37,8 @@ pub const FEATURES: [&str; 7] = [
     FILL_BEHIND_FEATURE,
     BRUSH_FADE_FEATURE,
     LAYER_OUTLINE_FEATURE,
+    LAYER_LOCK_FEATURE,
+    IMAGE_TIP_FEATURE,
 ];
 
 pub const MANIFEST: &str = "manifest.json";

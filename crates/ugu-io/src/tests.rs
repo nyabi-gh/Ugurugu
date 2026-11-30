@@ -258,8 +258,16 @@ fn a_lock_reads_back_and_is_left_out_when_unlocked() {
         panic!("the second layer is the group");
     };
     group.children[0].locked = true;
-    let (read, _) = read_bytes(written(&locked)).unwrap();
+    let bytes = written(&locked);
+    // A lock inside a group names it too.
+    assert!(
+        manifest_of(&bytes).ends_with(r#""required":["layer-lock"]}"#),
+        "{}",
+        manifest_of(&bytes)
+    );
+    let (read, _) = read_bytes(bytes).unwrap();
     assert_eq!(read, locked);
+    assert!(manifest_of(&written(&unlocked)).ends_with(r#""required":[]}"#));
     let document = entries(&written(&unlocked))
         .into_iter()
         .find(|(name, _)| name == DOCUMENT)
@@ -1120,6 +1128,11 @@ fn an_image_tip_reads_back_with_its_image() {
             .unwrap()
             .contains(&expected),
         "{expected}"
+    );
+    assert!(
+        manifest_of(&bytes).ends_with(r#""required":["image-tip"]}"#),
+        "{}",
+        manifest_of(&bytes)
     );
     assert_eq!(read_bytes(bytes).unwrap().0, document);
 }

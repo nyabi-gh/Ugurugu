@@ -67,11 +67,29 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
             BRUSH_FADE_FEATURE,
         ),
         (outlines(&document.layers), LAYER_OUTLINE_FEATURE),
+        (locks(&document.layers), LAYER_LOCK_FEATURE),
+        (
+            used.strokes
+                .iter()
+                .any(|id| document.store.strokes[id].brush.tip_image().is_some()),
+            IMAGE_TIP_FEATURE,
+        ),
     ]
     .into_iter()
     .filter(|(used, _)| *used)
     .map(|(_, name)| name.to_owned())
     .collect()
+}
+
+/// Whether a layer in `layers`, inside groups too, is locked.
+fn locks(layers: &[ugu_core::document::Layer]) -> bool {
+    layers.iter().any(|layer| {
+        layer.locked
+            || match &layer.kind {
+                LayerKind::Paint(_) => false,
+                LayerKind::Group(group) => locks(&group.children),
+            }
+    })
 }
 
 /// Whether a layer in `layers`, inside groups too, has an outline.
