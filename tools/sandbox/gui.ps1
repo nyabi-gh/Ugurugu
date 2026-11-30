@@ -19,8 +19,9 @@ another is shown, every tab coming back after a crash, Tab moving the
 keyboard focus, a file opened from outside going to the open window as
 a tab, the window opening where and as it closed, pixel art GIFs
 enlarged into blocks and the pixel size of new pixel art, the
-navigator moving the view, Shift and a press joining the last stroke, and
-Alt and a right-drag sizing the brush.
+navigator moving the view, Shift and a press joining the last stroke,
+Alt and a right-drag sizing the brush, and a locked layer refusing edits
+and staying locked through a save.
 "Screen set" photographs every panel, menu and dialog in Korean and English
 for reviewing the look, and "Screen set at 100%" in Korean, English and
 Japanese with the interface drawn at 100%; the names they press come from
@@ -1357,6 +1358,125 @@ Step 'An outline goes around what a layer shows' {
     Stop-Apps
     $detail = "18px above the line: $beside; on the line: $inside; 44px above: $far; outline off, 18px above: $without; $shot; $offShot"
     if (-not ((& $isRed $beside) -and -not (& $isRed $inside) -and -not (& $isRed $far) -and -not (& $isRed $without))) {
+        throw $detail
+    }
+    $detail
+}
+
+# A locked layer refuses a stroke, the layer move tool and a merge into it,
+# and stays locked through a save and an open.
+Step 'A locked layer refuses edits and stays locked when saved' {
+    Stop-Apps
+    Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
+    # Where the save dialog opens; a typed full path lost letters there.
+    $document = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'locked.ugurugu'
+    Remove-Item -Force $document -ErrorAction SilentlyContinue
+    $process = Start-App
+    # The default window scrolls the layer's properties out of reach.
+    [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).GetCurrentPattern(
+        [Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+        [Windows.Automation.WindowVisualState]::Maximized)
+    Start-Sleep -Milliseconds 800
+    $words = Read-Words 'en'
+    $paper = Draw-Stroke $process
+    $w = $paper.Right - $paper.Left
+    $h = $paper.Bottom - $paper.Top
+    $drawn = Get-Ink $process $paper
+    Invoke-Named $process $words['layer-lock']
+    $mark = Test-Named $process $words['layer-locked']
+    $lockShot = Save-Screen 'lock-on'
+
+    [Native]::Drag(@(($paper.Left + [int]($w * 0.2)), ($paper.Left + [int]($w * 0.8))),
+        @(($paper.Top + [int]($h * 0.85)), ($paper.Top + [int]($h * 0.85))))
+    $drawNotice = Test-Named $process $words['draw-layer-locked']
+    $drawShot = Save-Screen 'lock-draw-notice'
+    $afterDraw = Get-Ink $process $paper
+
+    Enable-AnimationTools $process
+    Invoke-Named $process $words['tool-move-rail']
+    $moveTool = Save-Screen 'lock-move-tool'
+    [Native]::Drag(@(($paper.Left + [int]($w * 0.5)), ($paper.Left + [int]($w * 0.7))),
+        @(($paper.Top + [int]($h * 0.5)), ($paper.Top + [int]($h * 0.5))))
+    $moveNotice = Test-Named $process $words['draw-layer-locked']
+    $moveShot = Save-Screen 'lock-move-notice'
+    $afterMove = Get-Ink $process $paper
+
+    Invoke-Named $process $words['layer-add']
+    $merge = Find-Element $process { param($n) $n -eq $words['layer-merge'] } 15 'the merge button'
+    $mergeEnabled = $merge.Current.IsEnabled
+    $box = $merge.Current.BoundingRectangle
+    [Native]::MoveTo([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
+    Start-Sleep -Milliseconds 1500
+    $mergeShot = Save-Screen 'lock-merge-tip'
+
+    [Windows.Forms.SendKeys]::SendWait('^s')
+    $owner = [uint32]$process.Id
+    $dialog = Wait-Until { $found = [Native]::Dialog($owner); if ($found -ne [IntPtr]::Zero) { $found } } 90 'the save dialog'
+    Start-Sleep -Seconds 2
+    [Native]::Front($dialog)
+    Start-Sleep -Milliseconds 500
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    Start-Sleep -Milliseconds 500
+    [Windows.Forms.SendKeys]::SendWait((Split-Path -Leaf $document))
+    Start-Sleep -Milliseconds 500
+    $typedShot = Save-Screen 'lock-save-typed'
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    try {
+        [void](Wait-Until { Test-Path $document } 30 'the saved document')
+    } catch {
+        throw "$($_.Exception.Message); $typedShot; $(Save-Screen 'lock-not-saved')"
+    }
+    Start-Sleep -Seconds 1
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($document)
+    try {
+        $reader = New-Object IO.StreamReader($zip.GetEntry('document.json').Open())
+        $json = $reader.ReadToEnd()
+        $reader.Dispose()
+    } finally {
+        $zip.Dispose()
+    }
+    $lockedInFile = ([regex]::Matches($json, '"locked"\s*:\s*true')).Count
+
+    # A group shows the checkbox too, and its row the mark once locked.
+    # Adding the group leaves the layer in it current.
+    Invoke-Named $process $words['layer-add-group']
+    Invoke-Named $process 'Group 1'
+    Invoke-Named $process $words['layer-lock']
+    $groupShot = Save-Screen 'lock-group'
+    # Rows by the middle of their marks, the group's on its name's row.
+    $groupMarks = Read-Automation {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        $match = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $words['layer-locked'])
+        @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $match) |
+            ForEach-Object { $_.Current.BoundingRectangle.Y + $_.Current.BoundingRectangle.Height / 2 })
+    } 15 'the lock marks'
+    $groupRow = (Find-Element $process { param($n) $n -eq 'Group 1' } 15 'the group row').Current.BoundingRectangle
+    $groupMiddle = $groupRow.Y + $groupRow.Height / 2
+    $groupMarked = @($groupMarks | Where-Object { [Math]::Abs($_ - $groupMiddle) -le 30 }).Count -eq 1
+    Stop-Apps
+    Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
+
+    $process = Start-App
+    $launch = Start-Process -FilePath $app -ArgumentList "`"$document`"" -PassThru
+    [void]$launch.WaitForExit(10000)
+    [void](Find-Element $process { param($n) $n -like 'locked*' } 15 'the reopened tab')
+    [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).GetCurrentPattern(
+        [Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+        [Windows.Automation.WindowVisualState]::Maximized)
+    Start-Sleep -Milliseconds 800
+    $reopenedMark = Test-Named $process $words['layer-locked']
+    $reopenShot = Save-Screen 'lock-reopened'
+    Stop-Apps
+
+    $detail = ("ink {0} at x {1}; mark {2}; after a stroke: ink {3}, notice {4}; after the move tool: x {5}, notice {6}; " +
+        "merge enabled {7}; locked in file {8}; marks with a locked group {9}, one on its row {11}; mark after reopening {10}; " +
+        "$lockShot; $drawShot; $moveTool; $moveShot; $mergeShot; $groupShot; $reopenShot") -f $drawn.Count, $drawn.Centre, $mark,
+        $afterDraw.Count, $drawNotice, $afterMove.Centre, $moveNotice, $mergeEnabled, $lockedInFile, $groupMarks.Count, $reopenedMark, $groupMarked
+    $unchanged = $drawn.Count -gt 0 -and [Math]::Abs($afterDraw.Count - $drawn.Count) -le $drawn.Count * 0.02 -and
+        [Math]::Abs($afterMove.Centre - $drawn.Centre) -le 3
+    if (-not ($unchanged -and $mark -and $drawNotice -and $moveNotice -and -not $mergeEnabled -and
+            $lockedInFile -eq 1 -and $groupMarks.Count -eq 2 -and $groupMarked -and $reopenedMark)) {
         throw $detail
     }
     $detail
