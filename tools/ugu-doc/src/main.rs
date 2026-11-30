@@ -26,6 +26,10 @@
 //!   (docs/rust/evidence.md section 137).
 //! - `ugu-doc fade <in.ugurugu> <out.ugurugu> <length>`: gives every stroke
 //!   that can fade that fade length, to measure what the fade costs.
+//! - `ugu-doc tip <in.ugurugu> <out.ugurugu> <angle> <follow>`: gives every
+//!   airbrush stroke a 128-pixel image tip turned by `angle` degrees, and by
+//!   the stroke's direction when `follow` is `true`, keeping its dabs, to
+//!   compare image tips with the same dabs drawn round.
 //! - `ugu-doc reframe <in.ugurugu> <out.ugurugu> <crop|resample|both>`: makes
 //!   brushes pens and puts in the middle of every layer a crop to 7/8 of the
 //!   canvas around its middle, a smooth resample to 3/4, or both one after
@@ -87,7 +91,7 @@ use ugu_core::ops::{
 use ugu_core::store::{Asset, Brush, BrushEngine, Mask, Point, Stroke};
 
 const USAGE: &str = "usage: ugu-doc fixture <1-5> <out.ugurugu> | many <operations> <layers> <out.ugurugu> | info <file.ugurugu> \
-     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
+     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -168,6 +172,10 @@ fn main() -> ExitCode {
             .parse()
             .map_err(|_| USAGE.to_owned())
             .and_then(|per_frame| outline_live(Path::new(file), engine, per_frame)),
+        ["tip", from, to, angle, follow] => match (angle.parse(), follow.parse()) {
+            (Ok(angle), Ok(follow)) => tip(Path::new(from), Path::new(to), angle, follow),
+            _ => Err(USAGE.to_owned()),
+        },
         ["fade", from, to, length] => length
             .parse()
             .map_err(|_| USAGE.to_owned())
@@ -1625,6 +1633,42 @@ fn fade(from: &Path, to: &Path, length: f32) -> Result<(), String> {
             stroke.brush.fade = length;
         }
     }
+    document.validate().map_err(|error| error.to_string())?;
+    save(&document, to)
+}
+
+fn tip(from: &Path, to: &Path, angle: f32, follow: bool) -> Result<(), String> {
+    const EDGE: u32 = 128;
+    let mut document = open(from)?;
+    // A leaf: solid down the middle, fading to its edges, with a hole.
+    let alpha = |x: u32, y: u32| {
+        let [u, v] = [x, y].map(|at| (f64::from(at) + 0.5) / f64::from(EDGE) * 2.0 - 1.0);
+        let leaf = 1.0 - (u * u + 4.0 * v * v).sqrt();
+        let hole = (u - 0.3).hypot(v) < 0.12;
+        if hole {
+            0
+        } else {
+            (leaf.clamp(0.0, 1.0) * 400.0).min(255.0) as u8
+        }
+    };
+    let straight = (0..EDGE)
+        .flat_map(|y| (0..EDGE).flat_map(move |x| [0, 0, 0, alpha(x, y)]))
+        .collect();
+    let (id, asset) = ugu_io::import::from_rgba([EDGE; 2], straight, [EDGE; 2])
+        .map_err(|error| error.to_string())?;
+    document.store.assets.insert(id, asset);
+    let mut tipped = 0;
+    for stroke in document.store.strokes.values_mut() {
+        if stroke.brush.engine == BrushEngine::Airbrush {
+            stroke.brush.tip = ugu_core::store::TipShape::Image {
+                asset: id,
+                angle,
+                follow,
+            };
+            tipped += 1;
+        }
+    }
+    println!("{tipped} airbrush strokes given an image tip");
     document.validate().map_err(|error| error.to_string())?;
     save(&document, to)
 }
