@@ -350,6 +350,8 @@ clip | Clip to layer below | 아래 레이어에 클리핑 | 下のレイヤー�
 clip-tip | Limit this layer to the opacity of the base layer below it | 이 레이어를 아래 기준 레이어의 불투명 영역 안에 표시합니다 | このレイヤーを下の基準レイヤーの不透明領域内に表示します | 仅在下方基础图层的不透明区域内显示此图层
 reference | Reference layer | 참조 레이어 | 参照レイヤー | 参照图层
 reference-tip | Use this layer when a selection tool references marked layers | 표시한 레이어를 참조하는 선택 도구에서 이 레이어 사용 | マークしたレイヤーを参照する選択ツールでこのレイヤーを使用 | 当选择工具参照标记的图层时使用此图层
+layer-lock | Lock layer | 레이어 잠금 | レイヤーをロック | 锁定图层
+layer-lock-tip | Keep what this layer shows, and where, from being changed. In a group, this locks every layer in it. | 이 레이어에 그려진 것과 그 위치가 바뀌지 않게 합니다. 그룹이면 그 안의 레이어를 모두 잠급니다. | このレイヤーに描かれたものとその位置が変わらないようにします。グループでは中のレイヤーをすべてロックします。 | 防止更改此图层绘制的内容及其位置。对于组，会锁定其中的所有图层。
 layer-outline | Outline | 외곽선 | 輪郭線 | 描边
 layer-outline-tip | Draw a line around everything this layer shows | 이 레이어에 보이는 모든 것의 둘레에 선을 그립니다 | このレイヤーに見えているものすべての周りに線を描きます | 在此图层显示的所有内容周围绘制线条
 layer-outline-width | Outline width | 외곽선 굵기 | 輪郭線の太さ | 描边粗细
@@ -357,6 +359,7 @@ layer-outline-color | Outline color | 외곽선 색 | 輪郭線の色 | 描边�
 layer-outline-choose-color | Choose the outline color | 외곽선 색 선택 | 輪郭線の色を選択 | 选择描边颜色
 layer-visible | Layer is visible | 레이어가 표시되어 있습니다 | レイヤーは表示されています | 图层可见
 layer-hidden | Layer is hidden | 레이어가 숨겨져 있습니다 | レイヤーは非表示です | 图层已隐藏
+layer-locked | Layer is locked | 레이어가 잠겨 있습니다 | レイヤーはロックされています | 图层已锁定
 layer-wobbles | Layer wobbles | 레이어가 우글거립니다 | レイヤーはゆらいでいます | 图层会抖动
 layer-select-drawn-tip | Ctrl+click to select what the layer shows. Shift adds to the selection, Alt takes away from it. | Ctrl+클릭하면 레이어에 그려진 부분을 선택합니다. Shift는 선택 영역에 더하고 Alt는 뺍니다. | Ctrl+クリックでレイヤーに描かれた部分を選択します。Shift で選択範囲に追加し、Alt で除きます。 | 按住 Ctrl 单击可选择图层上绘制的部分。Shift 添加到选区，Alt 从选区中减去。
 layer-select-drawn-group | Only what a paint layer shows can be selected this way, not a group. | 이 방법으로는 그룹이 아니라 페인트 레이어에 그려진 부분만 선택할 수 있습니다. | この方法で選択できるのは、グループではなくペイントレイヤーに描かれた部分だけです。 | 此方式只能选择绘画图层上绘制的部分，不能选择组。
@@ -583,6 +586,8 @@ update-not-installed | Updates are checked only in the installed app. | 업데�
 settings-check-updates | Check for updates automatically | 자동으로 업데이트 확인 | アップデートを自動的に確認 | 自动检查更新
 draw-layer-hidden | The active layer is hidden. Make it visible to draw. | 활성 레이어가 숨겨져 있습니다. 표시한 후 그릴 수 있습니다. | アクティブレイヤーが非表示です。描画するには表示してください。 | 当前图层已隐藏。请先显示它再绘制。
 draw-group-hidden | The group holding the active layer is hidden. Make it visible to draw. | 활성 레이어가 속한 그룹이 숨겨져 있습니다. 표시한 후 그릴 수 있습니다. | アクティブレイヤーが入っているグループが非表示です。表示してから描画してください。 | 当前图层所在的组已隐藏。请先显示它再绘制。
+draw-layer-locked | The active layer is locked. Unlock it to edit it. | 활성 레이어가 잠겨 있습니다. 잠금을 푼 후 편집할 수 있습니다. | アクティブレイヤーはロックされています。編集するにはロックを解除してください。 | 当前图层已锁定。请先解锁再编辑。
+draw-group-locked | The group holding the active layer is locked. Unlock it to edit the layer. | 활성 레이어가 속한 그룹이 잠겨 있습니다. 잠금을 푼 후 편집할 수 있습니다. | アクティブレイヤーが入っているグループはロックされています。編集するにはロックを解除してください。 | 当前图层所在的组已锁定。请先解锁再编辑。
 draw-on-group | Groups can't be painted on. Select a paint layer to draw. | 그룹에는 그릴 수 없습니다. 그리려면 페인트 레이어를 선택하세요. | グループには描画できません。描画するにはペイントレイヤーを選択してください。 | 不能在组上绘制。请选择一个绘画图层。
 draw-no-layer | Add a layer before using this tool. | 이 도구를 사용하기 전에 레이어를 추가하세요. | このツールを使う前にレイヤーを追加してください。 | 使用此工具前请先添加图层。
 stroke-failed | The stroke could not be added. | 선을 추가하지 못했습니다. | ストロークを追加できませんでした。 | 无法添加笔触。
@@ -594,6 +599,7 @@ transform-failed | The transform could not be applied. | 변형을 적용하지 
 edit-data-limit | The project data limit was reached. | 프로젝트 데이터 한도에 이르렀습니다. | プロジェクトのデータ上限に達しました。 | 已达到项目的数据上限。
 edit-layer-limit | The project layer limit was reached. | 프로젝트 레이어 수 한도에 이르렀습니다. | プロジェクトのレイヤー数の上限に達しました。 | 已达到项目的图层数上限。
 edit-too-deep | Groups cannot be nested any deeper. | 그룹을 더 깊이 넣을 수 없습니다. | グループをこれ以上深く入れられません。 | 组不能再嵌套得更深。
+edit-locked | The layer, or a group holding it, is locked. | 레이어나 그 레이어가 속한 그룹이 잠겨 있습니다. | レイヤー、またはそれが入っているグループがロックされています。 | 图层或其所在的组已锁定。
 edit-internal | Something went wrong inside Ugurugu. The log folder in Settings > About has the details. | Ugurugu 안에서 문제가 생겼습니다. 자세한 내용은 설정 > 정보의 로그 폴더에 있습니다. | Ugurugu の内部で問題が起きました。詳細は設定 > 情報のログフォルダーにあります。 | Ugurugu 内部出了问题。详情见“设置 > 关于”中的日志文件夹。
 pixel-mode | Pixel mode | 픽셀 모드 | ピクセルモード | 像素模式
 pixel-mode-tip | Draw pixel art: pixel brushes only, no blended edges, and transforms and image resizing by whole pixels. | 픽셀 그림을 그립니다. 픽셀 브러시만 쓰고, 가장자리를 섞지 않으며, 변형과 이미지 크기 변경을 픽셀 단위로 합니다. | ピクセルアートを描きます。ピクセルブラシだけを使い、縁をなじませず、変形と画像サイズの変更をピクセル単位で行います。 | 绘制像素画：只用像素画笔，不混合边缘，变换和调整图像大小都按整像素进行。

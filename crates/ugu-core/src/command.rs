@@ -138,6 +138,7 @@ pub fn add_paint_layer(
         name,
         visible: true,
         reference: false,
+        locked: false,
         kind: LayerKind::Paint(PaintLayer {
             outline: None,
             ops: Vec::new(),
@@ -269,6 +270,7 @@ pub fn wrap_in_group(
         name,
         visible: true,
         reference: false,
+        locked: false,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend: Blend::Normal,
@@ -499,6 +501,12 @@ pub fn merge_down(document: &Document, above: LayerId) -> Result<Vec<Change>, Ed
     }
     if upper.visible != lower.visible || upper.reference != lower.reference {
         return Err(EditError::CannotMerge);
+    }
+    if let Some(locked) = [upper.id, lower.id]
+        .into_iter()
+        .find(|&id| document.locked(id))
+    {
+        return Err(EditError::Locked(locked));
     }
     // A layer clipped to `above` would then be clipped to both.
     if siblings.get(index + 1).is_some_and(Layer::clip_to_below) {
@@ -784,6 +792,7 @@ mod tests {
             name: "Inner".to_owned(),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Paint(PaintLayer {
                 outline: None,
                 ops: Vec::new(),
@@ -800,6 +809,7 @@ mod tests {
             name: "Group".to_owned(),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Group(Group {
                 opacity: 1.0,
                 blend: Blend::Normal,
@@ -843,6 +853,7 @@ mod tests {
                 name: format!("Group {id}"),
                 visible: true,
                 reference: false,
+                locked: false,
                 kind: LayerKind::Group(Group {
                     opacity: 1.0,
                     blend: Blend::Normal,

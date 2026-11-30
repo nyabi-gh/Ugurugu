@@ -135,6 +135,7 @@ struct Row {
     folded: Option<bool>,
     clipped: bool,
     reference: bool,
+    locked: bool,
     /// For a paint layer, whether it wobbles.
     wobbles: Option<bool>,
     /// Whether it has keys, and whether it is an animation folder.
@@ -170,6 +171,7 @@ fn flatten(
             folded: matches!(layer.kind, LayerKind::Group(_)).then_some(fold),
             clipped: layer.clip_to_below(),
             reference: layer.reference,
+            locked: layer.locked,
             wobbles: match &layer.kind {
                 LayerKind::Paint(paint) => {
                     Some(paint.wobble.unwrap_or(document.wobble).amount > 0.0)
@@ -196,6 +198,7 @@ fn merge_refusal(document: &Document, id: LayerId) -> Option<&'static str> {
         EditError::Merge(MergeRefusal::CanvasChange) => tr("merge-canvas-change"),
         EditError::Merge(MergeRefusal::CanvasEpoch) => tr("merge-epoch"),
         EditError::Merge(MergeRefusal::Animated) => tr("merge-animated"),
+        EditError::Locked(_) => tr("edit-locked"),
         _ => {
             let paint = |id: LayerId| {
                 matches!(
@@ -697,8 +700,9 @@ impl LayerDock {
             }
             text_right = wobble.left() - 6.0;
         }
-        // Marks, not buttons: moved by keys, and an animation folder.
+        // Marks, not buttons: locked, moved by keys, and an animation folder.
         for (shown, glyph, name) in [
+            (row.locked, Glyph::Lock, tr("layer-locked")),
             (row.keyed, Glyph::Key, tr("layer-keyed")),
             (
                 row.folder,
@@ -985,11 +989,12 @@ impl LayerDock {
         let Some(layer) = document.layer(current) else {
             return;
         };
-        let (opacity, blend, clipped, reference) = (
+        let (opacity, blend, clipped, reference, locked) = (
             layer.opacity(),
             layer.blend(),
             layer.clip_to_below(),
             layer.reference,
+            layer.locked,
         );
         let is_paint = matches!(layer.kind, LayerKind::Paint(_));
         let parent = document.position(current).and_then(|(parent, _)| parent);
@@ -1087,6 +1092,18 @@ impl LayerDock {
                     }),
                 );
             }
+        }
+        let mut lock = locked;
+        if widgets::checkbox(ui, &mut lock, tr("layer-lock"))
+            .on_hover_text(tr("layer-lock-tip"))
+            .changed()
+        {
+            report(
+                refusal,
+                canvas.edit(|session| {
+                    session.update_layer(current, "Lock layer", |layer| layer.locked = lock)
+                }),
+            );
         }
 
         let shown = draft(&mut self.opacity, current, opacity);

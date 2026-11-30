@@ -140,6 +140,10 @@ impl Canvas {
             return;
         }
         let layer = self.tab.session.current_layer();
+        if self.tab.session.document().locked(layer) {
+            self.notice = Some(self.locked_layer().to_owned());
+            return;
+        }
         let base = self.tab.session.pose(layer);
         self.interaction = Interaction::Posing {
             grip,

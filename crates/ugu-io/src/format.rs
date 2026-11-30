@@ -114,6 +114,9 @@ pub struct LayerDto {
     pub name: String,
     pub visible: bool,
     pub reference: bool,
+    /// Left out when unlocked, so earlier versions open the file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     /// Exactly one of `paint` and `group` is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<PaintDto>,

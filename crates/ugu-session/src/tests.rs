@@ -191,6 +191,7 @@ fn a_layer_in_a_hidden_group_refuses_to_draw() {
         name: "Group".to_owned(),
         visible: false,
         reference: false,
+        locked: false,
         kind: LayerKind::Group(ugu_core::document::Group {
             opacity: 1.0,
             blend: ugu_core::ops::Blend::Normal,
@@ -212,6 +213,131 @@ fn a_layer_in_a_hidden_group_refuses_to_draw() {
         .update_layer(LayerId(10), "Show group", |layer| layer.visible = true)
         .unwrap();
     assert_eq!(session.begin_stroke(&tools, at(1.0, 1.0, 0.0)), Ok(()));
+}
+
+fn lock(session: &mut Session, id: LayerId, locked: bool) {
+    session
+        .update_layer(id, "Lock layer", |layer| layer.locked = locked)
+        .unwrap();
+}
+
+#[test]
+fn a_locked_layer_refuses_drawing_fills_deleting_and_transforms() {
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    draw(&mut session, &tools, 10.0, 60.0);
+    session.select_all().unwrap();
+    lock(&mut session, layer, true);
+    let revision = session.revision();
+    assert_eq!(
+        session.begin_stroke(&tools, at(1.0, 1.0, 0.0)),
+        Err(StrokeRefused::LockedLayer)
+    );
+    assert_eq!(session.fill_selection(&tools), Err(FillError::LockedLayer));
+    assert_eq!(session.delete_selected(), Err(FillError::LockedLayer));
+    assert_eq!(session.begin_transform(), Err(FillError::LockedLayer));
+    assert_eq!(session.revision(), revision);
+    assert_eq!(ops(&session, layer).len(), 1);
+    // Its own properties still change.
+    session
+        .update_layer(layer, "Rename layer", |layer| {
+            layer.name = "Inks".to_owned()
+        })
+        .unwrap();
+    lock(&mut session, layer, false);
+    assert_eq!(session.begin_stroke(&tools, at(1.0, 1.0, 0.0)), Ok(()));
+}
+
+#[test]
+fn a_locked_group_locks_the_layers_in_it() {
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    session.add_group().unwrap();
+    let (Some(group), _) = session.document().position(layer).unwrap() else {
+        panic!("the layer is put in the group");
+    };
+    assert_eq!(session.current_layer(), layer);
+    lock(&mut session, group, true);
+    assert_eq!(
+        session.begin_stroke(&tools, at(1.0, 1.0, 0.0)),
+        Err(StrokeRefused::LockedLayer)
+    );
+    assert_eq!(
+        session.set_pose(layer, moved_by(5.0), [0.0, 0.0]),
+        Err(EditError::Locked(layer))
+    );
+}
+
+#[test]
+fn a_locked_layer_keeps_its_keys() {
+    let mut session = session();
+    let layer = session.current_layer();
+    session.set_pose(layer, moved_by(5.0), [0.0, 0.0]).unwrap();
+    lock(&mut session, layer, true);
+    let before = session.document().clone();
+    assert_eq!(
+        session.set_pose(layer, moved_by(9.0), [0.0, 0.0]),
+        Err(EditError::Locked(layer))
+    );
+    assert_eq!(session.remove_key(layer, 0), Err(EditError::Locked(layer)));
+    assert_eq!(
+        session.toggle_key(layer, [0.0, 0.0]),
+        Err(EditError::Locked(layer))
+    );
+    assert_eq!(
+        session.set_pivot(layer, [3.0, 3.0]),
+        Err(EditError::Locked(layer))
+    );
+    assert_eq!(*session.document(), before);
+}
+
+#[test]
+fn nothing_merges_into_or_out_of_a_locked_layer() {
+    let mut session = session();
+    let tools = Tools::default();
+    let lower = session.current_layer();
+    draw(&mut session, &tools, 10.0, 60.0);
+    session.add_layer().unwrap();
+    let upper = session.current_layer();
+    draw(&mut session, &tools, 10.0, 60.0);
+    lock(&mut session, lower, true);
+    assert_eq!(session.merge_down(), Err(EditError::Locked(lower)));
+    lock(&mut session, lower, false);
+    lock(&mut session, upper, true);
+    assert_eq!(session.merge_down(), Err(EditError::Locked(upper)));
+    assert_eq!(session.document().layers.len(), 2);
+}
+
+#[test]
+fn a_locked_animation_folder_adds_no_cel_to_draw_on() {
+    let mut session = session();
+    let tools = Tools::default();
+    let first = session.current_layer();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    session.set_frame(6).unwrap();
+    session.expose(None).unwrap();
+    lock(&mut session, folder, true);
+    let before = session.document().clone();
+    assert_eq!(
+        session.begin_stroke(&tools, at(10.0, 50.0, 0.0)),
+        Err(StrokeRefused::LockedLayer)
+    );
+    assert_eq!(session.new_cel(), Err(EditError::Locked(folder)));
+    assert_eq!(*session.document(), before);
+    assert_eq!(session.current_layer(), folder);
+    // A cel locked on its own is not drawn on through its folder either.
+    lock(&mut session, folder, false);
+    session.set_frame(0).unwrap();
+    lock(&mut session, first, true);
+    session.select_layer(folder).unwrap();
+    assert_eq!(
+        session.begin_stroke(&tools, at(10.0, 50.0, 0.0)),
+        Err(StrokeRefused::LockedLayer)
+    );
+    assert_eq!(session.current_layer(), folder);
 }
 
 #[test]

@@ -2129,6 +2129,7 @@ impl Builder {
             name: name.to_owned(),
             visible: true,
             reference: false,
+            locked: false,
             kind,
         }
     }

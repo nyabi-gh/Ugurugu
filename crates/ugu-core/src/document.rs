@@ -60,6 +60,8 @@ pub struct Layer {
     pub visible: bool,
     /// Used as the reference for fills and selections, not exported.
     pub reference: bool,
+    /// Its contents, and those of a group's layers, cannot be edited.
+    pub locked: bool,
     pub kind: LayerKind,
 }
 
@@ -178,6 +180,7 @@ impl Document {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 reference: false,
+                locked: false,
                 kind: LayerKind::Paint(PaintLayer {
                     outline: None,
                     ops: Vec::new(),
@@ -389,6 +392,7 @@ mod tests {
             name: format!("Layer {id}"),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Paint(PaintLayer {
                 outline: None,
                 ops,
@@ -408,6 +412,7 @@ mod tests {
             name: format!("Group {id}"),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Group(Group {
                 opacity: 1.0,
                 blend: Blend::Normal,

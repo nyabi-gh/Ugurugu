@@ -602,6 +602,7 @@ impl<'a> Importer<'a> {
                 name: dto.name.clone(),
                 visible: dto.visible,
                 reference: dto.reference,
+                locked: false,
                 kind,
             });
         }

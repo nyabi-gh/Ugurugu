@@ -70,6 +70,7 @@ pub enum FillError {
     /// The current layer is not a paint layer.
     NoLayer,
     HiddenLayer,
+    LockedLayer,
     /// Nothing to read: no layer marked as a reference is shown.
     NoReference,
     /// The click is on what stops the area, such as a line.
@@ -84,7 +85,10 @@ pub enum FillError {
 
 impl From<EditError> for FillError {
     fn from(error: EditError) -> Self {
-        Self::Edit(error)
+        match error {
+            EditError::Locked(_) => Self::LockedLayer,
+            error => Self::Edit(error),
+        }
     }
 }
 
@@ -334,6 +338,7 @@ impl Session {
         self.can_paint().map_err(|refused| match refused {
             crate::StrokeRefused::NoLayer => FillError::NoLayer,
             crate::StrokeRefused::HiddenLayer => FillError::HiddenLayer,
+            crate::StrokeRefused::LockedLayer => FillError::LockedLayer,
             crate::StrokeRefused::Pending => FillError::Pending,
             crate::StrokeRefused::OutsideSelection => FillError::OutsideSelection,
         })

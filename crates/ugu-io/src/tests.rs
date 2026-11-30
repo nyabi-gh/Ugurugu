@@ -156,6 +156,7 @@ pub(crate) fn sample() -> Document {
         name: "그룹".to_owned(),
         visible: false,
         reference: true,
+        locked: false,
         kind: LayerKind::Group(Group {
             opacity: 0.25,
             blend: Blend::Overlay,
@@ -165,6 +166,7 @@ pub(crate) fn sample() -> Document {
                 name: "Inner".to_owned(),
                 visible: true,
                 reference: false,
+                locked: false,
                 kind: LayerKind::Paint(PaintLayer {
                     outline: None,
                     ops: vec![Op::Paint {
@@ -246,6 +248,24 @@ fn pixel_mode_reads_back_and_is_left_out_when_off() {
         .1;
     assert!(!String::from_utf8(document).unwrap().contains("pixel"));
     assert!(!read_bytes(written(&off)).unwrap().0.pixel);
+}
+
+#[test]
+fn a_lock_reads_back_and_is_left_out_when_unlocked() {
+    let unlocked = sample();
+    let mut locked = sample_as_saved();
+    let LayerKind::Group(group) = &mut locked.layers[1].kind else {
+        panic!("the second layer is the group");
+    };
+    group.children[0].locked = true;
+    let (read, _) = read_bytes(written(&locked)).unwrap();
+    assert_eq!(read, locked);
+    let document = entries(&written(&unlocked))
+        .into_iter()
+        .find(|(name, _)| name == DOCUMENT)
+        .unwrap()
+        .1;
+    assert!(!String::from_utf8(document).unwrap().contains("locked"));
 }
 
 #[test]

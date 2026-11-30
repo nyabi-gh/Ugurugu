@@ -65,6 +65,8 @@ pub enum Glyph {
     InvertSelection = 46,
     /// Filling the selected area, distinct from the paint bucket tool.
     FillSelection = 47,
+    /// A locked layer.
+    Lock = 48,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -482,6 +484,23 @@ fn shapes(glyph: Glyph) -> Shapes {
             shapes
                 .fills
                 .push(vec![[8.6, 8.6], [15.4, 8.6], [15.4, 15.4], [8.6, 15.4]]);
+        }
+        Glyph::Lock => {
+            let mut shackle = vec![[8.4, 11.0]];
+            shackle.extend((0..=12).map(|step| {
+                let angle = PI + PI * f64::from(step) / 12.0;
+                [12.0 + 3.6 * angle.cos(), 8.4 + 3.6 * angle.sin()]
+            }));
+            shackle.push([15.6, 11.0]);
+            lines.push(shackle);
+            lines.push(vec![
+                [6.0, 11.0],
+                [18.0, 11.0],
+                [18.0, 20.0],
+                [6.0, 20.0],
+                [6.0, 11.0],
+            ]);
+            shapes.fills.push(circle([12.0, 15.4], 1.3, 12));
         }
         Glyph::Shape => {
             // A square, and a circle over its corner.

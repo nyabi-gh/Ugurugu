@@ -392,6 +392,7 @@ fn layer(layer: &Layer) -> LayerDto {
         name: layer.name.clone(),
         visible: layer.visible,
         reference: layer.reference,
+        locked: layer.locked,
         paint,
         group,
     }

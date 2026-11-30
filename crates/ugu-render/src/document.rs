@@ -2576,6 +2576,7 @@ mod tests {
             name: String::new(),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Paint(paint),
         }
     }
@@ -2586,6 +2587,7 @@ mod tests {
             name: String::new(),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Group(ugu_core::document::Group {
                 opacity: 1.0,
                 blend,
@@ -4164,6 +4166,7 @@ mod tests {
                 name: "Group".to_owned(),
                 visible: false,
                 reference: false,
+                locked: false,
                 kind: LayerKind::Group(Group {
                     opacity: 0.25,
                     blend: Blend::Screen,

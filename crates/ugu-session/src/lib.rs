@@ -140,6 +140,8 @@ pub struct InputPoint {
 pub enum StrokeRefused {
     NoLayer,
     HiddenLayer,
+    /// The current layer, or a group holding it, is locked.
+    LockedLayer,
     /// The pending transform or placed text cannot be applied first.
     Pending,
     /// The selection covers none of the current layer's own pixels on this
@@ -462,6 +464,14 @@ impl Session {
         self.live.as_ref()
     }
 
+    /// Refuses changing what `id` shows, or where, while it is locked.
+    pub(crate) fn unlocked(&self, id: LayerId) -> Result<(), EditError> {
+        if self.document().locked(id) {
+            return Err(EditError::Locked(id));
+        }
+        Ok(())
+    }
+
     /// Whether the current layer can be drawn on.
     fn can_paint(&self) -> Result<(), StrokeRefused> {
         if !matches!(
@@ -472,6 +482,9 @@ impl Session {
         }
         if !shown(&self.document().layers, self.layer) {
             return Err(StrokeRefused::HiddenLayer);
+        }
+        if self.document().locked(self.layer) {
+            return Err(StrokeRefused::LockedLayer);
         }
         Ok(())
     }
@@ -520,6 +533,11 @@ impl Session {
         // A folder draws on its cel, which may not be there yet.
         if self.folder() != Some(self.layer) {
             self.can_paint()?;
+        } else if self
+            .document()
+            .locked(self.exposed(self.layer).unwrap_or(self.layer))
+        {
+            return Err(StrokeRefused::LockedLayer);
         }
         self.settle().map_err(|_| StrokeRefused::Pending)?;
         self.draw_on_cel().map_err(|_| StrokeRefused::NoLayer)?;

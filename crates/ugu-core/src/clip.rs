@@ -144,6 +144,7 @@ pub fn paste(
         name,
         visible: true,
         reference: false,
+        locked: false,
         kind: LayerKind::Paint(PaintLayer {
             ops,
             ..clip.layer.clone()
@@ -185,6 +186,7 @@ pub fn place_image(
             name,
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Paint(PaintLayer {
                 outline: None,
                 ops: vec![Op::PlaceImage {

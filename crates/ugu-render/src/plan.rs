@@ -354,6 +354,7 @@ mod tests {
             name: format!("{id}"),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Paint(PaintLayer {
                 outline: None,
                 ops: Vec::new(),
@@ -373,6 +374,7 @@ mod tests {
             name: format!("{id}"),
             visible: true,
             reference: false,
+            locked: false,
             kind: LayerKind::Group(Group {
                 opacity: 1.0,
                 blend: Blend::Normal,

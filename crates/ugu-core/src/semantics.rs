@@ -664,6 +664,7 @@ fn shown(id: u32, strokes: &[StrokeId], size: [u32; 2]) -> Layer {
         name: String::new(),
         visible: true,
         reference: false,
+        locked: false,
         kind: LayerKind::Paint(layer(strokes.iter().copied().map(paint).collect(), size)),
     }
 }
@@ -751,6 +752,7 @@ fn a_group_is_drawn_on_its_own_surface() {
         name: String::new(),
         visible: true,
         reference: false,
+        locked: false,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend,
@@ -830,6 +832,7 @@ fn group_of(id: u32, children: Vec<Layer>, cels: Option<Vec<crate::keys::Exposur
         name: String::new(),
         visible: true,
         reference: false,
+        locked: false,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend: Blend::Normal,

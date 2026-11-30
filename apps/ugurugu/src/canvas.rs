@@ -1831,11 +1831,29 @@ impl Canvas {
         }
     }
 
+    /// Why the current layer cannot be edited when it, or a group holding
+    /// it, is locked.
+    fn locked_layer(&self) -> &'static str {
+        let layer = self.tab.session.current_layer();
+        if self
+            .tab
+            .session
+            .document()
+            .layer(layer)
+            .is_some_and(|layer| layer.locked)
+        {
+            tr("draw-layer-locked")
+        } else {
+            tr("draw-group-locked")
+        }
+    }
+
     fn fill_notice(&mut self, error: &FillError) {
         let reads = self.tools.fill.reads;
         self.notice = Some(match error {
             FillError::NoLayer => self.no_paint_layer().to_owned(),
             FillError::HiddenLayer => self.hidden_layer().to_owned(),
+            FillError::LockedLayer => self.locked_layer().to_owned(),
             FillError::NoReference if reads == Reads::Marked => tr("fill-no-reference").to_owned(),
             FillError::NoReference => self.no_paint_layer().to_owned(),
             FillError::NothingThere if self.tools.tool == Tool::Wand => {
@@ -1901,6 +1919,10 @@ impl Canvas {
             }
             Err(StrokeRefused::HiddenLayer) => {
                 self.notice = Some(self.hidden_layer().to_owned());
+                return;
+            }
+            Err(StrokeRefused::LockedLayer) => {
+                self.notice = Some(self.locked_layer().to_owned());
                 return;
             }
             Err(StrokeRefused::NoLayer) => {
@@ -2508,6 +2530,7 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
         (EditError::Merge(MergeRefusal::CanvasChange), _) => tr("merge-canvas-change"),
         (EditError::Merge(MergeRefusal::CanvasEpoch), _) => tr("merge-epoch"),
         (EditError::NestedClipping(_), _) => tr("ungroup-nested-clipping"),
+        (EditError::Locked(_), _) => tr("edit-locked"),
         _ => tr("edit-internal"),
     }
 }

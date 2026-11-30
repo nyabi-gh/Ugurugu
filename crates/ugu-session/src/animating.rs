@@ -103,6 +103,7 @@ impl Session {
         pivot: [f64; 2],
     ) -> Result<Outcome, EditError> {
         self.posing = None;
+        self.unlocked(id)?;
         let cycle = self.cycle();
         self.update_layer(id, "Move layer on this frame", |layer| {
             let keys = layer.keys_mut();
@@ -131,6 +132,7 @@ impl Session {
         pivot: [f64; 2],
     ) -> Result<Outcome, EditError> {
         self.posing = None;
+        self.unlocked(id)?;
         let cycle = self.cycle();
         self.update_layer(id, "Paste key", |layer| {
             let keys = layer.keys_mut();
@@ -147,6 +149,7 @@ impl Session {
     /// Adds a key on this frame holding the pose `id` has now, or takes
     /// away the one there.
     pub fn toggle_key(&mut self, id: LayerId, pivot: [f64; 2]) -> Result<Outcome, EditError> {
+        self.unlocked(id)?;
         let cycle = self.cycle();
         if self.key_here(id).is_some() {
             return self.update_layer(id, "Remove key", |layer| {
@@ -159,6 +162,7 @@ impl Session {
 
     /// Takes away the key of `id` on `frame`.
     pub fn remove_key(&mut self, id: LayerId, frame: u32) -> Result<Outcome, EditError> {
+        self.unlocked(id)?;
         self.update_layer(id, "Remove key", |layer| {
             layer.keys_mut().remove(frame);
         })
@@ -169,6 +173,7 @@ impl Session {
         if from == to {
             return Ok(Outcome::NoChange);
         }
+        self.unlocked(id)?;
         self.update_layer(id, "Move key", |layer| {
             let keys = layer.keys_mut();
             if let Some(mut key) = keys.key(from).copied() {
@@ -181,6 +186,7 @@ impl Session {
 
     /// How the key of `id` on `frame` eases on to the next.
     pub fn set_ease(&mut self, id: LayerId, frame: u32, ease: Ease) -> Result<Outcome, EditError> {
+        self.unlocked(id)?;
         self.update_layer(id, "Key easing", |layer| {
             let keys = layer.keys_mut();
             if let Some(mut key) = keys.key(frame).copied() {
@@ -196,6 +202,7 @@ impl Session {
     /// elsewhere, as moving a pivot changes the path in other animation
     /// apps.
     pub fn set_pivot(&mut self, id: LayerId, pivot: [f64; 2]) -> Result<Outcome, EditError> {
+        self.unlocked(id)?;
         self.update_layer(id, "Move pivot", |layer| {
             let keys = layer.keys_mut();
             let old = keys.pivot;
@@ -323,6 +330,7 @@ impl Session {
         let Some(folder) = self.folder() else {
             return Ok(Outcome::NoChange);
         };
+        self.unlocked(folder)?;
         self.settle()?;
         let name = self.name_of(crate::Named::Cel, command::next_layer_id(self.document()).0);
         let (id, changes) = command::new_cel(self.document(), folder, self.cycle(), name)?;
@@ -339,6 +347,7 @@ impl Session {
         let Some(folder) = self.folder() else {
             return Ok(Outcome::NoChange);
         };
+        self.unlocked(folder)?;
         let cycle = self.cycle();
         let outcome = self.update_layer(folder, "Show cel", |layer| {
             if let LayerKind::Group(group) = &mut layer.kind

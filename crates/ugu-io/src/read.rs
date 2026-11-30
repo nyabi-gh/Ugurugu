@@ -665,6 +665,7 @@ fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
         name: dto.name.clone(),
         visible: dto.visible,
         reference: dto.reference,
+        locked: dto.locked,
         kind,
     })
 }

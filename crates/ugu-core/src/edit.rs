@@ -69,6 +69,8 @@ pub enum EditError {
     /// The group is clipped and a layer in it is clipped to another: flat
     /// clipping has no way to keep that once the group is gone.
     NestedClipping(LayerId),
+    /// The layer, or a group holding it, is locked.
+    Locked(LayerId),
     Store(StoreError),
     Document(DocumentError),
 }
@@ -87,6 +89,7 @@ impl std::fmt::Display for EditError {
             Self::NestedClipping(id) => {
                 write!(f, "clipped group {} holds clipped layers", id.0)
             }
+            Self::Locked(id) => write!(f, "layer {} is locked", id.0),
             Self::Store(error) => error.fmt(f),
             Self::Document(error) => error.fmt(f),
         }
@@ -151,6 +154,14 @@ impl Document {
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
         find(&self.layers, id)
+    }
+
+    /// Whether `id`, or a group holding it, is locked.
+    pub fn locked(&self, id: LayerId) -> bool {
+        self.layer(id).is_some_and(|layer| layer.locked)
+            || self
+                .ancestors(id)
+                .is_some_and(|groups| groups.iter().any(|group| group.locked))
     }
 
     /// The container holding `id` (`None` for the top level) and its index.
