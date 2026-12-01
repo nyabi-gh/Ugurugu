@@ -2969,3 +2969,15 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 - 나머지 검사(잠금 표시·거절·저장, 팁 각도·획 따라 돌기·이름 바꾸기)는 evidence 149절과 같은 값으로 통과했다(0° 80, 90° 450, 획 따라 92, 그리는 중 88).
 
 대기 중인 변형을 둔 채 브러시 팁을 등록하는 것과 채운 도형·이미지 팁의 경계 상자는 headless 시험(`canvas::brush_tip`, `ugu-session`, `ugu-render` `dab`)으로만 보았다.
+
+## 151. 3.7.2 출시 (2026-12-01)
+
+**담은 것:** 클립 스튜디오 기본 단축키와 선택 런처(#223), 레이어 잠금(#224), 이미지 브러시 팁과 내 브러시(#225·#226·#229), 두 기능의 manifest `required` 이름(#227), 서브 에이전트 검토에서 고친 여섯 가지(#230), 창 메뉴의 패널 닫기와 출시 준비(#231, 준비 커밋 `c906b17`, main `b5df502`).
+
+**CI:** PR #231 실행 46582854947(05:25:35 → 05:30:44 UTC)이 통과한 뒤 main을 fast-forward했다. main(`b5df502`) 실행 46583975981은 05:34:46 → 05:39:30 UTC에 통과했다. 태그 직전에 그 커밋에서 `cargo deny --locked check advisories`가 `advisories ok`였다.
+
+**Sandbox:** 잠금 단계와 이미지 팁 단계만 `-Only`로 통과했다(150절). gui 전체·pointer·accept는 3.7.1 뒤로 돌리지 않았다.
+
+**출시:** 태그 `v3.7.2`(annotated, `b5df502`, 사용자 승인) → `release-3.yml` 실행 46584583747 성공(05:39:46 → 05:49:10 UTC). `v3.7.2`에는 `Ugurugu-3.7.2-Windows-x64-Setup.exe`(24,078,680바이트), `Ugurugu-3.7.2-macOS-arm64.dmg`(17,854,713바이트), `Ugurugu-3.7.2-Linux-x64.AppImage`(62,814,712바이트)가 있다. `updates`에 세 플랫폼의 `Ugurugu3-3.7.2-*-full.nupkg`와 `RELEASES-*`·`releases.*.json`(05:48:52~54 UTC)이 올라갔고, 다운로드 배지 실행도 성공했다. GitHub Latest는 `v3.7.2`다. "What's Changed"는 `v3.7.1...v3.7.2`로 #222부터 나열된다.
+
+**보지 않은 것:** 3.7.1에서 3.7.2로의 실제 업데이트(Windows·macOS·Linux), 이 빌드의 gui 전체·pointer·accept, 실제 펜으로 이미지 팁과 레이어 잠금.
