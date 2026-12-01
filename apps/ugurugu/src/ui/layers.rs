@@ -246,17 +246,6 @@ fn copy_name(name: &str) -> String {
     tr_with("layer-copy-name", &args)
 }
 
-fn report(refusal: &mut Option<String>, result: Result<Outcome, EditError>) {
-    match result {
-        Ok(Outcome::Committed(_)) => *refusal = None,
-        Ok(Outcome::NoChange) => {}
-        Err(error) => {
-            tracing::warn!(%error, "edit refused");
-            *refusal = Some(crate::canvas::edit_reason(&error).to_owned());
-        }
-    }
-}
-
 /// What the layer buttons, the Layer menu and their keys do to the current
 /// layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,7 +285,7 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
 }
 
 /// Does `action` to the current layer as one step, or says why not.
-pub fn run(action: LayerAction, canvas: &mut Canvas, refusal: &mut Option<String>) {
+pub fn run(action: LayerAction, canvas: &mut Canvas) {
     let result = match action {
         LayerAction::Add => {
             tracing::info!("layer added");
@@ -324,7 +313,7 @@ pub fn run(action: LayerAction, canvas: &mut Canvas, refusal: &mut Option<String
         }
         LayerAction::Delete => canvas.edit(Session::remove_layer),
     };
-    report(refusal, result);
+    canvas.report(result);
 }
 
 impl LayerDock {
@@ -431,7 +420,7 @@ impl LayerDock {
         ROW * 2.0 + self.below
     }
 
-    pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas, refusal: &mut Option<String>) {
+    pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
         // Rows are drawn before what is done to them is applied, so a change
         // needs another frame to show, on screen and to screen readers.
         let state = |dock: &Self, canvas: &Canvas| {
@@ -443,13 +432,13 @@ impl LayerDock {
             )
         };
         let before = state(self, canvas);
-        self.draw(ui, canvas, refusal);
+        self.draw(ui, canvas);
         if state(self, canvas) != before {
             ui.ctx().request_repaint();
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui, canvas: &mut Canvas, refusal: &mut Option<String>) {
+    fn draw(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
         self.refresh_thumbnails(ui.ctx(), canvas);
         let current = canvas.session().current_layer();
         let mut rows = Vec::new();
@@ -466,7 +455,7 @@ impl LayerDock {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for row in &rows {
-                    if let Some(target) = self.row(ui, canvas, row, row.id == current, refusal) {
+                    if let Some(target) = self.row(ui, canvas, row, row.id == current) {
                         drop = Some(target);
                     }
                 }
@@ -474,10 +463,8 @@ impl LayerDock {
         if let Some(target) = drop
             && let Some(dragged) = self.dragging.take()
         {
-            report(
-                refusal,
-                canvas.edit(|session| move_by_drop(session, dragged, target)),
-            );
+            let result = canvas.edit(|session| move_by_drop(session, dragged, target));
+            canvas.report(result);
         }
         if ui.input(|input| input.pointer.any_released()) {
             self.dragging = None;
@@ -485,12 +472,9 @@ impl LayerDock {
 
         let list_end = ui.cursor().top();
         ui.add_space(theme::space::XS);
-        self.buttons(ui, canvas, refusal);
-        if let Some(text) = refusal.as_deref() {
-            ui.colored_label(theme::accent_ink(), text);
-        }
+        self.buttons(ui, canvas);
         ui.add_space(theme::space::XS);
-        self.properties(ui, canvas, current, refusal);
+        self.properties(ui, canvas, current);
         let below = ui.cursor().top() - list_end;
         if below != self.below {
             self.below = below;
@@ -500,14 +484,7 @@ impl LayerDock {
 
     /// Draws one row and handles what is done to it; returns a drop target
     /// when a dragged layer is let go over it.
-    fn row(
-        &mut self,
-        ui: &mut Ui,
-        canvas: &mut Canvas,
-        row: &Row,
-        selected: bool,
-        refusal: &mut Option<String>,
-    ) -> Option<Drop> {
+    fn row(&mut self, ui: &mut Ui, canvas: &mut Canvas, row: &Row, selected: bool) -> Option<Drop> {
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), ROW),
             Sense::click_and_drag(),
@@ -639,12 +616,10 @@ impl LayerDock {
         });
         if eye_response.clicked() {
             let (id, shown) = (row.id, !row.visible);
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
-                }),
-            );
+            let result = canvas.edit(|session| {
+                session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
+            });
+            canvas.report(result);
         }
         let mut text_right = eye.left() - 6.0;
         if let Some(wobbles) = row.wobbles {
@@ -686,20 +661,18 @@ impl LayerDock {
             if wobble_response.clicked() {
                 let id = row.id;
                 // Held still, or back to following the drawing.
-                report(
-                    refusal,
-                    canvas.edit(|session| {
-                        session.update_layer(id, "Layer wobble", |layer| {
-                            if let LayerKind::Paint(paint) = &mut layer.kind {
-                                paint.wobble = if wobbles {
-                                    Some(Wobble::classic(0.0))
-                                } else {
-                                    None
-                                };
-                            }
-                        })
-                    }),
-                );
+                let result = canvas.edit(|session| {
+                    session.update_layer(id, "Layer wobble", |layer| {
+                        if let LayerKind::Paint(paint) = &mut layer.kind {
+                            paint.wobble = if wobbles {
+                                Some(Wobble::classic(0.0))
+                            } else {
+                                None
+                            };
+                        }
+                    })
+                });
+                canvas.report(result);
             }
             text_right = wobble.left() - 6.0;
         }
@@ -777,12 +750,10 @@ impl LayerDock {
                     .take(ugu_core::document::limits::LAYER_NAME_CHARS)
                     .collect();
                 if !cancel && !edited.is_empty() && edited != row.name {
-                    report(
-                        refusal,
-                        canvas.edit(|session| {
-                            session.update_layer(id, "Rename layer", |layer| layer.name = edited)
-                        }),
-                    );
+                    let result = canvas.edit(|session| {
+                        session.update_layer(id, "Rename layer", |layer| layer.name = edited)
+                    });
+                    canvas.report(result);
                     tracing::info!("layer renamed");
                 }
             }
@@ -860,12 +831,10 @@ impl LayerDock {
             && ui.input(|input| input.key_pressed(egui::Key::Space))
         {
             let (id, shown) = (row.id, !row.visible);
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
-                }),
-            );
+            let result = canvas.edit(|session| {
+                session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
+            });
+            canvas.report(result);
         }
 
         // Dragging: where the pointer is in the row decides the drop.
@@ -912,7 +881,7 @@ impl LayerDock {
             .then_some(target)
     }
 
-    fn buttons(&mut self, ui: &mut Ui, canvas: &mut Canvas, refusal: &mut Option<String>) {
+    fn buttons(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
         let document = canvas.session().document();
         let merge_refused = merge_refusal(document, canvas.session().current_layer());
         let able = |action| can(action, canvas);
@@ -984,17 +953,11 @@ impl LayerDock {
             }
         });
         if let Some(action) = chosen {
-            run(action, canvas, refusal);
+            run(action, canvas);
         }
     }
 
-    fn properties(
-        &mut self,
-        ui: &mut Ui,
-        canvas: &mut Canvas,
-        current: LayerId,
-        refusal: &mut Option<String>,
-    ) {
+    fn properties(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
         let document = canvas.session().document();
         let Some(layer) = document.layer(current) else {
             return;
@@ -1031,17 +994,15 @@ impl LayerDock {
                 });
         });
         if chosen != blend {
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(current, "Change layer blend mode", |layer| {
-                        match &mut layer.kind {
-                            LayerKind::Paint(paint) => paint.blend = chosen,
-                            LayerKind::Group(group) => group.blend = chosen,
-                        }
-                    })
-                }),
-            );
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Change layer blend mode", |layer| match &mut layer
+                    .kind
+                {
+                    LayerKind::Paint(paint) => paint.blend = chosen,
+                    LayerKind::Group(group) => group.blend = chosen,
+                })
+            });
+            canvas.report(result);
         }
 
         let mut target = parent;
@@ -1064,10 +1025,8 @@ impl LayerDock {
                 });
         });
         if target != parent {
-            report(
-                refusal,
-                canvas.edit(|session| session.move_to_group(target)),
-            );
+            let result = canvas.edit(|session| session.move_to_group(target));
+            canvas.report(result);
         }
 
         let mut clip = clipped;
@@ -1075,17 +1034,15 @@ impl LayerDock {
             .on_hover_text(tr("clip-tip"))
             .changed()
         {
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(current, "Change layer clipping", |layer| match &mut layer
-                        .kind
-                    {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Change layer clipping", |layer| {
+                    match &mut layer.kind {
                         LayerKind::Paint(paint) => paint.clip_to_below = clip,
                         LayerKind::Group(group) => group.clip_to_below = clip,
-                    })
-                }),
-            );
+                    }
+                })
+            });
+            canvas.report(result);
         }
         if is_paint {
             let mut marked = reference;
@@ -1093,14 +1050,11 @@ impl LayerDock {
                 .on_hover_text(tr("reference-tip"))
                 .changed()
             {
-                report(
-                    refusal,
-                    canvas.edit(|session| {
-                        session.update_layer(current, "Reference layer", |layer| {
-                            layer.reference = marked
-                        })
-                    }),
-                );
+                let result = canvas.edit(|session| {
+                    session
+                        .update_layer(current, "Reference layer", |layer| layer.reference = marked)
+                });
+                canvas.report(result);
             }
         }
         let mut lock = locked;
@@ -1108,12 +1062,10 @@ impl LayerDock {
             .on_hover_text(tr("layer-lock-tip"))
             .changed()
         {
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(current, "Lock layer", |layer| layer.locked = lock)
-                }),
-            );
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Lock layer", |layer| layer.locked = lock)
+            });
+            canvas.report(result);
         }
 
         let shown = draft(&mut self.opacity, current, opacity);
@@ -1130,28 +1082,20 @@ impl LayerDock {
         *shown = value;
         // One undo step when the drag ends, as 2.2.13 commits on release.
         if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && value != opacity {
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
-                        LayerKind::Paint(paint) => paint.opacity = value,
-                        LayerKind::Group(group) => group.opacity = value,
-                    })
-                }),
-            );
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
+                    LayerKind::Paint(paint) => paint.opacity = value,
+                    LayerKind::Group(group) => group.opacity = value,
+                })
+            });
+            canvas.report(result);
             self.opacity = None;
         }
-        self.outline_controls(ui, canvas, current, refusal);
+        self.outline_controls(ui, canvas, current);
     }
 
     /// A paint layer's outline: whether it has one, how wide and what colour.
-    fn outline_controls(
-        &mut self,
-        ui: &mut Ui,
-        canvas: &mut Canvas,
-        current: LayerId,
-        refusal: &mut Option<String>,
-    ) {
+    fn outline_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
         let Some(LayerKind::Paint(paint)) = canvas
             .session()
             .document()
@@ -1161,24 +1105,22 @@ impl LayerDock {
             return;
         };
         let line = paint.outline;
-        let set = |canvas: &mut Canvas, refusal: &mut Option<String>, next: Option<Outline>| {
-            report(
-                refusal,
-                canvas.edit(|session| {
-                    session.update_layer(current, "Layer outline", |layer| {
-                        if let LayerKind::Paint(paint) = &mut layer.kind {
-                            paint.outline = next;
-                        }
-                    })
-                }),
-            );
+        let set = |canvas: &mut Canvas, next: Option<Outline>| {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Layer outline", |layer| {
+                    if let LayerKind::Paint(paint) = &mut layer.kind {
+                        paint.outline = next;
+                    }
+                })
+            });
+            canvas.report(result);
         };
         let mut on = line.is_some();
         if widgets::checkbox(ui, &mut on, tr("layer-outline"))
             .on_hover_text(tr("layer-outline-tip"))
             .changed()
         {
-            set(canvas, refusal, on.then_some(line.unwrap_or(NEW_OUTLINE)));
+            set(canvas, on.then_some(line.unwrap_or(NEW_OUTLINE)));
             self.outline_picking = false;
         }
         let Some(line) = line else {
@@ -1202,7 +1144,7 @@ impl LayerDock {
         *shown = width;
         if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && width != line.width
         {
-            set(canvas, refusal, Some(Outline { width, ..line }));
+            set(canvas, Some(Outline { width, ..line }));
             self.outline_width = None;
         }
 
@@ -1231,7 +1173,6 @@ impl LayerDock {
         if picked != line.color.0 && !ui.input(|input| input.pointer.any_down()) {
             set(
                 canvas,
-                refusal,
                 Some(Outline {
                     color: Rgba8(picked),
                     ..line
@@ -1367,6 +1308,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_layer_action_says_why_in_the_status_bar() {
+        // A clipped group holding a clipped layer cannot be ungrouped; the
+        // layers panel is not shown.
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas.edit(Session::add_layer).unwrap();
+        let clipped = canvas.session().current_layer();
+        canvas.edit(Session::add_group).unwrap();
+        let (Some(group), _) = canvas.session().document().position(clipped).unwrap() else {
+            panic!("the layer is put in the group");
+        };
+        canvas
+            .edit(|session| {
+                session.update_layer(clipped, "Clip", |layer| {
+                    if let LayerKind::Paint(paint) = &mut layer.kind {
+                        paint.clip_to_below = true;
+                    }
+                })?;
+                session.update_layer(group, "Clip", |layer| {
+                    if let LayerKind::Group(group) = &mut layer.kind {
+                        group.clip_to_below = true;
+                    }
+                })?;
+                session.select_layer(group)
+            })
+            .unwrap();
+        assert!(can(LayerAction::Ungroup, &canvas));
+        run(LayerAction::Ungroup, &mut canvas);
+        assert_eq!(canvas.notice(), Some(tr("ungroup-nested-clipping")));
+    }
+
+    #[test]
     fn a_layer_in_a_locked_group_is_marked_as_locked_by_it() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -1379,7 +1351,6 @@ mod tests {
             .edit(|session| session.update_layer(group, "Lock layer", |group| group.locked = true))
             .unwrap();
         let mut dock = LayerDock::default();
-        let mut refusal = None;
         let mut output = ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
@@ -1387,7 +1358,7 @@ mod tests {
             },
             |ui| {
                 ui.allocate_ui(vec2(300.0, 500.0), |ui| {
-                    dock.show(ui, &mut canvas, &mut refusal);
+                    dock.show(ui, &mut canvas);
                 });
             },
         );
@@ -1410,7 +1381,6 @@ mod tests {
         ctx.enable_accesskit();
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
         let mut dock = LayerDock::default();
-        let mut refusal = None;
         for width in (150..=460).step_by(10).map(|width| width as f32) {
             let mut output = ctx.run_ui(
                 RawInput {
@@ -1419,7 +1389,7 @@ mod tests {
                 },
                 |ui| {
                     ui.allocate_ui(vec2(width, 100.0), |ui| {
-                        dock.buttons(ui, &mut canvas, &mut refusal);
+                        dock.buttons(ui, &mut canvas);
                     });
                 },
             );
@@ -1447,7 +1417,6 @@ mod tests {
         canvas.edit(|session| session.add_layer()).unwrap();
         let current = canvas.session().current_layer();
         let mut dock = LayerDock::default();
-        let mut refusal = None;
         let mut frame = |canvas: &mut Canvas, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
                 RawInput {
@@ -1457,7 +1426,7 @@ mod tests {
                 },
                 |ui| {
                     ui.allocate_ui(vec2(300.0, 500.0), |ui| {
-                        dock.show(ui, canvas, &mut refusal);
+                        dock.show(ui, canvas);
                     });
                 },
             );
@@ -1545,14 +1514,13 @@ mod tests {
         update(&mut canvas, first, 1.0);
         update(&mut canvas, second, 0.5);
         let mut dock = LayerDock::default();
-        let mut refusal = None;
         let mut frame = |canvas: &mut Canvas| {
             let mut output = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
                     ..RawInput::default()
                 },
-                |ui| dock.properties(ui, canvas, current, &mut refusal),
+                |ui| dock.properties(ui, canvas, current),
             );
             output.textures_delta.clear();
         };

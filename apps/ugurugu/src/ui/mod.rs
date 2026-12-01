@@ -71,8 +71,6 @@ pub struct Panels {
     wobble_layer: bool,
     /// The document point under the pointer, for the status bar.
     pub pointer: Option<[f64; 2]>,
-    /// Why the last edit from the panels was refused.
-    refusal: Option<String>,
     /// The canvas or image size dialog, while open.
     resize: Option<resize::ImageSize>,
     /// The stroke properties dialog, while open.
@@ -119,7 +117,6 @@ impl Panels {
         self.document = shown;
         self.animation = None;
         self.wobble = None;
-        self.refusal = None;
     }
 
     pub fn with_native_menu(native_menu: bool) -> Self {
@@ -1792,10 +1789,7 @@ pub fn navigator(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, ro
 }
 
 pub fn layers(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
-    let Panels {
-        layers, refusal, ..
-    } = panels;
-    layers.show(ui, canvas, refusal);
+    panels.layers.show(ui, canvas);
 }
 
 /// The animation bar: play, the frame and frame count, the animation

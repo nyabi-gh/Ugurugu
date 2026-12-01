@@ -654,7 +654,7 @@ pub fn run(
         return;
     }
     if let Some(layer) = layer_action(action) {
-        layers::run(layer, canvas, &mut panels.refusal);
+        layers::run(layer, canvas);
         return;
     }
     if let Some(panel) = panel(action) {

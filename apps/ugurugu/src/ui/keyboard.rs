@@ -322,11 +322,7 @@ fn the_layer_brush_size_and_colour_keys_act() {
     assert_eq!(layers(&window), 3, "Ctrl+J duplicates it");
     window.key(ctrl, Key::E);
     assert_eq!(layers(&window), 2, "Ctrl+E merges it down");
-    assert!(
-        window.panels.refusal.is_none(),
-        "{:?}",
-        window.panels.refusal
-    );
+    assert_eq!(window.canvas.notice(), None);
     assert_eq!(window.canvas.session().undo_label(), Some("Merge down"));
 
     let width = |window: &Window| window.canvas.brushes().pen.width;
