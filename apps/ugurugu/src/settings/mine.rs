@@ -155,11 +155,15 @@ pub fn sync_tips(
             std::fs::rename(&temporary, &path)?;
         }
     }
+    // A tip left behind only takes space, so it does not keep the settings
+    // from being written.
     let kept = named(written);
     for name in named(base) {
         if !kept.contains(&name) {
             match std::fs::remove_file(folder.join(&name)) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!(%error, name, "a deleted brush's tip was not removed");
+                }
                 _ => {}
             }
         }
@@ -239,6 +243,21 @@ mod tests {
         sync_tips(&folder, &written, &Map::new(), &[]).unwrap();
         assert!(!file.exists());
         assert!(other.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_tip_that_cannot_be_removed_does_not_stop_the_settings() {
+        let folder = std::env::temp_dir().join(format!("ugu-tips-stuck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mine = vec![brush(1)];
+        let mut base = Map::new();
+        base.insert(KEY.to_owned(), to_json(&mine));
+        // A folder where the tip was: removing it as a file fails.
+        let stuck = tip_file(&folder, &mine[0].preset.brush.tip_image().unwrap());
+        std::fs::create_dir_all(&stuck).unwrap();
+        sync_tips(&folder, &base, &Map::new(), &[]).unwrap();
+        assert!(stuck.exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }
