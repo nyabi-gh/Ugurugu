@@ -387,10 +387,13 @@ pub fn ungroup(document: &Document, group: LayerId) -> Result<Vec<Change>, EditE
     if content.clip_to_below && content.children.iter().any(Layer::clip_to_below) {
         return Err(EditError::NestedClipping(group));
     }
+    // The layers a locked group locked stay locked without it.
+    let locked = document.layer(group).is_some_and(|layer| layer.locked);
     let mut changes: Vec<Change> = unexpose(document, group, None).into_iter().collect();
     changes.push(Change::RemoveLayer(group));
     changes.extend(content.children.iter().enumerate().map(|(offset, child)| {
         let mut layer = child.clone();
+        layer.locked |= locked;
         if content.clip_to_below {
             match &mut layer.kind {
                 LayerKind::Paint(paint) => paint.clip_to_below = true,

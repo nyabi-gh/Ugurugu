@@ -271,6 +271,27 @@ fn a_locked_group_locks_the_layers_in_it() {
 }
 
 #[test]
+fn ungrouping_a_locked_group_keeps_its_layers_locked() {
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    session.add_group().unwrap();
+    let (Some(group), _) = session.document().position(layer).unwrap() else {
+        panic!("the layer is put in the group");
+    };
+    lock(&mut session, group, true);
+    session.select_layer(group).unwrap();
+    session.ungroup().unwrap();
+    assert!(session.document().layer(group).is_none());
+    assert!(session.document().layer(layer).unwrap().locked);
+    session.select_layer(layer).unwrap();
+    assert_eq!(
+        session.begin_stroke(&tools, at(1.0, 1.0, 0.0)),
+        Err(StrokeRefused::LockedLayer)
+    );
+}
+
+#[test]
 fn nothing_is_pasted_or_placed_into_a_locked_group() {
     let mut session = session();
     let tools = Tools::default();
