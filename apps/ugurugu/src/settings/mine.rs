@@ -52,7 +52,13 @@ fn one(entry: &Value, tips: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<MyBrush>
     let object = entry.as_object()?;
     let id = PresetId::parse(object.get("id")?.as_str()?)
         .filter(|id| matches!(id, PresetId::Mine(_)))?;
-    let name = object.get("name")?.as_str()?.to_owned();
+    // As long as a name typed for it can be.
+    let name = object
+        .get("name")?
+        .as_str()?
+        .chars()
+        .take(ugu_core::document::limits::LAYER_NAME_CHARS)
+        .collect();
     let tip_name = object.get("tip")?.as_str()?;
     let tip = AssetId(parse_hex::<32>(tip_name)?);
     let png = tips(&format!("{tip_name}.png"))?;
@@ -60,7 +66,8 @@ fn one(entry: &Value, tips: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<MyBrush>
         return None;
     }
     let size = object.get("tipSize")?.as_array()?;
-    let size = [size.first()?.as_u64()?, size.get(1)?.as_u64()?].map(|edge| edge as u32);
+    let edge = |at: usize| u32::try_from(size.get(at)?.as_u64()?).ok();
+    let size = [edge(0)?, edge(1)?];
     if size.iter().any(|&edge| edge == 0 || edge > TIP_EDGE) {
         return None;
     }
@@ -230,6 +237,20 @@ mod tests {
         assert_eq!(parse(&value, &tips), mine);
         let other = |_: &str| Some(vec![1, 2, 3]);
         assert!(parse(&value, &other).is_empty());
+    }
+
+    #[test]
+    fn a_tip_size_past_32_bits_or_a_long_name_is_not_cut_to_fit() {
+        let mine = vec![brush(1)];
+        let png = mine[0].tip.png.to_vec();
+        let tips = |_: &str| Some(png.clone());
+        let mut value = to_json(&mine);
+        value[0]["tipSize"] = json!([(1u64 << 32) + 3, 2]);
+        assert!(parse(&value, &tips).is_empty());
+        let mut value = to_json(&mine);
+        let limit = ugu_core::document::limits::LAYER_NAME_CHARS;
+        value[0]["name"] = "a".repeat(limit + 5).into();
+        assert_eq!(parse(&value, &tips)[0].name, "a".repeat(limit));
     }
 
     #[test]
