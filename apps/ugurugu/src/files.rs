@@ -2318,7 +2318,8 @@ impl Files {
                 });
             },
         );
-        if cancel || modal.should_close() {
+        // A button's key pressed with Esc in one frame is the answer.
+        if choice.is_none() && (cancel || modal.should_close()) {
             self.confirm = None;
             self.forget(action);
         }
@@ -3170,6 +3171,39 @@ mod tests {
         assert_eq!(canvas.tab_count(), 1);
         files.release_held(&mut canvas);
         assert_eq!(canvas.file().path, Some(path));
+    }
+
+    #[test]
+    fn a_button_key_pressed_with_escape_is_the_answer() {
+        let (mut files, mut canvas, _events) = setup();
+        canvas.edit(Session::add_layer).unwrap();
+        canvas.open_tab(Document::new([8, 8]), true).unwrap();
+        canvas.edit(Session::add_layer).unwrap();
+        files.request(Action::Close, &mut canvas);
+        files.confirm = None;
+        files.proceed(Action::Close, &mut canvas);
+        assert_eq!(files.confirm, Some(Action::Close));
+        let ctx = egui::Context::default();
+        // Shown first, as a modal is when keys come.
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            files.confirm(ui.ctx(), &mut canvas);
+        });
+        output.textures_delta.clear();
+        let mut input = egui::RawInput::default();
+        for key in [egui::Key::Escape, egui::Key::N] {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let mut output = ctx.run_ui(input, |ui| files.confirm(ui.ctx(), &mut canvas));
+        output.textures_delta.clear();
+        // Don't Save, after Don't Save for the first tab: the window closes.
+        assert_eq!(files.confirm, None);
+        assert!(files.close);
     }
 
     #[test]
