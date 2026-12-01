@@ -1000,6 +1000,24 @@ fn too_many_entries_are_refused_before_the_directory_is_read() {
 }
 
 #[test]
+fn a_false_end_after_the_real_one_does_not_hide_its_count() {
+    // The ZIP reader passes over an end whose directory is not there and
+    // reads the one before it.
+    let over = crate::read::limits::ENTRIES as u64 + 1;
+    let mut bytes = central_directory_only(1, over);
+    bytes.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&0x7fff_0000u32.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    let refused = read_bytes(bytes);
+    assert!(
+        matches!(&refused, Err(ReadError::TooLarge(why)) if why == &format!("{over} entries")),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn more_frames_than_3_2_reads_are_named_as_required() {
     let mut document = sample();
     document.frames = 61;

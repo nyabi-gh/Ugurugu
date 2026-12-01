@@ -228,9 +228,11 @@ pub fn read_with<R: Read + Seek>(
     Ok((document, id, active))
 }
 
-/// How many entries the end of the central directory says the archive
-/// has, ZIP64's count when it defers to it; `None` when the end is not
-/// found, for the ZIP reader to refuse.
+/// The most entries any end of the central directory in the last 64 KiB
+/// says the archive has, ZIP64's count when one defers to it; `None` when
+/// no end is found, for the ZIP reader to refuse. The ZIP reader passes over
+/// an end it cannot use and reads one before it, so a false end after the
+/// real one must not lower the count.
 fn declared_entries<R: Read + Seek>(
     input: &mut R,
     file_bytes: u64,
@@ -246,32 +248,28 @@ fn declared_entries<R: Read + Seek>(
     let mut bytes = vec![0; tail as usize];
     input.read_exact(&mut bytes)?;
     let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
-    let Some(end) = (0..bytes.len().saturating_sub(21))
-        .rev()
-        .find(|&at| word(at) == END)
-    else {
-        return Ok(None);
-    };
-    let entries = u16::from_le_bytes([bytes[end + 10], bytes[end + 11]]);
-    if entries != u16::MAX {
-        return Ok(Some(u64::from(entries)));
+    let mut most = None;
+    for end in (0..bytes.len().saturating_sub(21)).filter(|&at| word(at) == END) {
+        let entries = u16::from_le_bytes([bytes[end + 10], bytes[end + 11]]);
+        let count = if entries != u16::MAX {
+            Some(u64::from(entries))
+        } else if end < 20 || word(end - 20) != LOCATOR {
+            None
+        } else {
+            let at = u64::from_le_bytes(bytes[end - 12..end - 4].try_into().expect("8 bytes"));
+            if at.checked_add(56).is_none_or(|last| last > file_bytes) {
+                None
+            } else {
+                input.seek(SeekFrom::Start(at))?;
+                let mut record = [0; 56];
+                input.read_exact(&mut record)?;
+                (u32::from_le_bytes(record[..4].try_into().expect("4 bytes")) == END64)
+                    .then(|| u64::from_le_bytes(record[32..40].try_into().expect("8 bytes")))
+            }
+        };
+        most = most.max(count);
     }
-    if end < 20 || word(end - 20) != LOCATOR {
-        return Ok(None);
-    }
-    let at = u64::from_le_bytes(bytes[end - 12..end - 4].try_into().expect("8 bytes"));
-    if at.checked_add(56).is_none_or(|last| last > file_bytes) {
-        return Ok(None);
-    }
-    input.seek(SeekFrom::Start(at))?;
-    let mut record = [0; 56];
-    input.read_exact(&mut record)?;
-    if u32::from_le_bytes(record[..4].try_into().expect("4 bytes")) != END64 {
-        return Ok(None);
-    }
-    Ok(Some(u64::from_le_bytes(
-        record[32..40].try_into().expect("8 bytes"),
-    )))
+    Ok(most)
 }
 
 fn read_up_to(input: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
