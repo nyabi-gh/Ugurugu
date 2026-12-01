@@ -19,3 +19,4 @@ pub mod placement;
 pub mod pointer;
 pub mod recent;
 pub mod session;
+mod subclass;

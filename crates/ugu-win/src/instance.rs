@@ -20,12 +20,14 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FindWindowExW, GetWindowThreadProcessId, IsIconic, SMTO_ABORTIFHUNG,
     SMTO_BLOCK, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, WM_COPYDATA,
     WM_NCDESTROY,
 };
+
+use crate::subclass::Subclass;
 
 const SUBCLASS_ID: usize = 0x5547_4F50;
 /// Marks a `WM_COPYDATA` as a document for this app.
@@ -152,9 +154,7 @@ type Receive = dyn FnMut(Option<PathBuf>) -> bool;
 
 /// Receives documents handed over to one window until dropped.
 pub struct DocumentReceiver {
-    hwnd: HWND,
-    /// Read by the subclass until `Drop` removes it.
-    _shared: Box<Shared>,
+    _subclass: Subclass<Shared>,
 }
 
 struct Shared {
@@ -175,27 +175,16 @@ impl DocumentReceiver {
         key: &str,
         receive: impl FnMut(Option<PathBuf>) -> bool + 'static,
     ) -> Result<Self, &'static str> {
-        let hwnd = hwnd as HWND;
-        let shared = Box::new(Shared {
+        let shared = Shared {
             key: key.encode_utf16().collect(),
             receive: std::cell::RefCell::new(Box::new(receive)),
-        });
-        let data = &*shared as *const Shared as usize;
-        // SAFETY: `shared` is boxed and outlives the subclass, which `Drop` removes.
-        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, data) } == 0 {
-            return Err("SetWindowSubclass failed");
-        }
+        };
+        // SAFETY: the caller's promise; `subclass_proc` reads a shared `Shared`.
+        let subclass =
+            unsafe { Subclass::install(hwnd as HWND, Some(subclass_proc), SUBCLASS_ID, shared) }?;
         Ok(Self {
-            hwnd,
-            _shared: shared,
+            _subclass: subclass,
         })
-    }
-}
-
-impl Drop for DocumentReceiver {
-    fn drop(&mut self) {
-        // SAFETY: removing a subclass from a destroyed window fails harmlessly.
-        unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass_proc), SUBCLASS_ID) };
     }
 }
 
@@ -208,9 +197,11 @@ unsafe extern "system" fn subclass_proc(
     data: usize,
 ) -> LRESULT {
     match message {
-        WM_COPYDATA => {
+        // Windows drops a null `lparam` sent from another process, but one
+        // sent from this process arrives as it is.
+        WM_COPYDATA if lparam != 0 => {
             // SAFETY: `data` is the `Shared` installed with this subclass,
-            // and `lparam` of `WM_COPYDATA` points at a `COPYDATASTRUCT`.
+            // and a non-null `lparam` of `WM_COPYDATA` points at a `COPYDATASTRUCT`.
             let (shared, copied) = unsafe {
                 (
                     &*(data as *const Shared),
@@ -269,7 +260,7 @@ mod tests {
     use std::rc::Rc;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SendMessageW, WNDCLASSW,
     };
 
     /// A hidden top-level window of a class only this test uses.
@@ -331,6 +322,22 @@ mod tests {
         // SAFETY: made above on this thread.
         unsafe { DestroyWindow(window) };
         assert!(!hand_over(&class, "data", None));
+    }
+
+    #[test]
+    fn a_copy_without_data_is_refused() {
+        let class = format!("UguruguInstanceNullTest{}", std::process::id());
+        let window = hidden_window(&class);
+        assert!(!window.is_null());
+        // SAFETY: the window belongs to this thread, which drops the receiver.
+        let receiver =
+            unsafe { DocumentReceiver::install(window as isize, "data", |_| true) }.unwrap();
+        // SAFETY: the window belongs to this thread.
+        let answer = unsafe { SendMessageW(window, WM_COPYDATA, 0, 0) };
+        assert_eq!(answer, 0);
+        drop(receiver);
+        // SAFETY: made above on this thread.
+        unsafe { DestroyWindow(window) };
     }
 
     #[test]

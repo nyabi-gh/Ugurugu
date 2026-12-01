@@ -7,16 +7,16 @@
 //! before answering.
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_NCDESTROY};
+
+use crate::subclass::Subclass;
 
 const SUBCLASS_ID: usize = 0x5547_4F45;
 
 /// Calls back as the session ends, until dropped.
 pub struct SessionEnd {
-    hwnd: HWND,
-    /// Read by the subclass until `Drop` removes it.
-    _ending: Box<Ending>,
+    _subclass: Subclass<Ending>,
 }
 
 type Ending = std::cell::RefCell<Box<dyn FnMut()>>;
@@ -32,24 +32,13 @@ impl SessionEnd {
         hwnd: isize,
         ending: impl FnMut() + 'static,
     ) -> Result<Self, &'static str> {
-        let hwnd = hwnd as HWND;
-        let ending: Box<Ending> = Box::new(std::cell::RefCell::new(Box::new(ending)));
-        let data = &*ending as *const Ending as usize;
-        // SAFETY: `ending` is boxed and outlives the subclass, which `Drop` removes.
-        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, data) } == 0 {
-            return Err("SetWindowSubclass failed");
-        }
+        let ending: Ending = std::cell::RefCell::new(Box::new(ending));
+        // SAFETY: the caller's promise; `subclass_proc` reads a shared `Ending`.
+        let subclass =
+            unsafe { Subclass::install(hwnd as HWND, Some(subclass_proc), SUBCLASS_ID, ending) }?;
         Ok(Self {
-            hwnd,
-            _ending: ending,
+            _subclass: subclass,
         })
-    }
-}
-
-impl Drop for SessionEnd {
-    fn drop(&mut self) {
-        // SAFETY: removing a subclass from a destroyed window fails harmlessly.
-        unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass_proc), SUBCLASS_ID) };
     }
 }
 

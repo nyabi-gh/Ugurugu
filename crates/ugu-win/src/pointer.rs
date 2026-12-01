@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::Input::Pointer::{
     POINTER_FLAG_INCONTACT, POINTER_FLAG_SECONDBUTTON, POINTER_FLAG_THIRDBUTTON, POINTER_INFO,
     POINTER_PEN_INFO,
 };
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_ROTATION,
     PEN_MASK_TILT_X, PEN_MASK_TILT_Y, PT_MOUSE, PT_PEN, PT_TOUCH, PT_TOUCHPAD, WM_NCDESTROY,
@@ -41,6 +41,7 @@ use ugu_platform_types::pointer::{
 };
 
 use crate::clock;
+use crate::subclass::Subclass;
 
 const SUBCLASS_ID: usize = 0x5547_5550;
 const PEN_PRESSURE_MAX: f32 = 1024.0;
@@ -60,8 +61,7 @@ pub fn enable_mouse_in_pointer() -> Result<(), PointerError> {
 
 /// Collects pointer events of one window until dropped.
 pub struct PointerInput {
-    hwnd: HWND,
-    shared: Box<Shared>,
+    subclass: Subclass<Shared>,
 }
 
 struct Shared {
@@ -84,29 +84,20 @@ impl PointerInput {
     /// `hwnd` must be a live window owned by the calling thread, which must
     /// also be the thread that drops the returned value.
     pub unsafe fn install(hwnd: isize) -> Result<Self, PointerError> {
-        let hwnd = hwnd as HWND;
-        let shared = Box::new(Shared {
+        let shared = Shared {
             events: RefCell::new(Vec::new()),
             last_keys: RefCell::new(HashMap::new()),
             last_mouse: RefCell::new(HashMap::new()),
-        });
-        let data = &*shared as *const Shared as usize;
-        // SAFETY: `shared` is boxed and outlives the subclass, which `Drop` removes.
-        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, data) } == 0 {
-            return Err(PointerError("SetWindowSubclass failed"));
-        }
-        Ok(Self { hwnd, shared })
+        };
+        // SAFETY: the caller's promise; `subclass_proc` reads a shared `Shared`.
+        let subclass =
+            unsafe { Subclass::install(hwnd as HWND, Some(subclass_proc), SUBCLASS_ID, shared) }
+                .map_err(PointerError)?;
+        Ok(Self { subclass })
     }
 
     pub fn drain(&self) -> Vec<PointerEvent> {
-        std::mem::take(&mut *self.shared.events.borrow_mut())
-    }
-}
-
-impl Drop for PointerInput {
-    fn drop(&mut self) {
-        // SAFETY: removing a subclass from a destroyed window fails harmlessly.
-        unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass_proc), SUBCLASS_ID) };
+        std::mem::take(&mut *self.subclass.data().events.borrow_mut())
     }
 }
 
