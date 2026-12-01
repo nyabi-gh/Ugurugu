@@ -149,9 +149,12 @@ pub fn pixel_sizes(picture: [u32; 2]) -> Vec<u32> {
         .collect()
 }
 
-/// How many times `size` enlarges `canvas`, 1 for its own; `None` when shrunk.
+/// How many whole times `size` enlarges `canvas`, 1 for its own; `None`
+/// for any other size.
 pub fn times(canvas: [u32; 2], size: [u32; 2]) -> Option<u32> {
-    (size[0] >= canvas[0]).then(|| size[0] / canvas[0])
+    let times = size[0] / canvas[0];
+    let enlarged = |side: u32| u64::from(side) * u64::from(times);
+    (times > 0 && canvas.map(enlarged) == size.map(u64::from)).then_some(times)
 }
 
 /// Premultiplied RGBA8 `pixels` of `from` made `to`: shrunk by averaging,
@@ -953,6 +956,8 @@ mod tests {
         assert_eq!(times(canvas, [2400, 1600]), Some(4));
         assert_eq!(times(canvas, canvas), Some(1));
         assert_eq!(times(canvas, fit(canvas, 256)), None);
+        // A side that stays at one pixel does not make a shrink an enlargement.
+        assert_eq!(times([1, 3000], fit([1, 3000], 256)), None);
     }
 
     #[test]
