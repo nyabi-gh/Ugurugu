@@ -89,6 +89,7 @@ pub const LAYER: &[Entry] = &[
     Do(A::LayerDown),
     Gap,
     Do(A::ShowLayer),
+    Do(A::LockLayer),
     Do(A::DeleteLayer),
 ];
 
@@ -336,6 +337,7 @@ fn layer_action(action: Action) -> Option<LayerAction> {
         A::LayerUp => LayerAction::Up,
         A::LayerDown => LayerAction::Down,
         A::ShowLayer => LayerAction::ShowOrHide,
+        A::LockLayer => LayerAction::Lock,
         A::DeleteLayer => LayerAction::Delete,
         _ => return None,
     })
@@ -798,6 +800,7 @@ pub fn run(
         | A::LayerUp
         | A::LayerDown
         | A::ShowLayer
+        | A::LockLayer
         | A::DeleteLayer => unreachable!("handled above"),
     }
 }

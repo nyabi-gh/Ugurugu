@@ -326,6 +326,7 @@ animation-folder-name = 动画 { $number }
 cel-name = 单元格 { $number }
 layer-merge = 向下合并
 layer-delete = 删除图层
+layer-lock-unlock = 锁定或解锁图层
 layer-show-hide = 显示或隐藏图层
 brush-smaller = 缩小画笔
 brush-larger = 放大画笔

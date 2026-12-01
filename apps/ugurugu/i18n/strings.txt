@@ -324,6 +324,7 @@ animation-folder-name | Animation %1 | 애니메이션 %1 | アニメーショ�
 cel-name | Cel %1 | 셀 %1 | セル %1 | 单元格 %1 | args=number
 layer-merge | Merge with layer below | 아래 레이어와 병합 | 下のレイヤーと結合 | 向下合并
 layer-delete | Delete layer | 레이어 삭제 | レイヤーを削除 | 删除图层
+layer-lock-unlock | Lock or unlock layer | 레이어 잠금 또는 풀기 | レイヤーのロック・解除 | 锁定或解锁图层
 layer-show-hide | Show or hide layer | 레이어 표시 또는 숨기기 | レイヤーの表示・非表示 | 显示或隐藏图层
 brush-smaller | Smaller brush | 브러시 작게 | ブラシを小さく | 缩小画笔
 brush-larger | Larger brush | 브러시 크게 | ブラシを大きく | 放大画笔

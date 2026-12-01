@@ -326,6 +326,7 @@ animation-folder-name = Animation { $number }
 cel-name = Cel { $number }
 layer-merge = Merge with layer below
 layer-delete = Delete layer
+layer-lock-unlock = Lock or unlock layer
 layer-show-hide = Show or hide layer
 brush-smaller = Smaller brush
 brush-larger = Larger brush

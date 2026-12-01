@@ -451,6 +451,7 @@ actions! {
     LayerUp "moveLayerUp" "layer-up" [ctrl(Key::CloseBracket)] [];
     LayerDown "moveLayerDown" "layer-down" [ctrl(Key::OpenBracket)] [];
     ShowLayer "showLayer" "layer-show-hide" [plain(Key::H)] [];
+    LockLayer "lockLayer" "layer-lock-unlock" [] [];
     DeleteLayer "deleteLayer" "layer-delete" [ctrl(Key::Delete)] [];
     Escape "escapeCanvas" "escape-canvas" [plain(Key::Escape)] [];
     Settings "settings" "edit-settings" [ctrl(Key::Comma)] [];

@@ -326,6 +326,7 @@ animation-folder-name = アニメーション { $number }
 cel-name = セル { $number }
 layer-merge = 下のレイヤーと結合
 layer-delete = レイヤーを削除
+layer-lock-unlock = レイヤーのロック・解除
 layer-show-hide = レイヤーの表示・非表示
 brush-smaller = ブラシを小さく
 brush-larger = ブラシを大きく

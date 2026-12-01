@@ -272,6 +272,7 @@ pub enum LayerAction {
     Up,
     Down,
     ShowOrHide,
+    Lock,
     Delete,
 }
 
@@ -288,7 +289,9 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
         .and_then(|(parent, index)| Some((command::siblings(document, parent)?.len(), index)))
         .unwrap_or((0, 0));
     match action {
-        LayerAction::Add | LayerAction::AddGroup | LayerAction::ShowOrHide => true,
+        LayerAction::Add | LayerAction::AddGroup | LayerAction::ShowOrHide | LayerAction::Lock => {
+            true
+        }
         LayerAction::Ungroup => matches!(layer.kind, LayerKind::Group(_)),
         LayerAction::Duplicate => session.can_duplicate_layer(),
         LayerAction::MergeDown => merge_refusal(document, current).is_none(),
@@ -323,6 +326,20 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
             };
             canvas.edit(|session| {
                 session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
+            })
+        }
+        LayerAction::Lock => {
+            let id = canvas.session().current_layer();
+            let Some(locked) = canvas
+                .session()
+                .document()
+                .layer(id)
+                .map(|layer| !layer.locked)
+            else {
+                return;
+            };
+            canvas.edit(|session| {
+                session.update_layer(id, "Lock layer", |layer| layer.locked = locked)
             })
         }
         LayerAction::Delete => canvas.edit(Session::remove_layer),
@@ -1374,6 +1391,25 @@ mod tests {
             .unwrap();
         dock.refresh_thumbnails(&ctx, &canvas);
         assert_eq!(dock.thumbnails[&LayerId(1)].paper, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn the_layer_menu_locks_and_unlocks_the_layer_in_one_step() {
+        assert!(crate::ui::actions::LAYER.iter().any(|entry| matches!(
+            entry,
+            crate::ui::actions::Entry::Do(crate::shortcuts::Action::LockLayer)
+        )));
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let layer = canvas.session().current_layer();
+        let locked = |canvas: &Canvas| canvas.session().document().locked(layer);
+        assert!(can(LayerAction::Lock, &canvas));
+        run(LayerAction::Lock, &mut canvas);
+        assert!(locked(&canvas));
+        assert_eq!(canvas.session().undo_label(), Some("Lock layer"));
+        // Still on for a locked layer, to unlock it.
+        assert!(can(LayerAction::Lock, &canvas));
+        run(LayerAction::Lock, &mut canvas);
+        assert!(!locked(&canvas));
     }
 
     #[test]
