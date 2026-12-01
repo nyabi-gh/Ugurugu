@@ -373,9 +373,14 @@ impl ColorDock {
                 Rect::from_min_size(pair.min + egui::vec2(24.0, 22.0), egui::vec2(40.0, 34.0));
             let front = Rect::from_min_size(pair.min, egui::vec2(48.0, 42.0));
             let previous = self.previous.unwrap_or(Rgba8([255, 255, 255, 255]));
-            let back_response = ui
-                .interact(back, ui.id().with("previous colour"), Sense::click())
-                .on_hover_text(tr("color-pair-tip"));
+            // The rear swatch's corner under the current one is not its own:
+            // a press there is on the current colour.
+            let mut back_response =
+                ui.interact(back, ui.id().with("previous colour"), Sense::click());
+            let under_front = |at: Option<Pos2>| at.is_some_and(|at| front.contains(at));
+            if !under_front(back_response.hover_pos()) {
+                back_response = back_response.on_hover_text(tr("color-pair-tip"));
+            }
             back_response.widget_info(|| {
                 let names = [("current", hex(picked)), ("previous", hex(previous))];
                 egui::WidgetInfo::labeled(
@@ -408,7 +413,7 @@ impl ColorDock {
             if back_response.has_focus() {
                 crate::widgets::focus_ring(painter, back, theme::radius::CONTROL);
             }
-            if back_response.clicked() {
+            if back_response.clicked() && !under_front(back_response.interact_pointer_pos()) {
                 self.swap(canvas);
             }
             ui.vertical(|ui| {
@@ -513,6 +518,74 @@ fn transparent_swatch(ui: &mut Ui, canvas: &mut Canvas) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_on_the_current_colour_does_not_swap_it() {
+        use egui::accesskit::{Role, TreeUpdate};
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let mut dock = ColorDock::default();
+        let mut shape = ColorField::Square;
+        let mut frame = |canvas: &mut Canvas, events: Vec<Event>| -> TreeUpdate {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 700.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| dock.show(ui, canvas, &mut shape, Some(600.0)));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        frame(&mut canvas, Vec::new());
+        let tree = frame(&mut canvas, Vec::new());
+        // The pair's button is the rear swatch; its top left is under the
+        // current colour's lower right corner.
+        let (_, pair) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label().is_some_and(|label| label.contains('#'))
+            })
+            .expect("the colour pair");
+        let bounds = pair.bounds().unwrap();
+        let click = |at: Pos2| {
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            [
+                vec![Event::PointerMoved(at)],
+                vec![press(true)],
+                vec![press(false)],
+                vec![],
+            ]
+        };
+        let color = canvas.tools().color;
+        let covered = Pos2::new(bounds.x0 as f32 + 4.0, bounds.y0 as f32 + 4.0);
+        for events in click(covered) {
+            frame(&mut canvas, events);
+        }
+        assert_eq!(
+            canvas.tools().color,
+            color,
+            "the current colour was clicked"
+        );
+        let rear = Pos2::new(bounds.x1 as f32 - 4.0, bounds.y1 as f32 - 4.0);
+        for events in click(rear) {
+            frame(&mut canvas, events);
+        }
+        assert_ne!(
+            canvas.tools().color,
+            color,
+            "the previous colour was clicked"
+        );
+    }
 
     #[test]
     fn the_triangle_gives_saturation_and_value_as_2_2_13_s() {
