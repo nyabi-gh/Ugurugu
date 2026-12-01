@@ -127,6 +127,8 @@ pub enum DocumentError {
     Section(LayerId),
     /// An operation refers to a stroke, mask or image that is not stored.
     MissingData(LayerId),
+    /// An image or selection is placed with a transform that is not finite.
+    Transform(LayerId),
     /// Keys or exposures are out of order, past the last frame or outside
     /// the limits, or an exposure shows a layer outside its folder.
     Animation(LayerId),
@@ -154,6 +156,7 @@ impl std::fmt::Display for DocumentError {
             Self::TooManyOperations(count) => write!(f, "{count} operations is over the limit"),
             Self::Section(id) => write!(f, "layer {} has an invalid isolated section", id.0),
             Self::MissingData(id) => write!(f, "layer {} refers to data that is not stored", id.0),
+            Self::Transform(id) => write!(f, "layer {} has a transform that is not finite", id.0),
             Self::Animation(id) => write!(f, "layer {} has invalid keys or exposures", id.0),
             Self::OutlineWidth(id, width) => {
                 write!(f, "layer {} has outline width {width}", id.0)
@@ -361,6 +364,11 @@ impl Walk<'_> {
             if !stored {
                 return Err(DocumentError::MissingData(id));
             }
+            if let Op::PlaceImage { transform, .. } | Op::TransformSelection { transform, .. } = op
+                && !transform.0.iter().all(|value| value.is_finite())
+            {
+                return Err(DocumentError::Transform(id));
+            }
             if let Op::Isolated(section) = op {
                 let canvas_change = section
                     .ops
@@ -383,7 +391,7 @@ impl Walk<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::{MaskId, Sampling, Section, StrokeId};
+    use crate::ops::{Affine, MaskId, Sampling, Section, StrokeId};
     use crate::store::{Brush, BrushEngine, Point, Stroke};
 
     fn paint_layer(id: u32, ops: Vec<Op>, size: [u32; 2]) -> Layer {
@@ -650,5 +658,31 @@ mod tests {
         }));
         document.layers = vec![paint_layer(1, vec![cropping], [64, 64])];
         assert_eq!(document.validate(), Err(DocumentError::Section(LayerId(1))));
+    }
+
+    #[test]
+    fn transforms_must_be_finite() {
+        let mut document = Document::new([64, 64]);
+        document.store.masks.insert(
+            MaskId(1),
+            crate::store::Mask {
+                bounds: [0, 0, 8, 8],
+                bits: vec![0xff; 8].into(),
+            },
+        );
+        let moved = |transform| Op::TransformSelection {
+            mask: MaskId(1),
+            transform,
+            sampling: Sampling::Smooth,
+            keep_source: false,
+        };
+        document.layers = vec![paint_layer(1, vec![moved(Affine::IDENTITY)], [64, 64])];
+        assert_eq!(document.validate(), Ok(()));
+        let broken = Affine([1.0, 0.0, f64::NAN, 0.0, 1.0, 0.0]);
+        document.layers = vec![paint_layer(1, vec![moved(broken)], [64, 64])];
+        assert_eq!(
+            document.validate(),
+            Err(DocumentError::Transform(LayerId(1)))
+        );
     }
 }
