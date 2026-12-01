@@ -93,7 +93,10 @@ impl Canvas {
         let started = std::time::Instant::now();
         self.notice = None;
         if let Err(error) = self.edit(|session| session.paste(clip)) {
-            self.notice = Some(format!("{} {error}", crate::i18n::tr("paste-failed")));
+            self.notice = Some(super::failed_because(
+                crate::i18n::tr("paste-failed"),
+                &error,
+            ));
         }
         tracing::debug!(ms = started.elapsed().as_secs_f64() * 1000.0, "clip pasted");
     }
@@ -102,9 +105,11 @@ impl Canvas {
     pub fn place_image(&mut self, id: AssetId, asset: Asset) {
         self.notice = None;
         if let Err(error) = self.edit(|session| session.place_image(id, asset)) {
+            tracing::warn!(%error, "an image was not placed");
             self.notice = Some(format!(
-                "{}: {error}",
-                crate::i18n::tr("insert-image-failed")
+                "{}: {}",
+                crate::i18n::tr("insert-image-failed"),
+                super::edit_reason(&error)
             ));
         }
     }

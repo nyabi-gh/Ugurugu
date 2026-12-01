@@ -271,6 +271,38 @@ fn a_locked_group_locks_the_layers_in_it() {
 }
 
 #[test]
+fn nothing_is_pasted_or_placed_into_a_locked_group() {
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    draw(&mut session, &tools, 10.0, 60.0);
+    session.select_all().unwrap();
+    let clip = session.copy().unwrap();
+    session.add_group().unwrap();
+    let (Some(group), _) = session.document().position(layer).unwrap() else {
+        panic!("the layer is put in the group");
+    };
+    lock(&mut session, group, true);
+    let before = session.document().clone();
+    assert_eq!(session.paste(&clip), Err(EditError::Locked(group)));
+    let asset = ugu_core::store::Asset {
+        size: [40, 20],
+        png: std::sync::Arc::from(&b"png"[..]),
+    };
+    assert_eq!(
+        session.place_image(ugu_core::ops::AssetId([5; 32]), asset),
+        Err(EditError::Locked(group))
+    );
+    assert_eq!(*session.document(), before);
+    assert_eq!(session.current_layer(), layer);
+    // A layer locked on its own takes one above it.
+    lock(&mut session, group, false);
+    lock(&mut session, layer, true);
+    assert!(matches!(session.paste(&clip), Ok(Outcome::Committed(_))));
+    assert!(session.pending().is_some());
+}
+
+#[test]
 fn a_locked_layer_keeps_its_keys() {
     let mut session = session();
     let layer = session.current_layer();

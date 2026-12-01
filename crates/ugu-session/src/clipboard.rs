@@ -60,15 +60,18 @@ impl Session {
             String,
         ) -> (LayerId, Vec<Change>, Option<Selection>),
     ) -> Result<Outcome, EditError> {
-        self.settle()?;
-        self.drop_live();
-        self.lasso = None;
         let (parent, index) = self
             .document()
             .position(self.layer)
             .map_or((None, self.document().layers.len()), |(parent, index)| {
                 (parent, index + 1)
             });
+        if let Some(parent) = parent {
+            self.unlocked(parent)?;
+        }
+        self.settle()?;
+        self.drop_live();
+        self.lasso = None;
         let name = self.name_of(
             crate::Named::Layer,
             command::next_layer_id(self.document()).0,
