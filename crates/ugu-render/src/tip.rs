@@ -31,9 +31,13 @@ impl std::fmt::Debug for Tip {
 }
 
 impl Tip {
-    /// A tip of `alpha`, rows of `size[0]` from the top.
+    /// A tip of `alpha`, rows of `size[0]` from the top; empty without
+    /// texels.
     pub fn new(size: [usize; 2], alpha: Vec<u8>) -> Self {
         assert_eq!(alpha.len(), size[0] * size[1]);
+        if size.contains(&0) {
+            return Self::empty();
+        }
         let mut levels = vec![Level { size, alpha }];
         while let Some(last) = levels.last().filter(|level| level.size != [1, 1]) {
             levels.push(last.halved());
@@ -188,6 +192,13 @@ pub(crate) mod tests {
             })
             .collect();
         ugu_io::import::from_rgba([24, 12], rgba, [24, 12]).unwrap()
+    }
+
+    #[test]
+    fn a_tip_without_texels_covers_nothing() {
+        for size in [[0, 4], [3, 0], [0, 0]] {
+            assert_eq!(Tip::new(size, Vec::new()).size(), [0, 0]);
+        }
     }
 
     #[test]
