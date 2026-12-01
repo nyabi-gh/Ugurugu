@@ -6,6 +6,7 @@
 //! (decisions.md section 3). A brush that cannot be read, or whose tip is
 //! missing or not what its name says, is left out and logged.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -147,12 +148,17 @@ pub fn sync_tips(
             continue;
         };
         let path = tip_file(folder, &id);
-        if !path.exists() {
+        let png = &brush.tip.png;
+        // A file named by the tip's hash with its length is taken as that
+        // tip; one cut short by a crash is written again.
+        let written = std::fs::metadata(&path).is_ok_and(|file| file.len() == png.len() as u64);
+        if !written {
             std::fs::create_dir_all(folder)?;
-            let mut temporary = path.clone().into_os_string();
-            temporary.push(format!(".{}.tmp", std::process::id()));
-            std::fs::write(&temporary, &brush.tip.png)?;
-            std::fs::rename(&temporary, &path)?;
+            ugu_io::save::replace_with(&path, &ugu_platform::file::replace_file, |mut file, _| {
+                file.write_all(png)?;
+                Ok(())
+            })
+            .map_err(std::io::Error::other)?;
         }
     }
     // A tip left behind only takes space, so it does not keep the settings
@@ -243,6 +249,20 @@ mod tests {
         sync_tips(&folder, &written, &Map::new(), &[]).unwrap();
         assert!(!file.exists());
         assert!(other.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_cut_short_tip_is_written_again() {
+        let folder = std::env::temp_dir().join(format!("ugu-tips-short-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mine = vec![brush(1)];
+        let file = tip_file(&folder, &mine[0].preset.brush.tip_image().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, &mine[0].tip.png[..8]).unwrap();
+        sync_tips(&folder, &Map::new(), &Map::new(), &mine).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), mine[0].tip.png.to_vec());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
