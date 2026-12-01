@@ -2096,6 +2096,7 @@ impl Files {
             || !self.found.is_empty()
             || self.new_document.is_some()
             || self.animation_dialog.is_some()
+            || self.image_dialog.is_some()
     }
 
     /// The question about work left by a window no longer running, while
@@ -3168,6 +3169,35 @@ mod tests {
         files.proceed(Action::CloseTab, &mut canvas);
         assert_eq!(canvas.tab_count(), 1);
         files.release_held(&mut canvas);
+        assert_eq!(canvas.file().path, Some(path));
+    }
+
+    #[test]
+    fn a_document_arriving_while_a_pixel_export_is_asked_about_waits() {
+        let (mut files, mut canvas, events) = setup();
+        let path = folder("held-pixel").join("large.ugurugu");
+        ugu_io::save::save(
+            &Document::new([3000, 3000]),
+            [4; 16],
+            &path,
+            &ugu_platform::file::replace_file,
+        )
+        .unwrap();
+        let mut pixel = Document::new([32, 32]);
+        pixel.pixel = true;
+        canvas.open_tab(pixel, true).unwrap();
+        let asked = canvas.generation();
+        files.export_image(&canvas);
+        assert!(files.image_dialog.is_some());
+
+        // The choice indexes this canvas's sizes; a larger one has fewer.
+        files.open_path(path.clone(), &mut canvas);
+        assert_eq!(files.held.len(), 1);
+        files.release_held(&mut canvas);
+        assert_eq!(canvas.generation(), asked);
+        files.image_dialog = None;
+        files.release_held(&mut canvas);
+        files.handle(next(&events), &mut canvas);
         assert_eq!(canvas.file().path, Some(path));
     }
 
