@@ -144,6 +144,9 @@ pub fn apply(
 /// The list of tabs on the left, and the room the tab shown takes.
 const SIDEBAR: f32 = 156.0;
 const CONTENT: egui::Vec2 = egui::vec2(540.0, 400.0);
+/// The narrowest the tab shown gets in a narrow window: its rows' controls
+/// and a short title.
+const LEAST_CONTENT: f32 = 280.0;
 /// Between the list and the tab shown, with a line in the middle.
 const GAP: f32 = theme::space::XXL;
 /// Between the cards and the scroll bar.
@@ -183,7 +186,11 @@ pub fn show(
     let modal = egui::Modal::new(egui::Id::new("settings dialog"))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(SIDEBAR + 2.0 * GAP + 1.0 + CONTENT.x);
+            // Narrower in a narrow window, so the dialog stays on screen.
+            let beside = SIDEBAR + 2.0 * GAP + 1.0 + 2.0 * f32::from(widgets::DIALOG_MARGIN);
+            let room = ui.ctx().content_rect().width() - beside - theme::space::L;
+            let content = room.clamp(LEAST_CONTENT, CONTENT.x);
+            ui.set_width(SIDEBAR + 2.0 * GAP + 1.0 + content);
             ui.label(
                 egui::RichText::new(tr("settings-title"))
                     .size(theme::TITLE)
@@ -212,7 +219,7 @@ pub fn show(
                 line = ui.cursor().left() + 0.5;
                 ui.add_space(1.0 + GAP);
                 ui.vertical(|ui| {
-                    ui.set_width(CONTENT.x);
+                    ui.set_width(content);
                     ui.label(
                         egui::RichText::new(dialog.tab.title())
                             .size(theme::HEADING)
@@ -226,7 +233,7 @@ pub fn show(
                     if dialog.tab == Tab::Shortcuts {
                         let top = ui.cursor().top();
                         ui.scope(|ui| {
-                            ui.set_max_width(CONTENT.x - f32::from(GUTTER));
+                            ui.set_max_width(content - f32::from(GUTTER));
                             shortcuts_header(ui, dialog, canvas, &mut settings, typed);
                         });
                         height -= ui.cursor().top() - top;

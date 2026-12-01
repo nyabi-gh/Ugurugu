@@ -27,6 +27,8 @@ struct Window {
     settings: Store,
     panels: Panels,
     tree: Option<TreeUpdate>,
+    /// The window's size in points.
+    size: egui::Vec2,
 }
 
 impl Window {
@@ -42,6 +44,7 @@ impl Window {
             settings: Store::open(None),
             panels: Panels::default(),
             tree: None,
+            size: vec2(1600.0, 900.0),
         };
         window.frame(Vec::new());
         window.frame(Vec::new());
@@ -50,7 +53,7 @@ impl Window {
 
     fn frame(&mut self, events: Vec<Event>) {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             focused: true,
             ..RawInput::default()
@@ -269,6 +272,20 @@ fn a_dialog_from_a_menu_closes_on_escape_and_gives_the_focus_back() {
     window.frame(Vec::new());
     assert!(!window.dialog());
     assert_eq!(window.label(), tr("menu-edit"));
+}
+
+#[test]
+fn the_settings_fit_a_narrow_window() {
+    let mut window = Window::new();
+    window.size = vec2(640.0, 700.0);
+    window.frame(Vec::new());
+    window.key(Modifiers::COMMAND, Key::Comma);
+    assert!(window.dialog());
+    let shown = window
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::new("settings dialog")))
+        .expect("the settings dialog");
+    assert!(shown.width() <= 640.0, "{shown:?}");
 }
 
 #[test]
