@@ -1449,12 +1449,32 @@ Step 'A locked layer refuses edits and stays locked when saved' {
     }
     $lockedInFile = ([regex]::Matches($json, '"locked"\s*:\s*true')).Count
 
+    # Copied from the locked layer, to paste into the locked group below.
+    Invoke-Named $process 'Layer 1'
+    Send-Keys $process '^a'
+    Send-Keys $process '^c'
+    Invoke-Named $process 'Layer 2'
+
     # A group shows the checkbox too, and its row the mark once locked.
     # Adding the group leaves the layer in it current.
     Invoke-Named $process $words['layer-add-group']
     Invoke-Named $process 'Group 1'
     Invoke-Named $process $words['layer-lock']
     $groupShot = Save-Screen 'lock-group'
+    # Pasted beside the layer in the locked group, nothing is added.
+    $layerNames = {
+        Read-Automation {
+            $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            @($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '^Layer \d+$' } | Sort-Object -Unique)
+        } 15 'the layer names'
+    }
+    Invoke-Named $process 'Layer 2'
+    $before = @(& $layerNames)
+    Send-Keys $process '^v'
+    $pasteNotice = Test-Named $process "$($words['paste-failed']) $($words['edit-locked'])"
+    $pasted = @(& $layerNames).Count -ne $before.Count
+    $pasteShot = Save-Screen 'lock-paste-notice'
     # Rows by the middle of their marks, the group's on its name's row.
     $groupMarks = Read-Automation {
         $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
@@ -1483,13 +1503,15 @@ Step 'A locked layer refuses edits and stays locked when saved' {
 
     $detail = ("ink {0} at x {1}; mark {2}; after a stroke: ink {3}, notice {4}; after the move tool: x {5}, notice {6}; " +
         "merge enabled {7}; locked in file {8}; marks with a locked group {9}, one on its row {11}, fainter in it {12}; " +
-        "motion fields off {13}; mark after reopening {10}; " +
-        "$lockShot; $drawShot; $moveTool; $moveShot; $mergeShot; $groupShot; $reopenShot") -f $drawn.Count, $drawn.Centre, $mark,
-        $afterDraw.Count, $drawNotice, $afterMove.Centre, $moveNotice, $mergeEnabled, $lockedInFile, $groupMarks.Count, $reopenedMark, $groupMarked, $fainter, $fieldsOff
+        "motion fields off {13}; paste into the locked group: notice {14}, layers {16}, one added {15}; mark after reopening {10}; " +
+        "$lockShot; $drawShot; $moveTool; $moveShot; $mergeShot; $groupShot; $pasteShot; $reopenShot") -f $drawn.Count, $drawn.Centre, $mark,
+        $afterDraw.Count, $drawNotice, $afterMove.Centre, $moveNotice, $mergeEnabled, $lockedInFile, $groupMarks.Count, $reopenedMark, $groupMarked, $fainter, $fieldsOff,
+        $pasteNotice, $pasted, $before.Count
     $unchanged = $drawn.Count -gt 0 -and [Math]::Abs($afterDraw.Count - $drawn.Count) -le $drawn.Count * 0.02 -and
         [Math]::Abs($afterMove.Centre - $drawn.Centre) -le 3
     if (-not ($unchanged -and $mark -and $drawNotice -and $moveNotice -and -not $mergeEnabled -and
-            $lockedInFile -eq 1 -and $groupMarks.Count -eq 2 -and $groupMarked -and $fainter -and $fieldsOff -and $reopenedMark)) {
+            $lockedInFile -eq 1 -and $groupMarks.Count -eq 2 -and $groupMarked -and $fainter -and $fieldsOff -and
+            $pasteNotice -and $before.Count -ge 2 -and -not $pasted -and $reopenedMark)) {
         throw $detail
     }
     $detail
@@ -1611,6 +1633,16 @@ Step 'An image brush tip from the layer' {
     [Native]::RightClick()
     Start-Sleep -Milliseconds 500
     Invoke-Named $process $words['brush-delete']
+    # Closed before confirming, the menu opens again from the start.
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 500
+    [Native]::Glide([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
+    Start-Sleep -Milliseconds 300
+    [Native]::RightClick()
+    Start-Sleep -Milliseconds 500
+    $askedAgain = (Test-Named $process $words['brush-delete']) -and -not (Test-Named $process $words['brush-delete-confirm'])
+    $reopenedShot = Save-Screen 'tip-menu-reopened'
+    Invoke-Named $process $words['brush-delete']
     Invoke-Named $process $words['brush-delete-confirm']
     $gone = -not (Test-Named $process 'Leaf')
     # The brush in use was the one deleted, so the panel follows the first
@@ -1621,11 +1653,11 @@ Step 'An image brush tip from the layer' {
     Stop-Apps
 
     $detail = ("cards named Layer 1: {0}; angle field {1}; ink across a sideways stroke at 0° {2}, at 90° {3}; " +
-        "across a downward stroke that follows it {4}, while drawing {5}; renamed {6}; deleted {7}, empty note {8}; " +
-        "$mineShot; $turnedShot; $drawingShot; $followShot; $menuShot; $renamedShot; $deletedShot") -f $cards.Count, $angleField,
-        $atZero, $atNinety, $following, $whileDrawing, $renamed, $gone, $empty
+        "across a downward stroke that follows it {4}, while drawing {5}; renamed {6}; menu reopened from the start {9}; deleted {7}, empty note {8}; " +
+        "$mineShot; $turnedShot; $drawingShot; $followShot; $menuShot; $renamedShot; $reopenedShot; $deletedShot") -f $cards.Count, $angleField,
+        $atZero, $atNinety, $following, $whileDrawing, $renamed, $gone, $empty, $askedAgain
     if (-not ($cards.Count -eq 1 -and $angleField -and $atZero -gt 0 -and $atNinety -gt $atZero * 3 -and
-            $following -gt 0 -and $following -lt $atNinety / 3 -and $whileDrawing -gt 0 -and $renamed -and $gone -and $empty)) {
+            $following -gt 0 -and $following -lt $atNinety / 3 -and $whileDrawing -gt 0 -and $renamed -and $askedAgain -and $gone -and $empty)) {
         throw $detail
     }
     $detail

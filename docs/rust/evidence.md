@@ -2958,3 +2958,14 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 **결론:** 원래 크기에서 이미지 팁 문서는 둥근 팁 문서의 2.7~2.9배다(Apple M4에서 흔들리며 본 약 두 배보다 크다). 작게 그리는 재생에서는 그리는 화소가 줄어 1/2에서 2.3배, 1/4에서 1.7배다. 이미지 dab 몫 안에서 둘째 단계 읽기가 약 3할, 회전한 경계 상자가 1할 남짓이고, 나머지는 화소마다 표 하나를 읽는 둥근 dab과 팁 좌표로 되돌려 텍스처를 읽는 이미지 dab의 차이다(가설: 화소당 연산과 분기 수. 프로파일러로 보지 않았다). 두 단계를 섞는 읽기는 그대로 둔다(decisions.md 3절): 원래 크기와 작은 재생이 같은 코드를 쓰고, 한 단계만 읽어 얻는 것은 프레임의 약 2할이고, 그 대신 팁이 한 화소보다 촘촘한 단계를 읽어 작은 dab에서 무늬가 깨질 수 있다(가설, 화면으로 견주지 않았다). 줄일 길은 backlog B3-219에 있다.
 
 **화면(Windows Sandbox, gui.ps1의 "An image brush tip from the layer"와 "A locked layer refuses edits and stays locked when saved", 이 가지의 release):** 레이어 잠금 단계는 통과했다. 속성의 "Lock layer" 체크박스가 켜지고 줄에 자물쇠가 보이며, 잠근 그룹은 자기 줄에 자물쇠를, 안의 레이어는 흐린 자물쇠를 보인다. 팁 단계는 40px 펜으로 그은 200px 가로선을 편집 > 브러시 팁으로 등록하고 120px로 그었다. 4px 열의 어두운 화소는 가로 획에서 0° 92, 90° 455(90°는 간격 30px마다 선 막대), 획을 따라 도는 세로 획을 가로지르는 4px 행에서 92, 그리는 중 88이었다. 첫 실행은 이름 바꾸기에서 실패했다. 내 브러시 메뉴는 egui 0.36의 `Response::context_menu`라 닫기 규칙이 `CloseOnClick`이어서, 메뉴 안의 이름 칸을 누르면 메뉴가 닫혔다("브러시 지우기"도 같은 규칙으로 닫는다. 코드로만 봤다). 친 이름은 단축키로 들어가 지우개가 골라졌다. 메뉴 밖을 누를 때만 닫히게(`CloseOnClickOutside`) 고친 뒤 이름 바꾸기·지우기·빈 목록 안내까지 통과했다(`ui::brushes` 시험은 고치기 전 코드에서 실패한다). 지금 쓰던 브러시를 지우면 패널이 첫 기본 브러시의 분류로 바뀐다. 실제 펜과 필압으로는 그리지 않았다.
+
+## 150. 3.7.2 검토 수정의 화면 확인 (2026-12-01)
+
+**방법:** Windows Sandbox, `pre-3.7.2` 가지(main `fabbfed` 위)의 release, gui.ps1의 "A locked layer refuses edits and stays locked when saved"와 "An image brush tip from the layer"를 `-Only`로(약 6분). 두 단계에 #230의 수정을 보는 검사를 더했다.
+
+**결과:** 둘 다 통과.
+- 잠긴 레이어에서 Ctrl+A·Ctrl+C로 복사한 뒤, 잠근 그룹 안의 레이어를 골라 Ctrl+V: 상태 표시줄에 "The clipboard content could not be pasted. The layer, or a group holding it, is locked."가 나오고 레이어 이름은 두 개 그대로였다(스크린샷으로도 Group 1·Layer 2·Layer 1뿐).
+- 내 브러시 메뉴에서 "브러시 지우기"를 누르고 Esc로 닫은 뒤 다시 열면 이름 칸과 "브러시 지우기"가 보이고 확인 단추는 없었다. 그 뒤 지우기·확인으로 지워졌다.
+- 나머지 검사(잠금 표시·거절·저장, 팁 각도·획 따라 돌기·이름 바꾸기)는 evidence 149절과 같은 값으로 통과했다(0° 80, 90° 450, 획 따라 92, 그리는 중 88).
+
+대기 중인 변형을 둔 채 브러시 팁을 등록하는 것과 채운 도형·이미지 팁의 경계 상자는 headless 시험(`canvas::brush_tip`, `ugu-session`, `ugu-render` `dab`)으로만 보았다.
