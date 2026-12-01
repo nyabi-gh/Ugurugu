@@ -280,7 +280,7 @@ Ugurugu 3.0(Rust)의 설계 결정과 2.2.13(C++)과 일부러 다르게 한 점
 | 기본 키는 3.0 키(Ctrl+Shift+S, Ctrl+Q, Ctrl+Shift+E, Ctrl+T, Ctrl+Shift+T)이고, 2.2.13이 쓰던 Windows 표준 키(Alt+Backspace, Ctrl+Shift+Z, Shift+Delete, Ctrl/Shift+Insert, Ctrl+=)는 별칭 | 다른 기본 키 | — | M5-5 |
 | 꺼진 동작의 단축키는 키를 가져가지 않는다 | 같음 | — | M5-14 |
 | 두 동작이 같은 키를 가지면 사용자가 고른 쪽이 기본값보다 먼저 가진다(둘 다 골랐거나 둘 다 기본값이면 `Action::ALL`의 앞쪽) | 앞쪽 | 새 판이 더한 기본 단축키(3.1.0 도형 U)가 전 판에서 고른 키를 가져가지 않게 | 2026-10-14 |
-| 키보드 전용 조작: F10·Alt 단독·Alt+F/E/V/T/W, 메뉴 ←→, 대화상자 첫 컨트롤 포커스와 닫을 때 되돌림, 도크 경계 ←→. 색 도크 `#AARRGGBB` 입력 칸. 메뉴 항목 접근 글자는 없다 | 색 휠은 포인터 전용, 접근 글자 있음 | 키보드만으로 색을 고른다 | M5-14 |
+| 키보드 전용 조작: F10·Alt 단독·Alt+F/E/V/T/W, 메뉴 ←→, 대화상자 첫 컨트롤 포커스와 닫을 때 되돌림(버튼만 있는 질문은 답하는 버튼, `widgets::default_button`), 도크 경계 ←→. 오른쪽 클릭 메뉴는 포커스에서 Shift+F10(`widgets::context_menu`, egui에 메뉴 키가 없다). 화살표를 쓰는 컨트롤은 포커스가 있는 동안 화살표를 가져 포커스가 옮겨 가지 않는다(`widgets::keep_arrows`). 오른쪽에 붙는 버튼 줄은 보이는 순서로 Tab이 간다(`widgets::right_row`). 색 도크 `#AARRGGBB` 입력 칸. 메뉴 항목 접근 글자는 없다 | 색 휠은 포인터 전용, 접근 글자 있음 | 키보드만으로 색을 고른다 | M5-14 |
 | 접근성은 UI Automation 노출(모든 조작 요소에 이름)과 키보드 조작까지. Narrator 청취 검증은 범위 밖, egui TextEdit SetValue 미지원은 받아들인다 | — | UIA는 자동 시험·돋보기·음성 액세스에 쓰인다 | scope, m0-close 4절 |
 | 도움말 메뉴(F1 도움말 창, 업데이트 확인, 정보). 도움말 창은 메인 창 가운데 | 같음 | — | M6-5, M6-11 |
 | 진단 표시(지연·어댑터·F9 장치 손실)는 `UGURUGU_DIAGNOSTICS=1`일 때만 | — | — | m0-close 1절 |
