@@ -429,8 +429,8 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         // As 2.2.13: without the animation there is nothing to animate.
         A::Animate | A::ExportGif | A::ExportWebP => canvas.animation_allowed(),
         A::NextTab | A::PreviousTab => canvas.tab_count() > 1,
-        A::ToggleKey => has_layer(canvas),
-        A::NewCel => session.folder().is_some(),
+        A::ToggleKey => can_toggle_key(canvas),
+        A::NewCel => can_add_cel(canvas),
         A::AnimationFolder => has_layer(canvas) && session.pending().is_none(),
         // A drawing that moves keeps them on, so it can be seen why.
         A::AnimationTools => !animated(canvas),
@@ -466,6 +466,20 @@ pub fn sync_animation_tools(canvas: &mut Canvas, layout: &mut Layout) {
 fn has_layer(canvas: &Canvas) -> bool {
     let session = canvas.session();
     session.document().layer(session.current_layer()).is_some()
+}
+
+/// Whether the current layer can take or lose a key on this frame.
+pub fn can_toggle_key(canvas: &Canvas) -> bool {
+    let session = canvas.session();
+    has_layer(canvas) && !session.document().locked(session.current_layer())
+}
+
+/// Whether the current animation folder can take a new cel.
+pub fn can_add_cel(canvas: &Canvas) -> bool {
+    let session = canvas.session();
+    session
+        .folder()
+        .is_some_and(|folder| !session.document().locked(folder))
 }
 
 /// Whether a menu shows it as on, for those that turn something on.
@@ -688,7 +702,7 @@ pub fn run(
         A::PixelMode => {
             let on = !canvas.session().pixel_mode();
             let result = canvas.edit(|session| session.set_pixel_mode(on));
-            panels.report(result);
+            canvas.report(result);
         }
         A::SelectAll => {
             canvas.edit_settled(Session::select_all);
@@ -706,7 +720,8 @@ pub fn run(
         A::FlipHorizontal => canvas.flip(true),
         A::FlipVertical => canvas.flip(false),
         A::ApplyTransform if canvas.sizing().is_some() => {
-            panels.report(canvas.apply_sizing());
+            let result = canvas.apply_sizing();
+            canvas.report(result);
         }
         A::ApplyTransform => {
             canvas.apply_pending();
@@ -741,11 +756,11 @@ pub fn run(
         A::OnionSkin => canvas.set_onion_skin(!canvas.onion_skin()),
         A::AnimationFolder => {
             let result = canvas.edit(Session::make_animation_folder);
-            panels.report(result);
+            canvas.report(result);
         }
         A::NewCel => {
             let result = canvas.edit(Session::new_cel);
-            panels.report(result);
+            canvas.report(result);
         }
         A::SmallerBrush => canvas.step_brush_size(false),
         A::LargerBrush => canvas.step_brush_size(true),
@@ -946,6 +961,33 @@ mod tests {
             seen.len() > 20,
             "the bars, the rail and the selection's buttons"
         );
+    }
+
+    #[test]
+    fn adding_a_key_or_cel_is_off_on_a_locked_layer() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let layout = Layout {
+            animation_tools: true,
+            ..Layout::default()
+        };
+        let first = canvas.session().current_layer();
+        canvas.edit(Session::make_animation_folder).unwrap();
+        let folder = canvas.session().folder().unwrap();
+        assert!(enabled(A::ToggleKey, &canvas, &layout));
+        assert!(enabled(A::NewCel, &canvas, &layout));
+        let lock = |canvas: &mut Canvas, id, locked| {
+            canvas
+                .edit(|session| session.update_layer(id, "Lock", |layer| layer.locked = locked))
+                .unwrap();
+        };
+        lock(&mut canvas, folder, true);
+        assert!(!enabled(A::ToggleKey, &canvas, &layout));
+        assert!(!enabled(A::NewCel, &canvas, &layout));
+        // The cel locked alone still lets the folder take a new one.
+        lock(&mut canvas, folder, false);
+        lock(&mut canvas, first, true);
+        assert!(!enabled(A::ToggleKey, &canvas, &layout));
+        assert!(enabled(A::NewCel, &canvas, &layout));
     }
 
     #[test]

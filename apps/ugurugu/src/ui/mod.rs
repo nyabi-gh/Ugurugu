@@ -32,7 +32,7 @@ use crate::canvas::OnionSettings;
 use crate::i18n::args;
 use std::sync::Arc;
 use ugu_core::document::{LayerKind, limits};
-use ugu_core::edit::{EditError, Outcome};
+use ugu_core::edit::EditError;
 use ugu_core::motion::frame_in_cycle;
 
 use ugu_core::ops::{Affine, MotionStyle, Sampling, Wobble};
@@ -133,18 +133,6 @@ impl Panels {
     pub fn set_layout(&mut self, layout: Layout) {
         self.layout = layout;
         self.docks.replaced();
-    }
-
-    /// Reports a refused edit until the next edit that goes through.
-    fn report(&mut self, result: Result<Outcome, EditError>) {
-        match result {
-            Ok(Outcome::Committed(_)) => self.refusal = None,
-            Ok(Outcome::NoChange) => {}
-            Err(error) => {
-                tracing::warn!(%error, "edit refused");
-                self.refusal = Some(error.to_string());
-            }
-        }
     }
 }
 
@@ -1586,13 +1574,14 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         )
         .on_hover_text(tr("wobble-follow-tip"));
         if follow.clicked() {
-            panels.report(canvas.edit(|session| {
+            let result = canvas.edit(|session| {
                 session.update_layer(current, "Follow drawing settings", |layer| {
                     if let LayerKind::Paint(paint) = &mut layer.kind {
                         paint.wobble = None;
                     }
                 })
-            }));
+            });
+            canvas.report(result);
         }
     }
     widgets::panel_heading(ui, tr("wobble"));
@@ -1738,7 +1727,7 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         } else {
             canvas.edit(|session| session.set_animation(frames, fps, value))
         };
-        panels.report(result);
+        canvas.report(result);
     }
 }
 
@@ -1817,7 +1806,7 @@ pub fn animation_bar(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         let track = animation_controls(ui, canvas, panels);
         if !canvas.is_playing() && panels.layout.animation_tools {
             ui.add_space(theme::space::XS);
-            timeline::rows(ui, canvas, panels, track);
+            timeline::rows(ui, canvas, track);
         }
     });
 }
@@ -1919,7 +1908,7 @@ fn animation_controls(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panel
         if ended && let Some((count, speed)) = panels.animation.take() {
             let result =
                 canvas.edit(|session| session.set_animation(count.round() as u32, speed, wobble));
-            panels.report(result);
+            canvas.report(result);
         }
         let tip = widgets::with_key(tr("bar-hide-tip"), &panels.keys.text(Action::AnimationBar));
         let glyph = actions::button_glyph(Action::AnimationBar);
@@ -1990,7 +1979,8 @@ fn animation_buttons(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
     };
     let tip = widgets::with_key(text, &keys.text(Action::ToggleKey));
     let glyph = actions::button_glyph(Action::ToggleKey);
-    if widgets::icon_button_tip(ui, glyph, 20.0, text, &tip, true).clicked() {
+    let can_toggle = actions::can_toggle_key(canvas);
+    if widgets::icon_button_tip(ui, glyph, 20.0, text, &tip, can_toggle).clicked() {
         canvas.toggle_key();
     }
     let tip = widgets::with_key(
@@ -2007,14 +1997,14 @@ fn animation_buttons(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
     );
     if folder.clicked() {
         let result = canvas.edit(Session::make_animation_folder);
-        panels.report(result);
+        canvas.report(result);
     }
-    let in_folder = canvas.session().folder().is_some();
+    let can_add = actions::can_add_cel(canvas);
     let tip = widgets::with_key(tr("cel-new"), &panels.keys.text(Action::NewCel));
     let glyph = actions::button_glyph(Action::NewCel);
-    if widgets::icon_button_tip(ui, glyph, 20.0, tr("cel-new"), &tip, in_folder).clicked() {
+    if widgets::icon_button_tip(ui, glyph, 20.0, tr("cel-new"), &tip, can_add).clicked() {
         let result = canvas.edit(Session::new_cel);
-        panels.report(result);
+        canvas.report(result);
     }
 }
 

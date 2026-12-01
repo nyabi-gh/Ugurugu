@@ -95,7 +95,7 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
     if apply {
         let color = Rgba8(dialog.color());
         let result = canvas.edit(|session| session.set_background(color));
-        panels.report(result);
+        canvas.report(result);
         close = true;
     }
     if close || modal.should_close() {

@@ -2541,6 +2541,21 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
     }
 }
 
+impl Canvas {
+    /// Says in the status bar why an edit from a menu, panel or dialog was
+    /// refused, until the next one goes through.
+    pub fn report(&mut self, result: Result<Outcome, EditError>) {
+        match result {
+            Ok(Outcome::Committed(_)) => self.notice = None,
+            Ok(Outcome::NoChange) => {}
+            Err(error) => {
+                tracing::warn!(%error, "edit refused");
+                self.notice = Some(edit_reason(&error).to_owned());
+            }
+        }
+    }
+}
+
 /// `failed`, then why; the error itself goes to the log.
 pub(crate) fn failed_because(failed: &str, error: &EditError) -> String {
     tracing::warn!(%error, failed, "an edit was refused");
@@ -2613,6 +2628,22 @@ mod tests {
             .unwrap();
         assert!(canvas.cut().is_some());
         assert_ne!(canvas.session().revision(), revision);
+    }
+
+    #[test]
+    fn an_edit_refused_from_a_panel_says_why_in_the_status_bar_until_one_goes_through() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let layer = canvas.session().current_layer();
+        canvas
+            .edit(|session| session.update_layer(layer, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        let result = canvas.edit(|session| session.remove_key(layer, 0));
+        canvas.report(result);
+        assert_eq!(canvas.notice(), Some(tr("edit-locked")));
+        let result =
+            canvas.edit(|session| session.set_background(ugu_core::ops::Rgba8([0, 0, 0, 255])));
+        canvas.report(result);
+        assert_eq!(canvas.notice(), None);
     }
 
     #[test]

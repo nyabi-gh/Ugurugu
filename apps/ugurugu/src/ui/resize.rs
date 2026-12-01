@@ -167,7 +167,8 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
     );
     if apply {
         let (size, sampling) = (dialog.size, dialog.sampling);
-        panels.report(canvas.edit(|session| session.resample_image(size, sampling)));
+        let result = canvas.edit(|session| session.resample_image(size, sampling));
+        canvas.report(result);
         close = true;
     }
     if close || modal.should_close() {
@@ -183,12 +184,7 @@ const SIZING_WIDTH: f32 = 340.0;
 /// window, over the right dock, and can be moved; the canvas takes no
 /// presses under it. Tells the canvas where it is, so that the document is
 /// placed clear of it.
-pub fn sizing_window(
-    ctx: &egui::Context,
-    canvas_area: egui::Rect,
-    canvas: &mut Canvas,
-    panels: &mut Panels,
-) {
+pub fn sizing_window(ctx: &egui::Context, canvas_area: egui::Rect, canvas: &mut Canvas) {
     if canvas.sizing().is_none() {
         return;
     }
@@ -242,7 +238,8 @@ pub fn sizing_window(
         ]);
     }
     if apply {
-        panels.report(canvas.apply_sizing());
+        let result = canvas.apply_sizing();
+        canvas.report(result);
     } else if cancel || !open {
         canvas.cancel_sizing();
     }

@@ -183,7 +183,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
             super::pose_overlay(ui, canvas);
             super::brush_cursor(ui, canvas);
             super::selection_actions(ui, canvas, panels);
-            super::resize::sizing_window(ui.ctx(), ui.max_rect(), canvas, panels);
+            super::resize::sizing_window(ui.ctx(), ui.max_rect(), canvas);
             let ppp = f64::from(ui.ctx().pixels_per_point());
             let area = ui.max_rect();
             panels.pointer = ui

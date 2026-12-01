@@ -15,8 +15,6 @@ use crate::i18n::{args, tr, tr_with};
 use crate::theme;
 use crate::widgets;
 
-use super::Panels;
-
 const ROW: f32 = 22.0;
 
 /// What a row shows.
@@ -27,7 +25,7 @@ enum Row {
 
 /// The rows, under the bar's controls; `track` is the scrubber's span, which
 /// the frames line up with.
-pub fn rows(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, track: egui::Rangef) {
+pub fn rows(ui: &mut egui::Ui, canvas: &mut Canvas, track: egui::Rangef) {
     let session = canvas.session();
     let document = session.document();
     let current = session.current_layer();
@@ -46,8 +44,8 @@ pub fn rows(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, track: 
     }
     for row in rows {
         match row {
-            Row::Keys(id) => keys_row(ui, canvas, panels, id, track),
-            Row::Cels(id) => cels_row(ui, canvas, panels, id, track),
+            Row::Keys(id) => keys_row(ui, canvas, id, track),
+            Row::Cels(id) => cels_row(ui, canvas, id, track),
         }
     }
 }
@@ -137,13 +135,7 @@ fn stepped(ui: &egui::Ui, response: &egui::Response, current: u32, frames: u32) 
     (step != 0).then(|| (i64::from(current) + step).rem_euclid(i64::from(frames)) as u32)
 }
 
-fn keys_row(
-    ui: &mut egui::Ui,
-    canvas: &mut Canvas,
-    panels: &mut Panels,
-    id: LayerId,
-    track: egui::Rangef,
-) {
+fn keys_row(ui: &mut egui::Ui, canvas: &mut Canvas, id: LayerId, track: egui::Rangef) {
     let session = canvas.session();
     let document = session.document();
     let Some(layer) = document.layer(id) else {
@@ -151,6 +143,7 @@ fn keys_row(
     };
     let frames = document.frames;
     let current = frame_in_cycle(session.frame(), frames);
+    let locked = document.locked(id);
     let keys: Vec<(u32, Ease)> = layer
         .keys()
         .keys
@@ -221,6 +214,7 @@ fn keys_row(
             .find(|frame| *frame == slots.at(x))
     };
     if response.drag_started()
+        && !locked
         && let Some(pointer) = response.interact_pointer_pos()
         && let Some(frame) = key_under(pointer.x)
     {
@@ -236,7 +230,7 @@ fn keys_row(
         ) {
             let to = slots.at(pointer.x);
             let result = canvas.edit(|session| session.move_key(id, from, to));
-            panels.report(result);
+            canvas.report(result);
             canvas.go_to_frame(to);
         }
     } else if (response.clicked() || (response.dragged() && dragging.is_none()))
@@ -267,17 +261,19 @@ fn keys_row(
             .find(|(each, _)| *each == frame)
             .map_or(Ease::Linear, |(_, ease)| *ease);
         let before = ease;
-        widgets::choice(ui, &mut ease, Ease::Linear, tr("ease-linear"));
-        widgets::choice(ui, &mut ease, Ease::Smooth, tr("ease-smooth"));
-        widgets::choice(ui, &mut ease, Ease::Hold, tr("ease-hold"));
+        ui.add_enabled_ui(!locked, |ui| {
+            widgets::choice(ui, &mut ease, Ease::Linear, tr("ease-linear"));
+            widgets::choice(ui, &mut ease, Ease::Smooth, tr("ease-smooth"));
+            widgets::choice(ui, &mut ease, Ease::Hold, tr("ease-hold"));
+        });
         if ease != before {
             let result = canvas.edit(|session| session.set_ease(id, frame, ease));
-            panels.report(result);
+            canvas.report(result);
         }
         let width = widgets::menu_item_width(ui, tr("key-remove"), "");
-        if widgets::menu_item(ui, width, tr("key-remove"), "", None, true).clicked() {
+        if widgets::menu_item(ui, width, tr("key-remove"), "", None, !locked).clicked() {
             let result = canvas.edit(|session| session.remove_key(id, frame));
-            panels.report(result);
+            canvas.report(result);
             ui.close();
         }
     });
@@ -299,13 +295,7 @@ fn spans(exposures: &[Exposure], frames: u32) -> Vec<(u32, u32, Option<LayerId>)
     spans
 }
 
-fn cels_row(
-    ui: &mut egui::Ui,
-    canvas: &mut Canvas,
-    panels: &mut Panels,
-    folder: LayerId,
-    track: egui::Rangef,
-) {
+fn cels_row(ui: &mut egui::Ui, canvas: &mut Canvas, folder: LayerId, track: egui::Rangef) {
     let session = canvas.session();
     let document = session.document();
     let Some(layer) = document.layer(folder) else {
@@ -316,6 +306,7 @@ fn cels_row(
     };
     let frames = document.frames;
     let current = frame_in_cycle(session.frame(), frames);
+    let locked = document.locked(folder);
     let exposures = group.cels.clone().unwrap_or_default();
     let children: Vec<(LayerId, String)> = group
         .children
@@ -407,9 +398,10 @@ fn cels_row(
         let exposed =
             ugu_core::keys::exposed(&exposures, frame_in_cycle(canvas.session().frame(), frames));
         for (id, name) in &children {
-            if widgets::menu_item(ui, width, name, "", Some(exposed == Some(*id)), true).clicked() {
+            let checked = Some(exposed == Some(*id));
+            if widgets::menu_item(ui, width, name, "", checked, !locked).clicked() {
                 let result = canvas.edit(|session| session.expose(Some(*id)));
-                panels.report(result);
+                canvas.report(result);
                 ui.close();
             }
         }
@@ -419,17 +411,17 @@ fn cels_row(
             tr("cel-empty"),
             "",
             Some(exposed.is_none()),
-            true,
+            !locked,
         )
         .clicked()
         {
             let result = canvas.edit(|session| session.expose(None));
-            panels.report(result);
+            canvas.report(result);
             ui.close();
         }
-        if widgets::menu_item(ui, width, tr("cel-new"), "", None, true).clicked() {
+        if widgets::menu_item(ui, width, tr("cel-new"), "", None, !locked).clicked() {
             let result = canvas.edit(Session::new_cel);
-            panels.report(result);
+            canvas.report(result);
             ui.close();
         }
     });
@@ -438,6 +430,113 @@ fn cels_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menus_of_a_locked_layer_s_rows_change_nothing() {
+        use egui::accesskit::{Role, TreeUpdate};
+        use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+        use ugu_core::document::Document;
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let cel = canvas.session().current_layer();
+        canvas.toggle_key();
+        canvas.edit(Session::make_animation_folder).unwrap();
+        let folder = canvas.session().folder().unwrap();
+        canvas.edit(|session| session.select_layer(cel)).unwrap();
+        let frame = |canvas: &mut Canvas, events: Vec<Event>| -> TreeUpdate {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let track = egui::Rangef::new(100.0, 580.0);
+            let mut output = ctx.run_ui(input, |ui| rows(ui, canvas, track));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        // The menu of the row named `row`, opened at its first slot, and
+        // whether each of `items` in it can be chosen.
+        let menu = |canvas: &mut Canvas, row: &str, items: &[&str]| -> Vec<bool> {
+            frame(canvas, Vec::new());
+            let tree = frame(canvas, Vec::new());
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label().is_some_and(|label| label.starts_with(row)))
+                .and_then(|(_, node)| node.bounds())
+                .expect("the row");
+            let at = Pos2::new(
+                bounds.x0 as f32 + 2.0,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let mut tree = tree;
+            for events in [
+                vec![Event::PointerMoved(at)],
+                vec![press(true)],
+                vec![press(false)],
+                vec![],
+            ] {
+                tree = frame(canvas, events);
+            }
+            let shown = items
+                .iter()
+                .map(|item| {
+                    let (_, node) = tree
+                        .nodes
+                        .iter()
+                        .find(|(_, node)| node.role() != Role::Label && node.label() == Some(*item))
+                        .unwrap_or_else(|| panic!("no {item}"));
+                    !node.is_disabled()
+                })
+                .collect();
+            let escape = [true, false].map(|pressed| Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            frame(canvas, escape.to_vec());
+            frame(canvas, Vec::new());
+            shown
+        };
+        let lock = |canvas: &mut Canvas, id, locked| {
+            canvas
+                .edit(|session| session.update_layer(id, "Lock", |layer| layer.locked = locked))
+                .unwrap();
+        };
+        let keys = tr_with(
+            "timeline-keys-name",
+            &args([("layer", "Layer 1".to_owned()), ("count", "1".to_owned())]),
+        );
+        let folder_name = canvas
+            .session()
+            .document()
+            .layer(folder)
+            .unwrap()
+            .name
+            .clone();
+        let cels = &tr_with(
+            "timeline-cels-name",
+            &args([("folder", folder_name), ("cel", "Layer 1".to_owned())]),
+        );
+        let key_items = [tr("ease-hold"), tr("key-remove")];
+        let cel_items = [tr("cel-empty"), tr("cel-new")];
+        assert_eq!(menu(&mut canvas, &keys, &key_items), [true, true]);
+        assert_eq!(menu(&mut canvas, cels, &cel_items), [true, true]);
+        lock(&mut canvas, folder, true);
+        assert_eq!(menu(&mut canvas, &keys, &key_items), [false, false]);
+        assert_eq!(menu(&mut canvas, cels, &cel_items), [false, false]);
+    }
 
     #[test]
     fn each_exposure_holds_until_the_next_and_the_last_round_the_loop() {
