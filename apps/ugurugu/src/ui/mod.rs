@@ -478,6 +478,9 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
             0,
         )
         .on_hover_text(tr("stroke-fade-tip"));
+    }
+    // A shape is drawn with the pen's brush, its tip included.
+    if matches!(tool, Tool::Pen | Tool::Shape) && !pixel {
         if let ugu_core::store::TipShape::Image { angle, follow, .. } = settings.preset.brush.tip {
             let (mut turned, mut following) = (angle, follow);
             slider_row(
@@ -513,9 +516,13 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         );
         settings.stabilizer = stabilization / 100.0;
     }
-    // A pixel brush never antialiases. Unlike 2.2.13's, whose erasers
-    // always antialias, an eraser has the choice too.
-    if matches!(tool, Tool::Pen | Tool::Eraser | Tool::Shape) && !pixel {
+    // A pixel brush never antialiases, nor a soft or image tip. Unlike
+    // 2.2.13's, whose erasers always antialias, an eraser has the choice
+    // too. A shape's switch is also its fill's edge.
+    let antialias_counts = ugu_render::dab::antialias_counts(&settings.preset.brush);
+    if !pixel
+        && (tool == Tool::Shape || (matches!(tool, Tool::Pen | Tool::Eraser) && antialias_counts))
+    {
         widgets::check_row(
             ui,
             tr("antialiasing"),
@@ -2164,6 +2171,56 @@ pub fn status_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tool_settings_show_what_the_brush_draws_with() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let mut panels = Panels::default();
+        let shown = |canvas: &mut Canvas, panels: &mut Panels| -> Vec<String> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 900.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let mut names = Vec::new();
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(input.clone(), |ui| tool_settings(ui, canvas, panels));
+                output.textures_delta.clear();
+                let tree = output.platform_output.accesskit_update.unwrap();
+                names = tree
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, node)| node.label().map(str::to_owned))
+                    .collect();
+            }
+            names
+        };
+        let has = |names: &[String], key: &'static str| names.iter().any(|name| name == tr(key));
+        let tip = ugu_io::import::from_rgba([2, 2], [0, 0, 0, 255].repeat(4), [512, 512]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(1, "Leaf".to_owned(), tip);
+        let preset = mine.preset;
+        canvas.tools_mut().mine.push(mine);
+        canvas.choose_preset(Tool::Pen, preset);
+        let pen = shown(&mut canvas, &mut panels);
+        assert!(has(&pen, "tip-angle-name"), "{pen:?}");
+        // An image tip is not antialiased: the switch would do nothing.
+        assert!(!has(&pen, "antialiasing-name"), "{pen:?}");
+        // A shape is drawn with the pen's brush and its tip, and the switch
+        // is its fill's edge.
+        canvas.choose_tool(Tool::Shape);
+        let shape = shown(&mut canvas, &mut panels);
+        assert!(has(&shape, "tip-angle-name"), "{shape:?}");
+        assert!(has(&shape, "tip-follow-name"), "{shape:?}");
+        assert!(has(&shape, "antialiasing-name"), "{shape:?}");
+        // The ink pen is a line, which the switch smooths.
+        canvas.choose_tool(Tool::Pen);
+        canvas.choose_preset(Tool::Pen, ugu_core::brush::BRUSHES[0]);
+        assert!(has(&shown(&mut canvas, &mut panels), "antialiasing-name"));
+    }
 
     /// Where the text in `shape` shows.
     fn text_bounds(shape: &egui::Shape, found: &mut Vec<egui::Rect>) {

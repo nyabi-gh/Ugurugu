@@ -58,6 +58,21 @@ pub fn stored_tip<'a>(brush: &Brush, assets: &'a Assets) -> Option<&'a Asset> {
     brush.tip_image().and_then(|id| assets.get(&id))
 }
 
+/// Whether `brush`'s antialias setting changes how it draws: a line's
+/// does, and a dab's when `look` draws it solid.
+pub fn antialias_counts(brush: &Brush) -> bool {
+    match brush.engine {
+        BrushEngine::Line => true,
+        BrushEngine::Airbrush => !matches!(brush.tip, TipShape::Image { .. }) && !drawn_soft(brush),
+        BrushEngine::Spray | BrushEngine::Pixel => false,
+    }
+}
+
+/// Whether an airbrush without an image tip is drawn soft.
+fn drawn_soft(brush: &Brush) -> bool {
+    brush.tip != TipShape::Square && brush.hardness < 0.995
+}
+
 /// How `brush`'s dabs are drawn; `tip` is the image its tip names, if it
 /// names one.
 pub fn look(brush: &Brush, tip: Option<&Asset>) -> Look {
@@ -74,7 +89,7 @@ pub fn look(brush: &Brush, tip: Option<&Asset>) -> Look {
         });
     }
     match brush.engine {
-        BrushEngine::Airbrush if !square && brush.hardness < 0.995 => Look::Soft {
+        BrushEngine::Airbrush if drawn_soft(brush) => Look::Soft {
             hardness: f64::from(brush.hardness).clamp(0.0, 0.98),
         },
         BrushEngine::Spray => Look::Solid {
@@ -588,6 +603,60 @@ pub fn bounds(dabs: &[Dab]) -> [f64; 4] {
 mod tests {
     use super::*;
     use ugu_core::brush::find;
+
+    #[test]
+    fn antialias_counts_where_a_dab_is_drawn_solid_with_it() {
+        let (id, asset) = crate::tip::tests::sample_asset();
+        for preset in ugu_core::brush::BRUSHES
+            .iter()
+            .chain(&ugu_core::brush::ERASERS)
+        {
+            let mut brush = preset.brush;
+            for image in [false, true] {
+                if image {
+                    if brush.engine != BrushEngine::Airbrush {
+                        continue;
+                    }
+                    brush.tip = TipShape::Image {
+                        asset: id,
+                        angle: 0.0,
+                        follow: false,
+                    };
+                }
+                let solid = match brush.engine {
+                    BrushEngine::Line => true,
+                    BrushEngine::Pixel => false,
+                    _ => {
+                        matches!(
+                            look(&brush, Some(&asset)),
+                            Look::Solid {
+                                antialias: true,
+                                ..
+                            }
+                        ) || matches!(
+                            look(
+                                &Brush {
+                                    antialias: true,
+                                    ..brush
+                                },
+                                Some(&asset)
+                            ),
+                            Look::Solid {
+                                antialias: true,
+                                ..
+                            }
+                        )
+                    }
+                };
+                assert_eq!(
+                    antialias_counts(&brush),
+                    solid,
+                    "{} image {image}",
+                    preset.id.key()
+                );
+            }
+        }
+    }
     use ugu_core::motion::Mover;
     use ugu_core::ops::Motion;
     use ugu_core::store::Point as Input;
