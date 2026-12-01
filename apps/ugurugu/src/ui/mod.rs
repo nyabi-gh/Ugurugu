@@ -1344,8 +1344,10 @@ pub fn selection_actions(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Pa
         area.top() + MARGIN,
         (area.bottom() - size.y - MARGIN).max(area.top() + MARGIN),
     );
+    // With the floating panels, so one used last is over it rather than
+    // under a bar that takes its clicks.
     egui::Area::new(id)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .fixed_pos(egui::pos2(x, y))
         .show(ui.ctx(), |ui| {
             egui::Frame::new()

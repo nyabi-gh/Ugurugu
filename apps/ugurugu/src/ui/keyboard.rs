@@ -296,6 +296,21 @@ fn restoring_the_default_settings_asks_first() {
 }
 
 #[test]
+fn a_floating_panel_can_be_over_the_selection_bar() {
+    let mut window = Window::new();
+    window.canvas.edit(|session| session.select_all()).unwrap();
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    let bar = window.ctx.memory(|memory| {
+        memory
+            .layer_ids()
+            .find(|layer| layer.id == egui::Id::new("selection actions"))
+    });
+    // The order floating panels are in, so the one used last is on top.
+    assert_eq!(bar.map(|layer| layer.order), Some(egui::Order::Middle));
+}
+
+#[test]
 fn the_edit_menu_sets_a_transparent_background_as_one_step() {
     let mut window = Window::new();
     window.click_named(tr("menu-edit"));
