@@ -725,15 +725,7 @@ impl Session {
                     Some(selection) => Some(selecting::stored_mask(group, selection)?),
                     None => None,
                 };
-                if let Some((id, asset)) = live.tip {
-                    group.apply(|document| {
-                        if document.store.assets.contains_key(&id) {
-                            Vec::new()
-                        } else {
-                            vec![Change::InsertAsset(id, asset)]
-                        }
-                    })?;
-                }
+                insert_tip(group, live.tip)?;
                 for stroke in strokes {
                     group.apply(|document| {
                         command::draw(document, live.layer, stroke, live.erase, clip)
@@ -1123,6 +1115,24 @@ fn top_paint_layer(layers: &[Layer]) -> Option<LayerId> {
 /// `position` through `transform`, if there is one.
 fn into(transform: Option<Affine>, position: [f64; 2]) -> [f64; 2] {
     transform.map_or(position, |transform| transform.apply(position))
+}
+
+/// Puts the image a stroke's tip reads into the document before the
+/// stroke, unless it is there already.
+fn insert_tip(
+    group: &mut ugu_core::history::Group<'_>,
+    tip: Option<(AssetId, Asset)>,
+) -> Result<(), EditError> {
+    let Some((id, asset)) = tip else {
+        return Ok(());
+    };
+    group.apply(|document| {
+        if document.store.assets.contains_key(&id) {
+            Vec::new()
+        } else {
+            vec![Change::InsertAsset(id, asset)]
+        }
+    })
 }
 
 fn clamp_position(position: [f64; 2]) -> [f64; 2] {

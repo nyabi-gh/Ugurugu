@@ -520,8 +520,12 @@ impl Session {
                     )
                 })?;
                 match stroke {
-                    Some(stroke) => group
-                        .apply(|document| command::draw(document, live.layer, stroke, false, clip)),
+                    Some(stroke) => {
+                        crate::insert_tip(group, live.tip)?;
+                        group.apply(|document| {
+                            command::draw(document, live.layer, stroke, false, clip)
+                        })
+                    }
                     None => Ok(()),
                 }
             })

@@ -431,6 +431,21 @@ fn a_brush_of_the_user_s_brings_its_tip_image_with_its_first_stroke() {
     assert!(session.undo().unwrap());
     assert!(session.undo().unwrap());
     assert!(session.document().store.assets.is_empty());
+
+    // As does the outline of a filled shape.
+    tools.tool = Tool::Shape;
+    tools.shape = ShapeSettings {
+        shape: Shape::Rectangle,
+        paint: ShapePaint::Both,
+        ..ShapeSettings::DEFAULT
+    };
+    session.begin_shape(&tools, [10.0, 20.0]).unwrap();
+    let outcome = session.end_shape([60.0, 70.0], Drag::default()).unwrap();
+    assert!(matches!(outcome, Outcome::Committed(_)), "{outcome:?}");
+    assert_eq!(session.document().store.assets.get(&tip), Some(&image));
+    assert_eq!(session.document().validate(), Ok(()));
+    assert!(session.undo().unwrap());
+    assert!(session.document().store.assets.is_empty());
 }
 
 #[test]
