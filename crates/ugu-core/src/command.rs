@@ -6,10 +6,12 @@
 //! Builders only read the document; nothing changes until the list is
 //! committed, which checks it and applies all of it or none.
 
+use std::collections::BTreeSet;
+
 use crate::document::{Document, Group, Layer, LayerId, LayerKind};
 use crate::edit::{Change, EditError, Settings};
 use crate::keys::{self, Exposure, Keys};
-use crate::ops::{self, Blend, MaskId, Op, PaintLayer, Rgba8, Sampling, StrokeId};
+use crate::ops::{self, AssetId, Blend, MaskId, Op, PaintLayer, Rgba8, Sampling, StrokeId};
 use crate::store::{FreeIds, Store, Stroke};
 
 /// Stroke ids not in use. Ids freed by undo may be reused, because a new
@@ -160,11 +162,82 @@ pub fn add_paint_layer(
     )
 }
 
-/// Removes `id`, and its exposures when it is a cel.
+/// Removes `id`, its exposures when it is a cel, and the strokes, masks
+/// and images only it drew. The store's limits count what is stored, and
+/// undo puts them back.
 pub fn remove_layer(document: &Document, id: LayerId) -> Vec<Change> {
     let mut changes: Vec<Change> = unexpose(document, id, None).into_iter().collect();
     changes.push(Change::RemoveLayer(id));
+    if let Some(layer) = document.layer(id) {
+        let mut gone = Used::default();
+        gone.layers(std::slice::from_ref(layer), None, &document.store);
+        let mut kept = Used::default();
+        kept.layers(&document.layers, Some(id), &document.store);
+        changes.extend(
+            gone.strokes
+                .difference(&kept.strokes)
+                .map(|&stroke| Change::RemoveStroke(stroke)),
+        );
+        changes.extend(
+            gone.masks
+                .difference(&kept.masks)
+                .map(|&mask| Change::RemoveMask(mask)),
+        );
+        changes.extend(
+            gone.assets
+                .difference(&kept.assets)
+                .map(|&asset| Change::RemoveAsset(asset)),
+        );
+    }
     changes
+}
+
+/// The strokes, masks and images layers draw, with the images of the
+/// strokes' tips.
+#[derive(Default)]
+struct Used {
+    strokes: BTreeSet<StrokeId>,
+    masks: BTreeSet<MaskId>,
+    assets: BTreeSet<AssetId>,
+}
+
+impl Used {
+    fn layers(&mut self, layers: &[Layer], except: Option<LayerId>, store: &Store) {
+        for layer in layers.iter().filter(|layer| Some(layer.id) != except) {
+            match &layer.kind {
+                LayerKind::Paint(paint) => self.ops(&paint.ops, store),
+                LayerKind::Group(group) => self.layers(&group.children, except, store),
+            }
+        }
+    }
+
+    fn ops(&mut self, ops: &[Op], store: &Store) {
+        for op in ops {
+            match op {
+                Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
+                    self.strokes.insert(*stroke);
+                    self.masks.extend(clip);
+                    let tip = store
+                        .strokes
+                        .get(stroke)
+                        .and_then(|stroke| stroke.brush.tip_image());
+                    self.assets.extend(tip);
+                }
+                Op::Fill { coverage, clip, .. } => {
+                    self.masks.insert(*coverage);
+                    self.masks.extend(clip);
+                }
+                Op::PlaceImage { asset, .. } => {
+                    self.assets.insert(*asset);
+                }
+                Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
+                    self.masks.insert(*mask);
+                }
+                Op::Crop { .. } | Op::Resample { .. } => {}
+                Op::Isolated(section) => self.ops(&section.ops, store),
+            }
+        }
+    }
 }
 
 /// When `id` is a cel, its folder with the exposures of `id` shown as
@@ -688,6 +761,30 @@ mod tests {
         assert_eq!(document.layers.len(), 3);
         assert_eq!(document.store.strokes.len(), 4);
         assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_removed_layer_takes_out_what_only_it_drew() {
+        let mut document = Document::new([64, 64]);
+        run(&mut document, |document| {
+            add_paint_layer(document, None, 1, String::new()).1
+        })
+        .unwrap();
+        run(&mut document, |document| {
+            draw(document, LayerId(1), stroke(2.0), false, None)
+        })
+        .unwrap();
+        let (copy, changes) = duplicate_layer(&document, LayerId(1), String::new()).unwrap();
+        commit(&mut document, changes).unwrap();
+        // The original still draws it.
+        run(&mut document, |document| remove_layer(document, copy)).unwrap();
+        assert_eq!(document.store.strokes.len(), 1);
+        let before = document.clone();
+        let outcome = run(&mut document, |document| remove_layer(document, LayerId(1))).unwrap();
+        assert!(document.store.strokes.is_empty());
+        assert_eq!(document.validate(), Ok(()));
+        undo(&mut document, outcome);
+        assert_eq!(document, before);
     }
 
     #[test]
