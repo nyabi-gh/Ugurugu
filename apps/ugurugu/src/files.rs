@@ -2027,6 +2027,7 @@ impl Files {
                         } = *recovered;
                         // Not opened, the work stays to be asked about again.
                         if !self.show_document(canvas, document, false) {
+                            self.found.push_front(found);
                             return;
                         }
                         if let Some(layer) = meta.layer {

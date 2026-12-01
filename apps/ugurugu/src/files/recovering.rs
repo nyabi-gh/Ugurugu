@@ -208,6 +208,41 @@ fn work_left_by_a_crash_is_recovered_under_a_new_name() {
 }
 
 #[test]
+fn work_not_opened_is_asked_about_again() {
+    let root = Root::new("files-not-opened");
+    let crashed = root.0.join("crashed");
+    let (lock, _) = recovery::begin(&root.0, &crashed).unwrap();
+    let meta = Meta::new(1, "Cat".to_owned(), None, [10, 10]);
+    recovery::write(&crashed, &Files::new_canvas(), [3; 16], &meta).unwrap();
+    drop(lock);
+
+    let (mut files, mut canvas, events) = setup(&root);
+    // A transform that cannot be settled keeps the tab shown from being left.
+    let mut full = Document::new([8, 8]);
+    if let ugu_core::document::LayerKind::Paint(ugu_core::ops::PaintLayer { ops, .. }) =
+        &mut full.layers[0].kind
+    {
+        *ops = vec![
+            Op::Crop {
+                offset: [0, 0],
+                size: [8, 8]
+            };
+            ugu_core::document::limits::OPERATIONS
+        ];
+    }
+    assert!(canvas.open_tab(full, true).unwrap());
+    canvas.edit(Session::select_all).unwrap();
+    canvas.edit(Session::begin_transform).unwrap();
+    canvas.edit(|session| session.set_transform(ugu_core::ops::Affine::translation(1.0, 0.0)));
+    files.request(Action::Recover, &mut canvas);
+    files.handle(next(&events), &mut canvas);
+    assert_eq!(canvas.tab_count(), 2);
+    assert_eq!(files.found.len(), 1);
+    assert_eq!(files.found[0].meta.name, "Cat");
+    files.end();
+}
+
+#[test]
 fn work_that_does_not_read_is_set_aside_and_said() {
     let root = Root::new("files-unreadable");
     let crashed = root.0.join("crashed");
