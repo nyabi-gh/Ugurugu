@@ -110,6 +110,9 @@ impl Canvas {
     /// command is chosen by hand, and a canvas-sized layer is drawn in tens
     /// of milliseconds.
     pub fn register_brush_tip(&mut self) -> Result<(), TipError> {
+        // A pending transform or placed text is not in the document yet.
+        self.edit(ugu_session::Session::settle)
+            .map_err(TipError::Edit)?;
         let session = &self.tab.session;
         let document = session.document();
         let layer = session.current_layer();
@@ -132,8 +135,6 @@ impl Canvas {
         let name = document
             .layer(layer)
             .map_or_else(String::new, |layer| layer.name.clone());
-        // Choosing the brush tool applies a pending transform, so it comes
-        // before anything changes.
         self.set_tool(Tool::Pen).map_err(TipError::Edit)?;
         let tools = &mut self.tools;
         let id = tools
@@ -198,5 +199,23 @@ mod tests {
         assert!(ugu_core::store::brush_in_range(&mine.preset.brush));
         assert_eq!(mine.preset.id, PresetId::Mine(3));
         assert_eq!(mine.preset.size, 128.0);
+    }
+
+    #[test]
+    fn a_pending_transform_is_applied_before_the_layer_is_read() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let (id, asset) =
+            ugu_io::import::from_rgba([8, 8], [0, 0, 0, 255].repeat(64), [TIP_EDGE; 2]).unwrap();
+        canvas.edit(|session| {
+            session.place_image(id, asset).unwrap();
+            assert!(session.set_transform(ugu_core::ops::Affine::scaling_about(
+                [2.0, 2.0],
+                [32.0, 32.0]
+            )));
+        });
+        canvas.register_brush_tip().unwrap();
+        assert!(canvas.session().pending().is_none());
+        let [width, height] = canvas.tools().mine[0].tip.size;
+        assert!(width >= 16 && height >= 16, "{width}×{height}");
     }
 }
