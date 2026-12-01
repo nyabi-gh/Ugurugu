@@ -16,6 +16,8 @@
 | [adr-operations-and-format.md](rust/adr-operations-and-format.md) | 편집 연산의 의미와 `.ugurugu` 형식 |
 | [ugu-import.md](rust/ugu-import.md) | 2.x `.ugu` schema 13 가져오기 대응표 |
 
+[RUST_3_REVIEW_2026-12-01.md](RUST_3_REVIEW_2026-12-01.md)는 2026-12-01 종합 검토의 발견마다 고쳤는지, 틀렸는지, backlog의 어느 행인지를 남긴다. 남은 일이 모두 backlog로 옮겨지면 지운다.
+
 새 결정은 decisions.md에, 새 측정은 evidence.md에, 열린 일은 backlog.md에 적는다. 같은 내용을 여러 문서에 다시 쓰지 않는다. 일을 닫으면 backlog.md의 행과 다른 문서의 그 ID도 함께 지운다. CI의 `tools/check_docs.py`가 문서 링크와 backlog ID를 검사한다.
 
 ## 지운 문서
