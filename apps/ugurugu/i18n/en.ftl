@@ -676,6 +676,7 @@ animation-folder-make = Make animation folder
 cel-new = New cel
 cel-empty = Nothing (empty frame)
 pose-failed = The layer could not be moved on this frame.
+draw-out-of-reach = This is too far from where the layer's own pixels can go, as on a layer made much smaller. Move or enlarge the layer to draw here.
 draw-outside-selection = The selection is outside this layer as it is on this frame.
 timeline-keys-name = Keys of { $layer }: { $count }
 timeline-no-key = Right-click a key to change it.

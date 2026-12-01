@@ -676,6 +676,7 @@ animation-folder-make = アニメーションフォルダーを作成
 cel-new = 新規セル
 cel-empty = なし（空のフレーム）
 pose-failed = このフレームでレイヤーを移動できませんでした。
+draw-out-of-reach = レイヤー本来のピクセルが届く範囲から離れすぎています。レイヤーを大きく縮小したときに起こります。ここに描くには、レイヤーを移動するか拡大してください。
 draw-outside-selection = 選択範囲がこのフレームでのこのレイヤーの外にあります。
 timeline-keys-name = { $layer }のキー：{ $count }個
 timeline-no-key = キーを右クリックして変更します。

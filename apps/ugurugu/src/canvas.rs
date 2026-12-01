@@ -1936,6 +1936,10 @@ impl Canvas {
                 self.notice = Some(tr("draw-outside-selection").to_owned());
                 return;
             }
+            Err(StrokeRefused::OutOfReach) => {
+                self.notice = Some(tr("draw-out-of-reach").to_owned());
+                return;
+            }
         }
         let spare = self.spare_coverage.pop();
         let mut stroke = self.live_stroke(spare).drawn_whole(shape);
@@ -2528,6 +2532,9 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
         | (EditError::Document(DocumentError::TooManyOperations(_)), _) => tr("edit-data-limit"),
         (EditError::Document(DocumentError::TooManyLayers(_)), _) => tr("edit-layer-limit"),
         (EditError::Document(DocumentError::TooDeep(_)), _) => tr("edit-too-deep"),
+        (_, Some(StoreError::StrokePoint(_) | StoreError::MaskBounds(_))) => {
+            tr("draw-out-of-reach")
+        }
         (
             EditError::CannotMerge
             | EditError::Merge(MergeRefusal::Outline | MergeRefusal::Blend | MergeRefusal::Clipping),
@@ -2644,6 +2651,15 @@ mod tests {
             canvas.edit(|session| session.set_background(ugu_core::ops::Rgba8([0, 0, 0, 255])));
         canvas.report(result);
         assert_eq!(canvas.notice(), None);
+    }
+
+    #[test]
+    fn a_point_past_the_layer_s_reach_is_named_as_such() {
+        let past = EditError::Store(StoreError::StrokePoint(ugu_core::ops::StrokeId(0)));
+        assert_eq!(edit_reason(&past), tr("draw-out-of-reach"));
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas.start_drawing(Err(StrokeRefused::OutOfReach), false);
+        assert_eq!(canvas.notice(), Some(tr("draw-out-of-reach")));
     }
 
     #[test]

@@ -3023,6 +3023,54 @@ fn moved_by(x: f64) -> ugu_core::keys::Pose {
 }
 
 #[test]
+fn a_stroke_past_the_layer_s_reach_is_refused_instead_of_cut_short() {
+    // Shrunk to a twentieth about the middle, the canvas edge is past the
+    // farthest layer pixel a point can be stored at.
+    let mut session = Session::new(Document::new([4096, 4096]), false);
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    let pose = ugu_core::keys::Pose {
+        scale: 0.05,
+        ..ugu_core::keys::Pose::REST
+    };
+    session.set_pose(layer, pose, [2048.0, 2048.0]).unwrap();
+    let before = session.document().clone();
+    assert_eq!(
+        session.begin_stroke(&tools, at(4000.0, 2048.0, 0.0)),
+        Err(StrokeRefused::OutOfReach)
+    );
+    // Begun within reach and taken past it.
+    session
+        .begin_stroke(&tools, at(3000.0, 2048.0, 0.0))
+        .unwrap();
+    session.extend_stroke(at(3500.0, 2048.0, 8.0));
+    assert!(matches!(
+        session.end_stroke(at(4000.0, 2048.0, 16.0)),
+        Err(EditError::Store(ugu_core::store::StoreError::StrokePoint(
+            _
+        )))
+    ));
+    assert_eq!(*session.document(), before);
+    // Text there stays placed, to be moved back or given up.
+    let mut tools = tools;
+    set_tool(&mut session, &mut tools, Tool::Text).unwrap();
+    session
+        .place_text(&tools, [4000.0, 2048.0], boxed_text())
+        .unwrap();
+    assert!(matches!(
+        session.apply_text(),
+        Err(EditError::Store(ugu_core::store::StoreError::StrokePoint(
+            _
+        )))
+    ));
+    assert!(session.placed_text().is_some());
+    session
+        .place_text(&tools, [2000.0, 2048.0], boxed_text())
+        .unwrap();
+    assert!(matches!(session.apply_text(), Ok(Outcome::Committed(_))));
+}
+
+#[test]
 fn drawing_on_a_moved_layer_goes_into_its_own_pixels() {
     let mut session = session();
     let tools = Tools::default();

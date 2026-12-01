@@ -674,6 +674,7 @@ animation-folder-make | Make animation &folder | 애니메이션 폴더 만들�
 cel-new | New &cel | 새 셀(&C) | 新規セル(&C) | 新建单元格(&C)
 cel-empty | Nothing (empty frame) | 비우기(빈 프레임) | なし（空のフレーム） | 无（空帧）
 pose-failed | The layer could not be moved on this frame. | 이 프레임에서 레이어를 옮기지 못했습니다. | このフレームでレイヤーを移動できませんでした。 | 无法在此帧移动图层。
+draw-out-of-reach | This is too far from where the layer's own pixels can go, as on a layer made much smaller. Move or enlarge the layer to draw here. | 레이어의 원래 화소가 닿을 수 있는 범위를 너무 멀리 벗어났습니다. 레이어를 크게 줄였을 때 생깁니다. 여기에 그리려면 레이어를 옮기거나 키우세요. | レイヤー本来のピクセルが届く範囲から離れすぎています。レイヤーを大きく縮小したときに起こります。ここに描くには、レイヤーを移動するか拡大してください。 | 这里超出了图层自身像素所能到达的范围，常见于图层被大幅缩小时。要在这里绘制，请移动或放大图层。
 draw-outside-selection | The selection is outside this layer as it is on this frame. | 선택 영역이 이 프레임에서 이 레이어 밖에 있습니다. | 選択範囲がこのフレームでのこのレイヤーの外にあります。 | 选区在此帧中位于此图层之外。
 timeline-keys-name | Keys of %1: %2 | %1의 키: %2개 | %1のキー：%2個 | %1 的关键帧：%2 个 | args=layer,count
 timeline-no-key | Right-click a key to change it. | 키를 오른쪽 클릭해 바꾸세요. | キーを右クリックして変更します。 | 右键点击关键帧可更改它。

@@ -149,6 +149,9 @@ pub enum StrokeRefused {
     /// The selection covers none of the current layer's own pixels on this
     /// frame.
     OutsideSelection,
+    /// Where it begins is past the farthest of the layer's own pixels a
+    /// point can be stored at, as on a layer shrunk far.
+    OutOfReach,
 }
 
 /// The stroke being drawn.
@@ -204,8 +207,7 @@ impl LiveStroke {
         for copy in &mut self.copies {
             copy.points.truncate(kept);
             let moved = copy.transform.apply([f64::from(last.x), f64::from(last.y)]);
-            copy.points
-                .push(point(clamp_position(moved), last.pressure));
+            copy.points.push(point(moved, last.pressure));
         }
     }
 
@@ -233,7 +235,7 @@ impl LiveStroke {
                 .iter()
                 .map(|kept| {
                     let moved = copy.transform.apply([f64::from(kept.x), f64::from(kept.y)]);
-                    point(clamp_position(moved), kept.pressure)
+                    point(moved, kept.pressure)
                 })
                 .collect();
         }
@@ -514,7 +516,7 @@ impl Session {
         self.start_stroke(tools, input, true)?;
         if let Some(from) = from {
             let live = self.live.as_mut().expect("just begun");
-            let from = clamp_position(into(live.to_layer, from));
+            let from = into(live.to_layer, from);
             live.join_from(from);
         }
         Ok(())
@@ -591,7 +593,11 @@ impl Session {
             },
             seed: self.seeds.hash_one(self.strokes_started),
         };
-        let position = clamp_position(into(to_layer, input.position));
+        let position = into(to_layer, input.position);
+        if !within_reach(position) {
+            self.drop_cel();
+            return Err(StrokeRefused::OutOfReach);
+        }
         // The ruler is on the canvas as shown; the copies are found in the
         // layer's own pixels by way of it.
         let from_layer = self.layer_transform().filter(|_| to_layer.is_some());
@@ -669,10 +675,9 @@ impl Session {
         if live.points.len() >= store::limits::POINTS_PER_STROKE {
             return false;
         }
-        let position = live.stabilizer.update(
-            clamp_position(into(live.to_layer, input.position)),
-            input.time,
-        );
+        let position = live
+            .stabilizer
+            .update(into(live.to_layer, input.position), input.time);
         let last = live.points.last().expect("a stroke starts with a point");
         if distance(position, last) < MIN_POINT_DISTANCE {
             return false;
@@ -697,7 +702,7 @@ impl Session {
         });
         let mut live = self.live.take().expect("still drawing");
         let end = into(live.to_layer, input.position);
-        live.finish(clamp_position(end), carried);
+        live.finish(end, carried);
         let outcome = self.commit(live);
         if let Ok(Outcome::Committed(_)) = outcome {
             self.stroke_end = Some(input.position);
@@ -1137,9 +1142,12 @@ fn insert_tip(
     })
 }
 
-fn clamp_position(position: [f64; 2]) -> [f64; 2] {
+/// Whether a point at `position`, in a layer's own pixels, can be stored.
+/// A stroke that reaches past it is refused as it is committed rather than
+/// moved, which would draw it elsewhere.
+fn within_reach(position: [f64; 2]) -> bool {
     let limit = f64::from(store::limits::COORDINATE);
-    position.map(|value| value.clamp(-limit, limit))
+    position.iter().all(|value| value.abs() <= limit)
 }
 
 /// Devices without pressure, and any with pressure not `used`, draw at full

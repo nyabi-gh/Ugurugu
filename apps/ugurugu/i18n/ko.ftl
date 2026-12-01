@@ -676,6 +676,7 @@ animation-folder-make = 애니메이션 폴더 만들기
 cel-new = 새 셀
 cel-empty = 비우기(빈 프레임)
 pose-failed = 이 프레임에서 레이어를 옮기지 못했습니다.
+draw-out-of-reach = 레이어의 원래 화소가 닿을 수 있는 범위를 너무 멀리 벗어났습니다. 레이어를 크게 줄였을 때 생깁니다. 여기에 그리려면 레이어를 옮기거나 키우세요.
 draw-outside-selection = 선택 영역이 이 프레임에서 이 레이어 밖에 있습니다.
 timeline-keys-name = { $layer }의 키: { $count }개
 timeline-no-key = 키를 오른쪽 클릭해 바꾸세요.

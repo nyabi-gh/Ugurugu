@@ -676,6 +676,7 @@ animation-folder-make = 创建动画文件夹
 cel-new = 新建单元格
 cel-empty = 无（空帧）
 pose-failed = 无法在此帧移动图层。
+draw-out-of-reach = 这里超出了图层自身像素所能到达的范围，常见于图层被大幅缩小时。要在这里绘制，请移动或放大图层。
 draw-outside-selection = 选区在此帧中位于此图层之外。
 timeline-keys-name = { $layer } 的关键帧：{ $count } 个
 timeline-no-key = 右键点击关键帧可更改它。

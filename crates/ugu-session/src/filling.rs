@@ -342,6 +342,7 @@ impl Session {
             crate::StrokeRefused::LockedLayer => FillError::LockedLayer,
             crate::StrokeRefused::Pending => FillError::Pending,
             crate::StrokeRefused::OutsideSelection => FillError::OutsideSelection,
+            crate::StrokeRefused::OutOfReach => unreachable!("can_paint looks at no point"),
         })
     }
 

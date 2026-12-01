@@ -429,7 +429,7 @@ impl Session {
         let to_layer = live.to_layer;
         let mut points: Vec<_> = outline(shaping.settings, shaping.start, end, drag)
             .into_iter()
-            .map(|position| point(crate::clamp_position(crate::into(to_layer, position)), 1.0))
+            .map(|position| point(crate::into(to_layer, position), 1.0))
             .collect();
         points.truncate(store::limits::POINTS_PER_STROKE);
         if points.is_empty() {
