@@ -14,6 +14,7 @@ use std::sync::Arc;
 use ugu_core::command;
 use ugu_core::document::{Document, LayerId, LayerKind};
 use ugu_core::edit::{EditError, Outcome};
+use ugu_core::history::StateId;
 use ugu_core::keys::{self, Ease, Key, Pose};
 use ugu_core::motion::frame_in_cycle;
 use ugu_core::ops::Affine;
@@ -367,10 +368,14 @@ impl Session {
             return Ok(());
         };
         match self.exposed(folder) {
-            Some(cel) => self.layer = cel,
+            Some(cel) => {
+                self.layer = cel;
+                self.on_cel = Some(OnCel { folder, made: None });
+            }
             None => {
                 if let Outcome::Committed(_) = self.new_cel()? {
-                    self.made_cel = Some((folder, self.history.state()));
+                    let made = Some(self.history.state());
+                    self.on_cel = Some(OnCel { folder, made });
                 }
             }
         }
@@ -384,26 +389,34 @@ impl Session {
         &mut self,
         act: impl FnOnce(&mut Self) -> Result<Outcome, E>,
     ) -> Result<Outcome, E> {
-        let made = self
-            .made_cel
-            .take()
-            .filter(|(_, state)| *state == self.history.state());
+        let on_cel = self.on_cel.take().filter(|on_cel| {
+            on_cel
+                .made
+                .is_none_or(|state| state == self.history.state())
+        });
         let result = act(self);
-        if let Some(made) = made {
+        if let Some(on_cel) = on_cel {
             if let Ok(Outcome::Committed(_)) = result {
-                self.history.join();
+                if on_cel.made.is_some() {
+                    self.history.join();
+                }
             } else {
-                self.made_cel = Some(made);
+                self.on_cel = Some(on_cel);
                 self.drop_cel();
             }
         }
         result
     }
 
-    /// Takes back the cel added for a stroke or fill that left nothing,
-    /// when nothing has changed since, and goes back to its folder.
+    /// Goes back to the folder after a stroke or fill through it that left
+    /// nothing, taking back the cel added for it when nothing has changed
+    /// since.
     pub(crate) fn drop_cel(&mut self) {
-        let Some((folder, state)) = self.made_cel.take() else {
+        let Some(OnCel { folder, made }) = self.on_cel.take() else {
+            return;
+        };
+        let Some(state) = made else {
+            self.layer = folder;
             return;
         };
         // A cel that cannot be taken back stays as its own step: undoing
@@ -412,6 +425,14 @@ impl Session {
             self.layer = folder;
         }
     }
+}
+
+/// A folder drawn through: `draw_on_cel` made the cel it shows, or one it
+/// added, current. `made` is the state the added cel left.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OnCel {
+    folder: LayerId,
+    made: Option<StateId>,
 }
 
 fn find_mut(

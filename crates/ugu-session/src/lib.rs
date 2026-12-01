@@ -34,6 +34,7 @@ use ugu_core::history::{History, LayerRevisions, StateId};
 use ugu_core::ops::{Affine, AssetId, Rgba8, Sampling, Wobble};
 use ugu_core::store::{self, Asset, Brush, BrushEngine, Point, Stroke};
 
+use crate::animating::OnCel;
 pub use crate::animating::Posing;
 pub use crate::filling::{FillError, FillSettings, Reads};
 pub use crate::placing::{Placed, TextDrawing, TextSettings, TextStyle};
@@ -286,9 +287,8 @@ pub struct Session {
     /// `begin_joined_stroke`.
     stroke_end: Option<[f64; 2]>,
     posing: Option<Posing>,
-    /// The cel added for the stroke or fill under way, its folder and the
-    /// state the addition left.
-    made_cel: Option<(LayerId, StateId)>,
+    /// The folder the stroke or fill under way draws through.
+    on_cel: Option<OnCel>,
     /// The symmetry ruler, set for a canvas of `symmetry_canvas`.
     symmetry: Symmetry,
     symmetry_canvas: [u32; 2],
@@ -328,7 +328,7 @@ impl Session {
             strokes_started: 0,
             stroke_end: None,
             posing: None,
-            made_cel: None,
+            on_cel: None,
             symmetry: Symmetry::new(canvas),
             symmetry_canvas: canvas,
             namer: english,
@@ -754,7 +754,7 @@ impl Session {
     /// change.
     pub fn undo(&mut self) -> Result<bool, EditError> {
         self.live = None;
-        self.made_cel = None;
+        self.on_cel = None;
         self.lasso = None;
         self.posing = None;
         if self.cancel_transform() || self.cancel_text() {

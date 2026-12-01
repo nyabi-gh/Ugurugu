@@ -394,6 +394,30 @@ fn a_locked_animation_folder_adds_no_cel_to_draw_on() {
 }
 
 #[test]
+fn a_refused_fill_through_a_folder_leaves_the_folder_current() {
+    let mut session = session();
+    let tools = Tools::default();
+    let first = session.current_layer();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    lock(&mut session, first, true);
+    session.select_layer(folder).unwrap();
+    assert_eq!(
+        session.bucket(&tools, [100.0, 50.0], None),
+        Err(FillError::LockedLayer)
+    );
+    assert_eq!(session.current_layer(), folder);
+    // A stroke given up on the cel shown goes back to the folder too.
+    lock(&mut session, first, false);
+    session.begin_stroke(&tools, at(10.0, 50.0, 0.0)).unwrap();
+    session.cancel_stroke();
+    assert_eq!(session.current_layer(), folder);
+    // One drawn stays on the cel.
+    draw(&mut session, &tools, 10.0, 40.0);
+    assert_eq!(session.current_layer(), first);
+}
+
+#[test]
 fn the_eraser_commits_an_erase_operation() {
     let mut session = session();
     let mut tools = Tools::default();
