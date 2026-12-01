@@ -202,9 +202,12 @@ fn download(
                 tracing::info!(bytes = got, requests, "update downloaded");
                 return Ok(());
             }
-            // A server that does not resume and breaks off where it did
-            // before would be asked again forever.
+            // A server that does not resume and breaks off or ends where it
+            // did before would be asked again forever.
             Err(error) if got <= before => return Err(error),
+            Ok(false) if got <= before => {
+                return Err(velopack::Error::SizeInvalid(path.to_owned(), size, got));
+            }
             _ => tracing::info!(bytes = got, "update download goes on"),
         }
     }
@@ -766,16 +769,8 @@ mod tests {
     #[test]
     fn a_download_longer_than_the_feed_says_is_refused() {
         let url = serve(|_| {
-            let mut answer = b"HTTP/1.1 200 OK
-
-Content-Length: 4096
-
-Connection: close
-
-
-
-"
-            .to_vec();
+            let mut answer =
+                b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n".to_vec();
             answer.extend([7; 4096]);
             answer
         });
@@ -788,30 +783,12 @@ Connection: close
             let (head, body) = if number == 0 {
                 // Cut off half way.
                 (
-                    "HTTP/1.1 200 OK
-
-Content-Length: 2048
-
-Connection: close
-
-
-
-",
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nConnection: close\r\n\r\n",
                     1024,
                 )
             } else {
                 (
-                    "HTTP/1.1 206 Partial Content
-
-Content-Length: 1024
-
-Content-Range: bytes 0-1023/2048
-
-Connection: close
-
-
-
-",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: 1024\r\nContent-Range: bytes 0-1023/2048\r\nConnection: close\r\n\r\n",
                     1024,
                 )
             };
@@ -820,6 +797,23 @@ Connection: close
             answer
         });
         assert!(download_to_end(&url, 2048, "elsewhere").is_err());
+    }
+
+    #[test]
+    fn a_server_that_ends_short_each_time_is_given_up() {
+        // Range ignored, and the same whole, short answer every time.
+        let url = serve(|_| {
+            let mut answer =
+                b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n".to_vec();
+            answer.extend([7; 1024]);
+            answer
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(download_to_end(&url, 2048, "short"));
+        });
+        let ended = receiver.recv_timeout(Duration::from_secs(10));
+        assert!(matches!(ended, Ok(Err(_))), "{ended:?}");
     }
 
     #[test]
