@@ -3234,6 +3234,31 @@ fn cels_follow_the_frame_and_an_empty_frame_gets_a_new_cel_to_draw_on() {
 }
 
 #[test]
+fn a_cel_taken_back_after_a_refused_fill_leaves_redo_as_it_was() {
+    let mut session = session();
+    let tools = Tools::default();
+    session.make_animation_folder().unwrap();
+    session.set_frame(6).unwrap();
+    session.expose(None).unwrap();
+    for corner in [5.0, 8.0] {
+        session.history_mut().unwrap().select(
+            "Select",
+            Selection::of_shape(
+                &ugu_core::selection::Shape::Rectangle([0.0, 0.0], [corner, corner]),
+                [200, 100],
+            ),
+        );
+    }
+    session.undo().unwrap();
+    assert_eq!(session.redo_label(), Some("Select"));
+    assert_eq!(
+        session.bucket(&tools, [100.0, 50.0], None),
+        Err(FillError::OutsideSelection)
+    );
+    assert_eq!(session.redo_label(), Some("Select"));
+}
+
+#[test]
 fn a_cel_added_to_draw_on_is_one_step_with_the_drawing_and_gone_without_it() {
     let mut session = session();
     let tools = Tools::default();

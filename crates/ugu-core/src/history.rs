@@ -168,6 +168,8 @@ pub struct History {
     selection: Option<Arc<Selection>>,
     undo: VecDeque<Entry>,
     redo: Vec<Entry>,
+    /// The redo steps the newest step cleared, for `retract` to give back.
+    cleared: Option<Vec<Entry>>,
     /// `bytes` of the entries in `undo`.
     undo_bytes: usize,
     state: StateId,
@@ -186,6 +188,7 @@ impl History {
             selection: None,
             undo: VecDeque::new(),
             redo: Vec::new(),
+            cleared: None,
             undo_bytes: 0,
             state,
             next_state: 1,
@@ -218,7 +221,7 @@ impl History {
             return false;
         }
         let previous = std::mem::replace(&mut self.selection, selection.map(Arc::new));
-        self.redo.clear();
+        self.cleared = Some(std::mem::take(&mut self.redo));
         self.push_undo(Entry {
             bytes: 0,
             label: label.to_owned(),
@@ -297,7 +300,7 @@ impl History {
             self.next_state += 1;
             self.revision += 1;
         }
-        self.redo.clear();
+        self.cleared = Some(std::mem::take(&mut self.redo));
         self.push_undo(Entry {
             bytes: 0,
             label: label.to_owned(),
@@ -332,7 +335,7 @@ impl History {
     }
 
     /// Undoes the newest step without keeping it to redo: a step made for
-    /// one that never came.
+    /// one that never came. The redo steps it cleared come back.
     pub fn retract(&mut self) -> Result<bool, EditError> {
         let Some(mut entry) = self.undo.pop_back() else {
             return Ok(false);
@@ -341,6 +344,9 @@ impl History {
         if let Err(error) = self.reapply(&mut entry, true) {
             self.push_undo(entry);
             return Err(error);
+        }
+        if let Some(cleared) = self.cleared.take() {
+            self.redo = cleared;
         }
         Ok(true)
     }
@@ -353,7 +359,10 @@ impl History {
         self.undo_bytes -= entry.bytes;
         let applied = self.reapply(&mut entry, true);
         match applied {
-            Ok(()) => self.redo.push(entry),
+            Ok(()) => {
+                self.cleared = None;
+                self.redo.push(entry);
+            }
             Err(_) => self.push_undo(entry),
         }
         applied.map(|()| true)
@@ -366,7 +375,10 @@ impl History {
         };
         let applied = self.reapply(&mut entry, false);
         match applied {
-            Ok(()) => self.push_undo(entry),
+            Ok(()) => {
+                self.cleared = None;
+                self.push_undo(entry);
+            }
             Err(_) => self.redo.push(entry),
         }
         applied.map(|()| true)
@@ -643,6 +655,21 @@ mod tests {
         history.undo().unwrap();
         assert_eq!(history.redo_label(), Some("Draw stroke"));
         draw_at(&mut history, 3.0);
+        assert_eq!(history.redo_label(), None);
+    }
+
+    #[test]
+    fn a_retracted_edit_gives_back_the_redo_it_cleared() {
+        let mut history = History::new(Document::new([64, 64]), true);
+        draw_at(&mut history, 1.0);
+        draw_at(&mut history, 2.0);
+        history.undo().unwrap();
+        draw_at(&mut history, 3.0);
+        let undone = history.document().clone();
+        assert!(history.retract().unwrap());
+        assert_eq!(history.redo_label(), Some("Draw stroke"));
+        assert!(history.redo().unwrap());
+        assert_ne!(history.document(), &undone);
         assert_eq!(history.redo_label(), None);
     }
 
