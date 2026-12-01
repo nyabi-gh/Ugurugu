@@ -662,7 +662,9 @@ impl Selection {
         let box_width = x1 - x0;
         let at = |x: usize, y: usize| (y - y0) * box_width + (x - x0);
         // Steps into the lines from this area and from every other open
-        // pixel, each from the line pixels next to them.
+        // pixel, each from the line pixels next to them, less one: `u8::MAX`
+        // then marks a pixel not reached even at a reach of 255, and `u16`
+        // steps measured slower.
         let mut near = vec![u8::MAX; box_width * (y1 - y0)];
         let mut far = near.clone();
         let mut from_near = std::collections::VecDeque::new();
@@ -687,12 +689,12 @@ impl Selection {
                         continue;
                     }
                     if inside.get(nx, ny) {
-                        if near[at(x, y)] != 1 {
-                            near[at(x, y)] = 1;
+                        if near[at(x, y)] != 0 {
+                            near[at(x, y)] = 0;
                             from_near.push_back((x, y));
                         }
-                    } else if far[at(x, y)] != 1 {
-                        far[at(x, y)] = 1;
+                    } else if far[at(x, y)] != 0 {
+                        far[at(x, y)] = 0;
                         from_far.push_back((x, y));
                     }
                 }
@@ -701,7 +703,7 @@ impl Selection {
         for (steps, queue) in [(&mut near, &mut from_near), (&mut far, &mut from_far)] {
             while let Some((x, y)) = queue.pop_front() {
                 let next = steps[at(x, y)] + 1;
-                if next > reach {
+                if next >= reach {
                     continue;
                 }
                 for (nx, ny) in neighbours(x, y) {
@@ -719,7 +721,7 @@ impl Selection {
                 let (near, far) = (near[at(x, y)], far[at(x, y)]);
                 // A middle pixel as near either side is the other side's:
                 // the fill's soft edge goes behind it.
-                if near <= reach && near < far {
+                if near < reach && near < far {
                     grown.fill(y, x, x + 1);
                 }
             }
@@ -1297,6 +1299,24 @@ mod tests {
         assert!(!square.mask.contains(5, i32::MAX));
         assert_eq!(square.cropped([i32::MAX, 0], [20, 20]), None);
         assert_eq!(square.cropped([0, i32::MIN], [20, 20]), None);
+    }
+
+    #[test]
+    fn under_lines_reaches_as_far_as_the_largest_reach() {
+        // A line 590 pixels wide, its middle far past 255 steps.
+        let size = [620, 3];
+        let pixels: Vec<[u8; 4]> = (0..620 * 3)
+            .map(|at| match at % 620 {
+                10..600 => [0, 0, 0, 255],
+                _ => [0; 4],
+            })
+            .collect();
+        let area = Selection::flood(&pixels, size, [2, 1], Compare::AlphaBoundary).unwrap();
+        let grown = area.under_lines(&pixels, u8::MAX);
+        let columns: Vec<i32> = (0..620)
+            .filter(|&x| (0..3).all(|y| grown.mask.contains(x, y)))
+            .collect();
+        assert_eq!(columns, (0..10 + 255).collect::<Vec<_>>());
     }
 
     #[test]
