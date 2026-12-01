@@ -136,8 +136,10 @@ fn download(
     stall: Duration,
     mut progress: impl FnMut(i16),
 ) -> Result<(), velopack::Error> {
+    // A download begun over HTTPS is not redirected off it.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(stall))
+        .https_only(url.starts_with("https:"))
         .build()
         .into();
     let mut file = std::fs::File::create(path)?;
@@ -150,7 +152,7 @@ fn download(
         if got > 0 {
             request = request.header("Range", format!("bytes={got}-"));
         }
-        let mut brought = 0;
+        let before = got;
         let response = request.call();
         let ended = match response {
             Err(error) => Err(velopack::Error::from(error)),
@@ -166,7 +168,7 @@ fn download(
                     .headers
                     .get("Content-Length")
                     .and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
-                    .map(|length| got + length);
+                    .and_then(|length| got.checked_add(length));
                 let mut reader = body.into_reader();
                 loop {
                     match reader.read(&mut buffer) {
@@ -174,7 +176,6 @@ fn download(
                         Ok(read) => {
                             file.write_all(&buffer[..read])?;
                             got += read as u64;
-                            brought += read;
                             if let Some(total) = total {
                                 let percent = (got * 20 / total.max(1)) as i16 * 5;
                                 if percent > shown {
@@ -193,7 +194,9 @@ fn download(
                 tracing::info!(bytes = got, requests, "update downloaded");
                 return Ok(());
             }
-            Err(error) if brought == 0 => return Err(error),
+            // A server that does not resume and breaks off where it did
+            // before would be asked again forever.
+            Err(error) if got <= before => return Err(error),
             _ => tracing::info!(bytes = got, "update download goes on"),
         }
     }
@@ -654,6 +657,42 @@ mod tests {
             }
         });
         url
+    }
+
+    #[test]
+    fn a_server_that_starts_over_and_breaks_off_at_the_same_byte_is_given_up() {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/package", listener.local_addr().unwrap());
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let served = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                served.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                // Not a range: all of it again, cut off half way each time.
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(&[7; 1024]);
+            }
+        });
+        let file = std::env::temp_dir().join(format!("ugurugu-again-{}", std::process::id()));
+        let (sender, answer) = std::sync::mpsc::channel();
+        let path = file.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(download(&url, &path, Duration::from_secs(5), |_| {}).is_err());
+        });
+        let given_up = answer.recv_timeout(Duration::from_secs(20));
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(given_up, Ok(true));
+        assert_eq!(requests.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 
     #[test]
