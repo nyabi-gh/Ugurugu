@@ -88,6 +88,19 @@ impl Canvas {
         Some((clip, pixels))
     }
 
+    /// Copies the selected part of the current layer and clears it there;
+    /// copies nothing when it cannot be cleared.
+    pub fn cut(&mut self) -> Option<(Arc<Clip>, CopiedPixels)> {
+        if let Err(error) = self.tab.session.paintable() {
+            self.notice = None;
+            self.fill_notice(&error);
+            return None;
+        }
+        let copied = self.copy()?;
+        self.delete_selected();
+        Some(copied)
+    }
+
     /// Pastes `clip` as a new layer, ready to move.
     pub fn paste(&mut self, clip: &Clip) {
         let started = std::time::Instant::now();

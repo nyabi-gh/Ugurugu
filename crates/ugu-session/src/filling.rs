@@ -334,7 +334,8 @@ impl Session {
         })
     }
 
-    pub(crate) fn paintable(&self) -> Result<(), FillError> {
+    /// Whether the current layer's pixels can be changed.
+    pub fn paintable(&self) -> Result<(), FillError> {
         self.can_paint().map_err(|refused| match refused {
             crate::StrokeRefused::NoLayer => FillError::NoLayer,
             crate::StrokeRefused::HiddenLayer => FillError::HiddenLayer,

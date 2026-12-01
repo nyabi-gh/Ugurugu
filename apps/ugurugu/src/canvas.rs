@@ -2580,6 +2580,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_from_a_locked_layer_copies_nothing() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let layer = canvas.session().current_layer();
+        let tools = canvas.tools().clone();
+        let at = |position, time| ugu_session::InputPoint {
+            position,
+            pressure: None,
+            time,
+        };
+        canvas.edit(|session| {
+            session.begin_stroke(&tools, at([10.0, 10.0], 0.0)).unwrap();
+            session.end_stroke(at([50.0, 40.0], 50.0)).unwrap();
+            session.select_all().unwrap();
+            session
+                .update_layer(layer, "Lock layer", |layer| layer.locked = true)
+                .unwrap();
+        });
+        let revision = canvas.session().revision();
+        assert!(canvas.cut().is_none());
+        assert_eq!(canvas.notice(), Some(tr("draw-layer-locked")));
+        assert_eq!(canvas.session().revision(), revision);
+        canvas
+            .edit(|session| session.update_layer(layer, "Lock layer", |layer| layer.locked = false))
+            .unwrap();
+        assert!(canvas.cut().is_some());
+        assert_ne!(canvas.session().revision(), revision);
+    }
+
+    #[test]
     fn a_locked_cel_drawn_on_through_its_folder_is_named_as_the_layer_locked() {
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
         let cel = canvas.session().current_layer();

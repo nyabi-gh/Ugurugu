@@ -97,9 +97,8 @@ impl Clipboard {
     }
 
     pub fn cut(&mut self, canvas: &mut Canvas) {
-        if let Some((clip, image)) = canvas.copy() {
+        if let Some((clip, image)) = canvas.cut() {
             self.keep(clip, image);
-            canvas.delete_selected();
         }
     }
 
