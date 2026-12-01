@@ -811,9 +811,10 @@ impl Selection {
     /// The selection on the canvas left by moving the content by `offset`
     /// onto a canvas of `size`, as `Op::Crop` does.
     pub fn cropped(&self, offset: [i32; 2], size: [u32; 2]) -> Option<Self> {
-        let [left, top, width, height] = self.mask.bounds;
-        let [left, top] = [left + offset[0], top + offset[1]];
-        let [canvas_width, canvas_height] = size.map(|edge| edge as i32);
+        // Wide enough that a shift past the `i32` range lands off the canvas.
+        let [left, top, width, height] = self.mask.bounds.map(i64::from);
+        let [left, top] = [left + i64::from(offset[0]), top + i64::from(offset[1])];
+        let [canvas_width, canvas_height] = size.map(i64::from);
         let [from_x, from_y] = [left.max(0), top.max(0)];
         let [to_x, to_y] = [
             (left + width).min(canvas_width),
@@ -826,14 +827,14 @@ impl Selection {
             return Some(Self {
                 canvas: size,
                 mask: Mask {
-                    bounds: [left, top, width, height],
+                    bounds: [left, top, width, height].map(|edge| edge as i32),
                     bits: self.mask.bits.clone(),
                 },
             });
         }
-        let source_bytes = Mask::row_bytes(width);
+        let source_bytes = Mask::row_bytes(width as i32);
         let kept = to_x - from_x;
-        let row_bytes = Mask::row_bytes(kept);
+        let row_bytes = Mask::row_bytes(kept as i32);
         let mut bits = vec![0u8; row_bytes * (to_y - from_y) as usize];
         for (y, out) in (from_y..to_y).zip(bits.chunks_exact_mut(row_bytes)) {
             let row = (y - top) as usize * source_bytes;
@@ -844,7 +845,8 @@ impl Selection {
                 out,
             );
         }
-        tight(size, [from_x, from_y, kept, to_y - from_y], bits)
+        let bounds = [from_x, from_y, kept, to_y - from_y].map(|edge| edge as i32);
+        tight(size, bounds, bits)
     }
 
     /// The selection resampled to a canvas of `size` by the nearest pixel
@@ -1286,6 +1288,15 @@ mod tests {
         assert_eq!(doubled.mask.bounds, [8, 8, 8, 8]);
         let halved = square.resampled([20, 15]).unwrap();
         assert_eq!(halved.mask.bounds, [2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn far_coordinates_and_offsets_do_not_overflow() {
+        let square = rectangle([4.0, 4.0], [8.0, 8.0]).unwrap();
+        assert!(!square.mask.contains(i32::MIN, 5));
+        assert!(!square.mask.contains(5, i32::MAX));
+        assert_eq!(square.cropped([i32::MAX, 0], [20, 20]), None);
+        assert_eq!(square.cropped([0, i32::MIN], [20, 20]), None);
     }
 
     #[test]

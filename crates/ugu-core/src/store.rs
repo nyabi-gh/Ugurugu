@@ -175,12 +175,12 @@ impl Mask {
     }
 
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        let [left, top, width, height] = self.bounds;
-        let (column, row) = (x - left, y - top);
+        let [left, top, width, height] = self.bounds.map(i64::from);
+        let (column, row) = (i64::from(x) - left, i64::from(y) - top);
         if column < 0 || row < 0 || column >= width || row >= height {
             return false;
         }
-        let byte = self.bits[row as usize * Self::row_bytes(width) + column as usize / 8];
+        let byte = self.bits[row as usize * Self::row_bytes(width as i32) + column as usize / 8];
         byte & (0x80 >> (column % 8)) != 0
     }
 
