@@ -1340,6 +1340,35 @@ const MENU_GAP: f32 = 28.0;
 pub const MENU_WIDTH: f32 = 200.0;
 
 /// How wide `menu_item` needs to be for `text` and `shortcut`.
+/// `response`'s context menu, and whether it was just asked for from the
+/// keyboard. The other button opens it at the pointer, as egui's does;
+/// Shift+F10 with the focus on `response`, the keyboard's way on Windows (egui
+/// has no menu key), opens it under `response`.
+pub fn context_menu<'a>(ui: &Ui, response: &'a Response) -> (egui::Popup<'a>, bool) {
+    let keyed = egui::Popup::default_response_id(response).with("from the keyboard");
+    let asked = response.has_focus()
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::F10));
+    if asked {
+        ui.data_mut(|data| data.insert_temp(keyed, true));
+    } else if response.secondary_clicked() {
+        ui.data_mut(|data| data.remove::<bool>(keyed));
+    }
+    if !ui
+        .data(|data| data.get_temp::<bool>(keyed))
+        .unwrap_or(false)
+    {
+        return (egui::Popup::context_menu(response), false);
+    }
+    let open = if asked {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if response.clicked() || response.secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    (egui::Popup::menu(response).open_memory(open), asked)
+}
+
 pub fn menu_item_width(ui: &Ui, text: &str, shortcut: &str) -> f32 {
     let measure = |text: &str| {
         ui.painter()

@@ -237,15 +237,15 @@ impl Presets {
                     if shown.preset.category == Category::Mine {
                         // A menu closed half way, by Escape or a click
                         // outside, opens again from the brush's name.
-                        if card.secondary_clicked() {
+                        let (menu, asked) = widgets::context_menu(ui, &card);
+                        if card.secondary_clicked() || asked {
                             self.renaming = None;
                             self.deleting = None;
                         }
                         // A menu closes on any click by default, which would
                         // take it away as its name field or delete button is
                         // pressed.
-                        egui::Popup::context_menu(&card)
-                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        menu.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .show(|ui| {
                                 change = change.take().or(self.mine_menu(ui, shown));
                             });
@@ -665,6 +665,74 @@ mod tests {
         assert!(!shows_it(&mut presets));
         presets.follow_brush();
         assert!(shows_it(&mut presets));
+    }
+
+    #[test]
+    fn the_menu_of_a_brush_of_the_user_s_opens_from_the_keyboard() {
+        use egui::accesskit::{Role, TreeUpdate};
+        use egui::{Event, Modifiers, Pos2, RawInput, vec2};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let tip = ugu_io::import::from_rgba([2, 2], [0, 0, 0, 255].repeat(4), [512, 512]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(1, "Leaf".to_owned(), tip);
+        let preset = mine.preset;
+        canvas.tools_mut().mine.push(mine);
+        canvas.choose_preset(Tool::Pen, preset);
+        let mut presets = Presets::default();
+        let mut frame = |canvas: &mut Canvas, events: Vec<Event>| -> TreeUpdate {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 600.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| presets.show(ui, canvas, Tool::Pen));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let key = |key, modifiers| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                })
+                .to_vec()
+        };
+        frame(&mut canvas, Vec::new());
+        // Tab to the brush's card.
+        let mut focused_on_card = false;
+        for _ in 0..12 {
+            let tree = frame(&mut canvas, key(egui::Key::Tab, Modifiers::NONE));
+            let tree = if tree.focus == tree.tree.as_ref().map_or(tree.focus, |tree| tree.root) {
+                frame(&mut canvas, Vec::new())
+            } else {
+                tree
+            };
+            focused_on_card = tree.nodes.iter().any(|(id, node)| {
+                *id == tree.focus
+                    && node.role() == Role::RadioButton
+                    && node.label() == Some("Leaf")
+            });
+            if focused_on_card {
+                break;
+            }
+        }
+        assert!(focused_on_card, "Tab reaches the card");
+        assert!(!egui::Popup::is_any_open(&ctx));
+        frame(&mut canvas, key(egui::Key::F10, Modifiers::SHIFT));
+        let tree = frame(&mut canvas, Vec::new());
+        assert!(egui::Popup::is_any_open(&ctx), "Shift+F10 opens the menu");
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::TextInput && node.value() == Some("Leaf")),
+            "with the brush's name to change"
+        );
     }
 
     #[test]

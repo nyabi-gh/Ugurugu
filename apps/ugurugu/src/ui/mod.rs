@@ -1935,7 +1935,7 @@ fn animation_buttons(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
     let tip = widgets::with_key(tr("onion-skin-tip"), &keys.text(Action::OnionSkin));
     let glyph = actions::button_glyph(Action::OnionSkin);
     let response = widgets::icon_button_tip(ui, glyph, 20.0, tr("onion-skin"), &tip, true);
-    egui::Popup::context_menu(&response).show(|ui| {
+    widgets::context_menu(ui, &response).0.show(|ui| {
         ui.set_min_width(240.0);
         ui.set_max_width(280.0);
         widgets::panel_heading(ui, tr("onion-settings"));

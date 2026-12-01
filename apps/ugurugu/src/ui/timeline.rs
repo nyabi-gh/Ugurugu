@@ -243,15 +243,23 @@ fn keys_row(ui: &mut egui::Ui, canvas: &mut Canvas, id: LayerId, track: egui::Ra
     } else if let Some(frame) = stepped(ui, &response, current, frames) {
         canvas.go_to_frame(frame);
     }
-    // The key clicked with the other button, for its menu.
+    // The key clicked with the other button, or the one on the frame shown
+    // when the menu is asked for from the keyboard.
     let menu_key = ui.id().with(("key menu", id.0));
-    if response.secondary_clicked()
+    let (menu, asked) = widgets::context_menu(ui, &response);
+    if asked {
+        let frame = keys
+            .iter()
+            .map(|(frame, _)| *frame)
+            .find(|frame| *frame == current);
+        ui.data_mut(|data| data.insert_temp(menu_key, frame));
+    } else if response.secondary_clicked()
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let frame = key_under(pointer.x);
         ui.data_mut(|data| data.insert_temp(menu_key, frame));
     }
-    response.context_menu(|ui| {
+    menu.show(|ui| {
         let Some(Some(frame)) = ui.data(|data| data.get_temp::<Option<u32>>(menu_key)) else {
             ui.label(tr("timeline-no-key"));
             return;
@@ -386,7 +394,7 @@ fn cels_row(ui: &mut egui::Ui, canvas: &mut Canvas, folder: LayerId, track: egui
     {
         canvas.go_to_frame(slots.at(pointer.x));
     }
-    response.context_menu(|ui| {
+    widgets::context_menu(ui, &response).0.show(|ui| {
         let width = children
             .iter()
             .map(|(_, name)| widgets::menu_item_width(ui, name, ""))
