@@ -151,13 +151,13 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         |ui| {
             let can_apply = image_form(ui, dialog, pixel);
             widgets::dialog_buttons(ui, |ui| {
-                let ok =
-                    widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
                 if widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
                     .clicked()
                 {
                     close = true;
                 }
+                let ok =
+                    widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
                 let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if ok.clicked() || (enter && can_apply) {
                     apply = true;
@@ -219,11 +219,11 @@ pub fn sizing_window(ctx: &egui::Context, canvas_area: egui::Rect, canvas: &mut 
             quiet(ui, tr(dialog.hint()));
             let can_apply = canvas_form(ui, dialog);
             widgets::dialog_buttons(ui, |ui| {
-                apply = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply)
-                    .clicked();
                 cancel =
                     widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
                         .clicked();
+                apply = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply)
+                    .clicked();
             });
         });
     if let Some(shown) = shown {

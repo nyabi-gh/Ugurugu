@@ -24,6 +24,10 @@ impl Return {
     pub fn begin(&mut self, ctx: &Context) {
         let modal = ctx.memory(|memory| memory.top_modal_layer());
         let open = modal.is_some() || Popup::is_any_open(ctx);
+        // Given again by the dialog each frame it is shown.
+        let key = crate::widgets::default_button_id();
+        let default = ctx.data(|data| data.get_temp::<Id>(key));
+        ctx.data_mut(|data| data.remove::<Id>(key));
         let focused = ctx.memory(|memory| memory.focused());
         let layer = focused
             .and_then(|id| ctx.read_response(id))
@@ -48,7 +52,10 @@ impl Return {
                         memory.surrender_focus(id);
                     }
                     if self.keyboard {
-                        memory.move_focus(FocusDirection::Next);
+                        match default {
+                            Some(button) => memory.request_focus(button),
+                            None => memory.move_focus(FocusDirection::Next),
+                        }
                     }
                 });
             }

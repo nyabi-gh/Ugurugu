@@ -1320,11 +1320,50 @@ pub fn dialog<R>(
 }
 
 /// The buttons at the foot of a dialog, after a faint line, at the right:
-/// `add` adds them from the right, the one that confirms first.
+/// `add` adds them as they are seen, left to right, the one that confirms
+/// last.
 pub fn dialog_buttons<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     divider(ui, theme::space::XL);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add)
-        .inner
+    right_row(ui, "dialog buttons", add)
+}
+
+/// A row at the right of `ui` that `add` fills left to right, so that Tab
+/// goes through it in the order it is seen: egui's right to left layout
+/// would give the focus to the rightmost first. It is as wide as it was last
+/// frame, and a frame that changes that is drawn again.
+pub fn right_row<R>(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let width_id = ui.id().with((id_salt, "width"));
+    let width = ui
+        .data(|data| data.get_temp::<f32>(width_id))
+        .unwrap_or(0.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let size = egui::vec2(width, theme::CONTROL_HEIGHT);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let row = ui.allocate_ui_with_layout(size, layout, add);
+        let used = row.response.rect.width();
+        if (used - width).abs() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(width_id, used));
+            ui.ctx().request_discard("a row at the right changed width");
+        }
+        row.inner
+    })
+    .inner
+}
+
+/// Makes `button` the one a dialog of buttons alone gives the focus to when
+/// it opens from the keyboard, so that Enter or Space answers as it would
+/// with the pointer on it; others give it to their first control.
+pub fn default_button(ui: &Ui, button: &Response) {
+    ui.data_mut(|data| data.insert_temp(default_button_id(), button.id));
+}
+
+/// Where `default_button` keeps the button it was last given.
+pub fn default_button_id() -> egui::Id {
+    egui::Id::new("dialog default button")
 }
 
 /// `amount` points of room under the widget just added: egui leaves some

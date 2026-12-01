@@ -305,11 +305,13 @@ pub fn tell_about_crashes(ctx: &egui::Context, asking: bool) -> bool {
         |ui| {
             crate::widgets::dialog_buttons(ui, |ui| {
                 use crate::widgets::{Emphasis, button};
-                if button(ui, tr("crash-close"), Emphasis::Primary, true).clicked() {
-                    close = true;
-                }
                 if button(ui, tr("crash-open-logs"), Emphasis::Secondary, true).clicked() {
                     show_folder();
+                    close = true;
+                }
+                let confirm = button(ui, tr("crash-close"), Emphasis::Primary, true);
+                crate::widgets::default_button(ui, &confirm);
+                if confirm.clicked() {
                     close = true;
                 }
             });

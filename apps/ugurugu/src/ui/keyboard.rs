@@ -223,6 +223,28 @@ fn tab_crosses_the_status_bar_left_to_right() {
 }
 
 #[test]
+fn tab_crosses_a_dialog_s_buttons_left_to_right() {
+    let mut window = Window::new();
+    window.key(Modifiers::ALT, Key::E);
+    window.tab_to_label(tr("edit-background"));
+    window.key(NONE, Key::Space);
+    assert!(window.dialog());
+    window.tab_to_label(tr("dialog-cancel"));
+    let left = |window: &Window| {
+        let id = window.ctx.memory(|memory| memory.focused()).unwrap();
+        window.ctx.read_response(id).unwrap().rect.left()
+    };
+    let cancel = left(&window);
+    window.key(NONE, Key::Tab);
+    assert_eq!(
+        window.label(),
+        tr("dialog-ok"),
+        "OK is next, to Cancel's right"
+    );
+    assert!(left(&window) > cancel);
+}
+
+#[test]
 fn the_menus_open_from_the_keyboard() {
     let mut window = Window::new();
     window.key(NONE, Key::F10);

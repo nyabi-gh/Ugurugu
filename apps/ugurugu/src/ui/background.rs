@@ -79,12 +79,12 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                 );
             });
             widgets::dialog_buttons(ui, |ui| {
-                let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
                 if widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
                     .clicked()
                 {
                     close = true;
                 }
+                let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
                 let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if ok.clicked() || enter {
                     apply = true;

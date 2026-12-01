@@ -134,13 +134,13 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
             let style = dialog.style();
             let can_apply = style.color.is_some() || style.width.is_some();
             widgets::dialog_buttons(ui, |ui| {
-                let ok =
-                    widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
                 if widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
                     .clicked()
                 {
                     close = true;
                 }
+                let ok =
+                    widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
                 let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if ok.clicked() || (enter && can_apply) {
                     apply = true;

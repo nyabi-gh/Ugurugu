@@ -315,9 +315,10 @@ fn confirm_restore(ctx: &egui::Context, dialog: &mut Dialog) -> bool {
         |ui| {
             widgets::dialog_buttons(ui, |ui| {
                 use widgets::{Emphasis, button};
-                restore =
-                    button(ui, tr("settings-restore-defaults"), Emphasis::Primary, true).clicked();
                 cancel = button(ui, tr("dialog-cancel"), Emphasis::Secondary, true).clicked();
+                let confirm = button(ui, tr("settings-restore-defaults"), Emphasis::Primary, true);
+                widgets::default_button(ui, &confirm);
+                restore = confirm.clicked();
             });
         },
     );

@@ -808,15 +808,15 @@ fn group_ui(
                         .color(theme::muted()),
                 );
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::icon_button(ui, Glyph::Cancel, 12.0, tr("dock-close"), true).clicked() {
-                    panels.layout.set_open(front, false);
-                }
+            widgets::right_row(ui, ("dock panel buttons", front), |ui| {
                 if let Holder::Area { side, first: true } = holder {
                     let arrow = if side == Side::Left { "‹" } else { "›" };
                     if small_button(ui, arrow, tr("dock-collapse-area")).clicked() {
                         panels.layout.area_mut(side).collapsed = true;
                     }
+                }
+                if widgets::icon_button(ui, Glyph::Cancel, 12.0, tr("dock-close"), true).clicked() {
+                    panels.layout.set_open(front, false);
                 }
             });
         })

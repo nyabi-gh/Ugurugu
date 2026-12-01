@@ -1472,9 +1472,9 @@ impl Files {
                 }
             });
             widgets::dialog_buttons(ui, |ui| {
-                let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
                 let back =
                     widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
+                let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
                 button_focused |= back.has_focus();
                 if back.clicked() {
                     cancel = true;
@@ -1590,15 +1590,15 @@ impl Files {
                 );
             }
             widgets::dialog_buttons(ui, |ui| {
-                if widgets::button(ui, tr("export-confirm"), widgets::Emphasis::Primary, fits)
-                    .clicked()
-                {
-                    choice = Some(true);
-                }
                 if widgets::button(ui, tr("export-cancel"), widgets::Emphasis::Secondary, true)
                     .clicked()
                 {
                     choice = Some(false);
+                }
+                if widgets::button(ui, tr("export-confirm"), widgets::Emphasis::Primary, fits)
+                    .clicked()
+                {
+                    choice = Some(true);
                 }
             });
         });
@@ -1655,15 +1655,15 @@ impl Files {
                 ui.add_space(theme::space::L);
                 pixel_blocks_note(ui);
                 widgets::dialog_buttons(ui, |ui| {
-                    if widgets::button(ui, tr("export-confirm"), widgets::Emphasis::Primary, true)
-                        .clicked()
-                    {
-                        choice = Some(true);
-                    }
                     if widgets::button(ui, tr("export-cancel"), widgets::Emphasis::Secondary, true)
                         .clicked()
                     {
                         choice = Some(false);
+                    }
+                    if widgets::button(ui, tr("export-confirm"), widgets::Emphasis::Primary, true)
+                        .clicked()
+                    {
+                        choice = Some(true);
                     }
                 });
             },
@@ -2151,9 +2151,9 @@ impl Files {
                 widgets::dialog_buttons(ui, |ui| {
                     for (choice_here, key, emphasis) in [
                         (
-                            Answer::Recover,
-                            "recovery-recover",
-                            widgets::Emphasis::Primary,
+                            Answer::Later,
+                            "recovery-later",
+                            widgets::Emphasis::Secondary,
                         ),
                         (
                             Answer::Discard,
@@ -2161,12 +2161,16 @@ impl Files {
                             widgets::Emphasis::Secondary,
                         ),
                         (
-                            Answer::Later,
-                            "recovery-later",
-                            widgets::Emphasis::Secondary,
+                            Answer::Recover,
+                            "recovery-recover",
+                            widgets::Emphasis::Primary,
                         ),
                     ] {
-                        if widgets::button(ui, tr(key), emphasis, true).clicked() {
+                        let button = widgets::button(ui, tr(key), emphasis, true);
+                        if matches!(choice_here, Answer::Recover) {
+                            widgets::default_button(ui, &button);
+                        }
+                        if button.clicked() {
                             choice = Some(choice_here);
                         }
                     }
@@ -2234,15 +2238,19 @@ impl Files {
             |ui| {
                 widgets::dialog_buttons(ui, |ui| {
                     for (choice_here, key, emphasis) in [
-                        (Some(true), "export-close-wait", widgets::Emphasis::Primary),
+                        (None, "dialog-cancel", widgets::Emphasis::Secondary),
                         (
                             Some(false),
                             "export-close-stop",
                             widgets::Emphasis::Secondary,
                         ),
-                        (None, "dialog-cancel", widgets::Emphasis::Secondary),
+                        (Some(true), "export-close-wait", widgets::Emphasis::Primary),
                     ] {
-                        if widgets::button(ui, tr(key), emphasis, true).clicked() {
+                        let button = widgets::button(ui, tr(key), emphasis, true);
+                        if choice_here == Some(true) {
+                            widgets::default_button(ui, &button);
+                        }
+                        if button.clicked() {
                             choice = Some(choice_here);
                         }
                     }
@@ -2289,20 +2297,21 @@ impl Files {
             Some(tr("unsaved-text")),
             |ui| {
                 widgets::dialog_buttons(ui, |ui| {
-                    let save =
-                        widgets::button(ui, tr("unsaved-save"), widgets::Emphasis::Primary, true);
-                    let discard = widgets::button(
-                        ui,
-                        tr("unsaved-discard"),
-                        widgets::Emphasis::Secondary,
-                        true,
-                    );
                     let back = widgets::button(
                         ui,
                         tr("unsaved-cancel"),
                         widgets::Emphasis::Secondary,
                         true,
                     );
+                    let discard = widgets::button(
+                        ui,
+                        tr("unsaved-discard"),
+                        widgets::Emphasis::Secondary,
+                        true,
+                    );
+                    let save =
+                        widgets::button(ui, tr("unsaved-save"), widgets::Emphasis::Primary, true);
+                    widgets::default_button(ui, &save);
                     // As 2.2.13: S and N press the buttons, and Enter presses
                     // Save, the default, unless another button has the focus.
                     let (s, n, enter) = ui.input_mut(|input| {
