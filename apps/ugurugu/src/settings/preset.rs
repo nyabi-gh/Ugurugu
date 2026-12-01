@@ -96,10 +96,16 @@ pub fn read(bytes: &[u8], tools: Tools, wobble: Wobble) -> Result<(Tools, Wobble
         return Err(PresetError::NotPreset);
     }
     let tools = match value.get("tools") {
-        Some(found) => Tools {
-            uses_pressure: tools.uses_pressure,
-            ..tools::read(found, tools)
-        },
+        Some(found) => {
+            // As `write` leaves them out: a preset written by hand or by
+            // another program may still name them.
+            let mut found = found.clone();
+            tools::leave_out_mine(&mut found);
+            Tools {
+                uses_pressure: tools.uses_pressure,
+                ..tools::read(&found, tools)
+            }
+        }
         None => tools,
     };
     let wobble = match value.get("motion") {
@@ -238,6 +244,15 @@ mod tests {
         let (read, _) = read(written.as_bytes(), reader.clone(), wobble()).unwrap();
         assert_eq!(read.plain.pen.preset, reader.plain.pen.preset);
         assert_eq!(read.plain.pen.width, reader.plain.pen.width);
+        // Nor does one a preset names, written by hand.
+        let mut edited: Value = serde_json::from_str(&written).unwrap();
+        edited["tools"]["brush"]["preset"] = "mine-2".into();
+        edited["tools"]["presets"]["mine-2"] = json!({ "width": 77.0 });
+        let (read, _) =
+            super::read(edited.to_string().as_bytes(), reader.clone(), wobble()).unwrap();
+        assert_eq!(read.plain.pen.preset, reader.plain.pen.preset);
+        assert_eq!(read.plain.pen.width, reader.plain.pen.width);
+        assert!(!read.plain.remembered.contains_key(&mine.preset.id));
     }
 
     #[test]
