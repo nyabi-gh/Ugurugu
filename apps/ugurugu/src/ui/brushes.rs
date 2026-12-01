@@ -226,6 +226,12 @@ impl Presets {
                         chosen = Some(shown.preset);
                     }
                     if shown.preset.category == Category::Mine {
+                        // A menu closed half way, by Escape or a click
+                        // outside, opens again from the brush's name.
+                        if card.secondary_clicked() {
+                            self.renaming = None;
+                            self.deleting = None;
+                        }
                         // A menu closes on any click by default, which would
                         // take it away as its name field or delete button is
                         // pressed.
@@ -671,6 +677,29 @@ mod tests {
             tree = frame(&mut canvas, events);
         }
         assert!(egui::Popup::is_any_open(&ctx), "deleting closed the menu");
+        // Closed unconfirmed, it opens again asking from the start.
+        frame(
+            &mut canvas,
+            key(egui::Key::Escape, Modifiers::NONE).to_vec(),
+        );
+        frame(&mut canvas, Vec::new());
+        assert!(!egui::Popup::is_any_open(&ctx), "Escape left the menu open");
+        for events in click(card, PointerButton::Secondary) {
+            tree = frame(&mut canvas, events);
+        }
+        let labelled = |label: &str| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(label))
+        };
+        assert!(
+            !labelled(tr("brush-delete-confirm")),
+            "the menu reopened at the confirmation"
+        );
+        let delete = middle(&tree, &|node| node.label() == Some(tr("brush-delete")));
+        for events in click(delete, PointerButton::Primary) {
+            tree = frame(&mut canvas, events);
+        }
         let sure = middle(&tree, &|node| {
             node.label() == Some(tr("brush-delete-confirm"))
         });
