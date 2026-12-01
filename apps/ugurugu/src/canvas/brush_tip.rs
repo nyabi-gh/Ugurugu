@@ -6,6 +6,7 @@
 //! (decisions.md section 3).
 
 use ugu_core::brush::{Category, Preset, PresetId};
+use ugu_core::document::{LayerId, LayerKind};
 use ugu_core::store::{Brush, BrushEngine, Mask, TipShape};
 use ugu_render::document::DocumentRenderer;
 use ugu_render::plan::{Reference, RenderPlan};
@@ -105,6 +106,23 @@ pub fn brush_of(
 }
 
 impl Canvas {
+    /// The paint layer a brush tip is made from: the current layer, or the
+    /// cel an animation folder shows. A group has no pixels of its own.
+    pub fn tip_source(&self) -> Option<LayerId> {
+        let session = &self.tab.session;
+        let current = session.current_layer();
+        let layer = if session.folder() == Some(current) {
+            session.exposed(current)?
+        } else {
+            current
+        };
+        matches!(
+            session.document().layer(layer).map(|layer| &layer.kind),
+            Some(LayerKind::Paint(_))
+        )
+        .then_some(layer)
+    }
+
     /// Adds the current layer's alpha as a brush of the user's and makes it
     /// the brush. The layer is drawn here, on the window's thread: the
     /// command is chosen by hand, and a canvas-sized layer is drawn in tens
@@ -113,9 +131,9 @@ impl Canvas {
         // A pending transform or placed text is not in the document yet.
         self.edit(ugu_session::Session::settle)
             .map_err(TipError::Edit)?;
+        let layer = self.tip_source().ok_or(TipError::Empty)?;
         let session = &self.tab.session;
         let document = session.document();
-        let layer = session.current_layer();
         let frame = session.frame();
         let plan = RenderPlan::reference(document, Reference::Layer(layer), frame);
         let [width, height] = document.canvas.map(|edge| edge as u16);
@@ -199,6 +217,34 @@ mod tests {
         assert!(ugu_core::store::brush_in_range(&mine.preset.brush));
         assert_eq!(mine.preset.id, PresetId::Mine(3));
         assert_eq!(mine.preset.size, 128.0);
+    }
+
+    #[test]
+    fn a_tip_comes_from_a_folder_s_cel_and_not_from_a_group() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let (id, asset) =
+            ugu_io::import::from_rgba([8, 8], [0, 0, 0, 255].repeat(64), [TIP_EDGE; 2]).unwrap();
+        canvas.edit(|session| {
+            session.place_image(id, asset).unwrap();
+            session.settle().unwrap();
+        });
+        let cel = canvas.session().current_layer();
+        canvas
+            .edit(ugu_session::Session::make_animation_folder)
+            .unwrap();
+        let folder = canvas.session().folder().unwrap();
+        canvas.edit(|session| session.select_layer(folder)).unwrap();
+        assert_eq!(canvas.session().current_layer(), folder);
+        assert_eq!(canvas.tip_source(), Some(cel));
+        canvas.register_brush_tip().unwrap();
+        assert_eq!(canvas.tools().mine.len(), 1);
+
+        canvas.edit(ugu_session::Session::add_group).unwrap();
+        let (Some(group), _) = canvas.session().document().position(folder).unwrap() else {
+            panic!("the folder is put in the group");
+        };
+        canvas.edit(|session| session.select_layer(group)).unwrap();
+        assert_eq!(canvas.tip_source(), None);
     }
 
     #[test]

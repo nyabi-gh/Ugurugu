@@ -419,7 +419,7 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         | A::FlipVertical => selected,
         A::Restyle => restyle::available(canvas),
         // Pixel mode draws with its pixel brushes alone.
-        A::RegisterBrushTip => has_layer(canvas) && !session.pixel_mode(),
+        A::RegisterBrushTip => canvas.tip_source().is_some() && !session.pixel_mode(),
         A::Transform => selected && !pending,
         // Enter also places text, as it did before shortcuts could change.
         A::ApplyTransform => {
