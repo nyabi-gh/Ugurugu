@@ -13,7 +13,7 @@ use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKin
 use ugu_core::brush::{BRUSHES, Category, ERASERS, Preset, PresetId};
 use ugu_core::document::{Document, LayerKind};
 use ugu_core::ops::{AssetId, Op, Rgba8, StrokeId, Wobble};
-use ugu_core::store::{self, Asset, BrushEngine, Point};
+use ugu_core::store::{self, Asset, BrushEngine, Point, TipShape};
 use ugu_render::document::{DocumentRenderer, Purpose};
 use ugu_session::Tool;
 use vello_cpu::Pixmap;
@@ -77,6 +77,9 @@ impl<'a> Shown<'a> {
     }
 }
 
+/// A tip image and its angle and turning with the stroke, as bits.
+type TipKey = (Option<AssetId>, Option<(u32, bool)>);
+
 #[derive(Default)]
 pub struct Presets {
     /// The brush category shown; `None` follows the current brush.
@@ -84,8 +87,8 @@ pub struct Presets {
     /// Preview frames by preset, its tip and frame, for `scale` pixels per
     /// point, pen pressure on or off and strokes in `ink`, the theme's text.
     /// The tip tells apart a brush of the user's from a later one given the
-    /// id of one deleted.
-    previews: HashMap<(PresetId, Option<AssetId>, u32), egui::TextureHandle>,
+    /// id of one deleted, and shows its turn.
+    previews: HashMap<(PresetId, TipKey, u32), egui::TextureHandle>,
     scale: f32,
     pressure: bool,
     ink: egui::Color32,
@@ -376,7 +379,11 @@ impl Presets {
         tip: Option<(AssetId, &Asset)>,
         frame: u32,
     ) -> egui::TextureHandle {
-        let key = (preset.id, tip.map(|(id, _)| id), frame);
+        let turn = match preset.brush.tip {
+            TipShape::Image { angle, follow, .. } => Some((angle.to_bits(), follow)),
+            TipShape::Round | TipShape::Square => None,
+        };
+        let key = (preset.id, (tip.map(|(id, _)| id), turn), frame);
         if let Some(texture) = self.previews.get(&key) {
             return texture.clone();
         }
@@ -563,6 +570,33 @@ mod tests {
         assert_eq!(presets.preview(&ctx, &BRUSHES[0], None, 0).id(), kept);
         presets.forget_textures();
         assert_ne!(presets.preview(&ctx, &BRUSHES[0], None, 0).id(), kept);
+    }
+
+    #[test]
+    fn a_preview_of_a_brush_of_the_user_s_turns_with_its_tip() {
+        let ctx = egui::Context::default();
+        let mut presets = Presets {
+            scale: 1.0,
+            ..Presets::default()
+        };
+        let (id, asset) =
+            ugu_io::import::from_rgba([4, 2], [0, 0, 0, 255].repeat(8), [512, 512]).unwrap();
+        let mut mine =
+            crate::canvas::brush_tip::brush_of(1, "Leaf".to_owned(), (id, asset.clone()));
+        let straight = presets
+            .preview(&ctx, &mine.preset, Some((id, &asset)), 0)
+            .id();
+        mine.preset.brush.tip = TipShape::Image {
+            asset: id,
+            angle: 90.0,
+            follow: false,
+        };
+        assert_ne!(
+            presets
+                .preview(&ctx, &mine.preset, Some((id, &asset)), 0)
+                .id(),
+            straight
+        );
     }
 
     #[test]
