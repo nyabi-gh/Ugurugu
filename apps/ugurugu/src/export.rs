@@ -607,32 +607,31 @@ fn webp(
                 let delays = &delays;
                 scope.spawn(move || {
                     let mut run = ugu_io::webp::Run::new(size, range.start == 0, &cancelled)
-                        .map_err(failed)?;
+                        .map_err(failed)
+                        .map_err(Run::Failed)?;
                     let mut taken = 0;
                     for frame in shrunk {
                         run.add(
                             &straight(&frame, keep_transparency),
                             delays[range.start + taken],
                         )
-                        .map_err(failed)?;
+                        .map_err(failed)
+                        .map_err(Run::Failed)?;
                         taken += 1;
                         done.fetch_add(1, Ordering::Relaxed);
                     }
                     if taken != range.len() {
-                        return Err(if cancelled() {
-                            Outcome::Cancelled
-                        } else {
-                            Outcome::Failed("the render worker has stopped".to_owned())
-                        });
+                        return Err(Run::CutShort);
                     }
-                    run.finish().map_err(failed)
+                    run.finish().map_err(failed).map_err(Run::Failed)
                 })
             })
             .collect();
-        coders
+        let ended = coders
             .into_iter()
             .map(|coder| coder.join().expect("a WebP run panicked"))
-            .collect::<Result<Vec<_>, Outcome>>()
+            .collect();
+        runs_coded(ended, cancelled())
     })?;
     let result = ugu_io::save::replace_with(path, &replace_unless(cancel), |file, _| {
         ugu_io::webp::join(coded, size, BufWriter::new(file)).map_err(ugu_io::save::SaveError::from)
@@ -640,10 +639,57 @@ fn webp(
     Ok(written(result, cancel))
 }
 
+/// Why a WebP run did not finish.
+#[derive(Debug, PartialEq, Eq)]
+enum Run {
+    Failed(Outcome),
+    /// Its frames stopped coming: the drawing stopped, which a failed run
+    /// also makes it do, by no longer taking its frames.
+    CutShort,
+}
+
+/// The runs coded, or why not: a failed run before the runs it cut short.
+fn runs_coded<T>(ended: Vec<Result<T, Run>>, cancelled: bool) -> Result<Vec<T>, Outcome> {
+    let mut coded = Vec::with_capacity(ended.len());
+    let mut cut_short = false;
+    for run in ended {
+        match run {
+            Ok(run) => coded.push(run),
+            Err(Run::Failed(outcome)) => return Err(outcome),
+            Err(Run::CutShort) => cut_short = true,
+        }
+    }
+    if !cut_short {
+        Ok(coded)
+    } else if cancelled {
+        Err(Outcome::Cancelled)
+    } else {
+        Err(Outcome::Failed("the render worker has stopped".to_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cache::CacheWorker;
+
+    #[test]
+    fn a_failed_webp_run_is_said_before_the_runs_it_cut_short() {
+        let failed = || Run::Failed(Outcome::Failed("full disk".to_owned()));
+        assert_eq!(
+            runs_coded::<()>(vec![Err(Run::CutShort), Err(failed())], false),
+            Err(Outcome::Failed("full disk".to_owned()))
+        );
+        assert_eq!(
+            runs_coded::<()>(vec![Ok(()), Err(Run::CutShort)], false),
+            Err(Outcome::Failed("the render worker has stopped".to_owned()))
+        );
+        assert_eq!(
+            runs_coded::<()>(vec![Err(Run::CutShort)], true),
+            Err(Outcome::Cancelled)
+        );
+        assert_eq!(runs_coded(vec![Ok(1), Ok(2)], false), Ok(vec![1, 2]));
+    }
     use ugu_core::ops::Rgba8;
 
     fn folder(name: &str) -> PathBuf {
