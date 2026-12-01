@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
-//! Edit > Register as Brush Tip: the current layer's alpha on the frame
+//! Edit > Register as brush tip: the current layer's alpha on the frame
 //! shown, inside the selection if there is one, made a brush of the user's
 //! (decisions.md section 3).
 
@@ -66,9 +66,13 @@ pub fn cut_alpha(pixels: &[u8], width: usize, mask: Option<&Mask>) -> Option<([u
 pub fn notice(error: &TipError) -> String {
     match error {
         TipError::Empty => crate::i18n::tr("brush-tip-empty").to_owned(),
-        TipError::Image(error) => format!("{} {error}", crate::i18n::tr("brush-tip-failed")),
-        TipError::Edit(error) => format!("{} {error}", crate::i18n::tr("brush-tip-failed")),
+        TipError::Image(error) => failed(error.to_string()),
+        TipError::Edit(error) => failed(error.to_string()),
     }
+}
+
+fn failed(error: String) -> String {
+    crate::i18n::tr_with("brush-tip-failed", &crate::i18n::args([("error", error)]))
 }
 
 /// A brush of the user's with the tip `asset`, `id` and `name`, at a size

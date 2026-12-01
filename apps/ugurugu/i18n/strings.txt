@@ -178,9 +178,9 @@ brush-spray | Spray | 스프레이 | スプレー | 喷雾
 brush-pixel | Pixel | 픽셀 | ピクセル | 像素
 brush-mine | My Brushes | 내 브러시 | マイブラシ | 我的画笔
 brush-name | Name | 이름 | 名前 | 名称
-brush-delete | Delete brush | 브러시 지우기 | ブラシを削除 | 删除画笔
-brush-delete-confirm | Delete it for good | 정말 지우기 | 削除する | 确认删除
-brush-mine-empty | Make one with Edit > Register as Brush Tip. | 편집 > 브러시 팁으로 등록으로 만듭니다. | 編集 > ブラシ先端として登録 で作ります。 | 用“编辑 > 注册为笔尖”来创建。
+brush-delete | Delete brush | 브러시 삭제 | ブラシを削除 | 删除画笔
+brush-delete-confirm | Delete it for good | 정말 삭제 | 削除する | 确认删除
+brush-mine-empty | Make one with Edit > Register as brush tip. | 편집 > 브러시 팁으로 등록에서 만들 수 있습니다. | 編集 > ブラシ先端として登録 で作ります。 | 用“编辑 > 注册为笔尖”来创建。
 ink-pen | Ink Pen | 잉크 펜 | インクペン | 墨水笔
 g-pen | G-Pen | G펜 | Gペン | G 笔
 round-pen | Round Pen | 둥근 펜 | 丸ペン | 圆笔
@@ -391,12 +391,12 @@ edit-image-size | Change image size… | 이미지 크기 변경… | 画像サ�
 edit-canvas-size | Change canvas size… | 캔버스 크기 변경… | キャンバスサイズを変更… | 更改画布大小…
 tip-angle | Tip angle | 팁 각도 | 先端の角度 | 笔尖角度
 tip-angle-name | Brush tip angle | 브러시 팁 각도 | ブラシ先端の角度 | 笔尖角度
-tip-follow | Follow the stroke | 획 방향 따르기 | ストロークの向きに合わせる | 跟随笔画方向
-tip-follow-name | Turn the tip with the stroke | 팁을 획 방향으로 돌리기 | 先端をストロークの向きに回す | 让笔尖随笔画转动
-tip-follow-tip | Turns the tip along the way the stroke goes, by the angle above. | 위 각도에 더해 팁을 획이 나아가는 방향으로 돌립니다. | 上の角度に加えて、先端をストロークの進む向きに回します。 | 在上方角度的基础上，让笔尖随笔画前进方向转动。
-edit-register-brush-tip | Register as Brush Tip | 브러시 팁으로 등록 | ブラシ先端として登録 | 注册为笔尖
+tip-follow | Follow the stroke | 선 방향 따르기 | ストロークの向きに合わせる | 跟随笔触方向
+tip-follow-name | Turn the tip with the stroke | 팁을 선 방향으로 돌리기 | 先端をストロークの向きに回す | 让笔尖随笔触转动
+tip-follow-tip | Turns the tip along the way the stroke goes, by the angle above. | 위 각도에 더해 팁을 선이 나아가는 방향으로 돌립니다. | 上の角度に加えて、先端をストロークの進む向きに回します。 | 在上方角度的基础上，让笔尖随笔触前进方向转动。
+edit-register-brush-tip | Register as brush tip | 브러시 팁으로 등록 | ブラシ先端として登録 | 注册为笔尖
 brush-tip-empty | Nothing is drawn on this layer here to make a brush tip from. | 이 레이어의 이 자리에는 브러시 팁으로 만들 그림이 없습니다. | このレイヤーのこの範囲には、ブラシ先端にする絵がありません。 | 此图层的这里没有可做笔尖的内容。
-brush-tip-failed | Could not make the brush tip: | 브러시 팁을 만들지 못했습니다: | ブラシ先端を作れませんでした: | 无法创建笔尖：
+brush-tip-failed | Could not make the brush tip: %1 | 브러시 팁을 만들지 못했습니다: %1 | ブラシ先端を作れませんでした: %1 | 无法创建笔尖：%1 | args=error
 edit-background | Canvas background… | 캔버스 배경… | キャンバスの背景… | 画布背景…
 background-title | Canvas background | 캔버스 배경 | キャンバスの背景 | 画布背景
 background-opacity | Background opacity | 배경 불투명도 | 背景の不透明度 | 背景不透明度
