@@ -468,9 +468,17 @@ fn drawn_points(stroke: &Stroke) -> Vec<([f64; 2], f64)> {
     let mut previous: Option<[f64; 2]> = None;
     let mut drawn = Vec::new();
     for point in stroke.points.iter() {
-        let at = [f64::from(point.x), f64::from(point.y)];
+        let mut at = [f64::from(point.x), f64::from(point.y)];
         if let Some([x, y]) = previous {
-            along += (at[0] - x).hypot(at[1] - y);
+            let step = (at[0] - x).hypot(at[1] - y);
+            // The fade ends the line part way along this step.
+            if fade > 0.0 && along + step > fade {
+                let share = (fade - along) / step;
+                at = [x + (at[0] - x) * share, y + (at[1] - y) * share];
+                along = fade;
+            } else {
+                along += step;
+            }
         }
         drawn.push((at, reach(stroke, point.pressure, along)));
         if fade > 0.0 && along >= fade {
@@ -854,5 +862,10 @@ mod tests {
         assert_eq!(drawn[1].1, 0.25);
         faded.brush.fade = 0.0;
         assert_eq!(drawn_points(&faded).len(), 4);
+        // A fade that ends between two points ends the line there.
+        faded.brush.fade = 50.0;
+        let drawn = drawn_points(&faded);
+        assert_eq!(drawn.len(), 3);
+        assert_eq!(drawn[2], ([50.0, 5.0], 0.25));
     }
 }
