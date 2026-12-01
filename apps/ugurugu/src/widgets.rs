@@ -557,6 +557,17 @@ fn decimal_mark(text: &str, separator: char) -> Option<char> {
     (!grouping).then_some(separator)
 }
 
+/// The colour of a value bar's caption, which lies over the bar's fill once
+/// the value is past its least: muted text there would read at 3.7:1, and a
+/// fill pale enough for it would hardly show the value.
+fn value_bar_caption(enabled: bool) -> Color32 {
+    if enabled {
+        theme::text()
+    } else {
+        theme::disabled()
+    }
+}
+
 /// A slider and its number field in one: a bar as wide as the panel, filled
 /// up to the value, with `label` at its left and the value at its right.
 /// Dragging puts the value under the pointer (a tenth as fast with Shift);
@@ -749,20 +760,17 @@ impl ValueBar<'_> {
                 },
             );
             let room = rect.width() - 3.0 * INSET - number.size().x;
-            let caption =
-                egui::WidgetText::from(egui::RichText::new(label).size(theme::SMALL).color(
-                    if enabled {
-                        theme::muted()
-                    } else {
-                        theme::disabled()
-                    },
-                ))
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    room.max(0.0),
-                    egui::FontSelection::Default,
-                );
+            let caption = egui::WidgetText::from(
+                egui::RichText::new(label)
+                    .size(theme::SMALL)
+                    .color(value_bar_caption(enabled)),
+            )
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                room.max(0.0),
+                egui::FontSelection::Default,
+            );
             let cut_short = caption.elided;
             let painter = ui.painter();
             painter.galley(
@@ -771,7 +779,7 @@ impl ValueBar<'_> {
                     rect.center().y - caption.size().y / 2.0,
                 ),
                 caption,
-                theme::muted(),
+                value_bar_caption(enabled),
             );
             painter.galley(
                 egui::pos2(
@@ -1453,6 +1461,20 @@ pub fn menu_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_bar_s_caption_reads_over_its_fill() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        for mode in [crate::theme::Mode::Dark, crate::theme::Mode::Light] {
+            crate::theme::set_mode(&ctx, mode);
+            for under in [theme::border(), theme::base()] {
+                let ratio = crate::theme::contrast(value_bar_caption(true), under);
+                assert!(ratio >= 4.5, "{mode:?}: {ratio}");
+            }
+        }
+        crate::theme::set_mode(&ctx, crate::theme::Mode::Dark);
+    }
 
     #[test]
     fn a_ratio_slider_gives_every_doubling_the_same_length() {
