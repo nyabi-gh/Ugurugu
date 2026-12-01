@@ -94,19 +94,33 @@ struct Thumbnail {
     key: u64,
     size: [usize; 2],
     pixels: Arc<Vec<u8>>,
+    /// The background colour the texture shows them on.
+    paper: [u8; 4],
     texture: egui::TextureHandle,
 }
 
-/// `pixels` over the paper colour, for showing.
+/// `pixels` over the paper colour, for showing, and where the paper is not
+/// opaque over the checkerboard the canvas shows, in squares of 4 pixels.
 fn on_paper(pixels: &[u8], size: [usize; 2], paper: [u8; 4]) -> egui::ColorImage {
+    let paper_alpha = f32::from(paper[3]) / 255.0;
     let rgba: Vec<u8> = pixels
         .as_chunks::<4>()
         .0
         .iter()
-        .flat_map(|pixel| {
+        .enumerate()
+        .flat_map(|(index, pixel)| {
+            let (x, y) = (index % size[0].max(1), index / size[0].max(1));
+            let light = if (x / 4 + y / 4) % 2 == 0 {
+                255.0
+            } else {
+                204.0
+            };
             let rest = 1.0 - f32::from(pixel[3]) / 255.0;
+            let under = rest * (1.0 - paper_alpha);
             let mix = |channel: usize| {
-                (f32::from(pixel[channel]) + f32::from(paper[channel]) * rest)
+                (f32::from(pixel[channel])
+                    + f32::from(paper[channel]) * paper_alpha * rest
+                    + light * under)
                     .round()
                     .min(255.0) as u8
             };
@@ -331,6 +345,15 @@ impl LayerDock {
         self.refresh(ctx, canvas, &document.layers, paper);
         self.thumbnails
             .retain(|id, _| document.layer(*id).is_some());
+        // A new background changes no layer, so its thumbnails are shown on
+        // it again from the pixels they keep.
+        for thumbnail in self.thumbnails.values_mut() {
+            if thumbnail.paper != paper {
+                let image = on_paper(&thumbnail.pixels, thumbnail.size, paper);
+                thumbnail.texture.set(image, egui::TextureOptions::LINEAR);
+                thumbnail.paper = paper;
+            }
+        }
     }
 
     fn refresh(&mut self, ctx: &egui::Context, canvas: &Canvas, layers: &[Layer], paper: [u8; 4]) {
@@ -371,6 +394,7 @@ impl LayerDock {
                         thumbnail.key = key;
                         thumbnail.size = size;
                         thumbnail.pixels = Arc::new(pixels);
+                        thumbnail.paper = paper;
                     }
                     None => {
                         let texture =
@@ -381,6 +405,7 @@ impl LayerDock {
                                 key,
                                 size,
                                 pixels: Arc::new(pixels),
+                                paper,
                                 texture,
                             },
                         );
@@ -1306,6 +1331,50 @@ mod tests {
     use ugu_core::document::Document;
 
     use super::*;
+
+    #[test]
+    fn thumbnails_show_the_background_as_the_canvas_does() {
+        // A clear pixel on a light and a darker checker square, one drawn.
+        let pixels = [[0, 0, 0, 0], [0, 0, 0, 0], [100, 0, 0, 255], [0, 0, 0, 0]]
+            .repeat(2)
+            .concat();
+        let shown = |paper| on_paper(&pixels, [8, 1], paper).pixels;
+        let white = egui::Color32::WHITE;
+        let opaque = shown([10, 20, 30, 255]);
+        assert_eq!(opaque[0], egui::Color32::from_rgb(10, 20, 30));
+        assert_eq!(opaque[2], egui::Color32::from_rgb(100, 0, 0));
+        // A clear background shows the checkerboard, 4 thumbnail pixels a
+        // square.
+        let clear = shown([255, 255, 255, 0]);
+        assert_eq!(clear[0], white);
+        assert_eq!(clear[4], egui::Color32::from_gray(204));
+        assert_eq!(clear[2], egui::Color32::from_rgb(100, 0, 0));
+    }
+
+    #[test]
+    fn thumbnails_follow_a_new_background() {
+        let ctx = egui::Context::default();
+        let mut dock = LayerDock::default();
+        let pixels = vec![0; 4 * 4];
+        let image = on_paper(&pixels, [2, 2], [255, 255, 255, 255]);
+        let texture = ctx.load_texture("layer 1", image, egui::TextureOptions::LINEAR);
+        dock.thumbnails.insert(
+            LayerId(1),
+            Thumbnail {
+                key: 1,
+                size: [2, 2],
+                pixels: Arc::new(pixels),
+                paper: [255, 255, 255, 255],
+                texture,
+            },
+        );
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas
+            .edit(|session| session.set_background(ugu_core::ops::Rgba8([0, 0, 0, 255])))
+            .unwrap();
+        dock.refresh_thumbnails(&ctx, &canvas);
+        assert_eq!(dock.thumbnails[&LayerId(1)].paper, [0, 0, 0, 255]);
+    }
 
     #[test]
     fn a_refused_layer_action_says_why_in_the_status_bar() {
