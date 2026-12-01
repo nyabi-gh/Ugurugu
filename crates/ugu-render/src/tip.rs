@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
 //! Image brush tips: a stored image's alpha, halved again and again, read
-//! at any size and turn by the dab painter (decisions.md, B3-218).
+//! at any size and turn by the dab painter (decisions.md section 3).
 
 use std::sync::{Arc, Mutex};
 

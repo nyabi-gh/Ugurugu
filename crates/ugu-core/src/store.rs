@@ -64,7 +64,7 @@ pub enum TipShape {
     /// Square ends and mitred corners for lines, square dabs and particles.
     Square,
     /// Airbrush dabs shaped by an image's alpha, its longer side the
-    /// stroke's width (decisions.md, B3-218).
+    /// stroke's width (decisions.md section 6).
     Image {
         asset: AssetId,
         /// See `limits::TIP_ANGLE`.

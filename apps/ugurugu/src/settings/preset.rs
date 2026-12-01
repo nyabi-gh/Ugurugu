@@ -64,8 +64,8 @@ pub fn write(tools: &Tools, wobble: Wobble) -> Vec<u8> {
     if let Some(tools) = tools.as_object_mut() {
         tools.remove("tablet");
     }
-    // The user's own brushes stay in their settings (decisions.md,
-    // B3-218): their ids would name other brushes, or none, elsewhere.
+    // The user's own brushes stay in their settings (decisions.md
+    // section 3): their ids would name other brushes, or none, elsewhere.
     tools::leave_out_mine(&mut tools);
     let preset = json!({
         "format": FORMAT,

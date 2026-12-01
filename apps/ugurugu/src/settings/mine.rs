@@ -3,7 +3,7 @@
 
 //! The user's own brushes in the settings file, under `myBrushes`, with
 //! their tips as PNG files named by their SHA-256 in `brush-tips` beside it
-//! (decisions.md, B3-218). A brush that cannot be read, or whose tip is
+//! (decisions.md section 3). A brush that cannot be read, or whose tip is
 //! missing or not what its name says, is left out and logged.
 
 use std::path::{Path, PathBuf};

@@ -223,7 +223,7 @@ pub struct Tools {
 }
 
 /// One of the user's own brushes: an airbrush whose tip is `tip`
-/// (decisions.md, B3-218).
+/// (decisions.md section 3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MyBrush {
     /// Its id is `PresetId::Mine` and its category `Category::Mine`.

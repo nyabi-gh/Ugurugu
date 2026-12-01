@@ -3,7 +3,7 @@
 
 //! Edit > Register as Brush Tip: the current layer's alpha on the frame
 //! shown, inside the selection if there is one, made a brush of the user's
-//! (decisions.md, B3-218).
+//! (decisions.md section 3).
 
 use ugu_core::brush::{Category, Preset, PresetId};
 use ugu_core::store::{Brush, BrushEngine, Mask, TipShape};

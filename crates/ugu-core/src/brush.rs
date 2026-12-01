@@ -14,7 +14,7 @@ pub enum Category {
     Airbrush,
     Spray,
     Pixel,
-    /// The user's own brushes (decisions.md, B3-218).
+    /// The user's own brushes (decisions.md section 3).
     Mine,
 }
 
