@@ -1835,14 +1835,18 @@ impl Canvas {
     /// Why the current layer cannot be edited when it, or a group holding
     /// it, is locked.
     fn locked_layer(&self) -> &'static str {
-        let layer = self.tab.session.current_layer();
-        if self
-            .tab
-            .session
-            .document()
-            .layer(layer)
-            .is_some_and(|layer| layer.locked)
-        {
+        let session = &self.tab.session;
+        let current = session.current_layer();
+        // A folder is drawn on through the cel it shows.
+        let cel = (session.folder() == Some(current))
+            .then(|| session.exposed(current))
+            .flatten();
+        if [Some(current), cel].into_iter().flatten().any(|layer| {
+            session
+                .document()
+                .layer(layer)
+                .is_some_and(|layer| layer.locked)
+        }) {
             tr("draw-layer-locked")
         } else {
             tr("draw-group-locked")
@@ -2573,6 +2577,33 @@ mod tests {
         (0..canvas.tab_count())
             .map(|index| canvas.tab_at(index).session.document().canvas[0])
             .collect()
+    }
+
+    #[test]
+    fn a_locked_cel_drawn_on_through_its_folder_is_named_as_the_layer_locked() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let cel = canvas.session().current_layer();
+        canvas
+            .edit(ugu_session::Session::make_animation_folder)
+            .unwrap();
+        let folder = canvas.session().folder().unwrap();
+        canvas
+            .edit(|session| session.update_layer(cel, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        canvas.edit(|session| session.select_layer(folder)).unwrap();
+        assert_eq!(canvas.session().current_layer(), folder);
+        assert_eq!(canvas.locked_layer(), tr("draw-layer-locked"));
+        // A layer in a locked group is refused for the group.
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let layer = canvas.session().current_layer();
+        canvas.edit(ugu_session::Session::add_group).unwrap();
+        let (Some(group), _) = canvas.session().document().position(layer).unwrap() else {
+            panic!("the layer is put in the group");
+        };
+        canvas
+            .edit(|session| session.update_layer(group, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        assert_eq!(canvas.locked_layer(), tr("draw-group-locked"));
     }
 
     #[test]
