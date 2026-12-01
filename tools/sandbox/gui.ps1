@@ -20,8 +20,9 @@ keyboard focus, a file opened from outside going to the open window as
 a tab, the window opening where and as it closed, pixel art GIFs
 enlarged into blocks and the pixel size of new pixel art, the
 navigator moving the view, Shift and a press joining the last stroke,
-Alt and a right-drag sizing the brush, and a locked layer refusing edits
-and staying locked through a save.
+Alt and a right-drag sizing the brush, a locked layer refusing edits
+and staying locked through a save, and a brush tip registered from the
+layer, turned, renamed and deleted.
 "Screen set" photographs every panel, menu and dialog in Korean and English
 for reviewing the look, and "Screen set at 100%" in Korean, English and
 Japanese with the interface drawn at 100%; the names they press come from
@@ -1489,6 +1490,142 @@ Step 'A locked layer refuses edits and stays locked when saved' {
         [Math]::Abs($afterMove.Centre - $drawn.Centre) -le 3
     if (-not ($unchanged -and $mark -and $drawNotice -and $moveNotice -and -not $mergeEnabled -and
             $lockedInFile -eq 1 -and $groupMarks.Count -eq 2 -and $groupMarked -and $fainter -and $fieldsOff -and $reopenedMark)) {
+        throw $detail
+    }
+    $detail
+}
+
+# A thick short line registered as a brush tip is about six times as wide as
+# tall, so its turn shows in how far a stroke's ink reaches: across a
+# sideways stroke at 0° and 90°, and across a downward one that follows the
+# stroke. The brush then gets a new name and is deleted from My Brushes.
+Step 'An image brush tip from the layer' {
+    Stop-Apps
+    Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
+    Remove-Item -Force (Join-Path $env:TEMP 'gui-settings.json') -ErrorAction SilentlyContinue
+    $process = Start-App
+    [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle).GetCurrentPattern(
+        [Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+        [Windows.Automation.WindowVisualState]::Maximized)
+    Start-Sleep -Milliseconds 800
+    $words = Read-Words 'en'
+    Send-Keys $process 'b'
+    Set-Field $process 'Brush size' '40'
+    Set-Field $process $words['canvas-zoom-percent'] '100'
+    Start-Sleep -Milliseconds 500
+    $paper = Find-Paper $process
+    $w = $paper.Right - $paper.Left
+    $h = $paper.Bottom - $paper.Top
+    $left = $paper.Left + [int]($w * 0.15)
+    [Native]::Drag(@($left, ($left + 200)), @(($paper.Top + [int]($h * 0.1)), ($paper.Top + [int]($h * 0.1))))
+    [Native]::Glide($paper.Right + 40, $paper.Bottom + 40)
+    Start-Sleep -Milliseconds 500
+    $named = {
+        Read-Automation {
+            $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            $match = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Layer 1')
+            @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $match) |
+                Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::RadioButton })
+        } 15 'the brush cards named Layer 1'
+    }
+    Invoke-Word $process $words 'menu-edit'
+    Invoke-Word $process $words 'edit-register-brush-tip'
+    Invoke-Named $process $words['brush-mine']
+    $cards = @(& $named)
+    $angleField = Test-Named $process $words['tip-angle-name']
+    $mineShot = Save-Screen 'tip-my-brushes'
+
+    Set-Field $process 'Brush size' '120'
+    # Ink in a 4px column across a sideways stroke, or a 4px row across a
+    # downward one.
+    $across = { param($X, $Y) [Native]::DarkIn($X - 2, $Y - 80, 4, 160) }
+    $along = { param($X, $Y) [Native]::DarkIn($X - 80, $Y - 2, 160, 4) }
+    $right = $paper.Left + [int]($w * 0.45)
+    $middle = [int](($left + $right) / 2)
+    $flat = $paper.Top + [int]($h * 0.35)
+    [Native]::Drag(@($left, $right), @($flat, $flat))
+    [Native]::Glide($paper.Right + 40, $paper.Bottom + 40)
+    Start-Sleep -Milliseconds 700
+    $atZero = & $across $middle $flat
+    Set-Field $process $words['tip-angle-name'] '90'
+    $upright = $paper.Top + [int]($h * 0.6)
+    [Native]::Drag(@($left, $right), @($upright, $upright))
+    [Native]::Glide($paper.Right + 40, $paper.Bottom + 40)
+    Start-Sleep -Milliseconds 700
+    $atNinety = & $across $middle $upright
+    $turnedShot = Save-Screen 'tip-turned'
+
+    Set-Field $process $words['tip-angle-name'] '0'
+    Invoke-Named $process $words['tip-follow-name']
+    $down = $paper.Left + [int]($w * 0.7)
+    $top = $paper.Top + [int]($h * 0.25)
+    $bottom = $paper.Top + [int]($h * 0.85)
+    $half = [int](($top + $bottom) / 2)
+    [Native]::Glide($down, $top)
+    Start-Sleep -Milliseconds 50
+    [Native]::Down()
+    for ($y = $top; $y -le $half; $y += 4) { [Native]::Glide($down, $y); Start-Sleep -Milliseconds 4 }
+    Start-Sleep -Milliseconds 300
+    $whileDrawing = & $along $down ([int](($top + $half) / 2))
+    $drawingShot = Save-Screen 'tip-while-drawing'
+    for ($y = $half; $y -le $bottom; $y += 4) { [Native]::Glide($down, $y); Start-Sleep -Milliseconds 4 }
+    Start-Sleep -Milliseconds 50
+    [Native]::Up()
+    [Native]::Glide($paper.Right + 40, $paper.Bottom + 40)
+    Start-Sleep -Milliseconds 700
+    $following = & $along $down $half
+    $followShot = Save-Screen 'tip-following'
+
+    $card = @(& $named)[0]
+    $box = $card.Current.BoundingRectangle
+    [Native]::Glide([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
+    Start-Sleep -Milliseconds 300
+    [Native]::RightClick()
+    $field = Wait-Until {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        foreach ($found in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            $pattern = $null
+            if ($found.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and $pattern.Current.Value -eq 'Layer 1') {
+                return , $found
+            }
+        }
+    } 15 'the name field of the brush'
+    $menuShot = Save-Screen 'tip-brush-menu'
+    $box = $field.Current.BoundingRectangle
+    [Native]::Glide([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
+    [Native]::Down()
+    [Native]::Up()
+    Start-Sleep -Milliseconds 300
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    [Windows.Forms.SendKeys]::SendWait('Leaf')
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Milliseconds 500
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $renamed = Test-Named $process 'Leaf'
+    $renamedShot = Save-Screen 'tip-renamed'
+
+    $card = Find-Element $process { param($n) $n -eq 'Leaf' } 15 'the renamed brush'
+    $box = $card.Current.BoundingRectangle
+    [Native]::Glide([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2))
+    Start-Sleep -Milliseconds 300
+    [Native]::RightClick()
+    Start-Sleep -Milliseconds 500
+    Invoke-Named $process $words['brush-delete']
+    Invoke-Named $process $words['brush-delete-confirm']
+    $gone = -not (Test-Named $process 'Leaf')
+    # The brush in use was the one deleted, so the panel follows the first
+    # built-in brush to its tab.
+    Invoke-Named $process $words['brush-mine']
+    $empty = Test-Named $process $words['brush-mine-empty']
+    $deletedShot = Save-Screen 'tip-deleted'
+    Stop-Apps
+
+    $detail = ("cards named Layer 1: {0}; angle field {1}; ink across a sideways stroke at 0° {2}, at 90° {3}; " +
+        "across a downward stroke that follows it {4}, while drawing {5}; renamed {6}; deleted {7}, empty note {8}; " +
+        "$mineShot; $turnedShot; $drawingShot; $followShot; $menuShot; $renamedShot; $deletedShot") -f $cards.Count, $angleField,
+        $atZero, $atNinety, $following, $whileDrawing, $renamed, $gone, $empty
+    if (-not ($cards.Count -eq 1 -and $angleField -and $atZero -gt 0 -and $atNinety -gt $atZero * 3 -and
+            $following -gt 0 -and $following -lt $atNinety / 3 -and $whileDrawing -gt 0 -and $renamed -and $gone -and $empty)) {
         throw $detail
     }
     $detail
