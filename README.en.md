@@ -21,7 +21,7 @@ Save your moving drawings as GIF or WebP and share them anywhere.
 
 > [!NOTE]
 > The macOS and Linux versions are new in 3.6.3 and have not been tried much with real pen tablets yet; please tell us if something looks wrong.
-> `.ugu` files saved in 2.1.0 or later open in 3.0. Save older ones again in 2.2.13 first.
+> `.ugu` files saved in 2.1.0 or later open in Ugurugu 3. Save older ones again in 2.2.13 first.
 
 ## Download
 
@@ -32,7 +32,7 @@ Get the file for your computer from the [latest release](https://github.com/nyab
 | Windows | Windows 10 or later, 64-bit | `…-Windows-x64-Setup.exe` |
 | macOS | macOS 14 or later, Apple Silicon | `…-macOS-arm64.dmg` |
 | Linux | 64-bit (x86_64), glibc 2.35 or later (Ubuntu 22.04 or later, for example), X11 or Wayland, a Vulkan driver | `…-Linux-x64.AppImage` |
-| macOS (2.2.13) | macOS 14 or later, Apple Silicon | [DMG](https://github.com/nyabi-gh/Ugurugu/releases/download/v2.2.13/Ugurugu-macOS-arm64.dmg) |
+| macOS (2.2.13, only to save older `.ugu` files again) | macOS 14 or later, Apple Silicon | [DMG](https://github.com/nyabi-gh/Ugurugu/releases/download/v2.2.13/Ugurugu-macOS-arm64.dmg) |
 
 - **Windows**: if "Windows protected your PC" appears during setup, choose **More info → Run anyway**.
 - **macOS**: open the dmg and drag `Ugurugu 3.app` to Applications. Where a shortcut says `Ctrl`, use `⌘` on macOS.

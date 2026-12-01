@@ -21,7 +21,7 @@
 
 > [!NOTE]
 > macOS·Linux판은 3.6.3에서 처음 나왔습니다. 실제 펜 태블릿으로는 아직 충분히 시험하지 못했으니, 이상한 점이 있으면 알려 주세요.
-> 2.1.0 이후에 저장한 `.ugu` 파일은 3.0에서 열 수 있습니다. 그보다 오래된 파일은 2.2.13에서 한 번 다시 저장해 주세요.
+> 2.1.0 이후에 저장한 `.ugu` 파일은 Ugurugu 3에서 열 수 있습니다. 그보다 오래된 파일은 2.2.13에서 한 번 다시 저장해 주세요.
 
 ## 다운로드
 
@@ -32,7 +32,7 @@
 | Windows | Windows 10 이상, 64비트 | `…-Windows-x64-Setup.exe` |
 | macOS | macOS 14 이상, Apple Silicon | `…-macOS-arm64.dmg` |
 | Linux | 64비트(x86_64), glibc 2.35 이상(Ubuntu 22.04 이후 등), X11 또는 Wayland, Vulkan 드라이버 | `…-Linux-x64.AppImage` |
-| macOS (2.2.13) | macOS 14 이상, Apple Silicon | [DMG](https://github.com/nyabi-gh/Ugurugu/releases/download/v2.2.13/Ugurugu-macOS-arm64.dmg) |
+| macOS (2.2.13, 오래된 `.ugu`를 다시 저장할 때만) | macOS 14 이상, Apple Silicon | [DMG](https://github.com/nyabi-gh/Ugurugu/releases/download/v2.2.13/Ugurugu-macOS-arm64.dmg) |
 
 - **Windows**: 설치할 때 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르면 됩니다.
 - **macOS**: dmg를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 끌어 옮깁니다. 단축키의 `Ctrl`은 macOS에서 `⌘`입니다.

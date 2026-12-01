@@ -64,8 +64,10 @@ M4-3에서 고정한 규칙(2.2.13 `applyFillStroke`와 같음): coverage ∩ cl
 |---|---|
 | `Blend` | Normal이 아닌 합성 모드는 아래 레이어들과의 관계로 정의되므로, 레이어 안 구간으로 옮기면 모양이 바뀐다 |
 | `Clipping` | 클리핑 관계가 바뀐다 |
+| `Outline` | 외곽선은 한 레이어의 화소 둘레를 그리므로, 두 레이어를 합친 둘레가 달라진다 |
 | `CanvasEpoch` | A가 시작한 캔버스가 B가 끝난 캔버스와 다르다 |
 | `CanvasChange` | A 안의 자르기·리사이즈가 B까지 움직인다. 불투명하지 않은 B의 자르기·리사이즈도 section 안에 들어가므로 거절한다 |
+| `Animated` | 어느 레이어가 프레임마다 움직이거나, 둘이 애니메이션 폴더의 셀이거나, 키가 레이어를 한 자리에 두는데 그 레이어를 담은 그룹도 키로 움직인다. 병합 전에는 두 이동이 화소에서 한 번 읽히는데, 레이어의 이동을 구워 넣으면 두 번 적용된다 |
 
 병합을 거듭하면 section이 중첩된다. 깊이는 문서 검증에서 16단계로 제한한다(`ugu_core::document::limits::SECTION_DEPTH`). 참조가 아니라 값으로 담으므로 순환은 생길 수 없다.
 
@@ -89,7 +91,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 - **masks.bin**: `"UGM\0"`, u16 version=1, u16 flags=0, u32 마스크 수, 이어서 id 순으로 마스크마다 u32 id, i32 left, top, width, height, 행마다 MSB가 왼쪽인 비트열(행 단위 byte padding, 남는 비트는 0). 2.2.13 `PackedMaskRegion`과 같은 배치다.
 - **한 항목에 모으는 이유**: 처음에는 획마다 `strokes/<id>.bin` 항목을 두었다. 그러자 짧은 획 20,000개(fixture ④)의 저장이 646ms로 2.2.13(286ms)보다 느렸다. 원인은 데이터 양이 아니라 ZIP 항목마다 드는 고정 비용(로컬 헤더, Deflate 스트림 시작)이었다. 메모리로 인코딩만 해도 313ms가 걸렸다. 한 항목으로 모은 뒤 저장은 57ms, 열기는 226ms에서 25ms가 됐다(evidence.md 24절). 읽을 때는 레코드가 id 순으로 엄격히 증가하고 항목을 정확히 덮어야 하며, `document.json`의 획·마스크 표와 일대일로 맞아야 한다.
 - **images**: 이름이 내용의 SHA-256이므로 같은 이미지를 여러 번 배치해도 한 번만 저장한다. PNG는 다시 압축하지 않고 ZIP에 stored로 넣는다. 나머지 항목은 Deflate(`zip` crate의 pure-Rust `zlib-rs` backend)로 넣는다.
-- **읽기 검증**: 항목 수·이름 중복·경로(디렉터리 탈출 금지)·압축/해제 크기·실제 해제량 누계·이미지 화소 수·좌표 유한성·연산 수·section 깊이·id 참조를 제한하고 검사한다. manifest 선언값만 믿지 않는다. `schema`·`render_revision`이 모르는 값이거나 `required`에 모르는 기능이 있으면 거절한다. 구형 `.ugu`는 schema 13만 가져오기로 변환하고(2026-10-10, decisions.md 파일·형식·가져오기), 그 밖의 구형 파일은 "지원하지 않는 형식" 판별만 한다(scope.md 4절).
+- **읽기 검증**: 항목 수·이름 중복·경로(디렉터리 탈출 금지)·압축/해제 크기·실제 해제량 누계·이미지 화소 수·좌표 유한성·연산 수·section 깊이·id 참조를 제한하고 검사한다. manifest 선언값만 믿지 않는다. `schema`·`render_revision`이 모르는 값이거나 `required`에 모르는 기능이 있으면 거절한다. 구형 `.ugu`는 schema 13만 가져오기로 변환하고(2026-10-10, decisions.md 파일·형식·가져오기), 그 밖의 구형 파일은 "지원하지 않는 형식" 판별만 한다(scope.md 5절).
 - **저장**: 같은 디렉터리의 임시 파일에 쓰고 검증·flush한 뒤 교체한다(계획 8.2절). 작업자 스레드에서 직렬화한다.
 
 ## 5. 결과
@@ -127,7 +129,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 파일 | 머리 | 내용 |
 |---|---|---|
 | 복구 설명 `recovery\<창 폴더>\tab-<n>\<0·1>.json` (M5-6, 탭마다는 문서 탭) | `format: "ugurugu.recovery"`, `version: 1` | `sequence`, `name`, `path`, `time`, `canvas`, `layer`(M6에 더함, 활성 레이어). 문서는 같은 칸의 `<0·1>.ugurugu`이고 두 세대를 번갈아 쓴다. 창 폴더는 실행하는 동안 `lock` 파일로 잠근다. 탭 전의 3.0이 창 폴더에 바로 쓴 `<0·1>`도 읽는다. 폴더는 `%LOCALAPPDATA%\Ugurugu Data\3\recovery`(`recovery.rs`) |
-| 설정 `%APPDATA%\Ugurugu\3\settings.json` (M5-3) | `format: "ugurugu.settings"`, `version: 1` | `language`, `accent`, `theme`(`dark`·`light`·`system`, 기본인 `dark`이면 쓰지 않음), `wobbleAnimation`, `pixelGrid`, `defaultSaveFolder`, `exportSize`, `pixelExportScale`(픽셀 모드 내보내기의 정수 배, 1·2·4·8), `checkForUpdates`(끈 때만 씀), `tools`(도구 상태, 필압 켬·끔은 `tools.tablet.pressure`), `colorHistory`, `shortcuts`(기본과 다른 키만), `panels`(도크 배치), `window`(`left`·`top`·`right`·`bottom`·`maximized`, 닫을 때의 창, 작업 영역 픽셀). `myBrushes`(3.7.2, 내 브러시: `id`(`mine-<n>`), `name`, `tip`(SHA-256), `tipSize`, `size`, `angle`, `follow`, `opacity`, `flow`, `spacing`, `sizeDynamics`, `opacityDynamics`, `antialias`. 팁 PNG는 설정 파일 옆 `brush-tips\<sha256>.png`이고, 설정을 쓸 때 잠금 안에서 쓰고, 이 창이 지난번에 쓴 설정의 브러시가 가리켰는데 지금 쓰는 설정에서는 가리키지 않는 것만 지운다(못 읽어 옆에 둔 설정 파일이나 같은 폴더의 다른 설정 파일이 가리키는 팁을 지우지 않게). 지우지 못한 팁은 로그만 남기고 설정은 쓴다. `tools`보다 먼저 읽어 고른 내 브러시를 찾는다. `mine.rs`). 기본값인 선택 키는 쓰지 않는다. 모르는 키는 지우지 않고 다시 쓴다. 여러 창은 `settings.json.lock`으로 차례를 지키고 바꾼 최상위 키만 덮어쓴다(decisions.md UI·단축키·번역). `settings.rs` |
+| 설정 `<사용자 설정 폴더>/Ugurugu/3/settings.json`: Windows `%APPDATA%`, macOS `~/Library/Application Support`, Linux `$XDG_CONFIG_HOME`(없으면 `~/.config`)의 `ugurugu` (M5-3) | `format: "ugurugu.settings"`, `version: 1` | `language`, `accent`, `theme`(`dark`·`light`·`system`, 기본인 `dark`이면 쓰지 않음), `wobbleAnimation`, `pixelGrid`, `defaultSaveFolder`, `exportSize`, `pixelExportScale`(픽셀 모드 내보내기의 정수 배, 1·2·4·8), `checkForUpdates`(끈 때만 씀), `tools`(도구 상태, 필압 켬·끔은 `tools.tablet.pressure`), `colorHistory`, `shortcuts`(기본과 다른 키만), `panels`(도크 배치), `window`(`left`·`top`·`right`·`bottom`·`maximized`, 닫을 때의 창, 작업 영역 픽셀). `myBrushes`(3.7.2, 내 브러시: `id`(`mine-<n>`), `name`, `tip`(SHA-256), `tipSize`, `size`, `angle`, `follow`, `opacity`, `flow`, `spacing`, `sizeDynamics`, `opacityDynamics`, `antialias`. 팁 PNG는 설정 파일 옆 `brush-tips\<sha256>.png`이고, 설정을 쓸 때 잠금 안에서 쓰고, 이 창이 지난번에 쓴 설정의 브러시가 가리켰는데 지금 쓰는 설정에서는 가리키지 않는 것만 지운다(못 읽어 옆에 둔 설정 파일이나 같은 폴더의 다른 설정 파일이 가리키는 팁을 지우지 않게). 지우지 못한 팁은 로그만 남기고 설정은 쓴다. `tools`보다 먼저 읽어 고른 내 브러시를 찾는다. `mine.rs`). 기본값인 선택 키는 쓰지 않는다. 모르는 키는 지우지 않고 다시 쓴다. 여러 창은 `settings.json.lock`으로 차례를 지키고 바꾼 최상위 키만 덮어쓴다(decisions.md UI·단축키·번역). `settings.rs` |
 | 도구 프리셋 `*.ugurugu-tools` (M5-10) | `format: "ugurugu.tools"`, `version: 1` | `tools`(설정의 `tools`와 같은 글, `tablet`과 내 브러시 제외)와 `motion`(`amount`, `style`, `poses`, `detail`, `linked`, `randomness`, `broken`, `breakAmount`, `breakRange`). 1MiB 상한, 모르는 키는 무시하고 있는 값만 덮어쓴다. 2.2.13 `.wwpreset`은 읽지 않는다. `settings/preset.rs` |
 
 ## 8. 키프레임·애니메이션 폴더와 기능 이름 (3.2.0, 3.3.0)
@@ -141,7 +143,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 
 3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을 더했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip` 아홉이다.
 
-| `required` | 넣는 때 | 3.2 이하가 모르고 읽으면(`format.rs` 주석) |
+| `required` | 넣는 때 | 그 이름을 모르는 판이 읽으면(`format.rs` 주석) |
 |---|---|---|
 | `"frames"` | 프레임 수가 60을 넘을 때(`limits::FRAMES_BEFORE_3_3`) | 3.2 이하가 읽는 것보다 프레임이 많다 |
 | `"key-opacity"` | 어떤 키의 `opacity`가 1이 아닐 때 | 레이어가 서서히 사라지는 것을 빼고 읽는다 |
