@@ -145,7 +145,21 @@ impl Canvas {
             None,
             &mut pixels,
         );
-        let mask = session.selection().map(|selection| selection.mask());
+        // The layer is drawn without its keys; the selection is where the
+        // layer is shown.
+        let inverse = document
+            .transform(layer, session.cycle())
+            .and_then(|transform| transform.inverse());
+        let moved = match (session.selection(), inverse) {
+            (Some(selection), Some(inverse)) => {
+                Some(selection.transformed(inverse).ok_or(TipError::Empty)?)
+            }
+            _ => None,
+        };
+        let mask = moved
+            .as_ref()
+            .or(session.selection().map(|selection| &**selection))
+            .map(|selection| selection.mask());
         let (size, straight) = cut_alpha(pixels.data_as_u8_slice(), usize::from(width), mask)
             .ok_or(TipError::Empty)?;
         let asset =
@@ -175,6 +189,7 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ugu_core::selection::Combine;
 
     #[test]
     fn the_alpha_is_cut_to_what_is_drawn_inside_the_selection() {
@@ -245,6 +260,34 @@ mod tests {
         };
         canvas.edit(|session| session.select_layer(group)).unwrap();
         assert_eq!(canvas.tip_source(), None);
+    }
+
+    #[test]
+    fn the_selection_cuts_what_a_moved_layer_shows_under_it() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let (id, asset) =
+            ugu_io::import::from_rgba([8, 8], [0, 0, 0, 255].repeat(64), [TIP_EDGE; 2]).unwrap();
+        let tools = canvas.tools().clone();
+        canvas.edit(|session| {
+            session.place_image(id, asset).unwrap();
+            session.settle().unwrap();
+            let layer = session.current_layer();
+            let pose = ugu_core::keys::Pose {
+                offset: [-24.0, 0.0],
+                ..ugu_core::keys::Pose::REST
+            };
+            session.set_pose(layer, pose, [32.0, 32.0]).unwrap();
+            // Around the image where it is shown, away from where it is drawn.
+            session.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [0.0, 20.0],
+                Combine::Replace,
+            );
+            session.extend_selection([20.0, 44.0]);
+            session.end_selection(&tools, [20.0, 44.0]).unwrap();
+        });
+        canvas.register_brush_tip().unwrap();
+        assert_eq!(canvas.tools().mine[0].tip.size, [8, 8]);
     }
 
     #[test]
