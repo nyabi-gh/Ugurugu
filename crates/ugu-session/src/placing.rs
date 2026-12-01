@@ -162,6 +162,23 @@ impl Session {
             },
             seed: 0,
         };
+        let antialias = style.pen.antialias && !self.pixel_mode();
+        let clip = match self.clip() {
+            Some(selection) => match self.in_layer(&selection) {
+                Some(clip) => Some(clip),
+                // The selection leaves none of the layer to draw on.
+                None => {
+                    return Some(TextDrawing {
+                        layer: placed.layer,
+                        fill: None,
+                        strokes: Vec::new(),
+                        clip: None,
+                        antialias,
+                    });
+                }
+            },
+            None => None,
+        };
         let contours = &placed.outline.contours;
         // Laid out on screen, then taken into the layer's own pixels.
         let back = self
@@ -196,8 +213,8 @@ impl Session {
                 None => Some(fill),
             }),
             strokes,
-            clip: self.clip().and_then(|clip| self.in_layer(&clip)),
-            antialias: style.pen.antialias && !self.pixel_mode(),
+            clip,
+            antialias,
         })
     }
 

@@ -2225,6 +2225,30 @@ fn letters_are_outlined_with_an_even_line_whatever_brush_is_chosen() {
 }
 
 #[test]
+fn text_on_a_moved_layer_draws_nothing_where_the_selection_misses_the_layer() {
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    session
+        .set_pose(layer, moved_by(-40.0), [0.0, 0.0])
+        .unwrap();
+    // Shown at the right edge, beyond the layer's own pixels.
+    drag(
+        &mut session,
+        ShapeKind::Rectangle,
+        [180.0, 0.0],
+        [200.0, 100.0],
+        Combine::Replace,
+    );
+    let before = session.document().clone();
+    session
+        .place_text(&tools, [30.0, 40.0], boxed_text())
+        .unwrap();
+    assert_eq!(session.apply_text(), Ok(Outcome::NoChange));
+    assert_eq!(session.document(), &before);
+}
+
+#[test]
 fn filled_text_fills_under_its_outlines_and_keeps_inside_the_selection() {
     let mut session = session();
     let mut tools = Tools::default();
