@@ -107,11 +107,7 @@ pub fn replace_with(
     replace: Replace<'_>,
     fill: impl FnOnce(File, &Path) -> Result<(), SaveError>,
 ) -> Result<(), SaveError> {
-    let temporary = temporary_path(target);
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
+    let (temporary, file) = create_temporary(target)?;
     let result = (|| {
         fill(file, &temporary)?;
         // Flush through any cache to the disk before the old file is given up.
@@ -127,8 +123,6 @@ pub fn replace_with(
     result
 }
 
-/// A name in the target's folder, so that replacing is a rename on one
-/// volume, and unlikely to collide: `.<name>.<pid>-<n>.tmp`.
 /// Temporary files for `target` that another process started, with that
 /// process's id. One killed while writing leaves its file behind; the caller
 /// removes those whose process has ended.
@@ -154,6 +148,24 @@ pub fn others_temporaries(target: &Path) -> Vec<(PathBuf, u32)> {
         .collect()
 }
 
+/// A new file at [`temporary_path`]. A process that ended with the same id
+/// may have left a file at that name, so a taken name is passed over.
+fn create_temporary(target: &Path) -> io::Result<(PathBuf, File)> {
+    loop {
+        let temporary = temporary_path(target);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            opened => return opened.map(|file| (temporary, file)),
+        }
+    }
+}
+
+/// A name in the target's folder, so that replacing is a rename on one
+/// volume, and unlikely to collide: `.<name>.<pid>-<n>.tmp`.
 fn temporary_path(target: &Path) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -186,6 +198,32 @@ mod tests {
             std::fs::write(path, b"part").unwrap();
         }
         assert_eq!(others_temporaries(&target), [(other, 4242)]);
+    }
+
+    #[test]
+    fn a_temporary_name_left_by_an_ended_process_with_the_same_id_is_passed_over() {
+        let folder = Folder::new("taken");
+        let target = folder.0.join("drawing.ugurugu");
+        let own = temporary_path(&target);
+        let name = own.file_name().unwrap().to_string_lossy().into_owned();
+        let (stem, unique) = name.strip_suffix(".tmp").unwrap().rsplit_once('-').unwrap();
+        let unique: u64 = unique.parse().unwrap();
+        let left: Vec<PathBuf> = (unique + 1..=unique + 200)
+            .map(|n| folder.0.join(format!("{stem}-{n}.tmp")))
+            .collect();
+        for path in &left {
+            std::fs::write(path, b"part").unwrap();
+        }
+        replace_with(&target, &rename, |mut file, _| {
+            file.write_all(b"new")?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(
+            left.iter()
+                .all(|path| std::fs::read(path).unwrap() == b"part")
+        );
     }
 
     struct Folder(PathBuf);
