@@ -23,6 +23,11 @@ const CLOSE: f32 = 20.0;
 pub fn tab_bar(ui: &mut Ui, canvas: &mut Canvas, files: &mut Files, panels: &mut Panels) {
     let infos = canvas.tab_infos();
     let shown = canvas.tab_position();
+    // Brought into view as it changes, so the strip can be scrolled away
+    // from it in between.
+    let in_view = (canvas.generation(), shown, infos.len());
+    let bring_into_view = panels.tab_in_view != Some(in_view);
+    panels.tab_in_view = Some(in_view);
     let mut rects = Vec::with_capacity(infos.len());
     let mut chosen = None;
     let mut closed = None;
@@ -34,7 +39,7 @@ pub fn tab_bar(ui: &mut Ui, canvas: &mut Canvas, files: &mut Files, panels: &mut
                 ui.spacing_mut().item_spacing.x = theme::space::XXS;
                 for (index, info) in infos.iter().enumerate() {
                     let (response, close) = tab(ui, info, index == shown);
-                    if index == shown && canvas.tab_count() > 1 {
+                    if index == shown && bring_into_view {
                         response.scroll_to_me(None);
                     }
                     if response.clicked() {
@@ -177,4 +182,67 @@ fn tab(ui: &mut Ui, info: &TabInfo, current: bool) -> (Response, bool) {
         response
     };
     (response, clicked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::TreeUpdate;
+    use egui::{Event, Modifiers, MouseWheelUnit, Pos2, RawInput, TouchPhase};
+    use ugu_core::document::Document;
+
+    #[test]
+    fn the_tabs_stay_where_they_are_scrolled() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([16, 16]), |_| {});
+        for _ in 0..9 {
+            canvas.open_tab(Document::new([16, 16]), true).unwrap();
+        }
+        assert!(canvas.show_tab(0));
+        let mut files = Files::new(0, |_| {});
+        let mut panels = Panels::default();
+        let mut frame = |canvas: &mut Canvas, events: Vec<Event>| -> TreeUpdate {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 100.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| tab_bar(ui, canvas, &mut files, &mut panels));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        // Where the leftmost tab is: further left once the strip is scrolled.
+        let first = |tree: &TreeUpdate| {
+            tree.nodes
+                .iter()
+                .filter_map(|(_, node)| node.bounds())
+                // Tabs, not their close buttons.
+                .filter(|bounds| bounds.height() > f64::from(CLOSE))
+                .map(|bounds| bounds.x0)
+                .fold(f64::MAX, f64::min)
+        };
+        frame(&mut canvas, Vec::new());
+        let at_rest = first(&frame(&mut canvas, Vec::new()));
+        let over = Pos2::new(200.0, 10.0);
+        frame(&mut canvas, vec![Event::PointerMoved(over)]);
+        frame(
+            &mut canvas,
+            vec![Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(-600.0, 0.0),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let mut tree = frame(&mut canvas, Vec::new());
+        let scrolled = first(&tree);
+        assert!(scrolled < at_rest - 100.0, "the wheel scrolls: {scrolled}");
+        for _ in 0..60 {
+            tree = frame(&mut canvas, Vec::new());
+        }
+        // The wheel's scroll eases on; it is not pulled back to the tab shown.
+        assert!(first(&tree) <= scrolled, "{} {scrolled}", first(&tree));
+    }
 }

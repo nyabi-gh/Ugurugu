@@ -92,6 +92,9 @@ pub struct Panels {
     document: u64,
     /// The document tab being dragged, by where it is now.
     tab_drag: Option<usize>,
+    /// The shown tab's document, its place and the number of tabs when the
+    /// tab bar last brought it into view.
+    tab_in_view: Option<(u64, usize, usize)>,
 }
 
 impl Panels {
