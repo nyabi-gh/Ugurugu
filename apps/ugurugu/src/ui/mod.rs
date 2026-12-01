@@ -2094,6 +2094,7 @@ fn scrubber(
     let mut chosen = response
         .interact_pointer_pos()
         .map(|pointer| slot_at(pointer.x));
+    widgets::keep_arrows(ui.ctx(), response.id, true, false);
     if focused {
         let step = ui.input(|input| {
             i64::from(input.key_pressed(egui::Key::ArrowRight))

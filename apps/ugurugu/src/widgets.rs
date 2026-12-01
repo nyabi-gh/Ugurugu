@@ -412,6 +412,7 @@ pub fn slider_scaled(
             response.mark_changed();
         }
     }
+    keep_arrows(ui.ctx(), response.id, true, false);
     if response.has_focus() {
         let delta = ui.input(|input| {
             i8::from(input.key_pressed(egui::Key::ArrowRight))
@@ -557,6 +558,22 @@ fn decimal_mark(text: &str, separator: char) -> Option<char> {
     (!grouping).then_some(separator)
 }
 
+/// Keeps the arrows `id` reads while it has the focus from also moving the
+/// focus, which egui does with every arrow a focused widget does not claim,
+/// as its own sliders claim theirs.
+pub fn keep_arrows(ctx: &egui::Context, id: egui::Id, horizontal: bool, vertical: bool) {
+    ctx.memory_mut(|memory| {
+        if memory.has_focus(id) {
+            let filter = egui::EventFilter {
+                horizontal_arrows: horizontal,
+                vertical_arrows: vertical,
+                ..egui::EventFilter::default()
+            };
+            memory.set_focus_lock_filter(id, filter);
+        }
+    });
+}
+
 /// The colour of a value bar's caption, which lies over the bar's fill once
 /// the value is past its least: muted text there would read at 3.7:1, and a
 /// fill pale enough for it would hardly show the value.
@@ -695,6 +712,7 @@ impl ValueBar<'_> {
                 }
                 None => ui.data_mut(|data| data.remove::<f32>(slow)),
             }
+            keep_arrows(ui.ctx(), response.id, true, false);
             if response.has_focus() {
                 let delta = ui.input(|input| {
                     i8::from(input.key_pressed(egui::Key::ArrowRight))

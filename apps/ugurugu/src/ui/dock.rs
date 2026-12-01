@@ -288,6 +288,7 @@ fn area(
 /// handle does.
 fn resize_from_keys(ctx: &egui::Context, panels: &mut Panels, side: Side, id: Id, handle: Id) {
     const STEP: f32 = 16.0;
+    crate::widgets::keep_arrows(ctx, handle, true, false);
     if !ctx.memory(|memory| memory.has_focus(handle)) {
         return;
     }
@@ -608,6 +609,7 @@ fn split(ui: &mut Ui, side: Side, above: &Group, front: Panel, height: f32) -> f
     } else {
         response.drag_delta().y
     };
+    crate::widgets::keep_arrows(ui.ctx(), response.id, false, true);
     if response.has_focus() {
         change += split_keys(ui.ctx());
     }

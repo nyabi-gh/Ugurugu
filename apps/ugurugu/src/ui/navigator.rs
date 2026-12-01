@@ -145,6 +145,7 @@ fn picture(ui: &mut Ui, canvas: &mut Canvas, navigator: &mut Navigator, size: Ve
     if !down {
         navigator.grab = None;
     }
+    widgets::keep_arrows(ui.ctx(), response.id, true, true);
     if response.has_focus() {
         if let Some(middle) = middle {
             let step = document.map(|edge| edge / 20.0);
@@ -271,6 +272,48 @@ mod tests {
         fn middle(&self) -> [f64; 2] {
             let corners = self.canvas.view_outline().expect("laid out");
             [0, 1].map(|axis| corners.iter().map(|corner| corner[axis]).sum::<f64>() / 4.0)
+        }
+    }
+
+    #[test]
+    fn the_arrows_a_control_takes_leave_the_focus_on_it() {
+        let mut window = Window::new([800, 400]);
+        window.frame(Vec::new());
+        window.canvas.zoom_to(4.0);
+        window.frame(Vec::new());
+        let key = |key| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .to_vec()
+        };
+        let focused = |window: &Window| window.ctx.memory(|memory| memory.focused());
+        // The picture pans with all four; the zoom slider under it steps
+        // with Left and Right.
+        for (tabs, arrow) in [(1, egui::Key::ArrowDown), (2, egui::Key::ArrowRight)] {
+            window.ctx.memory_mut(|memory| {
+                memory.surrender_focus(memory.focused().unwrap_or(egui::Id::NULL))
+            });
+            for _ in 0..tabs {
+                window.frame(key(egui::Key::Tab));
+                window.frame(Vec::new());
+            }
+            let on = focused(&window);
+            assert!(on.is_some());
+            let before = window.middle();
+            let zoom = window.canvas.scale();
+            window.frame(key(arrow));
+            window.frame(Vec::new());
+            assert!(
+                window.middle() != before || window.canvas.scale() != zoom,
+                "{arrow:?} acted"
+            );
+            assert_eq!(focused(&window), on, "{arrow:?} kept the focus");
         }
     }
 

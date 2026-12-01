@@ -125,6 +125,7 @@ impl Slots {
 
 /// Frames moved by the arrow keys while `response` has the focus.
 fn stepped(ui: &egui::Ui, response: &egui::Response, current: u32, frames: u32) -> Option<u32> {
+    widgets::keep_arrows(ui.ctx(), response.id, true, false);
     if !response.has_focus() {
         return None;
     }
