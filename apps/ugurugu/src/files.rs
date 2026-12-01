@@ -425,9 +425,9 @@ pub struct Files {
     closing: Option<(Action, bool)>,
     /// Runs once save `.0` succeeds; `None` until that save starts.
     after_save: Option<(Option<u64>, Action)>,
-    /// Saves started, and how many of them have not ended.
+    /// Saves started, and those not ended: number, tab generation, target.
     saves_started: u64,
-    saving: u32,
+    saving: Vec<(u64, u64, PathBuf)>,
     /// How many documents are being read to open.
     opening: u32,
     /// Tabs whose changes were dropped while closing the window, by
@@ -553,7 +553,7 @@ impl Files {
             closing: None,
             after_save: None,
             saves_started: 0,
-            saving: 0,
+            saving: Vec::new(),
             opening: 0,
             discarded: Vec::new(),
             busy_dialog: false,
@@ -877,7 +877,7 @@ impl Files {
             // before the save under way already runs after it.
             if closes && !matches!(self.after_save, Some((_, Action::Close | Action::Update))) {
                 tracing::info!(
-                    saving = self.saving,
+                    saving = self.saving.len(),
                     dialog = self.busy_dialog,
                     opening = self.opening,
                     "closing waits"
@@ -933,7 +933,7 @@ impl Files {
     /// Whether a save, a file dialog or opening a document is under way,
     /// which what replaces or closes the document waits for.
     fn busy(&self) -> bool {
-        self.saving > 0 || self.busy_dialog || self.opening > 0
+        !self.saving.is_empty() || self.busy_dialog || self.opening > 0
     }
 
     /// Drops what was to run after the save asked for.
@@ -1769,7 +1769,8 @@ impl Files {
         if let Some((waiting @ None, _)) = self.after_save.as_mut() {
             *waiting = Some(number);
         }
-        self.saving += 1;
+        self.saving
+            .push((number, canvas.generation(), path.clone()));
         self.say_if_slow(tr_with("file-saving", &args_name(file_name(&path))));
         let _ = self.to_worker.send(Job::Save {
             number,
@@ -1805,7 +1806,11 @@ impl Files {
                     Purpose::SaveAs => {
                         let elsewhere = canvas
                             .tab_with_path(&path)
-                            .is_some_and(|index| index != canvas.tab_position());
+                            .is_some_and(|index| index != canvas.tab_position())
+                            || self.saving.iter().any(|(_, generation, target)| {
+                                *generation != canvas.generation()
+                                    && crate::canvas::same_file(target, &path)
+                            });
                         if elsewhere {
                             self.forget_after_save();
                             self.fail(tr_with("save-open-elsewhere", &args_name(file_name(&path))));
@@ -1927,7 +1932,7 @@ impl Files {
                 state,
                 result,
             } => {
-                self.saving = self.saving.saturating_sub(1);
+                self.saving.retain(|(saving, ..)| *saving != number);
                 let after = match self.after_save {
                     Some((Some(waiting), action)) if waiting == number => {
                         self.after_save = None;
@@ -2595,7 +2600,7 @@ mod tests {
         let (mut files, mut canvas, _events) = setup();
         canvas.file_mut().path = Some(std::env::temp_dir().join("ugurugu-never-written.ugurugu"));
         files.saves_started = 6;
-        files.saving = 1;
+        files.saving = vec![(7, canvas.generation(), canvas.file().path.clone().unwrap())];
         let job = Job::Save {
             number: 7,
             generation: canvas.generation(),
@@ -3250,6 +3255,27 @@ mod tests {
         assert!(files.failing());
         assert!(!files.busy());
         assert_eq!(canvas.file().path, None);
+    }
+
+    #[test]
+    fn saving_as_a_file_another_tab_is_saving_to_is_refused() {
+        let (mut files, mut canvas, events) = setup();
+        let folder = folder("saving-elsewhere");
+        let path = folder.join("both.ugurugu");
+        files.handle(
+            FileEvent::Picked(Purpose::SaveAs, Some(path.clone())),
+            &mut canvas,
+        );
+        canvas.open_tab(Document::new([8, 8]), true).unwrap();
+        files.handle(
+            FileEvent::Picked(Purpose::SaveAs, Some(path.clone())),
+            &mut canvas,
+        );
+        assert!(files.failing());
+        files.handle(next(&events), &mut canvas);
+        assert!(!files.busy());
+        assert_eq!(canvas.file().path, None);
+        assert_eq!(canvas.tab_with_path(&path), Some(0));
     }
 
     #[test]

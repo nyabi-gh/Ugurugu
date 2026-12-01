@@ -719,15 +719,13 @@ impl Canvas {
 
     /// Where the tab showing the file at `path` is, if one does.
     pub fn tab_with_path(&self, path: &Path) -> Option<usize> {
-        let same = |kept: &Path| {
-            kept == path
-                || std::fs::canonicalize(kept)
-                    .ok()
-                    .zip(std::fs::canonicalize(path).ok())
-                    .is_some_and(|(a, b)| a == b)
-        };
-        (0..self.tab_count())
-            .find(|&index| self.tab_at(index).file.path.as_deref().is_some_and(same))
+        (0..self.tab_count()).find(|&index| {
+            self.tab_at(index)
+                .file
+                .path
+                .as_deref()
+                .is_some_and(|kept| same_file(kept, path))
+        })
     }
 
     /// The first tab, in order, with unsaved changes and not in `skipped`
@@ -2566,6 +2564,15 @@ fn drawn(interaction: &Interaction) -> Vec<&LiveStroke> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Whether `a` and `b` name the same file, as written or once resolved.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || std::fs::canonicalize(a)
+            .ok()
+            .zip(std::fs::canonicalize(b).ok())
+            .is_some_and(|(a, b)| a == b)
 }
 
 #[cfg(test)]
