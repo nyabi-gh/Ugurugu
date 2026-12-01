@@ -356,6 +356,24 @@ fn panel(action: Action) -> Option<Option<Panel>> {
     })
 }
 
+/// Shows or hides `panel`, or with `None` the animation bar. A menu item's
+/// check says whether the panel is open, so a menu closes an open one; a key
+/// has no check to read, so a panel open behind another tab or in a
+/// collapsed dock comes into view on its first press instead.
+fn toggle_panel(layout: &mut Layout, panel: Option<Panel>, by_key: bool) {
+    match panel {
+        Some(panel) => {
+            let shown = if by_key {
+                layout.is_visible(panel)
+            } else {
+                layout.is_open(panel)
+            };
+            layout.set_open(panel, !shown);
+        }
+        None => layout.animation_bar = !layout.animation_bar,
+    }
+}
+
 fn is_open(layout: &Layout, panel: Option<Panel>) -> bool {
     panel.map_or(layout.animation_bar, |panel| layout.is_open(panel))
 }
@@ -626,14 +644,7 @@ pub fn run(
         return;
     }
     if let Some(panel) = panel(action) {
-        match panel {
-            // A panel behind another tab or in a collapsed dock comes into
-            // view on the first toggle, instead of closing unseen.
-            Some(panel) => panels
-                .layout
-                .set_open(panel, !panels.layout.is_visible(panel)),
-            None => panels.layout.animation_bar = !panels.layout.animation_bar,
-        }
+        toggle_panel(&mut panels.layout, panel, false);
         return;
     }
     let canvas_size = canvas.session().document().canvas;
@@ -792,6 +803,10 @@ pub fn shortcuts(
     for (chord, action) in take_pressed(ctx, &panels.keys, &panels.layout, typed, canvas) {
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
+        if let Some(panel) = panel(action) {
+            toggle_panel(&mut panels.layout, panel, true);
+            continue;
+        }
         run(action, canvas, files, clipboard, panels);
     }
 }
@@ -892,6 +907,29 @@ mod tests {
         assert_eq!(super::without_access_key("파일(F)"), "파일");
         assert_eq!(super::without_access_key("File"), "File");
         assert_eq!(super::without_access_key("Zoom (100%)"), "Zoom (100%)");
+    }
+
+    #[test]
+    fn a_menu_closes_a_panel_open_behind_a_tab_and_a_key_brings_it_forward() {
+        let mut layout = Layout::default();
+        let panel = Panel::ColorHistory;
+        assert!(layout.is_open(panel) && !layout.is_visible(panel));
+        assert_eq!(
+            checked(
+                A::ColorHistory,
+                &Canvas::new(ugu_core::document::Document::new([8, 8]), |_| {}),
+                &layout
+            ),
+            Some(true)
+        );
+        toggle_panel(&mut layout, Some(panel), false);
+        assert!(!layout.is_open(panel));
+
+        let mut layout = Layout::default();
+        toggle_panel(&mut layout, Some(panel), true);
+        assert!(layout.is_visible(panel));
+        toggle_panel(&mut layout, Some(panel), true);
+        assert!(!layout.is_open(panel));
     }
 
     #[test]
