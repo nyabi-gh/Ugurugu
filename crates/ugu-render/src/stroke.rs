@@ -287,6 +287,11 @@ impl Pen {
             // A mitre reaches at most `MITRE_LIMIT` widths.
             BrushEngine::Line if square => widest * MITRE_LIMIT,
             _ if square => widest * std::f64::consts::FRAC_1_SQRT_2,
+            // A turned tip's corner, and the half pixel its edge covers, as
+            // `dab::bounds`.
+            _ if matches!(brush.tip, TipShape::Image { .. }) => {
+                widest * std::f64::consts::FRAC_1_SQRT_2 + 0.5
+            }
             _ => widest * 0.5,
         };
         shape + classic::max_displacement(width, self.wobble)

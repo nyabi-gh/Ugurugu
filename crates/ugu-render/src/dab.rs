@@ -903,6 +903,26 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_image_dab_stays_within_the_stroke_s_bounds() {
+        for angle in [0.0, 30.0, 45.0, 90.0, 135.0] {
+            let mut pen = pen("soft-airbrush", 0.0);
+            pen.brush.tip = TipShape::Image {
+                asset: ugu_core::ops::AssetId([1; 32]),
+                angle,
+                follow: false,
+            };
+            let [left, top, right, bottom] = bounds(&dabs(&pen, 0));
+            let [x0, y0, x1, y1] = stroke::bounds(&line(), &pen);
+            assert!(
+                x0 <= left && y0 <= top && right <= x1 && bottom <= y1,
+                "{angle}°: dabs {:?} outside the stroke's {:?}",
+                [left, top, right, bottom],
+                [x0, y0, x1, y1]
+            );
+        }
+    }
+
+    #[test]
     fn particles_land_within_the_scatter() {
         let pen = pen("rough-spray", 0.0);
         let reach = f64::from(pen.width) * 1.1 * 0.5;
