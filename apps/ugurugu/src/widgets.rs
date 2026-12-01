@@ -512,14 +512,49 @@ struct Typing {
     fresh: bool,
 }
 
-/// The number written in `text`, whatever unit is written with it.
+/// The number written in `text`, whatever unit is written with it. A comma
+/// or point is the decimal mark, or groups thousands: the last of two kinds
+/// is the mark, more than one of a kind group, and a lone one before three
+/// digits groups them unless only a zero is before it.
 fn typed_number(text: &str) -> Option<f32> {
-    let digits: String = text
+    // Full-width forms, as an input method types them, and the minus sign.
+    let plain = |each: char| match each {
+        '０'..='９' => char::from_u32(u32::from(each) - u32::from('０') + u32::from('0')),
+        '，' => Some(','),
+        '．' => Some('.'),
+        '－' | '−' => Some('-'),
+        _ => Some(each),
+    };
+    let kept: String = text
         .chars()
-        .map(|each| if each == ',' { '.' } else { each })
-        .filter(|each| each.is_ascii_digit() || matches!(each, '.' | '-'))
+        .filter_map(plain)
+        .filter(|each| each.is_ascii_digit() || matches!(each, '.' | ',' | '-'))
+        .collect();
+    let mark = match (kept.rfind(','), kept.rfind('.')) {
+        (Some(comma), Some(point)) => Some(if comma > point { ',' } else { '.' }),
+        (Some(_), None) => decimal_mark(&kept, ','),
+        (None, Some(_)) => decimal_mark(&kept, '.'),
+        (None, None) => None,
+    };
+    let digits: String = kept
+        .chars()
+        .filter_map(|each| match each {
+            ',' | '.' if Some(each) == mark => Some('.'),
+            ',' | '.' => None,
+            _ => Some(each),
+        })
         .collect();
     digits.parse().ok().filter(|value: &f32| value.is_finite())
+}
+
+/// Whether `separator`, the only kind in `text`, is its decimal mark.
+fn decimal_mark(text: &str, separator: char) -> Option<char> {
+    let mut parts = text.split(separator);
+    let before = parts.next().unwrap_or_default();
+    let after: Vec<&str> = parts.collect();
+    let grouping = after.len() > 1
+        || (after[0].len() == 3 && !matches!(before.trim_start_matches('-'), "" | "0"));
+    (!grouping).then_some(separator)
 }
 
 /// A slider and its number field in one: a bar as wide as the panel, filled
@@ -1672,6 +1707,24 @@ mod tests {
         assert_eq!(typed_number("-3"), Some(-3.0));
         assert_eq!(typed_number("px"), None);
         assert_eq!(typed_number(""), None);
+    }
+
+    #[test]
+    fn a_typed_number_reads_thousands_and_full_width_digits() {
+        assert_eq!(typed_number("1,000"), Some(1000.0));
+        assert_eq!(typed_number("1,500 px"), Some(1500.0));
+        assert_eq!(typed_number("1,000,000"), Some(1_000_000.0));
+        assert_eq!(typed_number("1,234.5"), Some(1234.5));
+        assert_eq!(typed_number("1.234,5"), Some(1234.5));
+        // One separator without three digits after it is the decimal mark.
+        assert_eq!(typed_number("1,5"), Some(1.5));
+        assert_eq!(typed_number("1,50"), Some(1.5));
+        assert_eq!(typed_number("0,125"), Some(0.125));
+        assert_eq!(typed_number("1.5"), Some(1.5));
+        // As an input method types them.
+        assert_eq!(typed_number("５０"), Some(50.0));
+        assert_eq!(typed_number("１，５"), Some(1.5));
+        assert_eq!(typed_number("−5"), Some(-5.0));
     }
 
     #[test]
