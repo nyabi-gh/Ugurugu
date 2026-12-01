@@ -418,6 +418,32 @@ fn a_refused_fill_through_a_folder_leaves_the_folder_current() {
 }
 
 #[test]
+fn a_layer_chosen_while_drawing_through_a_folder_stays_current() {
+    let mut session = session();
+    let tools = Tools::default();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    session.add_layer().unwrap();
+    let other = session.current_layer();
+    session.select_layer(folder).unwrap();
+    session.begin_stroke(&tools, at(10.0, 50.0, 0.0)).unwrap();
+    session.select_layer(other).unwrap();
+    // A fill that leaves nothing, outside the selection.
+    session.history_mut().unwrap().select(
+        "Select",
+        Selection::of_shape(
+            &ugu_core::selection::Shape::Rectangle([0.0, 0.0], [5.0, 5.0]),
+            [200, 100],
+        ),
+    );
+    assert_eq!(
+        session.bucket(&tools, [100.0, 50.0], None),
+        Err(FillError::OutsideSelection)
+    );
+    assert_eq!(session.current_layer(), other);
+}
+
+#[test]
 fn the_eraser_commits_an_erase_operation() {
     let mut session = session();
     let mut tools = Tools::default();

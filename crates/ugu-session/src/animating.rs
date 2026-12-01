@@ -370,12 +370,19 @@ impl Session {
         match self.exposed(folder) {
             Some(cel) => {
                 self.layer = cel;
-                self.on_cel = Some(OnCel { folder, made: None });
+                self.on_cel = Some(OnCel {
+                    folder,
+                    cel,
+                    made: None,
+                });
             }
             None => {
                 if let Outcome::Committed(_) = self.new_cel()? {
-                    let made = Some(self.history.state());
-                    self.on_cel = Some(OnCel { folder, made });
+                    self.on_cel = Some(OnCel {
+                        folder,
+                        cel: self.layer,
+                        made: Some(self.history.state()),
+                    });
                 }
             }
         }
@@ -389,11 +396,7 @@ impl Session {
         &mut self,
         act: impl FnOnce(&mut Self) -> Result<Outcome, E>,
     ) -> Result<Outcome, E> {
-        let on_cel = self.on_cel.take().filter(|on_cel| {
-            on_cel
-                .made
-                .is_none_or(|state| state == self.history.state())
-        });
+        let on_cel = self.on_cel.take().filter(|on_cel| self.still_on(on_cel));
         let result = act(self);
         if let Some(on_cel) = on_cel {
             if let Ok(Outcome::Committed(_)) = result {
@@ -410,28 +413,36 @@ impl Session {
 
     /// Goes back to the folder after a stroke or fill through it that left
     /// nothing, taking back the cel added for it when nothing has changed
-    /// since.
+    /// since. A layer chosen in the meantime stays current.
     pub(crate) fn drop_cel(&mut self) {
-        let Some(OnCel { folder, made }) = self.on_cel.take() else {
-            return;
-        };
-        let Some(state) = made else {
-            self.layer = folder;
+        let Some(on_cel) = self.on_cel.take().filter(|on_cel| self.still_on(on_cel)) else {
             return;
         };
         // A cel that cannot be taken back stays as its own step: undoing
         // it would fail the same way.
-        if state == self.history.state() && matches!(self.history.retract(), Ok(true)) {
-            self.layer = folder;
+        let taken_back = on_cel.made.is_none() || matches!(self.history.retract(), Ok(true));
+        if taken_back && self.layer == on_cel.cel {
+            self.layer = on_cel.folder;
+        }
+    }
+
+    /// Whether nothing has moved on since `draw_on_cel` chose the cel: the
+    /// cel it added is still the last step, or the cel it showed is still
+    /// current.
+    fn still_on(&self, on_cel: &OnCel) -> bool {
+        match on_cel.made {
+            Some(state) => state == self.history.state(),
+            None => self.layer == on_cel.cel,
         }
     }
 }
 
-/// A folder drawn through: `draw_on_cel` made the cel it shows, or one it
-/// added, current. `made` is the state the added cel left.
+/// A folder drawn through: `draw_on_cel` made `cel`, the one it shows or one
+/// it added, current. `made` is the state the added cel left.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnCel {
     folder: LayerId,
+    cel: LayerId,
     made: Option<StateId>,
 }
 
