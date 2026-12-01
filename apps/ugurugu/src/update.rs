@@ -120,7 +120,7 @@ impl UpdateSource for Packages {
     ) -> Result<(), velopack::Error> {
         let url = format!("{}/{}", self.url, asset.FileName);
         tracing::info!(url, "downloading the update");
-        download(&url, local_file, self.stall, |percent| {
+        download(&url, local_file, asset.Size, self.stall, |percent| {
             if let Some(progress) = &progress {
                 let _ = progress.send(percent);
             }
@@ -128,11 +128,14 @@ impl UpdateSource for Packages {
     }
 }
 
-/// Downloads `url` to `path` as `Packages` does, telling `progress` each
-/// 5% once the size is known.
+/// Downloads the `size` bytes at `url` to `path` as `Packages` does,
+/// telling `progress` each 5%. Velopack checks the file's hash afterwards;
+/// this keeps a wrong server from writing more than the feed says or
+/// splicing a resumed part in at the wrong place.
 fn download(
     url: &str,
     path: &Path,
+    size: u64,
     stall: Duration,
     mut progress: impl FnMut(i16),
 ) -> Result<(), velopack::Error> {
@@ -164,24 +167,29 @@ fn download(
                     file.set_len(0)?;
                     file.rewind()?;
                 }
-                let total = head
-                    .headers
-                    .get("Content-Length")
-                    .and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
-                    .and_then(|length| got.checked_add(length));
+                if got > 0 && range_start(&head.headers) != Some(got) {
+                    return Err(velopack::Error::Other(format!(
+                        "the server resumed the update somewhere other than byte {got}"
+                    )));
+                }
                 let mut reader = body.into_reader();
                 loop {
                     match reader.read(&mut buffer) {
-                        Ok(0) => break Ok(total.is_none_or(|total| got >= total)),
+                        Ok(0) => break Ok(got == size),
                         Ok(read) => {
+                            if got + read as u64 > size {
+                                return Err(velopack::Error::SizeInvalid(
+                                    path.to_owned(),
+                                    size,
+                                    got + read as u64,
+                                ));
+                            }
                             file.write_all(&buffer[..read])?;
                             got += read as u64;
-                            if let Some(total) = total {
-                                let percent = (got * 20 / total.max(1)) as i16 * 5;
-                                if percent > shown {
-                                    shown = percent;
-                                    progress(percent);
-                                }
+                            let percent = (got * 20 / size.max(1)) as i16 * 5;
+                            if percent > shown {
+                                shown = percent;
+                                progress(percent);
                             }
                         }
                         Err(error) => break Err(velopack::Error::from(error)),
@@ -200,6 +208,18 @@ fn download(
             _ => tracing::info!(bytes = got, "update download goes on"),
         }
     }
+}
+
+/// Where a partial response's body starts, from `Content-Range: bytes
+/// <start>-<end>/<total>`.
+fn range_start(headers: &ureq::http::HeaderMap) -> Option<u64> {
+    let range = headers.get("Content-Range")?.to_str().ok()?;
+    range
+        .strip_prefix("bytes ")?
+        .split_once('-')?
+        .0
+        .parse()
+        .ok()
 }
 
 fn feed(url: &str, timeout: Duration) -> HttpSource {
@@ -687,7 +707,8 @@ mod tests {
         let (sender, answer) = std::sync::mpsc::channel();
         let path = file.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(download(&url, &path, Duration::from_secs(5), |_| {}).is_err());
+            let _ =
+                sender.send(download(&url, &path, 2048, Duration::from_secs(5), |_| {}).is_err());
         });
         let given_up = answer.recv_timeout(Duration::from_secs(20));
         let _ = std::fs::remove_file(&file);
@@ -701,6 +722,7 @@ mod tests {
         let url = trickle(bytes.clone(), 1024, Duration::from_millis(40));
         let asset = velopack::VelopackAsset {
             FileName: "Ugurugu3-full.nupkg".to_owned(),
+            Size: bytes.len() as u64,
             ..Default::default()
         };
         let file = std::env::temp_dir().join(format!("ugurugu-slow-{}", std::process::id()));
@@ -711,6 +733,93 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         result.unwrap();
         assert!(read.unwrap() == bytes);
+    }
+
+    /// Answers each request with what `answer` makes of its number.
+    fn serve(answer: impl Fn(usize) -> Vec<u8> + Send + Sync + 'static) -> String {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/package", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (number, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let _ = stream.write_all(&answer(number));
+            }
+        });
+        url
+    }
+
+    fn download_to_end(url: &str, size: u64, name: &str) -> Result<Vec<u8>, String> {
+        let file = std::env::temp_dir().join(format!("ugurugu-{name}-{}", std::process::id()));
+        let result = download(url, &file, size, Duration::from_secs(5), |_| {});
+        let read = std::fs::read(&file);
+        let _ = std::fs::remove_file(&file);
+        result.map_err(|error| error.to_string())?;
+        Ok(read.unwrap())
+    }
+
+    #[test]
+    fn a_download_longer_than_the_feed_says_is_refused() {
+        let url = serve(|_| {
+            let mut answer = b"HTTP/1.1 200 OK
+
+Content-Length: 4096
+
+Connection: close
+
+
+
+"
+            .to_vec();
+            answer.extend([7; 4096]);
+            answer
+        });
+        assert!(download_to_end(&url, 2048, "longer").is_err());
+    }
+
+    #[test]
+    fn a_resumed_download_that_starts_elsewhere_is_refused() {
+        let url = serve(|number| {
+            let (head, body) = if number == 0 {
+                // Cut off half way.
+                (
+                    "HTTP/1.1 200 OK
+
+Content-Length: 2048
+
+Connection: close
+
+
+
+",
+                    1024,
+                )
+            } else {
+                (
+                    "HTTP/1.1 206 Partial Content
+
+Content-Length: 1024
+
+Content-Range: bytes 0-1023/2048
+
+Connection: close
+
+
+
+",
+                    1024,
+                )
+            };
+            let mut answer = head.as_bytes().to_vec();
+            answer.extend(vec![7; body]);
+            answer
+        });
+        assert!(download_to_end(&url, 2048, "elsewhere").is_err());
     }
 
     #[test]
