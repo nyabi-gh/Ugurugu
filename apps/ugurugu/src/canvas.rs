@@ -514,6 +514,7 @@ impl Canvas {
         self.generations += 1;
         self.tab.reset(document, saved, self.generations);
         self.interaction = Interaction::Idle;
+        self.notice = None;
         self.sizing = None;
         self.spare_coverage.clear();
         self.upload_all();
@@ -783,6 +784,8 @@ impl Canvas {
     /// what was asked of the worker while it was hidden is asked again.
     fn enter_tab(&mut self) {
         self.interaction = Interaction::Idle;
+        // What was refused was the other document's.
+        self.notice = None;
         self.spare_coverage.clear();
         self.tab.requested = None;
         self.tab.thumbnails_asked = false;
@@ -2651,6 +2654,33 @@ mod tests {
             canvas.edit(|session| session.set_background(ugu_core::ops::Rgba8([0, 0, 0, 255])));
         canvas.report(result);
         assert_eq!(canvas.notice(), None);
+    }
+
+    #[test]
+    fn a_refusal_is_not_said_over_another_document() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let layer = canvas.session().current_layer();
+        let refuse = |canvas: &mut Canvas| {
+            canvas
+                .edit(|session| {
+                    session.update_layer(layer, "Lock layer", |layer| layer.locked = true)
+                })
+                .unwrap();
+            let result = canvas.edit(|session| session.remove_key(layer, 0));
+            canvas.report(result);
+            assert_eq!(canvas.notice(), Some(tr("edit-locked")));
+        };
+        refuse(&mut canvas);
+        canvas.open_tab(Document::new([32, 32]), true).unwrap();
+        assert_eq!(canvas.notice(), None, "a new tab");
+        assert!(canvas.show_tab(0));
+        refuse(&mut canvas);
+        assert!(canvas.show_tab(1));
+        assert_eq!(canvas.notice(), None, "another tab");
+        assert!(canvas.show_tab(0));
+        refuse(&mut canvas);
+        canvas.replace(Document::new([16, 16]), true);
+        assert_eq!(canvas.notice(), None, "a document opened in its place");
     }
 
     #[test]
