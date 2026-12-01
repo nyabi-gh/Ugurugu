@@ -515,7 +515,12 @@ fn write_changes_over(
             let kept = set_aside(path)?;
             tracing::warn!(?kept, "the settings file had become unreadable; it is kept");
         }
-        mine::sync_tips(&mine::tip_folder(path), &current, &settings.tools.mine)?;
+        mine::sync_tips(
+            &mine::tip_folder(path),
+            base,
+            &current,
+            &settings.tools.mine,
+        )?;
         return write_text(path, &to_text(current));
     };
     for key in base.keys().chain(current.keys()) {
@@ -526,7 +531,7 @@ fn write_changes_over(
             };
         }
     }
-    mine::sync_tips(&mine::tip_folder(path), &merged, &settings.tools.mine)?;
+    mine::sync_tips(&mine::tip_folder(path), base, &merged, &settings.tools.mine)?;
     write_text(path, &to_text(merged))
 }
 
@@ -966,6 +971,26 @@ mod tests {
             .collect();
         assert_eq!(kept_again.len(), 2, "{names:?}");
         assert!(Settings::parse(&std::fs::read_to_string(&path).unwrap()).pixel_grid);
+    }
+
+    #[test]
+    fn the_tips_of_an_unreadable_file_stay_for_it() {
+        let folder = Folder::new("unreadable-tips");
+        let path = folder.settings();
+        let tips = mine::tip_folder(&path);
+        std::fs::create_dir_all(&tips).unwrap();
+        let tip = tips.join(format!("{}.png", "ab".repeat(32)));
+        std::fs::write(&tip, b"png").unwrap();
+        let broken = format!(
+            "{{\"myBrushes\": [{{\"tip\": \"{}\"}}], \"shortcuts\": {{",
+            "ab".repeat(32)
+        );
+        std::fs::write(&path, broken).unwrap();
+        let mut store = Store::open(Some(path.clone()));
+        assert!(store.take_set_aside().is_some());
+        store.change(|settings| settings.pixel_grid = false);
+        drop(store);
+        assert!(tip.exists(), "the kept file's tip was removed");
     }
 
     #[test]

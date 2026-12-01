@@ -129,21 +129,19 @@ pub fn to_json(mine: &[MyBrush]) -> Value {
     )
 }
 
-/// Makes `folder` hold the tips of `mine` and of the brushes `written`, the
-/// settings as they are being written, names, and no others. Called with the
-/// settings locked, so another window's tips are named there by then.
+/// Writes the tips of `mine` into `folder`, and removes those the brushes
+/// in `base`, the settings as last written, named and `written`, the
+/// settings as they are being written, no longer name. A tip no brush here
+/// ever named stays: an unreadable settings file kept beside, another
+/// settings file in the same folder or another window may name it. Called
+/// with the settings locked, so another window's tips are named in
+/// `written` by then.
 pub fn sync_tips(
     folder: &Path,
+    base: &Map<String, Value>,
     written: &Map<String, Value>,
     mine: &[MyBrush],
 ) -> std::io::Result<()> {
-    let named: Vec<String> = written
-        .get(KEY)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.get("tip")?.as_str().map(|tip| format!("{tip}.png")))
-        .collect();
     for brush in mine {
         let Some(id) = brush.preset.brush.tip_image() else {
             continue;
@@ -157,19 +155,29 @@ pub fn sync_tips(
             std::fs::rename(&temporary, &path)?;
         }
     }
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let tip = name
-            .strip_suffix(".png")
-            .is_some_and(|stem| parse_hex::<32>(stem).is_some());
-        if tip && !named.contains(&name) {
-            std::fs::remove_file(entry.path())?;
+    let kept = named(written);
+    for name in named(base) {
+        if !kept.contains(&name) {
+            match std::fs::remove_file(folder.join(&name)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
     }
     Ok(())
+}
+
+/// The tip files the brushes in `settings` name.
+fn named(settings: &Map<String, Value>) -> Vec<String> {
+    settings
+        .get(KEY)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("tip")?.as_str())
+        .filter(|tip| parse_hex::<32>(tip).is_some())
+        .map(|tip| format!("{tip}.png"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -215,23 +223,22 @@ mod tests {
     }
 
     #[test]
-    fn the_tip_folder_holds_the_tips_named_and_no_others() {
+    fn the_tip_folder_loses_only_the_tips_of_brushes_deleted() {
         let folder = std::env::temp_dir().join(format!("ugu-tips-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let mine = vec![brush(1)];
         let mut written = Map::new();
         written.insert(KEY.to_owned(), to_json(&mine));
-        let stray = folder.join(format!("{}.png", "ab".repeat(32)));
+        let other = folder.join(format!("{}.png", "ab".repeat(32)));
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(&stray, b"old").unwrap();
-        std::fs::write(folder.join("notes.txt"), b"kept").unwrap();
-        sync_tips(&folder, &written, &mine).unwrap();
+        std::fs::write(&other, b"old").unwrap();
+        sync_tips(&folder, &Map::new(), &written, &mine).unwrap();
         let file = tip_file(&folder, &mine[0].preset.brush.tip_image().unwrap());
         assert_eq!(std::fs::read(&file).unwrap(), mine[0].tip.png.to_vec());
-        assert!(!stray.exists());
-        assert!(folder.join("notes.txt").exists());
-        sync_tips(&folder, &Map::new(), &[]).unwrap();
+        assert!(other.exists());
+        sync_tips(&folder, &written, &Map::new(), &[]).unwrap();
         assert!(!file.exists());
+        assert!(other.exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }
