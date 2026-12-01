@@ -6,8 +6,9 @@ code can be more than a crash, so security reports get their own channel.
 
 ## Supported versions
 
-Only the latest 3.x release, for Windows, is supported. Ugurugu updates itself,
-and fixes ship in the next release rather than as patches to older versions.
+Only the latest 3.x release, for Windows, macOS and Linux, is supported.
+Ugurugu updates itself, and fixes ship in the next release rather than as
+patches to older versions.
 2.x, including 2.2.13 for macOS, gets no more releases.
 
 | Version | Supported |
@@ -15,14 +16,14 @@ and fixes ship in the next release rather than as patches to older versions.
 | Latest 3.x release | Yes |
 | 2.x and older 3.x | No — please update first |
 
-Check **Help → Check for Updates** to confirm you are on the latest version
+Check **Help → Check for updates…** to confirm you are on the latest version
 before reporting.
 
 ## Reporting a vulnerability
 
-**Do not open a public issue for a security problem.** The normal issue guide
-asks for the `.ugu` file that reproduces the bug, and for a security bug that
-attachment is a working exploit.
+**Do not open a public issue for a security problem.** The file that
+reproduces a security bug is a working exploit, and an attachment on a public
+issue is there for anyone.
 
 Report it privately instead, either way:
 

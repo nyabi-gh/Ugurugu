@@ -1,8 +1,9 @@
 # Ugurugu
 
-Ugurugu 3 is a Windows x64 drawing and animation app written in Rust: the app is
-`apps/ugurugu`, shared code is in `crates/`, and measurement tools such as
-`tools/ugu-doc` and `tools/render-bench` sit beside them. The C++ 2.x app is no
+Ugurugu 3 is a drawing and animation app for Windows x64, macOS and Linux,
+written in Rust: the app is `apps/ugurugu`, shared code is in `crates/`, and
+measurement tools such as `tools/ugu-doc` and `tools/render-bench` sit beside
+them. The C++ 2.x app is no
 longer in the tree; read it at the `v2.2.13` tag (`git show v2.2.13:<path>`). It
 shows how a feature was meant to behave, not how 3.x must do it: choose the 3.x
 design on measurements and record each departure in `docs/rust/decisions.md`.
@@ -47,8 +48,8 @@ it.
   `main` whose commit lacks a passing "Quality gate", and `v3.*` tags cannot be
   moved or deleted (`docs/rust/decisions.md` section 10).
 - Before committing, run the checks in [BUILDING.md](BUILDING.md#checks),
-  including `cargo test --workspace --release --locked`, which CI does not run
-  (it tests the debug build only). Read their output before the commit runs:
+  including `cargo test --workspace --release --locked`, which CI runs only
+  on Windows. Read their output before the commit runs:
   commit in a separate step, or chain with `&&` and no pipe that hides a
   failing exit status.
 - A test for a bug should fail on the code before the fix.
