@@ -396,6 +396,7 @@ tip-follow-name | Turn the tip with the stroke | 팁을 선 방향으로 돌리�
 tip-follow-tip | Turns the tip along the way the stroke goes, by the angle above. | 위 각도에 더해 팁을 선이 나아가는 방향으로 돌립니다. | 上の角度に加えて、先端をストロークの進む向きに回します。 | 在上方角度的基础上，让笔尖随笔触前进方向转动。
 edit-register-brush-tip | Register as brush tip | 브러시 팁으로 등록 | ブラシ先端として登録 | 注册为笔尖
 brush-tip-empty | Nothing is drawn on this layer here to make a brush tip from. | 이 레이어의 이 자리에는 브러시 팁으로 만들 그림이 없습니다. | このレイヤーのこの範囲には、ブラシ先端にする絵がありません。 | 此图层的这里没有可做笔尖的内容。
+brush-tip-registered | Added %1 to My Brushes. | 내 브러시에 추가했습니다: %1 | %1をマイブラシに追加しました。 | 已将 %1 添加到我的画笔。 | args=name
 brush-tip-failed | Could not make the brush tip: %1 | 브러시 팁을 만들지 못했습니다: %1 | ブラシ先端を作れませんでした: %1 | 无法创建笔尖：%1 | args=error
 edit-background | Canvas background… | 캔버스 배경… | キャンバスの背景… | 画布背景…
 background-title | Canvas background | 캔버스 배경 | キャンバスの背景 | 画布背景

@@ -110,6 +110,12 @@ impl Presets {
         self.previews.clear();
     }
 
+    /// Shows the category of the current brush again, as after one is
+    /// registered.
+    pub fn follow_brush(&mut self) {
+        self.category = None;
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas, tool: Tool) {
         let scale = ui.ctx().pixels_per_point();
         let pressure = canvas.tools().uses_pressure;
@@ -625,6 +631,40 @@ mod tests {
                 assert!(rubbed > 0 && rubbed < drawn(&band), "{}", preset.id);
             }
         }
+    }
+
+    #[test]
+    fn after_a_brush_is_registered_its_tab_is_shown() {
+        use egui::accesskit::Role;
+        use egui::{Pos2, RawInput, vec2};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let mut presets = Presets {
+            category: Some(Category::Pen),
+            ..Presets::default()
+        };
+        let tip = ugu_io::import::from_rgba([2, 2], [0, 0, 0, 255].repeat(4), [512, 512]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(1, "Leaf".to_owned(), tip);
+        let preset = mine.preset;
+        canvas.tools_mut().mine.push(mine);
+        canvas.choose_preset(Tool::Pen, preset);
+        let mut shows_it = |presets: &mut Presets| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 600.0))),
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| presets.show(ui, &mut canvas, Tool::Pen));
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::RadioButton && node.label() == Some("Leaf"))
+        };
+        assert!(!shows_it(&mut presets));
+        presets.follow_brush();
+        assert!(shows_it(&mut presets));
     }
 
     #[test]

@@ -398,6 +398,7 @@ tip-follow-name = 팁을 선 방향으로 돌리기
 tip-follow-tip = 위 각도에 더해 팁을 선이 나아가는 방향으로 돌립니다.
 edit-register-brush-tip = 브러시 팁으로 등록
 brush-tip-empty = 이 레이어의 이 자리에는 브러시 팁으로 만들 그림이 없습니다.
+brush-tip-registered = 내 브러시에 추가했습니다: { $name }
 brush-tip-failed = 브러시 팁을 만들지 못했습니다: { $error }
 edit-background = 캔버스 배경…
 background-title = 캔버스 배경

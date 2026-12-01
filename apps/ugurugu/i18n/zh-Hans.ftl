@@ -398,6 +398,7 @@ tip-follow-name = 让笔尖随笔触转动
 tip-follow-tip = 在上方角度的基础上，让笔尖随笔触前进方向转动。
 edit-register-brush-tip = 注册为笔尖
 brush-tip-empty = 此图层的这里没有可做笔尖的内容。
+brush-tip-registered = 已将 { $name } 添加到我的画笔。
 brush-tip-failed = 无法创建笔尖：{ $error }
 edit-background = 画布背景…
 background-title = 画布背景

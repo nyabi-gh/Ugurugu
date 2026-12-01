@@ -693,11 +693,10 @@ pub fn run(
         A::CanvasSize => {
             canvas.begin_sizing();
         }
-        A::RegisterBrushTip => {
-            if let Err(error) = canvas.register_brush_tip() {
-                canvas.set_notice(crate::canvas::brush_tip::notice(&error));
-            }
-        }
+        A::RegisterBrushTip => match canvas.register_brush_tip() {
+            Ok(()) => panels.presets.follow_brush(),
+            Err(error) => canvas.set_notice(crate::canvas::brush_tip::notice(&error)),
+        },
         A::Background => background::open(canvas, panels),
         A::PixelMode => {
             let on = !canvas.session().pixel_mode();

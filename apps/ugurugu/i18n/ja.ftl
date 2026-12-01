@@ -398,6 +398,7 @@ tip-follow-name = 先端をストロークの向きに回す
 tip-follow-tip = 上の角度に加えて、先端をストロークの進む向きに回します。
 edit-register-brush-tip = ブラシ先端として登録
 brush-tip-empty = このレイヤーのこの範囲には、ブラシ先端にする絵がありません。
+brush-tip-registered = { $name }をマイブラシに追加しました。
 brush-tip-failed = ブラシ先端を作れませんでした: { $error }
 edit-background = キャンバスの背景…
 background-title = キャンバスの背景

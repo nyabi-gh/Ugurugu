@@ -398,6 +398,7 @@ tip-follow-name = Turn the tip with the stroke
 tip-follow-tip = Turns the tip along the way the stroke goes, by the angle above.
 edit-register-brush-tip = Register as brush tip
 brush-tip-empty = Nothing is drawn on this layer here to make a brush tip from.
+brush-tip-registered = Added { $name } to My Brushes.
 brush-tip-failed = Could not make the brush tip: { $error }
 edit-background = Canvas background…
 background-title = Canvas background

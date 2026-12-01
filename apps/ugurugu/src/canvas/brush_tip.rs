@@ -127,8 +127,8 @@ impl Canvas {
         .then_some(layer)
     }
 
-    /// Adds the current layer's alpha as a brush of the user's and makes it
-    /// the brush. The layer is drawn here, on the window's thread: the
+    /// Adds the current layer's alpha as a brush of the user's, makes it
+    /// the brush and says so in the status bar. The layer is drawn here, on the window's thread: the
     /// command is chosen by hand, and a canvas-sized layer is drawn in tens
     /// of milliseconds.
     pub fn register_brush_tip(&mut self) -> Result<(), TipError> {
@@ -182,10 +182,15 @@ impl Canvas {
             })
             .max()
             .map_or(1, |most| most + 1);
+        let notice = crate::i18n::tr_with(
+            "brush-tip-registered",
+            &crate::i18n::args([("name", name.clone())]),
+        );
         let mine = brush_of(id, name, asset);
         let preset = mine.preset;
         tools.mine.push(mine);
         tools.choose_preset(false, Tool::Pen, preset);
+        self.notice = Some(notice);
         Ok(())
     }
 }
@@ -257,6 +262,11 @@ mod tests {
         assert_eq!(canvas.tip_source(), Some(cel));
         canvas.register_brush_tip().unwrap();
         assert_eq!(canvas.tools().mine.len(), 1);
+        let said = crate::i18n::tr_with(
+            "brush-tip-registered",
+            &crate::i18n::args([("name", canvas.tools().mine[0].name.clone())]),
+        );
+        assert_eq!(canvas.notice(), Some(said.as_str()));
 
         canvas.edit(ugu_session::Session::add_group).unwrap();
         let (Some(group), _) = canvas.session().document().position(folder).unwrap() else {
