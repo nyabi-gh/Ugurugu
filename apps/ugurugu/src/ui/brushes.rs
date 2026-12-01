@@ -226,9 +226,14 @@ impl Presets {
                         chosen = Some(shown.preset);
                     }
                     if shown.preset.category == Category::Mine {
-                        card.context_menu(|ui| {
-                            change = change.take().or(self.mine_menu(ui, shown));
-                        });
+                        // A menu closes on any click by default, which would
+                        // take it away as its name field or delete button is
+                        // pressed.
+                        egui::Popup::context_menu(&card)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                change = change.take().or(self.mine_menu(ui, shown));
+                            });
                     }
                     if (index + 1) % columns == 0 {
                         ui.end_row();
@@ -575,6 +580,104 @@ mod tests {
                 assert!(rubbed > 0 && rubbed < drawn(&band), "{}", preset.id);
             }
         }
+    }
+
+    #[test]
+    fn the_menu_of_a_brush_of_the_user_s_stays_open_while_it_is_used() {
+        use egui::accesskit::{Node, Role, TreeUpdate};
+        use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, vec2};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let tip = ugu_io::import::from_rgba([2, 2], [0, 0, 0, 255].repeat(4), [512, 512]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(1, "Layer 1".to_owned(), tip);
+        let preset = mine.preset;
+        canvas.tools_mut().mine.push(mine);
+        canvas.choose_preset(Tool::Pen, preset);
+        let mut presets = Presets::default();
+        let mut frame = |canvas: &mut Canvas, events: Vec<Event>| -> TreeUpdate {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 600.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| presets.show(ui, canvas, Tool::Pen));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let middle = |tree: &TreeUpdate, found: &dyn Fn(&Node) -> bool| {
+            let (_, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| found(node))
+                .expect("the control");
+            let bounds = node.bounds().unwrap();
+            Pos2::new(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            )
+        };
+        let click = |at: Pos2, button: PointerButton| {
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            [
+                vec![Event::PointerMoved(at)],
+                vec![press(true)],
+                vec![press(false)],
+                vec![],
+            ]
+        };
+        frame(&mut canvas, Vec::new());
+        let mut tree = frame(&mut canvas, Vec::new());
+        let card = middle(&tree, &|node| {
+            node.role() == Role::RadioButton && node.label() == Some("Layer 1")
+        });
+        for events in click(card, PointerButton::Secondary) {
+            tree = frame(&mut canvas, events);
+        }
+        let field = middle(&tree, &|node| {
+            node.role() == Role::TextInput && node.value() == Some("Layer 1")
+        });
+        for events in click(field, PointerButton::Primary) {
+            frame(&mut canvas, events);
+        }
+        assert!(
+            egui::Popup::is_any_open(&ctx),
+            "the name field closed the menu"
+        );
+        let key = |key, modifiers| {
+            [true, false].map(|pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            })
+        };
+        frame(&mut canvas, key(egui::Key::A, Modifiers::COMMAND).to_vec());
+        frame(&mut canvas, vec![Event::Text("Leaf".to_owned())]);
+        frame(&mut canvas, key(egui::Key::Enter, Modifiers::NONE).to_vec());
+        tree = frame(&mut canvas, Vec::new());
+        assert_eq!(canvas.tools().mine[0].name, "Leaf");
+
+        let delete = middle(&tree, &|node| node.label() == Some(tr("brush-delete")));
+        for events in click(delete, PointerButton::Primary) {
+            tree = frame(&mut canvas, events);
+        }
+        assert!(egui::Popup::is_any_open(&ctx), "deleting closed the menu");
+        let sure = middle(&tree, &|node| {
+            node.label() == Some(tr("brush-delete-confirm"))
+        });
+        for events in click(sure, PointerButton::Primary) {
+            frame(&mut canvas, events);
+        }
+        assert!(canvas.tools().mine.is_empty());
     }
 
     #[test]
