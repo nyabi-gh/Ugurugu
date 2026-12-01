@@ -756,6 +756,7 @@ impl Session {
         self.live = None;
         self.made_cel = None;
         self.lasso = None;
+        self.posing = None;
         if self.cancel_transform() || self.cancel_text() {
             return Ok(true);
         }
@@ -771,6 +772,7 @@ impl Session {
     pub fn redo(&mut self) -> Result<bool, EditError> {
         self.drop_live();
         self.lasso = None;
+        self.posing = None;
         if self.cancel_transform() || self.cancel_text() {
             return Ok(true);
         }

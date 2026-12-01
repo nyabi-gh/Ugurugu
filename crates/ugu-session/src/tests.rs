@@ -3151,6 +3151,22 @@ fn a_dragged_pose_shows_until_it_is_keyed_or_dropped() {
 }
 
 #[test]
+fn undoing_or_redoing_drops_a_dragged_pose() {
+    let mut session = session();
+    let layer = session.current_layer();
+    session.set_frame(3).unwrap();
+    session.set_pose(layer, moved_by(4.0), [0.0, 0.0]).unwrap();
+    session.drag_pose(layer, moved_by(9.0));
+    assert!(session.undo().unwrap());
+    assert_eq!(session.end_pose([0.0, 0.0]).unwrap(), Outcome::NoChange);
+    assert!(session.key_here(layer).is_none());
+    session.drag_pose(layer, moved_by(9.0));
+    assert!(session.redo().unwrap());
+    assert_eq!(session.end_pose([0.0, 0.0]).unwrap(), Outcome::NoChange);
+    assert_eq!(session.key_here(layer).unwrap().pose, moved_by(4.0));
+}
+
+#[test]
 fn a_pasted_key_takes_the_pose_and_easing_on_this_frame_in_one_step() {
     let mut session = session();
     let layer = session.current_layer();
