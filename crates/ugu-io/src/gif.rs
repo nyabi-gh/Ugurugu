@@ -608,7 +608,7 @@ impl Quantized {
 pub(crate) mod tests {
     use super::*;
 
-    /// The frames of `tools/AnimationGoldenProbe.cpp`, from the same formulas.
+    /// The frames of `tools/AnimationGoldenProbe.cpp` (in `051a15e^`), from the same formulas.
     pub(crate) fn probe_frames(name: &str) -> ([u32; 2], Vec<u16>, Vec<Vec<u8>>) {
         let (size, delays) = if name == "large" {
             ([300, 200], vec![7, 6])

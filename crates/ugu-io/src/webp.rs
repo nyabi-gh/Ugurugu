@@ -448,7 +448,7 @@ mod tests {
         (bytes, size, delays, frames)
     }
 
-    /// The same frames as `tools/AnimationGoldenProbe.cpp` gives 2.2.13.
+    /// The same frames as `tools/AnimationGoldenProbe.cpp` (in `051a15e^`) gives 2.2.13.
     #[test]
     fn the_file_is_2_2_13_s_byte_for_byte() {
         for (name, golden) in [

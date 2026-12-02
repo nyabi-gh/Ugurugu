@@ -38,7 +38,7 @@ decisions.md 파일·형식·가져오기의 `.ugu` 가져오기 첫 단계다. 
 
 ## 3. fixture
 
-- `tests/fixtures/ugu13`의 6개(`motion`·`fill`·`edit`·`depth`, 거절용 `procedural`·`reframe-in-section`, 각각 `.manifest.json` 포함)를 2.2.13 생성기(`tools/FixtureGenerator.cpp`, 실행 파일 `ugurugu_fixture_generator`)로 만들었다. 처음 생성기에 없던 fill, 자르기·리사이즈, 병합 경계, 레이어 모션, smooth·stepped·broken, reference, clip 마스크, ClearSelection·keep_source, legacy fillMask, procedural fill이 모두 들어 있다. procedural fill 예는 `.wagle`을 2.2.13에서 다시 저장하는 대신 생성기가 coverage 없는 fill을 직접 쓴다(2.2.13 serializer가 그대로 저장하고 연다).
+- `tests/fixtures/ugu13`의 6개(`motion`·`fill`·`edit`·`depth`, 거절용 `procedural`·`reframe-in-section`, 각각 `.manifest.json` 포함)를 2.2.13 생성기(C++ 앱을 지운 `051a15e`의 부모에 있는 `tools/FixtureGenerator.cpp`, 실행 파일 `ugurugu_fixture_generator`)로 만들었다. 처음 생성기에 없던 fill, 자르기·리사이즈, 병합 경계, 레이어 모션, smooth·stepped·broken, reference, clip 마스크, ClearSelection·keep_source, legacy fillMask, procedural fill이 모두 들어 있다. procedural fill 예는 `.wagle`을 2.2.13에서 다시 저장하는 대신 생성기가 coverage 없는 fill을 직접 쓴다(2.2.13 serializer가 그대로 저장하고 연다).
 - `examples/kimcozo_service.ugu`(실제 schema 13 파일, 레이어 7, paint 185, erase 14, fill 52, 선택 이동 2)는 **저장소에 없다.** 이 PC에만 있고 `.git/info/exclude`로 빠져 있다. 자동 시험은 쓰지 않으며, evidence.md 25절의 수동 비교에만 썼다.
 - 프레임 비교: 생성기의 `frames` 명령이 2.2.13 정확 렌더로 모든 프레임을 PNG로 쓰고 `ugu-doc compare`가 3.0 가져오기 렌더와 비교한다. CI는 이 비교를 돌리지 않는다([backlog.md](backlog.md) B3-37). C++ 2.x는 더 유지하지 않으므로 fixture나 기준 프레임을 새로 만들려면 태그 `v2.2.13`의 소스로 생성기를 빌드한다.
 
