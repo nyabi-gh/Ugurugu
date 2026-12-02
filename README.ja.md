@@ -27,12 +27,11 @@
 
 [最新リリース](https://github.com/nyabi-gh/Ugurugu/releases/latest)からお使いのコンピューターに合うファイルをダウンロードしてください。
 
-| プラットフォーム | 動作環境 | ファイル |
-| --- | --- | --- |
-| Windows | Windows 10 以降、64 ビット | `…-Windows-x64-Setup.exe` |
-| macOS | macOS 14 以降、Apple Silicon | `…-macOS-arm64.dmg` |
-| Linux | 64 ビット (x86_64)、glibc 2.35 以降 (Ubuntu 22.04 以降など)、X11 または Wayland、Vulkan ドライバー | `…-Linux-x64.AppImage` |
-| macOS (2.2.13、古い `.ugu` を保存し直すときだけ) | macOS 14 以降、Apple Silicon | [DMG](https://github.com/nyabi-gh/Ugurugu/releases/download/v2.2.13/Ugurugu-macOS-arm64.dmg) |
+| プラットフォーム | 動作環境 |
+| --- | --- |
+| Windows | Windows 10 以降、64 ビット |
+| macOS | macOS 14 以降、Apple Silicon |
+| Linux | 64 ビット (x86_64)、glibc 2.35 以降 (Ubuntu 22.04 以降など)、X11 または Wayland、Vulkan ドライバー |
 
 - **Windows**: インストール時に「Windows によって PC が保護されました」と表示されたら、**詳細情報 → 実行** を選んでください。
 - **macOS**: dmg を開き、`Ugurugu 3.app` をアプリケーションフォルダーにドラッグします。ショートカットの `Ctrl` は macOS では `⌘` です。

@@ -27,12 +27,11 @@ Save your moving drawings as GIF or WebP and share them anywhere.
 
 Get the file for your computer from the [latest release](https://github.com/nyabi-gh/Ugurugu/releases/latest).
 
-| Platform | Requirements | File |
-| --- | --- | --- |
-| Windows | Windows 10 or later, 64-bit | `…-Windows-x64-Setup.exe` |
-| macOS | macOS 14 or later, Apple Silicon | `…-macOS-arm64.dmg` |
-| Linux | 64-bit (x86_64), glibc 2.35 or later (Ubuntu 22.04 or later, for example), X11 or Wayland, a Vulkan driver | `…-Linux-x64.AppImage` |
-| macOS (2.2.13, only to save older `.ugu` files again) | macOS 14 or later, Apple Silicon | [DMG](https://github.com/nyabi-gh/Ugurugu/releases/download/v2.2.13/Ugurugu-macOS-arm64.dmg) |
+| Platform | Requirements |
+| --- | --- |
+| Windows | Windows 10 or later, 64-bit |
+| macOS | macOS 14 or later, Apple Silicon |
+| Linux | 64-bit (x86_64), glibc 2.35 or later (Ubuntu 22.04 or later, for example), X11 or Wayland, a Vulkan driver |
 
 - **Windows**: if "Windows protected your PC" appears during setup, choose **More info → Run anyway**.
 - **macOS**: open the dmg and drag `Ugurugu 3.app` to Applications. Where a shortcut says `Ctrl`, use `⌘` on macOS.
