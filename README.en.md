@@ -21,7 +21,7 @@ Save your moving drawings as GIF or WebP and share them anywhere.
 
 > [!NOTE]
 > The macOS and Linux versions are new in 3.6.3 and have not been tried much with real pen tablets yet; please tell us if something looks wrong.
-> `.ugu` files saved in 2.1.0 or later open in Ugurugu 3. Save older ones again in 2.2.13 first.
+> `.ugu` files saved in 2.1.0 or later open in Ugurugu 3. Save older ones again in [2.2.13](https://github.com/nyabi-gh/Ugurugu/releases/tag/v2.2.13) first.
 
 ## Download
 

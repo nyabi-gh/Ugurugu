@@ -11,9 +11,9 @@ Treat 2.x as behavioral reference only: choose 3.x designs from measurements and
 - `crates/ugu-session`: Open document editing state, active stroke, tools, and undo commit boundary.
 - `crates/ugu-render`: `RenderPlan`, CPU/GPU (`wgpu`, `vello_cpu`) compositing, and presentation.
 - `crates/ugu-text`: Placed text layout (`parley`) and flattened glyph outlines (`skrifa`, `kurbo`).
-- `crates/ugu-io`: `.ugurugu` persistence, 2.x `.ugu` import, and PNG/GIF/WebP export.
+- `crates/ugu-io`: `.ugurugu` persistence, 2.x `.ugu` import, and PNG/JPEG/GIF/WebP export.
 - `crates/ugu-platform-types`: OS-agnostic platform types shared across crates.
-- `crates/ugu-platform`: OS service facade dispatching to `ugu-win` on Windows and internal `macos`/`linux` modules. Nothing above `ugu-platform` may name an OS crate directly.
+- `crates/ugu-platform`: OS service facade dispatching to `ugu-win` on Windows and internal `macos`/`linux` modules. Nothing above `ugu-platform` may name an OS crate directly, except the measurement binaries in `tools/`.
 - `crates/ugu-win`: Windows-only input and OS services (`#![cfg(windows)]`); GPU presentation stays in `ugu-render`.
 - `tools/`: Rust measurement binaries (`ugu-doc`, `render-bench`, `latency-probe`) and Python/PowerShell check, probe, sandbox, and packaging scripts.
 
@@ -39,7 +39,7 @@ Treat 2.x as behavioral reference only: choose 3.x designs from measurements and
 - Commit messages and PR bodies must contain no trailers or AI attribution: no `Co-Authored-By`, session links, or "Generated with" lines, even if a tool adds them by default.
 - Work on a branch, including release prep. PRs merge by fast-forwarding `main` (`git push origin <branch>:main`) after CI passes; stack and merge dependent PRs in order. Rulesets require a passing "Quality gate" on `main`, and `v3.*` tags cannot be moved or deleted (`docs/rust/decisions.md` section 10).
 - Before committing, run the checks in [BUILDING.md](BUILDING.md#checks), including `cargo test --workspace --release --locked`, `python -X utf8 tools/check_docs.py`, and the i18n check. Read command output before committing; commit in a separate step or chain with `&&` without pipes that hide exit status.
-- Keep cross-platform compatibility in mind: CI runs clippy, tests, and packaging on Windows, macOS, and Linux with `UGU_REQUIRE_ADAPTER=1` so GPU tests fail instead of skipping.
+- Keep cross-platform compatibility in mind: CI runs clippy, tests, and packaging on Windows, macOS, and Linux, and runs the tests with `UGU_REQUIRE_ADAPTER=1` so GPU tests fail instead of skipping.
 - Interface text, release notes, and license headers follow [CONTRIBUTING.md](CONTRIBUTING.md#before-you-open-a-pull-request): edit `apps/ugurugu/i18n/strings.txt` with Korean, Japanese, and Simplified Chinese, regenerate `.ftl` via `python -X utf8 tools/strings_to_ftl.py` without editing `.ftl` by hand, and log user-visible changes in `release-notes/<next version>.en.md`.
 - Keep comments limited to what the code cannot express.
 - Non-doc changes trigger full Windows, macOS, and Linux CI and packaging jobs. Docs-only skip paths are defined in the Detect changes job of `.github/workflows/ci.yml`, so group related code changes into few PRs.
