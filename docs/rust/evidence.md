@@ -1,6 +1,6 @@
 # 3.0 측정 근거
 
-지금 코드의 설계·상수·결정이 기대는 측정만 모았다. 실패한 시도, 이후 측정으로 대체된 결과, Sandbox 회차별 재시도, 진행 기록은 뺐다. 전체 기록(옛 `m0-evidence.md`, `m2`~`m6-plan.md`, `m0-close.md`)은 커밋 `70f9454`에 있다.
+지금 코드의 설계·상수·결정이 기대는 측정과, 다른 문서가 인용하는 Sandbox·출시 확인 기록을 모았다. 실패한 시도와 진행 기록은 대부분 뺐고, 뒤 측정이 앞 결과를 바꾼 곳은 뒤 절이 앞 절을 적는다. 출시마다 절을 두지 않는다: 실행 번호·CI 시간·패키지 크기는 GitHub 릴리스에 맡기고, 그 출시에서 새로 잰 것이 있을 때만 적는다. 지운 절의 번호는 다시 쓰지 않아 번호가 군데군데 빈다. 전체 기록(옛 `m0-evidence.md`, `m2`~`m6-plan.md`, `m0-close.md`)은 커밋 `c65ccf1`에 있다.
 
 각 절은 질문(무엇을 확인하려 했나), 방법, 결과, 결론과 코드 위치 순서다. 숫자는 따로 적지 않으면 Release 빌드, ms, p50 / p95다.
 
@@ -20,7 +20,7 @@ fixture ①~⑤의 구성은 2절이다.
 - **`--warmup 150`.** DWM은 창 배치가 바뀐 뒤 앱이 한동안 present해야 Independent Flip으로 올린다(5절). 워밍업 없는 M0 첫 비교는 틀린 결론("Rust가 1ms 느림")을 냈다.
 - **`misses`가 0이 아닌 실행은 버린다**(가끔 실행 전체 기록이 1~3프레임뿐, 원인 미확정). 워밍업 뒤에도 Composed: Flip으로 끝난 실행도 버리고 다시 잰다.
 - **계속 그리는 다른 창을 최소화한다.** 다른 창이 하드웨어 오버레이 평면을 쓰면 우리 창은 DWM 합성에 남고 PresentMon이 그 프레임을 기록하지 못한다. 측정 전에 시스템 전체를 5초 기록해 dwm.exe 말고 그리는 프로세스가 없는지 본다.
-- **모니터 주사율을 확인한다.** 주 모니터가 모르는 사이 60Hz로 바뀌어 기준선이 한 프레임(present → 표시 5.2 → 9~10ms) 느렸던 적이 있다. 이 문서의 지연 값은 모두 160Hz다(M0 값도 PresentMon 기록의 갱신 간격으로 160Hz임을 확인).
+- **모니터 주사율을 확인한다.** 주 모니터가 모르는 사이 60Hz로 바뀌어 기준선이 한 프레임(present → 표시 5.2 → 9~10ms) 느렸던 적이 있다. 이 문서의 지연 값은 따로 적지 않으면 160Hz다(M0 값도 PresentMon 기록의 갱신 간격으로 160Hz임을 확인). 104·145절은 60Hz, 103절은 macOS 내장 화면이다.
 - **입력은 `SendInput`(또는 `mouse_event` 절대 이동).** `SetCursorPos`는 pointer 프레임을 만들지 않는다.
 - **앱 stdout 파이프를 끝까지 읽는다.** 막힌 파이프가 렌더 스레드를 막았다. 앱 로그는 비차단 writer(`tracing-appender`)다.
 - Desktop Duplication은 앱을 Composed Flip으로 바꾸므로 쓰지 않는다.
@@ -39,7 +39,7 @@ fixture ①~⑤의 구성은 2절이다.
 
 **질문:** 두 앱을 같은 문서로 재려면 무엇을 쓰나. 2.2.13 렌더러는 한 프레임에 얼마나 걸리나.
 
-**fixture:** 두 앱에 같은 구성으로 결정적으로 만든다. 2.2.13은 `ugurugu_fixture_generator <1|2|4|5> <out.ugu>`(`tools/FixtureGenerator.cpp`, 앱 검증으로 다시 읽어 통과한 것만 쓰고 `.manifest.json`을 남김)와 `ugurugu_stress_document_generator 2048`(③), 3.0은 `ugu-doc fixture <n>`이다. 캔버스, 레이어, 획·점 수, 획 모양 분포가 같고 난수 순서만 다르다. ②p·⑤p는 에어브러시·스프레이를 펜으로 바꾸고 이미지·선택을 뺀 사본(`ugu-doc pen-only`)이다.
+**fixture:** 두 앱에 같은 구성으로 결정적으로 만든다. 2.2.13은 `ugurugu_fixture_generator <1|2|4|5> <out.ugu>`(`tools/FixtureGenerator.cpp`, `v2.2.13` 태그가 아니라 C++ 앱을 지운 `051a15e`의 부모에 있다. 앱 검증으로 다시 읽어 통과한 것만 쓰고 `.manifest.json`을 남김)와 `ugurugu_stress_document_generator 2048`(③), 3.0은 `ugu-doc fixture <n>`이다. 캔버스, 레이어, 획·점 수, 획 모양 분포가 같고 난수 순서만 다르다. ②p·⑤p는 에어브러시·스프레이를 펜으로 바꾸고 이미지·선택을 뺀 사본(`ugu-doc pen-only`)이다.
 
 | fixture | 내용 | 2.2.13 `.ugu` | `.ugurugu` |
 |---|---|---|---|
@@ -554,7 +554,7 @@ pen-up CPU p95 4.0~4.4ms, span max 10.9~11.8ms, pen-up 프레임 끝은 입력 �
 - 캔버스 획이 시작되면 텍스트 포커스를 놓는다(`stop_text_input`, `apps/ugurugu/src/render.rs`). 포인터 라우터가 캔버스 입력을 egui에 보내지 않아 텍스트 칸이 포커스를 쥐고 Enter·Ctrl+Z를 가져갔다.
 - 단축키는 키 이벤트 자신의 modifier로 판정한다. Ctrl·Z 누름·떼기가 한 프레임에 오면 프레임 끝 modifier는 이미 "없음"이다.
 - 후보창 위치는 egui-winit이 넘기는 칸 전체(`ime.rect`) 대신 커서 영역(`ime.cursor_rect`)이다(`render.rs`).
-- 글꼴: M0에서 시스템 fallback(맑은 고딕 + Yu Gothic)을 섞으면 epaint가 행 높이(line gap 포함) 차이의 절반만큼 세로를 맞춰 Yu Gothic 글자가 약 4.7pt 떴다. 제품은 한·일·한자를 모두 담은 글꼴 하나(`resources/fonts/PretendardJP-Medium.otf`, `apps/ugurugu/src/theme.rs`)를 번들해 섞지 않는다. 다른 글꼴을 fallback으로 더하면 기준선 차이를 재서 맞춰야 한다.
+- 글꼴: M0에서 시스템 fallback(맑은 고딕 + Yu Gothic)을 섞으면 epaint가 행 높이(line gap 포함) 차이의 절반만큼 세로를 맞춰 Yu Gothic 글자가 약 4.7pt 떴다. 제품은 한·일·한자를 모두 담은 글꼴 하나(`resources/fonts/PretendardJP-Medium.otf`, `apps/ugurugu/src/theme.rs`)를 번들해 섞지 않는다. 다른 글꼴을 fallback으로 더하면 기준선 차이를 재서 맞춰야 한다. (뒤에 간체 중국어 UI만 OS 글꼴을 Pretendard 앞에 두게 됐다: decisions.md 9절, 86절.)
 - 일본어 IME가 안 열린 첫 시도는 PC에 일본어 기본 입력 기능(`Language.Basic~~~ja-JP~0.0.1.0`, 시스템 사전)이 없었기 때문이다(`dism /online /add-capability`로 설치). probe는 창 스레드의 HKL로 전환을 확인하고 끝나면 원래 입력 언어로 되돌린다.
 
 **UIA:** AccessKit 어댑터는 창을 소유한 UI 스레드에 두고, render 스레드 egui의 트리 갱신과 낭독기 요청을 전달한다. 어댑터는 창이 처음 보이기 전에 붙어야 해 창을 숨긴 채 만든다. 설치는 AccessKit → 포인터 subclass, 해제는 반대 순서. 이 변경 뒤 입력→표시는 교대 비교에서 차이 없음. 최근 결과: 요소 101개, 이름 없는 컨트롤 0, F2 이름 바꾸기, Add layer Invoke, F10·Alt 단독·Alt+E·설정 포커스 반환·도크 경계 통과. egui TextEdit는 `ValuePattern.SetValue`를 받지 않는다(egui 한계, 키보드 입력은 됨). Narrator 청취 검증은 범위 밖(사용자 결정).
@@ -1858,7 +1858,7 @@ release 첫 실행에서 재생 프레임이 보인 간격은 중앙값 40ms(25f
 
 ## 101. macOS에서 fixture 렌더 시간과 ARM의 SIMD 판 비교 (2026-10-29)
 
-**질문:** 앱 렌더러로 fixture ①~⑤를 그리면 Apple Silicon에서 얼마나 걸리나(plan-cross-platform 1단계 측정). 97절의 시험 장면처럼 NEON은 x86과 바이트가 다르고, 그 차이는 FMA 때문인가(6절의 A·B·C).
+**질문:** 앱 렌더러로 fixture ①~⑤를 그리면 Apple Silicon에서 얼마나 걸리나(plan-cross-platform 1단계 측정). 97절의 시험 장면처럼 NEON은 x86과 바이트가 다르고, 그 차이는 FMA 때문인가(plan-cross-platform 6절의 A·B·C).
 
 **방법:** Apple M4(성능 코어 4 + 효율 코어 6), 24GiB, macOS 27.2, release, `MACOSX_DEPLOYMENT_TARGET=14.0`, main `683a0b6`에서. fixture는 이 빌드의 `ugu-doc fixture <n>`으로 만든 파일 하나씩을 모든 판이 함께 쓴다. 판 넷: 지금의 NEON, B(스칼라: `fearless_simd`에 `force_support_fallback`을 켜고 `document_level`이 aarch64에서 `Level::fallback()`), C(FMA를 뺀 NEON: `fearless_simd` 0.7.0의 `generated/neon.rs`에서 `vfmaq`·`vfmsq` 네 곳을 곱한 뒤 더하기·빼기로 바꾼 사본을 `[patch.crates-io]`), x86(`x86_64-apple-darwin` 빌드를 Rosetta 2로, SSE4.2). B·C는 저장소 밖 작업 트리이고 커밋하지 않았다. digest는 `ugu-doc digest <file> 8`(크기 1·½·¼의 모든 프레임 SHA-256), 시간은 `ugu-doc render <file> 8`의 60프레임 p50을 세 판을 번갈아 5 round. 처음 세 round는 다른 일로 바쁜 때여서(지금의 NEON도 앞선 측정의 약 2배) 버리고, 5 round를 다시 쟀다.
 
@@ -1906,7 +1906,7 @@ fixture에서 늘어난 0.6~1.5ms는 검사 없는 zip 9.0.5에서 이미 나오
 
 ## 103. macOS에서 2.2.13 macOS 판과의 획 지연 비교 (2026-10-30)
 
-**질문:** macOS에서 획 한 칸의 입력부터 화면에 보이기까지 3.x와 2.2.13 macOS 판이 얼마나 걸리나(plan-cross-platform 1단계 측정). 앱 안의 표시 시각은 macOS에서 닿지 않으므로(3.2절) 두 앱을 밖에서 같은 방식으로 잰다.
+**질문:** macOS에서 획 한 칸의 입력부터 화면에 보이기까지 3.x와 2.2.13 macOS 판이 얼마나 걸리나(plan-cross-platform 1단계 측정). 앱 안의 표시 시각은 macOS에서 닿지 않으므로(plan-cross-platform 3.2절) 두 앱을 밖에서 같은 방식으로 잰다.
 
 **방법:** Apple M4, 24GiB, macOS 27.2, 내장 화면 2880×1864. 3.x는 main `9afea5b` release, 2.2.13은 GitHub 릴리스의 macOS zip(Developer ID 서명). `tools/latency-probe`의 macOS 판:
 
@@ -2086,7 +2086,7 @@ p95는 ③ 끔 21.7~25.2, 2000px 21.5~22.9, ② 끔 46.5~50.4, 2000px 43.6~45.6�
 
 **시제품(머지하지 않음):** 레이어와 그리는 획을 합친 알파에서 바뀐 사각형에 폭을 더한 영역을 다시 계산하고(읽는 범위는 폭을 한 번 더 더한 영역), 편집 중 레이어의 외곽선 표면을 그 영역만 고친 뒤 합성한다. 읽는 영역이 65,536px를 넘으면 8스레드, 아니면 1스레드다.
 
-**방법:** 이 PC, release, `UGU_WORKER_THREADS=8`, 시제품의 `ugu-doc outline-live`. 연산이 가장 많은 레이어에 폭 40·필압 계수 0.8·안티앨리어싱 획을 사인 곡선으로 샘플 약 3px 간격(②에서 960샘플)으로 긋는다. 3 round의 값(p50, p95, 펜을 뗄 때)별 중앙값이다. 앱의 입력 처리·업로드·표시는 들어 있지 않다. "없음"은 지금 앱처럼 샘플마다 합성하고, "프레임"은 샘플을 모아 프레임당 한 번, "샘플"은 샘플마다 외곽선을 계산한다.
+**방법:** 이 PC, release, `UGU_WORKER_THREADS=8`, 시제품의 `ugu-doc outline-live`. 연산이 가장 많은 레이어에 폭 40·필압 계수 0.8·안티앨리어싱 획을 사인 곡선으로 샘플 약 3px 간격(②에서 960샘플)으로 긋는다. 3 round의 값(p50, p95, 펜을 뗄 때)별 중앙값이다. 앱의 입력 처리·업로드·표시는 들어 있지 않다. "없음"은 이때 앱처럼 샘플마다 합성하고(121절부터 앱은 프레임마다 한 번 합성한다), "프레임"은 샘플을 모아 프레임당 한 번, "샘플"은 샘플마다 외곽선을 계산한다.
 
 | fixture·붓·프레임당 샘플 | 방식 | 폭 | 프레임 p50 (ms) | p95 (ms) | 그중 외곽선 p50 (ms) | 펜을 뗄 때 (ms) |
 |---|---|---|---|---|---|---|
@@ -2917,20 +2917,6 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 
 **결론:** 실패는 CI가 통과한 뒤에 올라온 권고 때문이고, 태그 전에 권고 검사를 로컬에서 돌리지 않아 태그 뒤에야 드러났다. zip의 넷은 앱이 쓰는 코드에 닿지 않아 B3-145의 앞선 넷과 같이 허용했고, url은 고친 판으로 올렸다. `v3.7.0`은 옮길 수 없어 릴리스 없이 남고, 수정은 3.7.1로 나간다. 태그 전에 `cargo deny --locked check advisories`를 돌리는 것을 `BUILDING.md`에 적었다. `deny.toml`, `Cargo.lock`.
 
-## 148. 3.7.1 출시 (2026-11-26)
-
-**담은 것:** 3.6.4 뒤의 변경 전부(틈 닫기 #207, 썸네일로 그림 선택과 투명색 #212, 값 막대 #206, 검토에서 고친 것 #204·#215, 브러시 링 #220)와 권고 수정(147절). 3.7.0은 나오지 않았다: 태그 `v3.7.0`(`5f3024b`)은 릴리스 없이 남았다. 준비 커밋은 `4e62f02`(PR #221).
-
-**CI:** PR #221 실행 45791753037(09:25:00 → 09:29:31 UTC, 4분 31초)이 통과한 뒤 main을 fast-forward했다. main(`4e62f02`) 실행 45792734940은 12분 30초에 통과했다(09:31:19 → 09:43:49). 태그 직전에 그 커밋에서 `cargo deny --locked check advisories`가 `advisories ok`였다.
-
-**Sandbox:** gui 전체는 `5f3024b`에서 44단계 모두 통과했다(146절). 그 뒤 앱에 더해진 것은 url 2.5.9와 form_urlencoded 1.2.3뿐이다. pointer와 accept는 `fa23930` 뒤로 돌리지 않았다(사용자 결정, 2026-11-26).
-
-**출시:** 태그 `v3.7.1`(annotated, `4e62f02`, 사용자 승인) → `release-3.yml` 실행 45802765431 성공(10:35:34 → 10:45:36 UTC, 10분 2초), 다섯 작업 모두 성공. `v3.7.1`에는 `Ugurugu-3.7.1-Windows-x64-Setup.exe`(24,021,676바이트), `Ugurugu-3.7.1-macOS-arm64.dmg`(17,774,271바이트), `Ugurugu-3.7.1-Linux-x64.AppImage`(62,642,680바이트)가 있다. `updates`에 `Ugurugu3-3.7.1-{win-x64,osx-arm64,linux-x64}-full.nupkg`가 올라갔고 세 `releases.*.json`이 10:45:16에 바뀌었다(`releases.win-x64.json`의 항목은 3.7.1 Full 하나). macOS 공증은 번들과 dmg 모두 `Accepted`였다. 배지 워크플로는 출시 직후 실행 45804286352(workflow_dispatch)로 성공했다.
-
-**릴리스 페이지:** 쓴 노트 뒤에 붙는 "What's Changed"는 `v3.7.0...v3.7.1`로 만들어져 #221 한 줄뿐이다. 3.6.4 뒤의 PR(#202~#220)은 그 목록에 없고, 쓴 노트에는 있다.
-
-**보지 않은 것:** 3.6.4에서 3.7.1로의 실제 업데이트(Windows·macOS·Linux), url을 올린 빌드의 accept(업데이트 확인이 url을 쓴다), pointer. 사용자가 써 볼 것으로 남은 것: 손으로 그린 선화에서 틈 닫기 기본값 2(B3-210), 값 막대의 숫자 입력이 펜에 맞는지(B3-212), 실제 마우스·펜에서 지나간 위치로 돌아가는 이동(B3-165).
-
 ## 149. 이미지 브러시 팁: 같은 dab 수의 둥근 에어브러시와 견준 속도 (2026-12-01)
 
 **질문:** 이미지 팁을 씌운 에어브러시 획은 같은 획의 둥근(부드러운) 에어브러시보다 얼마나 느리고, 그 차이는 어디서 오는가.
@@ -2969,15 +2955,3 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 - 나머지 검사(잠금 표시·거절·저장, 팁 각도·획 따라 돌기·이름 바꾸기)는 evidence 149절과 같은 값으로 통과했다(0° 80, 90° 450, 획 따라 92, 그리는 중 88).
 
 대기 중인 변형을 둔 채 브러시 팁을 등록하는 것과 채운 도형·이미지 팁의 경계 상자는 headless 시험(`canvas::brush_tip`, `ugu-session`, `ugu-render` `dab`)으로만 보았다.
-
-## 151. 3.7.2 출시 (2026-12-01)
-
-**담은 것:** 클립 스튜디오 기본 단축키와 선택 런처(#223), 레이어 잠금(#224), 이미지 브러시 팁과 내 브러시(#225·#226·#229), 두 기능의 manifest `required` 이름(#227), 서브 에이전트 검토에서 고친 여섯 가지(#230), 창 메뉴의 패널 닫기와 출시 준비(#231, 준비 커밋 `c906b17`, main `b5df502`).
-
-**CI:** PR #231 실행 46582854947(05:25:35 → 05:30:44 UTC)이 통과한 뒤 main을 fast-forward했다. main(`b5df502`) 실행 46583975981은 05:34:46 → 05:39:30 UTC에 통과했다. 태그 직전에 그 커밋에서 `cargo deny --locked check advisories`가 `advisories ok`였다.
-
-**Sandbox:** 잠금 단계와 이미지 팁 단계만 `-Only`로 통과했다(150절). gui 전체·pointer·accept는 3.7.1 뒤로 돌리지 않았다.
-
-**출시:** 태그 `v3.7.2`(annotated, `b5df502`, 사용자 승인) → `release-3.yml` 실행 46584583747 성공(05:39:46 → 05:49:10 UTC). `v3.7.2`에는 `Ugurugu-3.7.2-Windows-x64-Setup.exe`(24,078,680바이트), `Ugurugu-3.7.2-macOS-arm64.dmg`(17,854,713바이트), `Ugurugu-3.7.2-Linux-x64.AppImage`(62,814,712바이트)가 있다. `updates`에 세 플랫폼의 `Ugurugu3-3.7.2-*-full.nupkg`와 `RELEASES-*`·`releases.*.json`(05:48:52~54 UTC)이 올라갔고, 다운로드 배지 실행도 성공했다. GitHub Latest는 `v3.7.2`다. "What's Changed"는 `v3.7.1...v3.7.2`로 #222부터 나열된다.
-
-**보지 않은 것:** 3.7.1에서 3.7.2로의 실제 업데이트(Windows·macOS·Linux), 이 빌드의 gui 전체·pointer·accept, 실제 펜으로 이미지 팁과 레이어 잠금.
