@@ -86,6 +86,10 @@ when a document links to a file that is not in the tree, or names a backlog
 ID that `docs/rust/backlog.md` has no row for. The last line fails when the
 `.ftl` files are not what `strings.txt` makes.
 
+On macOS, `cargo test` also runs `crates/ugu-platform/tests/dialog_owner.rs`
+on the main thread, without the test harness: it makes a window and briefly
+shows an open panel on it, so it needs a desktop session.
+
 ### Package
 
 The installer is made with [Velopack](https://velopack.io/) `vpk` 1.2.161,
