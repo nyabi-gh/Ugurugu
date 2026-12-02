@@ -37,5 +37,14 @@ objc2-uniform-type-identifiers.workspace = true
 [target.'cfg(windows)'.dependencies]
 ugu-win.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { workspace = true, features = ["NSGraphics"] }
+objc2-foundation = { workspace = true, features = ["NSRunLoop"] }
+
+# AppKit windows are made on the main thread, which the test harness keeps.
+[[test]]
+name = "dialog_owner"
+harness = false
+
 [lints]
 workspace = true

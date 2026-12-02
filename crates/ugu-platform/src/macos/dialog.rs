@@ -13,35 +13,57 @@ use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSSavePanel, NSView,
+    NSApplication, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSSavePanel,
+    NSWindow,
 };
 use objc2_foundation::{NSArray, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 use ugu_platform_types::dialog::{Dialog, FileType};
 
-/// Shows the dialog as a sheet on the window of `owner` (an `NSView`), or on
-/// its own without one, and returns the chosen path, or `None` when
-/// cancelled. A save panel adds the chosen type's extension itself and asks
-/// about replacing the file it returns.
+/// Shows the dialog as a sheet on the window whose content view is at
+/// `owner`, or on its own when `owner` is zero, and returns the chosen path,
+/// or `None` when cancelled. A window that closed before the main thread
+/// came to the dialog gets none, which is an error. A save panel adds the
+/// chosen type's extension itself and asks about replacing the file it
+/// returns.
 pub fn pick(owner: isize, dialog: &Dialog) -> Result<Option<PathBuf>, String> {
     let (send, receive) = mpsc::channel();
     let dialog = dialog.clone();
     DispatchQueue::main().exec_async(move || {
         let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-        // SAFETY: `owner` is the app window's view, which lives as long as
-        // the window the dialog belongs to.
-        unsafe { begin(mtm, owner, &dialog, send) };
+        let window = if owner == 0 {
+            None
+        } else {
+            match window_of(mtm, owner) {
+                Some(window) => Some(window),
+                // Dropping `send` is the error the receiver reports.
+                None => return,
+            }
+        };
+        begin(mtm, window.as_deref(), &dialog, send);
     });
-    receive
-        .recv()
-        .map_err(|_| "the panel closed without an answer".to_owned())
+    receive.recv().map_err(|_| {
+        "the window closed before the panel opened, or the panel gave no answer".to_owned()
+    })
 }
 
-/// # Safety
-/// `owner` is zero or a live `NSView`.
-unsafe fn begin(
+/// The window whose content view is at `view`. The address is only compared
+/// with the views of the windows there are: the window can have closed, and
+/// its view been freed, since the caller's thread read the address.
+fn window_of(mtm: MainThreadMarker, view: isize) -> Option<Retained<NSWindow>> {
+    NSApplication::sharedApplication(mtm)
+        .windows()
+        .into_iter()
+        .find(|window| {
+            window
+                .contentView()
+                .is_some_and(|content| Retained::as_ptr(&content) as isize == view)
+        })
+}
+
+fn begin(
     mtm: MainThreadMarker,
-    owner: isize,
+    window: Option<&NSWindow>,
     dialog: &Dialog,
     send: mpsc::Sender<Option<PathBuf>>,
 ) {
@@ -97,12 +119,8 @@ unsafe fn begin(
         // The receiver waits until this answer comes.
         let _ = send.send(path);
     });
-    // SAFETY: the caller passes zero or a live view.
-    let window = (owner != 0)
-        .then(|| unsafe { &*(owner as *const NSView) })
-        .and_then(NSView::window);
     match window {
-        Some(window) => panel.beginSheetModalForWindow_completionHandler(&window, &handler),
+        Some(window) => panel.beginSheetModalForWindow_completionHandler(window, &handler),
         None => panel.beginWithCompletionHandler(&handler),
     }
 }

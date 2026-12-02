@@ -39,7 +39,7 @@
 |---|---|
 | H-04 픽셀 아트 내보내기 크기를 묻는 동안 문서가 오면 `sizes[*size]` 범위 밖 panic | 고침 #234 |
 | H-05 macOS `Menus`에 `Drop`이 없어 해제된 `NSView` 사용 | 틀림: `Menus`가 창보다 먼저 버려지고, target·delegate는 약한 참조 |
-| H-06 macOS `dialog::pick`이 날 `NSView` 포인터를 비동기로 읽음 | backlog B3-224(렌더 스레드 실패 뒤의 좁은 경합만 남음) |
+| H-06 macOS `dialog::pick`이 날 `NSView` 포인터를 비동기로 읽음 | 고침 #251(주소를 읽지 않고 지금 있는 창의 content view와 견주기만 함. 창이 이미 닫혔으면 패널을 띄우지 않음) |
 | H-07 `webp.rs`의 null `mem` 슬라이스, 콜백 panic, `assert_eq!` | 틀림: 성공한 인코딩만 읽고, 콜백은 panic하지 않으며, assert는 내부 불변식 |
 | H-08 ① Windows `WM_COPYDATA` null `lparam` | 고침 #236. 다른 프로세스가 보낸 null은 Windows가 전달하지 않아(Windows 11 26300에서 잼) 같은 프로세스 안에서만 생긴다 |
 | H-08 ② 서브클래스의 `Box` 별칭 | 고침 #236(지금 동작에는 해가 없었음) |
