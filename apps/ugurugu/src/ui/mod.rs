@@ -20,6 +20,7 @@ mod keyboard;
 mod layers;
 mod motion;
 mod navigator;
+mod picker;
 mod resize;
 mod restyle;
 mod settings;

@@ -309,6 +309,11 @@ color-pair-tip = 현재 색상과 이전 색상입니다. 뒤쪽 색상 칸을 �
 color-history = 색상 기록
 color-history-clear = 기록 지우기
 color-history-swatch = 기록 색상 { $color }
+picker-plane = 채도와 명도
+picker-hue = 색조
+picker-red = 빨강
+picker-green = 초록
+picker-blue = 파랑
 
 # Layers
 layers = 레이어

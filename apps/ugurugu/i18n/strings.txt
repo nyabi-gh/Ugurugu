@@ -307,6 +307,11 @@ color-pair-tip | Current and previous color. Click the rear swatch to swap. | �
 color-history | Color history | 색상 기록 | カラー履歴 | 颜色历史
 color-history-clear | Clear history | 기록 지우기 | 履歴を消去 | 清除历史
 color-history-swatch | History color %1 | 기록 색상 %1 | 履歴の色 %1 | 历史颜色 %1 | args=color
+picker-plane | Saturation and brightness | 채도와 명도 | 彩度と明度 | 饱和度和明度
+picker-hue | Hue | 색조 | 色相 | 色相
+picker-red | Red | 빨강 | 赤 | 红
+picker-green | Green | 초록 | 緑 | 绿
+picker-blue | Blue | 파랑 | 青 | 蓝
 
 # Layers
 layers | Layers | 레이어 | レイヤー | 图层

@@ -59,7 +59,7 @@ fn parse_hex(text: &str, alpha: u8) -> Option<Rgba8> {
     }
 }
 
-fn hsv_to_rgb([h, s, v]: [f32; 3]) -> [f32; 3] {
+pub(super) fn hsv_to_rgb([h, s, v]: [f32; 3]) -> [f32; 3] {
     let h = h.rem_euclid(1.0) * 6.0;
     let sector = h.floor();
     let f = h - sector;
@@ -74,7 +74,7 @@ fn hsv_to_rgb([h, s, v]: [f32; 3]) -> [f32; 3] {
     }
 }
 
-fn rgb_to_hsv([r, g, b]: [f32; 3]) -> [f32; 3] {
+pub(super) fn rgb_to_hsv([r, g, b]: [f32; 3]) -> [f32; 3] {
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let delta = max - min;
@@ -90,7 +90,7 @@ fn rgb_to_hsv([r, g, b]: [f32; 3]) -> [f32; 3] {
     [hue, if max == 0.0 { 0.0 } else { delta / max }, max]
 }
 
-fn color32([r, g, b]: [f32; 3]) -> Color32 {
+pub(super) fn color32([r, g, b]: [f32; 3]) -> Color32 {
     let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgb(byte(r), byte(g), byte(b))
 }

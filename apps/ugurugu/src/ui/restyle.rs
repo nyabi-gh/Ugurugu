@@ -93,15 +93,8 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                     });
                 });
                 if dialog.picking && dialog.colorable {
-                    let [r, g, b, a] = dialog.color;
-                    let mut color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
                     ui.add_space(theme::space::XS);
-                    if egui::color_picker::color_picker_color32(
-                        ui,
-                        &mut color,
-                        egui::color_picker::Alpha::OnlyBlend,
-                    ) {
-                        dialog.color = color.to_srgba_unmultiplied();
+                    if super::picker::show(ui, &mut dialog.color, super::picker::Alpha::Shown) {
                         dialog.color_on = true;
                     }
                     // As much room as over it; the next row takes back egui's.

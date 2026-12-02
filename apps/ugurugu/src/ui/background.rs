@@ -4,7 +4,6 @@
 //! The canvas background dialog, after 2.2.13's `chooseBackgroundColor`: a
 //! colour with alpha, where alpha 0 is a transparent background.
 
-use egui::ecolor::Hsva;
 use ugu_core::ops::Rgba8;
 
 use super::Panels;
@@ -13,10 +12,8 @@ use crate::i18n::tr;
 use crate::{theme, widgets};
 
 pub struct Dialog {
-    /// Opaque: egui's picker goes through its premultiplied `Color32`
-    /// whenever its number fields are typed in, which would make a colour
-    /// at alpha 0 black. The alpha is kept apart.
-    color: Hsva,
+    /// Opaque: the alpha is kept apart, for the bar under the picker.
+    color: [u8; 4],
     /// The alpha, in percent.
     opacity: f32,
 }
@@ -25,14 +22,14 @@ impl Dialog {
     fn new(background: Rgba8) -> Self {
         let [r, g, b, a] = background.0;
         Self {
-            color: Hsva::from_srgba_unmultiplied([r, g, b, 255]),
+            color: [r, g, b, u8::MAX],
             opacity: f32::from(a) / 2.55,
         }
     }
 
     /// Straight RGBA.
     pub(super) fn color(&self) -> [u8; 4] {
-        let [r, g, b, _] = self.color.to_srgba_unmultiplied();
+        let [r, g, b, _] = self.color;
         [r, g, b, (self.opacity * 2.55).round() as u8]
     }
 
@@ -62,11 +59,7 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         Some(tr("background-description")),
         |ui| {
             widgets::card(ui, |ui| {
-                egui::color_picker::color_picker_hsva_2d(
-                    ui,
-                    &mut dialog.color,
-                    egui::color_picker::Alpha::Opaque,
-                );
+                super::picker::show(ui, &mut dialog.color, super::picker::Alpha::Opaque);
                 ui.add_space(theme::space::XS);
                 super::slider_row(
                     ui,
@@ -114,11 +107,9 @@ mod tests {
         assert_eq!(dialog.color(), [200, 100, 50, 0]);
         dialog.set_alpha(1.0);
         assert_eq!(dialog.color(), [200, 100, 50, 255]);
-        // A transparent background opens with its own colour, not black,
-        // and what egui's picker edits is opaque, so its fields lose none.
+        // A transparent background opens with its own colour, not black.
         let low = Dialog::new(Rgba8([200, 100, 50, 10]));
         assert_eq!(low.color(), [200, 100, 50, 10]);
-        assert_eq!(low.color.a, 1.0);
         for alpha in 0..=255 {
             assert_eq!(Dialog::new(Rgba8([1, 2, 3, alpha])).color()[3], alpha);
         }

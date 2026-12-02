@@ -1192,7 +1192,7 @@ impl LayerDock {
 
         let shown = draft(&mut self.outline_color, current, line.color.0);
         let [r, g, b, a] = *shown;
-        let mut color = Color32::from_rgba_unmultiplied(r, g, b, a);
+        let color = Color32::from_rgba_unmultiplied(r, g, b, a);
         widgets::form_row(ui, tr("layer-outline-color"), |ui| {
             let swatch =
                 widgets::color_swatch(ui, color, tr("layer-outline-color"), self.outline_picking)
@@ -1201,14 +1201,8 @@ impl LayerDock {
                 self.outline_picking = !self.outline_picking;
             }
         });
-        if self.outline_picking
-            && egui::color_picker::color_picker_color32(
-                ui,
-                &mut color,
-                egui::color_picker::Alpha::OnlyBlend,
-            )
-        {
-            *shown = color.to_srgba_unmultiplied();
+        if self.outline_picking {
+            super::picker::show(ui, shown, super::picker::Alpha::Shown);
         }
         let picked = *shown;
         // One undo step when the pointer lets go of the picker.

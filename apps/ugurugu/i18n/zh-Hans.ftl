@@ -309,6 +309,11 @@ color-pair-tip = 当前颜色和上一个颜色。点击后面的色块可互换
 color-history = 颜色历史
 color-history-clear = 清除历史
 color-history-swatch = 历史颜色 { $color }
+picker-plane = 饱和度和明度
+picker-hue = 色相
+picker-red = 红
+picker-green = 绿
+picker-blue = 蓝
 
 # Layers
 layers = 图层

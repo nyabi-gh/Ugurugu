@@ -309,6 +309,11 @@ color-pair-tip = 現在の色と前の色です。後ろの色をクリックす
 color-history = カラー履歴
 color-history-clear = 履歴を消去
 color-history-swatch = 履歴の色 { $color }
+picker-plane = 彩度と明度
+picker-hue = 色相
+picker-red = 赤
+picker-green = 緑
+picker-blue = 青
 
 # Layers
 layers = レイヤー

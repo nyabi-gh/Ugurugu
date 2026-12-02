@@ -397,14 +397,10 @@ fn general(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
         });
         if dialog.picking_accent {
             let [r, g, b] = settings.accent.unwrap_or(theme::DEFAULT_ACCENT);
-            let mut color = egui::Color32::from_rgb(r, g, b);
+            let mut color = [r, g, b, u8::MAX];
             ui.add_space(theme::space::XS);
-            if egui::color_picker::color_picker_color32(
-                ui,
-                &mut color,
-                egui::color_picker::Alpha::Opaque,
-            ) {
-                let [r, g, b, _] = color.to_array();
+            if super::picker::show(ui, &mut color, super::picker::Alpha::Opaque) {
+                let [r, g, b, _] = color;
                 settings.accent = (([r, g, b]) != theme::DEFAULT_ACCENT).then_some([r, g, b]);
             }
             // As much room as over it; the next row takes back egui's.

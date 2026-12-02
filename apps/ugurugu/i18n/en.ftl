@@ -309,6 +309,11 @@ color-pair-tip = Current and previous color. Click the rear swatch to swap.
 color-history = Color history
 color-history-clear = Clear history
 color-history-swatch = History color { $color }
+picker-plane = Saturation and brightness
+picker-hue = Hue
+picker-red = Red
+picker-green = Green
+picker-blue = Blue
 
 # Layers
 layers = Layers
