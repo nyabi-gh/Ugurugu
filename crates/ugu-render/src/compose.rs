@@ -2474,6 +2474,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_transform_glanced_at_lays_filters_where_the_canvas_does() {
+        use ugu_core::ops::{Affine as Transform, Sampling};
+        let history = filtered(history());
+        let document = history.document();
+        let selection = document.store.masks.get(&ugu_core::ops::MaskId(0)).unwrap();
+        for layer in paint_layers(&history) {
+            let (split, _) = split(&history, layer, 4);
+            let moving = split.begin_move(selection, 2).unwrap();
+            let corner_rect = [37, 21, 120, 80];
+            let mut corner = split.glance(&moving, corner_rect, 1, 2).unwrap();
+            corner.show(Transform::IDENTITY, Sampling::Smooth, false);
+            let full = render(document, 4);
+            assert!(
+                corner.pixels().data_as_u8_slice()
+                    == cropped(&full, corner_rect).data_as_u8_slice(),
+                "{layer:?} in a corner"
+            );
+            let mut small = split.glance(&moving, [38, 22, 120, 80], 2, 2).unwrap();
+            small.show(Transform::IDENTITY, Sampling::Smooth, false);
+            let plan = RenderPlan::new(document, Purpose::Display, 4);
+            let mut scaled = Pixmap::new(60, 40);
+            DocumentRenderer::new(0).render_scaled(document, &plan, 4, None, 2, &mut scaled);
+            // Bands and tone edges flip on pixels averaged before the
+            // filter; tones laid at their full size or from the corner of
+            // the glance differ by about ten times as much.
+            let (_, mean) = differences(small.pixels(), &cropped(&scaled, [19, 11, 60, 40]));
+            assert!(mean < 3.0, "{layer:?} smaller: {mean}");
+        }
+    }
+
     fn cropped(pixmap: &Pixmap, [left, top, right, bottom]: PixelRect) -> Pixmap {
         let mut out = Pixmap::new((right - left) as u16, (bottom - top) as u16);
         let width = usize::from(pixmap.width());

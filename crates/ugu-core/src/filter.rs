@@ -341,7 +341,6 @@ impl Effect {
             },
             Self::Screentone(tone) => {
                 let (sin, cos) = sin_cos(tone.angle);
-                let cell = (i64::from(tone.size) << 16) / i64::from(shrink.max(1));
                 let order = match tone.size {
                     8.. => 8,
                     4..8 => 4,
@@ -349,13 +348,14 @@ impl Effect {
                 };
                 Kernel::Tone {
                     shape: tone.shape,
-                    cell: cell.max(1),
+                    cell: i64::from(tone.size) << 16,
                     sin,
                     cos,
                     bayer: Thresholds::bayer(order),
                     ink: tone.ink,
                     paper: tone.paper,
                 }
+                .shrunk(shrink)
             }
         }
     }
@@ -505,6 +505,16 @@ pub enum Kernel {
 }
 
 impl Kernel {
+    /// This kernel for surfaces drawn at 1/`shrink` of the size it was
+    /// made for: a tone's cells shrink with them.
+    pub fn shrunk(&self, shrink: u32) -> Self {
+        let mut shrunk = self.clone();
+        if let Self::Tone { cell, .. } = &mut shrunk {
+            *cell = (*cell / i64::from(shrink.max(1))).max(1);
+        }
+        shrunk
+    }
+
     /// What the filter makes of the premultiplied `pixel` at `x`, `y`:
     /// premultiplied, with its alpha.
     pub fn apply(&self, x: u32, y: u32, pixel: [u8; 4]) -> [u8; 4] {

@@ -228,10 +228,20 @@ impl Split {
             tiles_row(original, y, selected[0], line);
         });
         let out = Pixmap::new(kept.width(), kept.height());
+        let puts = self
+            .puts
+            .iter()
+            .map(|put| match put {
+                Put::Filter(kernel, composite) => {
+                    Put::Filter(Arc::new(kernel.shrunk(shrink)), *composite)
+                }
+                put => put.clone(),
+            })
+            .collect();
         Some(Glance {
             rect,
             shrink,
-            puts: self.puts.clone(),
+            puts,
             background: self.background,
             sources,
             edited,
@@ -480,14 +490,14 @@ impl Glance {
             }
         });
         let sources: Vec<Source<'_>> = self.sources.iter().map(Source::Whole).collect();
-        composite::evaluate(
+        composite::evaluate_at(
             &self.puts,
             self.background,
             &sources,
             rect,
             &mut self.out,
             self.threads,
-            None,
+            [self.rect[0], self.rect[1]].map(|edge| edge / self.shrink),
         );
         Some(rect)
     }

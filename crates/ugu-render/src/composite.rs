@@ -237,7 +237,35 @@ pub fn evaluate(
     threads: usize,
     stop: Option<&AtomicBool>,
 ) -> bool {
-    run(puts, background, sources, rect, out, threads, stop, None)
+    run(
+        puts,
+        background,
+        sources,
+        rect,
+        out,
+        threads,
+        stop,
+        None,
+        [0, 0],
+    )
+}
+
+/// `evaluate` of a part of a surface whose pixel 0, 0 is at `origin` on
+/// the whole one, so filters lay their patterns where they lie on it.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_at(
+    puts: &[Put],
+    background: Option<Pixel>,
+    sources: &[Source<'_>],
+    rect: PixelRect,
+    out: &mut Pixmap,
+    threads: usize,
+    origin: [u32; 2],
+) {
+    let origin = origin.map(|at| at as usize);
+    run(
+        puts, background, sources, rect, out, threads, None, None, origin,
+    );
 }
 
 /// `evaluate` with `overlay` on its source.
@@ -259,6 +287,7 @@ pub fn evaluate_with(
         threads,
         None,
         Some(overlay),
+        [0, 0],
     );
 }
 
@@ -272,6 +301,7 @@ fn run(
     threads: usize,
     stop: Option<&AtomicBool>,
     overlay: Option<&Overlay<'_>>,
+    origin: [usize; 2],
 ) -> bool {
     let width = usize::from(out.width());
     let [left, top, right, bottom] = rect.map(|value| value as usize);
@@ -292,6 +322,7 @@ fn run(
                 sources,
                 span: [left, right],
                 y,
+                origin,
             };
             row.evaluate(levels, overlay);
             line.copy_from_slice(&levels[0].row);
@@ -347,6 +378,8 @@ struct Row<'a, 'b> {
     sources: &'a [Source<'b>],
     span: [usize; 2],
     y: usize,
+    /// Where the surface's pixel 0, 0 is on the whole one.
+    origin: [usize; 2],
 }
 
 impl Row<'_, '_> {
@@ -440,7 +473,8 @@ impl Row<'_, '_> {
                 Put::Filter(kernel, composite) => {
                     let level = &mut levels[depth];
                     let base = level.base.as_ref().filter(|_| composite.clipped);
-                    filter(&mut level.row, base, kernel, *composite, left, self.y);
+                    let [x, y] = [left + self.origin[0], self.y + self.origin[1]];
+                    filter(&mut level.row, base, kernel, *composite, x, y);
                 }
             }
         }
