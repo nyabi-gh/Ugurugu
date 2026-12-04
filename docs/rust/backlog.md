@@ -1,6 +1,6 @@
 # 3.x 백로그
 
-2026-10-12 정리, 2026-12-04 갱신. 3.x(Rust, `apps/ugurugu`, `crates/*`)에 아직 열려 있는 일을 모은다. M0~M6 계획과 검토 보고서를 지우기 전에 거기서 뽑았다. 지운 문서는 git `70f9454`에 있다(`git show 70f9454:docs/rust/m6-plan.md` 등). 출처 칸의 줄 번호는 그 커밋 기준이다. 어디 칸은 줄 번호가 아니라 함수 이름으로 가리킨다(줄 번호는 코드가 바뀌면 어긋난다).
+2026-10-12 정리, 2026-12-05 갱신. 3.x(Rust, `apps/ugurugu`, `crates/*`)에 아직 열려 있는 일을 모은다. M0~M6 계획과 검토 보고서를 지우기 전에 거기서 뽑았다. 지운 문서는 git `70f9454`에 있다(`git show 70f9454:docs/rust/m6-plan.md` 등). 출처 칸의 줄 번호는 그 커밋 기준이다. 어디 칸은 줄 번호가 아니라 함수 이름으로 가리킨다(줄 번호는 코드가 바뀌면 어긋난다).
 
 - C++ 2.x와 웹 판은 더 유지하지 않는다(사용자 결정). 2.x 전용 항목과 2.x 릴리스는 버렸다. 2.2.13 소스는 `v2.2.13` 태그에만 있고(2026-10-13 저장소에서 지움), 비교 기준과 `.ugu` fixture 생성기가 필요하면 그 태그를 빌드한다.
 - 각 항목은 지금 코드에서 싸게 확인할 수 있는 것은 확인했다. 확인하지 않은 영향·원인은 **가설**로 적는다.
@@ -25,6 +25,7 @@
 | 2026-11-17 코드 검토 | 3.6.4(`83f1db6`)의 코드를 영역별로 읽은 검토. "확인"은 코드 경로를 끝까지 읽었다는 뜻이고 앱을 실행해 재현하지 않았다. 여섯은 PR #204로 고쳤다(evidence.md 134절) |
 | 2026-12-01 종합 검토 | 3.7.1 이후 `2b37ca8`의 종합 검토. 발견마다 고침·틀림·backlog·미확인으로 정리한 결과는 `docs/RUST_3_REVIEW_2026-12-01.md`(`b7c99f9`). 서브 에이전트로 코드 경로를 읽어 확인했고, 고치기 전에 실패하는 시험을 Mac에서 쓸 수 있는 것은 PR #234로, 영역별로 다시 본 발견은 #238~#246으로 고쳤다 |
 | 2026-12-04 코드 검토 | `b7c99f9`의 코드를 영역별로 읽은 정적 검토(빌드·실행 없음). B3-95 재현 경로와 2026-12-01 검토의 남은 미확인 항목도 여기서 확인해 각 절로 옮겼다 |
+| 2026-12-05 v3.7.3 이후 검토 | v3.7.3부터 `a4d2227`까지(필터 레이어·그라데이션 도구·패턴)의 영역별 코드 검토. v3.7.3과 그 판의 `ugu-doc digest` 비교로 기존 문서의 화소가 같음을 확인했다. 시험으로 재현한 다섯은 함께 고쳤고, 남은 것이 아래다. "확인"은 코드 경로를 끝까지 읽었다는 뜻이다 |
 
 ## 1. 사용자 할 일
 
@@ -151,6 +152,10 @@
 | B3-236 | 코어·세션의 상태·잠금·취소 정리 누락 | ① `command::move_layer`가 제자리 이동을 거르지 않아 빈 Undo를 쌓고 Redo를 지우며 문서를 dirty로 만든다(확인). ② `remove_layer`는 레이어 트리만 훑어 `kept.assets`를 구하지만 `Change::RemoveAsset`은 전체 `store.strokes`를 보므로, 유효한 파일에 미참조 획이 같은 팁 자산을 쥐고 있으면 레이어 삭제가 영구 거절된다(확인). ③ 키 없는 레이어의 `Session::set_pivot`이 문서를 dirty로 만들지만 `write::keys`는 저장하지 않고 `set_pose`·`paste_key`가 덮어쓴다(확인). ④ `fill_selection`·`delete_selected`에 `drop_live()` 누락(자동 셀 `on_cel` 가로챔), `escape`에 `posing`·`live` 취소 누락, `toggle_key` 등 5개 키 편집에 `posing` 초기화 누락, `add_layer`·`remove_layer`·`duplicate_layer`·`move_layer*`·`ungroup`에 잠긴 그룹 검사 누락(확인) | `crates/ugu-core/src/command.rs` `move_layer`·`remove_layer`, `edit.rs` `RemoveAsset`, `crates/ugu-session/src/lib.rs`·`animating.rs`·`filling.rs`·`transforming.rs`·`selecting.rs` | 2026-12-04 코드 검토 |
 | B3-237 | 색 선택기 키보드 1프레임 지연과 0폭 NaN | `ui/picker.rs`에서 ① `bar`가 마커를 그린 뒤에 `hue`·`opacity`가 화살표 이동을 적용해 키보드 조작 시 바 마커가 1단계 뒤처지고, ② `plane`이 `hue`보다 먼저 그려져 색상 변경 프레임에 SV 평면이 1프레임 늦는다. ③ `width`에 양수 하한이 없어 0 이하 폭에서 `rect.width()` 나눗셈이 `NaN`을 만든다(확인) | `apps/ugurugu/src/ui/picker.rs` `show`·`bar`·`hue`·`opacity` | 2026-12-04 코드 검토 |
 | B3-238 | 362배 초과 축소 가중치 넘침과 2.x 가져오기 마스크 검증 누락 | ① `image::shrink`의 `spans`가 반올림 오차를 최댓값 하나에서 빼므로 축소 비율이 약 362를 넘으면 최댓값이 0으로 잘려 가중치 합이 65536을 넘는다(3971→1에서 축당 +2.98%, 반투명은 `rgb > alpha` 가능, 산술 확인). ② `legacy::Importer::packed`가 `binary_mask` 캐시 키에 캔버스 크기를 넣지 않아 `reframe` 뒤 같은 id를 재사용하면 캔버스 불일치 검사를 건너뛴다(확인) | `crates/ugu-io/src/image.rs` `spans`, `crates/ugu-io/src/legacy.rs` `packed` | 2026-12-04 코드 검토 |
+| B3-246 | 도구 프리셋을 불러와도 패턴이 풀리지 않음 | `tools::to_json`은 패턴이 있을 때만 `pattern`을 쓰고 `tools::read`는 키가 있을 때만 읽는데, 프리셋은 지금 도구 위에 덮어 읽는다(`preset::read`). 패턴 없이 내보낸 프리셋을 하프톤을 고른 뒤 불러오면 브러시·색은 돌아와도 펜은 하프톤으로 칠한다(확인). 패턴이 없으면 `null`로 쓰고 읽어 `None`으로 두면 된다(3.7.3은 모르는 키를 무시한다) | `apps/ugurugu/src/settings/tools.rs` `to_json`·`read`, `apps/ugurugu/src/settings/preset.rs` `read` | 2026-12-05 v3.7.3 이후 검토 |
+| B3-247 | 필터 레이어의 안내 문구·그룹화·셀 자리 | ① 필터 레이어에서 펜·채우기·그라데이션을 쓰면 "그룹에는 그릴 수 없습니다"가 뜬다: `no_paint_layer`가 레이어가 있으면 늘 `draw-on-group`을 고른다. 필터를 더하면 그것이 현재 레이어가 되므로 바로 보인다(확인). ② 필터 하나만 그룹으로 감싸면(`wrap_in_group`) 그룹이 기반이 되어, 그 위의 클리핑 레이어가 아래의 기반 대신 필터만 든 빈 그룹에 잘려 사라진다(확인, 고칠 방향은 그룹을 클리핑으로 둘지 거절할지 결정 필요). ③ 셀이 현재일 때 필터를 더하면 애니메이션 폴더 안의 형제로 들어가, 폴더는 노출된 셀 하나만 그리므로 효과가 보이지 않는다(코드 확인, 의도 불명) | `apps/ugurugu/src/canvas.rs` `no_paint_layer`, `crates/ugu-core/src/command.rs` `wrap_in_group`, `crates/ugu-session/src/lib.rs` `add_filter_layer` | 2026-12-05 v3.7.3 이후 검토 |
+| B3-248 | 그리는 중 미리보기가 필터·외곽선과 어긋남 | ① 큰 선택을 끄는 동안의 `Glance`가 split의 `Put::Filter`(`kernel(1)`)를 줄인 국소 좌표의 픽스맵에 돌려, 톤 칸·Bayer 무늬가 축소율만큼 커지거나 보이는 영역의 원점만큼 밀린다. 놓으면 바로잡힌다(확인). ② 외곽선을 켠 레이어에서 `composite_gradient`가 외곽선이 그려진 표면 위에 그라데이션을 덮어, 끄는 동안 옛 외곽선이 보이고 그라데이션 둘레에는 외곽선이 없다. 놓으면 다시 계산된다(확인) | `crates/ugu-render/src/moving.rs` `Glance`, `crates/ugu-render/src/compose.rs` `composite_gradient` | 2026-12-05 v3.7.3 이후 검토 |
+| B3-249 | 파일 형식 주석 둘이 틀림 | `GRADIENT_OP_FEATURE`·`PATTERN_FEATURE`의 주석이 "3.8 would take for a damaged file"이다(3.7이어야 한다). `write.rs`에서 `fills_behind`의 doc 주석이 `patterned_fills` 위로 옮겨져 두 문장이 겹치고 `fills_behind`에는 주석이 없다(확인) | `crates/ugu-io/src/format.rs`, `crates/ugu-io/src/write.rs` `patterned_fills` | 2026-12-05 v3.7.3 이후 검토 |
 
 ### 기능·UI
 
@@ -200,6 +205,7 @@
 | B3-241 | 일반 실행에서도 `LatencyLog` 표본이 끝없이 쌓임 | `present_latency.record`·`display_latency.record`에 `self.diagnostics` 조건이 없어 일반 실행에서도 매 프레임 `Vec<f64>`에 무한 누적된다(확인). 진단 모드에서는 추가로 `summary()`가 매 프레임 전체 벡터를 복제·정렬한다(확인). 상한·링 버퍼나 진단 모드 한정 여부를 정한다 | `apps/ugurugu/src/latency.rs` `LatencyLog`, `render.rs` `frame`·`collect_display_times` | 2026-12-01 종합 검토, 2026-12-04 코드 검토 |
 | B3-242 | UI 프레임당 정적 아이콘·도구 비교와 브러시 미리보기 텍스처 누적 | ① `icons::paint`가 11곳에서 매 UI 프레임마다 `densify`·`wobbled`를 재계산한다. ② `render.rs`가 매 프레임 `Tools`(내 브러시 `Asset` 포함)와 `Layout`을 값 비교한다. ③ `ui/brushes.rs` `Presets.previews`가 삭제된 브러시뿐 아니라 팁 각도 슬라이더를 끄는 동안 거쳐 간 각도마다 최대 6장의 GPU 텍스처를 지우지 않고 쌓는다(모두 코드 확인, 비용 크기는 **가설**) | `apps/ugurugu/src/icons.rs` `paint`, `render.rs` `frame`, `ui/brushes.rs` `preview` | 2026-12-01 종합 검토, 2026-12-04 코드 검토 |
 | B3-243 | `frames_ahead`의 예산 과대계상과 다중 탭 스레드·취소 공백 | ① `frames_ahead`가 실제 점유량(`worker.surface_bytes()`) 대신 미할당 `surface_estimate`를 `Budget::now(held)`에 넘겨, 캐시가 비어 있을 때 재생 예산을 `estimate / 2`만큼 과대계상한다(확인). ② 탭마다 `CacheWorker`와 `DocumentRenderer` 풀을 따로 두어 탭이 많으면 `O(N × cores)` OS 스레드가 상주한다(B3-80과 함께 볼 일, 확인). ③ `outline_layers`·`stream::layer_alone`에 `stopped()` 확인이 없고, `request_onion`이 `stop`을 걸지 않는다(확인) | `apps/ugurugu/src/canvas.rs` `frames_ahead`, `cache.rs` `request_onion`, `crates/ugu-render/src/document.rs` `outline_layers`, `stream.rs` `layer_alone` | 2026-12-04 코드 검토 |
+| B3-250 | 그라데이션 연산의 캐시가 표면 예산 밖에 쌓임 | `Op::Gradient`마다 캔버스 크기의 픽스맵(4096²에서 64MiB)을 `DrawCache`에 둔다. 예산을 넘어 흘려 그리는 경로에서는 매 렌더 모든 레이어를 그리므로 모두 남아, 연산 여덟이면 512MiB 예산 위로 약 512MiB가 더 든다(코드 확인, 측정 안 함, **가설**) | `crates/ugu-render/src/document.rs` `DrawCache::gradient` | 2026-12-05 v3.7.3 이후 검토 |
 
 ### 코드·빌드·시험
 
