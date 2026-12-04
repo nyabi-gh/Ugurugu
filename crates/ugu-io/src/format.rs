@@ -31,10 +31,10 @@ pub const LAYER_LOCK_FEATURE: &str = "layer-lock";
 pub const IMAGE_TIP_FEATURE: &str = "image-tip";
 /// A filter layer, which 3.7 would take for a damaged file.
 pub const FILTER_LAYER_FEATURE: &str = "filter-layer";
-/// A gradient laid by the gradient tool, which 3.8 would take for a
+/// A gradient laid by the gradient tool, which 3.7 would take for a
 /// damaged file.
 pub const GRADIENT_OP_FEATURE: &str = "gradient-op";
-/// A stroke or fill painting through a pattern, which 3.8 would take for a
+/// A stroke or fill painting through a pattern, which 3.7 would take for a
 /// damaged file.
 pub const PATTERN_FEATURE: &str = "pattern";
 pub const FEATURES: [&str; 12] = [

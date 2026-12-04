@@ -139,8 +139,6 @@ fn gradients(layers: &[ugu_core::document::Layer]) -> bool {
     })
 }
 
-/// Whether a fill in `layers`, inside groups and merged sections too, is
-/// laid behind.
 /// Whether `layers`, inside groups and merged sections too, hold a fill
 /// with a pattern.
 fn patterned_fills(layers: &[ugu_core::document::Layer]) -> bool {
@@ -166,6 +164,8 @@ fn pattern(pattern: Pattern) -> PatternDto {
     }
 }
 
+/// Whether a fill in `layers`, inside groups and merged sections too, is
+/// laid behind.
 fn fills_behind(layers: &[ugu_core::document::Layer]) -> bool {
     fn ops_behind(ops: &[Op]) -> bool {
         ops.iter().any(|op| match op {
