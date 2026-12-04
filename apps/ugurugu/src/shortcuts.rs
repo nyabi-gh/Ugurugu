@@ -445,6 +445,8 @@ actions! {
     CancelTransform "cancelSelectionTransform" "transform-cancel" [] [];
     AddLayer "addLayer" "layer-add" [ctrl_shift(Key::N)] [];
     AddGroup "addGroup" "layer-add-group" [ctrl(Key::G)] [];
+    AddGradientMap "addGradientMap" "layer-add-gradient-map" [] [];
+    AddScreentone "addScreentone" "layer-add-screentone" [] [];
     Ungroup "ungroup" "layer-ungroup" [ctrl_shift(Key::G)] [];
     DuplicateLayer "duplicateLayer" "layer-duplicate" [ctrl(Key::J)] [];
     MergeDown "mergeDown" "layer-merge" [ctrl(Key::E)] [];

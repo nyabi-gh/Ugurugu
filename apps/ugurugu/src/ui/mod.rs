@@ -12,6 +12,7 @@ mod background;
 mod brushes;
 mod color;
 mod dock;
+mod filter;
 mod focus;
 mod help;
 mod history;

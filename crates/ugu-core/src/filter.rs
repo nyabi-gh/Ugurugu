@@ -133,6 +133,45 @@ impl Gradient {
         })
     }
 
+    /// Adds a stop at `at` (0 to `UNIT`) with the colour the gradient has
+    /// there, after any already there; its index, or `None` at the limit.
+    pub fn insert(&mut self, at: u32) -> Option<usize> {
+        assert!(at <= UNIT, "a stop at {at}");
+        if self.stops.len() >= *limits::STOPS.end() {
+            return None;
+        }
+        let [r, g, b, a] = self.at(at);
+        let alpha = (a + 127) / 255;
+        let straight = |channel: u32| match alpha {
+            0 => 0,
+            _ => ((channel + alpha / 2) / alpha).min(255) as u8,
+        };
+        let color = Rgba8([straight(r), straight(g), straight(b), alpha as u8]);
+        Some(self.place(Stop { at, color }))
+    }
+
+    /// Moves stop `index` to `at`, after any already there; its new index.
+    pub fn move_stop(&mut self, index: usize, at: u32) -> usize {
+        assert!(at <= UNIT, "a stop at {at}");
+        let stop = self.stops.remove(index);
+        self.place(Stop { at, ..stop })
+    }
+
+    /// Takes stop `index` out unless that would leave too few.
+    pub fn remove(&mut self, index: usize) -> bool {
+        if self.stops.len() <= *limits::STOPS.start() {
+            return false;
+        }
+        self.stops.remove(index);
+        true
+    }
+
+    fn place(&mut self, stop: Stop) -> usize {
+        let index = self.stops.partition_point(|each| each.at <= stop.at);
+        self.stops.insert(index, stop);
+        index
+    }
+
     /// The colour of each band `quantize` cuts the gradient into: the
     /// levels over the whole of it, or each segment's steps in turn.
     fn bands(&self, quantize: Quantize) -> Vec<[u32; 4]> {
@@ -187,6 +226,39 @@ impl Quantize {
 }
 
 impl Effect {
+    /// What a new gradient map starts as: black to white, which leaves a
+    /// picture in greys.
+    pub fn new_gradient_map() -> Self {
+        Self::GradientMap {
+            gradient: Gradient {
+                stops: vec![
+                    Stop {
+                        at: 0,
+                        color: Rgba8([0, 0, 0, 255]),
+                    },
+                    Stop {
+                        at: UNIT,
+                        color: Rgba8([255, 255, 255, 255]),
+                    },
+                ],
+            },
+            quantize: Quantize::Smooth,
+            dither: Dither::None,
+        }
+    }
+
+    /// What a new screentone starts as: black dots 8 pixels apart at 45°,
+    /// as printed comics turn black screens, on white paper.
+    pub fn new_screentone() -> Self {
+        Self::Screentone(Screentone {
+            shape: ToneShape::Dot,
+            size: 8,
+            angle: 45,
+            ink: Rgba8([0, 0, 0, 255]),
+            paper: Some(Rgba8([255, 255, 255, 255])),
+        })
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::GradientMap {
@@ -553,6 +625,45 @@ mod tests {
         assert!(!gradient(&[(0, [0; 4]), (UNIT + 1, [0; 4])]).is_valid());
         assert!(!Quantize::Overall(1).is_valid());
         assert!(!Quantize::PerSegment(33).is_valid());
+    }
+
+    #[test]
+    fn new_filters_start_within_the_limits() {
+        assert!(Effect::new_gradient_map().is_valid());
+        assert!(Effect::new_screentone().is_valid());
+    }
+
+    #[test]
+    fn a_stop_added_takes_the_colour_the_gradient_has_there() {
+        let mut fade = gradient(&[(0, [255, 0, 0, 255]), (UNIT, [0, 0, 255, 51])]);
+        let before: Vec<_> = (0..=8).map(|step| fade.at(step * UNIT / 8)).collect();
+        assert_eq!(fade.insert(UNIT / 2), Some(1));
+        assert_eq!(fade.stops[1].color, Rgba8([213, 0, 43, 153]));
+        // Where it is, the gradient looks as it did, to within a rounding.
+        let middle = fade.at(UNIT / 2);
+        for (now, then) in middle.iter().zip(before[4]) {
+            assert!(now.abs_diff(then) <= 255, "{middle:?} {:?}", before[4]);
+        }
+    }
+
+    #[test]
+    fn stops_are_added_moved_and_removed_in_order() {
+        let mut map = gradient(&BLACK_WHITE);
+        assert!(!map.remove(0), "two stops stay");
+        assert_eq!(map.insert(UNIT / 4), Some(1));
+        // Past white, it goes after the stop at the same place.
+        assert_eq!(map.move_stop(1, UNIT), 2);
+        assert!(map.is_valid());
+        assert_eq!(map.stops[1].color, Rgba8([255; 4]));
+        assert_eq!(map.move_stop(0, UNIT / 2), 0);
+        assert!(map.is_valid());
+        assert!(map.remove(2));
+        assert_eq!(map.stops.len(), 2);
+        while map.stops.len() < *limits::STOPS.end() {
+            assert!(map.insert(UNIT / 3).is_some());
+        }
+        assert_eq!(map.insert(UNIT / 3), None);
+        assert!(map.is_valid());
     }
 
     #[test]

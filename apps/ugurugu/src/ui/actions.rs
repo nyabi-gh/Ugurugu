@@ -80,6 +80,8 @@ pub const SELECT: &[Entry] = &[
 pub const LAYER: &[Entry] = &[
     Do(A::AddLayer),
     Do(A::AddGroup),
+    Do(A::AddGradientMap),
+    Do(A::AddScreentone),
     Do(A::Ungroup),
     Gap,
     Do(A::DuplicateLayer),
@@ -331,6 +333,8 @@ fn layer_action(action: Action) -> Option<LayerAction> {
     Some(match action {
         A::AddLayer => LayerAction::Add,
         A::AddGroup => LayerAction::AddGroup,
+        A::AddGradientMap => LayerAction::AddGradientMap,
+        A::AddScreentone => LayerAction::AddScreentone,
         A::Ungroup => LayerAction::Ungroup,
         A::DuplicateLayer => LayerAction::Duplicate,
         A::MergeDown => LayerAction::MergeDown,
@@ -794,6 +798,8 @@ pub fn run(
         | A::Navigator
         | A::AddLayer
         | A::AddGroup
+        | A::AddGradientMap
+        | A::AddScreentone
         | A::Ungroup
         | A::DuplicateLayer
         | A::MergeDown

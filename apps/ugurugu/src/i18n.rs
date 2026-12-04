@@ -205,6 +205,8 @@ fn name_message(kind: Named) -> &'static str {
         Named::Group => "group-name",
         Named::AnimationFolder => "animation-folder-name",
         Named::Cel => "cel-name",
+        Named::GradientMap => "gradient-map-name",
+        Named::Screentone => "screentone-name",
     }
 }
 
@@ -271,6 +273,8 @@ mod tests {
                 Named::Group,
                 Named::AnimationFolder,
                 Named::Cel,
+                Named::GradientMap,
+                Named::Screentone,
             ] {
                 let name = format(&bundles, name_message(kind), Some(&args)).unwrap();
                 assert!(name.contains("37"), "{code} {kind:?}: {name}");

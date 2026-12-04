@@ -30,6 +30,7 @@ use ugu_core::command;
 use ugu_core::document::{Document, Layer, LayerId, LayerKind, limits};
 use ugu_core::edit::Change;
 use ugu_core::edit::{EditError, Outcome};
+use ugu_core::filter::Effect;
 use ugu_core::history::{History, LayerRevisions, StateId};
 use ugu_core::ops::{Affine, AssetId, Rgba8, Sampling, Wobble};
 use ugu_core::store::{self, Asset, Brush, BrushEngine, Point, Stroke};
@@ -56,6 +57,8 @@ pub enum Named {
     Group,
     AnimationFolder,
     Cel,
+    GradientMap,
+    Screentone,
 }
 
 /// Names an added layer, group, animation folder or cel by its number, in
@@ -69,6 +72,8 @@ pub fn english(named: Named, number: u32) -> String {
         Named::Group => "Group",
         Named::AnimationFolder => "Animation",
         Named::Cel => "Cel",
+        Named::GradientMap => "Gradient map",
+        Named::Screentone => "Screentone",
     };
     format!("{word} {number}")
 }
@@ -806,6 +811,47 @@ impl Session {
             self.layer = id;
         }
         Ok(outcome)
+    }
+
+    /// Adds a filter layer with `effect` above the current layer and makes
+    /// it current.
+    pub fn add_filter_layer(&mut self, effect: Effect) -> Result<Outcome, EditError> {
+        self.settle()?;
+        let (parent, index) = self
+            .document()
+            .position(self.layer)
+            .map_or((None, self.document().layers.len()), |(parent, index)| {
+                (parent, index + 1)
+            });
+        let name = self.first_free_name(match effect {
+            Effect::GradientMap { .. } => Named::GradientMap,
+            Effect::Screentone(_) => Named::Screentone,
+        });
+        let mut added = None;
+        let outcome = self.history_mut()?.edit("Add filter layer", |document| {
+            let (id, changes) = command::add_filter_layer(document, parent, index, name, effect);
+            added = Some(id);
+            changes
+        })?;
+        if let (Outcome::Committed(_), Some(id)) = (&outcome, added) {
+            self.layer = id;
+        }
+        Ok(outcome)
+    }
+
+    /// Gives filter layer `id` `effect`, unless it is locked.
+    pub fn set_filter_effect(&mut self, id: LayerId, effect: Effect) -> Result<Outcome, EditError> {
+        match self.document().layer(id).map(|layer| &layer.kind) {
+            Some(LayerKind::Filter(_)) => {}
+            Some(_) => return Err(EditError::NotFilterLayer(id)),
+            None => return Err(EditError::NoSuchLayer(id)),
+        }
+        self.unlocked(id)?;
+        self.update_layer(id, "Change filter", |layer| {
+            if let LayerKind::Filter(filter) = &mut layer.kind {
+                filter.effect = effect;
+            }
+        })
     }
 
     pub fn can_remove_layer(&self) -> bool {

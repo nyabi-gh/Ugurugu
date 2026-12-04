@@ -221,6 +221,111 @@ fn lock(session: &mut Session, id: LayerId, locked: bool) {
         .unwrap();
 }
 
+fn effect_of(session: &Session, id: LayerId) -> ugu_core::filter::Effect {
+    match &session.document().layer(id).unwrap().kind {
+        LayerKind::Filter(filter) => filter.effect.clone(),
+        LayerKind::Paint(_) | LayerKind::Group(_) => unreachable!(),
+    }
+}
+
+#[test]
+fn a_filter_layer_is_added_above_the_current_layer_as_one_step() {
+    use ugu_core::filter::Effect;
+    let mut session = session();
+    let tools = Tools::default();
+    let paint = session.current_layer();
+    session.add_filter_layer(Effect::new_screentone()).unwrap();
+    let filter = session.current_layer();
+    assert_ne!(filter, paint);
+    assert_eq!(session.document().position(filter), Some((None, 1)));
+    assert_eq!(
+        session.document().layer(filter).unwrap().name,
+        "Screentone 1"
+    );
+    assert_eq!(effect_of(&session, filter), Effect::new_screentone());
+    assert_eq!(session.undo_label(), Some("Add filter layer"));
+    // Nothing is drawn on it, and the next is named apart from it.
+    assert_eq!(
+        session.begin_stroke(&tools, at(1.0, 1.0, 0.0)),
+        Err(StrokeRefused::NoLayer)
+    );
+    session.add_filter_layer(Effect::new_screentone()).unwrap();
+    let second = session.current_layer();
+    assert_eq!(
+        session.document().layer(second).unwrap().name,
+        "Screentone 2"
+    );
+    session.undo().unwrap();
+    session.undo().unwrap();
+    assert!(session.document().layer(filter).is_none());
+    assert_eq!(session.current_layer(), paint);
+    session.redo().unwrap();
+    assert_eq!(effect_of(&session, filter), Effect::new_screentone());
+}
+
+#[test]
+fn a_filter_effect_changes_in_one_undo_step_within_the_limits() {
+    use ugu_core::filter::{Dither, Effect, Quantize};
+    let mut session = session();
+    let paint = session.current_layer();
+    session
+        .add_filter_layer(Effect::new_gradient_map())
+        .unwrap();
+    let filter = session.current_layer();
+    assert_eq!(
+        session.document().layer(filter).unwrap().name,
+        "Gradient map 1"
+    );
+    let first = Effect::new_gradient_map();
+    let Effect::GradientMap { gradient, .. } = first.clone() else {
+        unreachable!()
+    };
+    let banded = Effect::GradientMap {
+        gradient: gradient.clone(),
+        quantize: Quantize::Overall(4),
+        dither: Dither::Bayer4,
+    };
+    assert_eq!(
+        session.set_filter_effect(filter, first.clone()),
+        Ok(Outcome::NoChange)
+    );
+    assert!(matches!(
+        session.set_filter_effect(filter, banded.clone()),
+        Ok(Outcome::Committed(_))
+    ));
+    assert_eq!(session.undo_label(), Some("Change filter"));
+    assert_eq!(effect_of(&session, filter), banded);
+    session.undo().unwrap();
+    assert_eq!(effect_of(&session, filter), first);
+    session.redo().unwrap();
+    assert_eq!(effect_of(&session, filter), banded);
+
+    // Outside the limits, on a paint layer or locked, nothing changes.
+    let before = session.document().clone();
+    let too_many = Effect::GradientMap {
+        gradient,
+        quantize: Quantize::Overall(65),
+        dither: Dither::None,
+    };
+    assert_eq!(
+        session.set_filter_effect(filter, too_many),
+        Err(EditError::Document(
+            ugu_core::document::DocumentError::Filter(filter)
+        ))
+    );
+    assert_eq!(
+        session.set_filter_effect(paint, first.clone()),
+        Err(EditError::NotFilterLayer(paint))
+    );
+    lock(&mut session, filter, true);
+    assert_eq!(
+        session.set_filter_effect(filter, first),
+        Err(EditError::Locked(filter))
+    );
+    lock(&mut session, filter, false);
+    assert_eq!(*session.document(), before);
+}
+
 #[test]
 fn a_locked_layer_refuses_drawing_fills_deleting_and_transforms() {
     let mut session = session();

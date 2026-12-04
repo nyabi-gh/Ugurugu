@@ -16,6 +16,7 @@ use ugu_core::command;
 use ugu_core::document::limits::OUTLINE_WIDTH;
 use ugu_core::document::{Document, Layer, LayerId, LayerKind};
 use ugu_core::edit::{EditError, Outcome};
+use ugu_core::filter::Effect;
 use ugu_core::ops::{Blend, MergeRefusal, Outline, Rgba8, Wobble};
 use ugu_core::selection::Combine;
 use ugu_session::Session;
@@ -54,12 +55,12 @@ struct Draft<T> {
 /// The value a control shows for `layer`: the one being changed, or the
 /// document's when the layer or its value is no longer what the change
 /// started from, as after an undo.
-fn draft<T: Copy + PartialEq>(slot: &mut Option<Draft<T>>, layer: LayerId, from: T) -> &mut T {
+fn draft<T: Clone + PartialEq>(slot: &mut Option<Draft<T>>, layer: LayerId, from: T) -> &mut T {
     let draft = match slot.take() {
         Some(draft) if draft.layer == layer && draft.from == from => draft,
         _ => Draft {
             layer,
-            from,
+            from: from.clone(),
             value: from,
         },
     };
@@ -78,6 +79,10 @@ pub struct LayerDock {
     /// Outline colour being picked, committed when the pointer lets go.
     outline_color: Option<Draft<[u8; 4]>>,
     outline_picking: bool,
+    /// A filter's effect being changed, committed when the pointer lets go.
+    effect: Option<Draft<Effect>>,
+    /// The filter controls' choices for the layer they were last shown for.
+    filter_editor: Option<(LayerId, super::filter::Editor)>,
     /// The layer being dragged in the list.
     dragging: Option<LayerId>,
     thumbnails: HashMap<LayerId, Thumbnail>,
@@ -266,6 +271,8 @@ fn copy_name(name: &str) -> String {
 pub enum LayerAction {
     Add,
     AddGroup,
+    AddGradientMap,
+    AddScreentone,
     Ungroup,
     Duplicate,
     MergeDown,
@@ -282,16 +289,25 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
     let document = session.document();
     let current = session.current_layer();
     let Some(layer) = document.layer(current) else {
-        return matches!(action, LayerAction::Add | LayerAction::AddGroup);
+        return matches!(
+            action,
+            LayerAction::Add
+                | LayerAction::AddGroup
+                | LayerAction::AddGradientMap
+                | LayerAction::AddScreentone
+        );
     };
     let (count, index) = document
         .position(current)
         .and_then(|(parent, index)| Some((command::siblings(document, parent)?.len(), index)))
         .unwrap_or((0, 0));
     match action {
-        LayerAction::Add | LayerAction::AddGroup | LayerAction::ShowOrHide | LayerAction::Lock => {
-            true
-        }
+        LayerAction::Add
+        | LayerAction::AddGroup
+        | LayerAction::AddGradientMap
+        | LayerAction::AddScreentone
+        | LayerAction::ShowOrHide
+        | LayerAction::Lock => true,
         LayerAction::Ungroup => matches!(layer.kind, LayerKind::Group(_)),
         LayerAction::Duplicate => session.can_duplicate_layer(),
         LayerAction::MergeDown => merge_refusal(document, current).is_none(),
@@ -309,6 +325,12 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
             canvas.edit(Session::add_layer)
         }
         LayerAction::AddGroup => canvas.edit(Session::add_group),
+        LayerAction::AddGradientMap => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_gradient_map()))
+        }
+        LayerAction::AddScreentone => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_screentone()))
+        }
         LayerAction::Ungroup => canvas.edit(Session::ungroup),
         LayerAction::Duplicate => canvas.edit(|session| session.duplicate_layer(copy_name)),
         LayerAction::MergeDown => canvas.edit(Session::merge_down),
@@ -401,7 +423,17 @@ impl LayerDock {
                         Some((key, size, pixmap.data_as_u8_slice().to_vec()))
                     })
                 }
-                LayerKind::Filter(_) => None,
+                LayerKind::Filter(filter) => {
+                    let key = canvas.session().layer_revisions().of(layer.id);
+                    let shown = self
+                        .thumbnails
+                        .get(&layer.id)
+                        .is_some_and(|thumbnail| thumbnail.key == key);
+                    (!shown).then(|| {
+                        let (size, pixels) = super::filter::swatch(&filter.effect);
+                        (key, size, pixels)
+                    })
+                }
             };
             if let Some((key, size, pixels)) = made {
                 let image = on_paper(&pixels, size, paper);
@@ -447,6 +479,7 @@ impl LayerDock {
         self.outline_width = None;
         self.outline_color = None;
         self.outline_picking = false;
+        self.effect = None;
         self.dragging = None;
         self.thumbnails.clear();
     }
@@ -945,6 +978,23 @@ impl LayerDock {
             if text_button(ui, Glyph::Add, "G", tr("layer-add-group"), true).clicked() {
                 chosen = Some(LayerAction::AddGroup);
             }
+            let filter = text_button(ui, Glyph::Add, "F", tr("layer-add-filter"), true);
+            egui::Popup::menu(&filter).show(|ui| {
+                let items = [
+                    (LayerAction::AddGradientMap, tr("layer-add-gradient-map")),
+                    (LayerAction::AddScreentone, tr("layer-add-screentone")),
+                ];
+                let width = items
+                    .iter()
+                    .map(|(_, text)| widgets::menu_item_width(ui, text, ""))
+                    .fold(0.0, f32::max);
+                for (action, text) in items {
+                    if widgets::menu_item(ui, width, text, "", None, true).clicked() {
+                        chosen = Some(action);
+                        ui.close();
+                    }
+                }
+            });
             if text_button(ui, Glyph::Remove, "G", tr("layer-ungroup"), ungroup).clicked() {
                 chosen = Some(LayerAction::Ungroup);
             }
@@ -1138,6 +1188,37 @@ impl LayerDock {
             self.opacity = None;
         }
         self.outline_controls(ui, canvas, current);
+        self.filter_controls(ui, canvas, current);
+    }
+
+    /// A filter layer's effect, changed as one undo step when the pointer
+    /// lets go.
+    fn filter_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
+        let document = canvas.session().document();
+        let Some(LayerKind::Filter(filter)) = document.layer(current).map(|layer| &layer.kind)
+        else {
+            return;
+        };
+        let effect = filter.effect.clone();
+        let locked = document.locked(current);
+        if self
+            .filter_editor
+            .as_ref()
+            .is_none_or(|(layer, _)| *layer != current)
+        {
+            self.filter_editor = Some((current, super::filter::Editor::default()));
+        }
+        let Some((_, editor)) = &mut self.filter_editor else {
+            unreachable!("set above");
+        };
+        let shown = draft(&mut self.effect, current, effect.clone());
+        ui.add_enabled_ui(!locked, |ui| editor.show(ui, shown));
+        if *shown != effect && !ui.input(|input| input.pointer.any_down()) {
+            let next = shown.clone();
+            let result = canvas.edit(|session| session.set_filter_effect(current, next));
+            canvas.report(result);
+            self.effect = None;
+        }
     }
 
     /// A paint layer's outline: whether it has one, how wide and what colour.
@@ -1408,6 +1489,200 @@ mod tests {
         assert!(can(LayerAction::Lock, &canvas));
         run(LayerAction::Lock, &mut canvas);
         assert!(!locked(&canvas));
+    }
+
+    fn effect_of(canvas: &Canvas, id: LayerId) -> ugu_core::filter::Effect {
+        match &canvas.session().document().layer(id).unwrap().kind {
+            LayerKind::Filter(filter) => filter.effect.clone(),
+            LayerKind::Paint(_) | LayerKind::Group(_) => panic!("layer {id:?} is no filter"),
+        }
+    }
+
+    #[test]
+    fn the_layer_menu_adds_gradient_maps_and_screentones() {
+        use crate::shortcuts::Action;
+        use ugu_core::filter::Effect;
+        for (action, layer_action, effect) in [
+            (
+                Action::AddGradientMap,
+                LayerAction::AddGradientMap,
+                Effect::new_gradient_map(),
+            ),
+            (
+                Action::AddScreentone,
+                LayerAction::AddScreentone,
+                Effect::new_screentone(),
+            ),
+        ] {
+            assert!(crate::ui::actions::LAYER.iter().any(
+                |entry| matches!(entry, crate::ui::actions::Entry::Do(each) if *each == action)
+            ));
+            let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+            assert!(can(layer_action, &canvas));
+            run(layer_action, &mut canvas);
+            assert_eq!(effect_of(&canvas, canvas.session().current_layer()), effect);
+            assert_eq!(canvas.session().undo_label(), Some("Add filter layer"));
+        }
+    }
+
+    #[test]
+    fn an_undone_filter_change_stays_undone() {
+        use ugu_core::filter::Effect;
+        let ctx = egui::Context::default();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas
+            .edit(|session| session.add_filter_layer(Effect::new_screentone()))
+            .unwrap();
+        let current = canvas.session().current_layer();
+        let sized = |size| {
+            let Effect::Screentone(tone) = Effect::new_screentone() else {
+                unreachable!()
+            };
+            Effect::Screentone(ugu_core::filter::Screentone { size, ..tone })
+        };
+        for size in [12, 20] {
+            canvas
+                .edit(|session| session.set_filter_effect(current, sized(size)))
+                .unwrap();
+        }
+        let mut dock = LayerDock::default();
+        let mut frame = |canvas: &mut Canvas| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                    ..RawInput::default()
+                },
+                |ui| dock.properties(ui, canvas, current),
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut canvas);
+        canvas.edit(|session| session.undo()).unwrap();
+        frame(&mut canvas);
+        frame(&mut canvas);
+        assert_eq!(effect_of(&canvas, current), sized(12));
+        assert_eq!(canvas.session().redo_label(), Some("Change filter"));
+    }
+
+    #[test]
+    fn a_stop_added_in_the_dock_is_one_undo_step() {
+        use ugu_core::filter::Effect;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas
+            .edit(|session| session.add_filter_layer(Effect::new_gradient_map()))
+            .unwrap();
+        let current = canvas.session().current_layer();
+        let stops = |canvas: &Canvas| match effect_of(canvas, current) {
+            Effect::GradientMap { gradient, .. } => gradient.stops.len(),
+            Effect::Screentone(_) => unreachable!(),
+        };
+        let mut dock = LayerDock::default();
+        let mut frame = |canvas: &mut Canvas, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 900.0))),
+                    events,
+                    ..RawInput::default()
+                },
+                |ui| {
+                    ui.allocate_ui(vec2(300.0, 900.0), |ui| {
+                        dock.properties(ui, canvas, current);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update
+        };
+        let tree = frame(&mut canvas, Vec::new()).unwrap();
+        let add = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label()
+                    .is_some_and(|label| label == tr("filter-stop-add"))
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("the button adding a stop");
+        let at = Pos2::new(
+            ((add.x0 + add.x1) / 2.0) as f32,
+            ((add.y0 + add.y1) / 2.0) as f32,
+        );
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+            Vec::new(),
+            Vec::new(),
+        ] {
+            frame(&mut canvas, events);
+        }
+        assert_eq!(stops(&canvas), 3);
+        assert_eq!(canvas.session().undo_label(), Some("Change filter"));
+        canvas.edit(|session| session.undo()).unwrap();
+        assert_eq!(stops(&canvas), 2);
+        assert_eq!(canvas.session().undo_label(), Some("Add filter layer"));
+    }
+
+    #[test]
+    fn a_filter_thumbnail_shows_its_effect_over_a_grey_ramp() {
+        use ugu_core::filter::{Effect, Gradient, Quantize, Stop, UNIT};
+        let ends = |effect: &Effect| {
+            let (size, pixels) = super::super::filter::swatch(effect);
+            let pixel = |x: usize| {
+                let at = 4 * (size[0] * (size[1] / 2) + x);
+                [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+            };
+            [pixel(0), pixel(size[0] - 1)]
+        };
+        assert_eq!(
+            ends(&Effect::new_gradient_map()),
+            [[0, 0, 0, 255], [255, 255, 255, 255]]
+        );
+        let red_to_blue = Effect::GradientMap {
+            gradient: Gradient {
+                stops: vec![
+                    Stop {
+                        at: 0,
+                        color: Rgba8([255, 0, 0, 255]),
+                    },
+                    Stop {
+                        at: UNIT,
+                        color: Rgba8([0, 0, 255, 255]),
+                    },
+                ],
+            },
+            quantize: Quantize::Smooth,
+            dither: ugu_core::filter::Dither::None,
+        };
+        assert_eq!(ends(&red_to_blue), [[255, 0, 0, 255], [0, 0, 255, 255]]);
+
+        // The dock shows it, and a new one after the effect changes.
+        let ctx = egui::Context::default();
+        let mut dock = LayerDock::default();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas
+            .edit(|session| session.add_filter_layer(Effect::new_gradient_map()))
+            .unwrap();
+        let filter = canvas.session().current_layer();
+        dock.refresh_thumbnails(&ctx, &canvas);
+        let before = dock.thumbnails[&filter].pixels.clone();
+        canvas
+            .edit(|session| session.set_filter_effect(filter, red_to_blue.clone()))
+            .unwrap();
+        dock.refresh_thumbnails(&ctx, &canvas);
+        assert_ne!(dock.thumbnails[&filter].pixels, before);
+        assert_eq!(
+            *dock.thumbnails[&filter].pixels,
+            super::super::filter::swatch(&red_to_blue).1
+        );
     }
 
     #[test]
