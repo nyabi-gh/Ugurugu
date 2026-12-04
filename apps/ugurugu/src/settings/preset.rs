@@ -101,9 +101,14 @@ pub fn read(bytes: &[u8], tools: Tools, wobble: Wobble) -> Result<(Tools, Wobble
             // another program may still name them.
             let mut found = found.clone();
             tools::leave_out_mine(&mut found);
+            let uses_pressure = tools.uses_pressure;
+            let read = tools::read(&found, tools);
             Tools {
-                uses_pressure: tools.uses_pressure,
-                ..tools::read(&found, tools)
+                uses_pressure,
+                // `write` names a pattern only when there is one, and 3.7
+                // wrote none: a preset that names none paints without one.
+                pattern: found.get("pattern").and(read.pattern),
+                ..read
             }
         }
         None => tools,
@@ -224,6 +229,18 @@ mod tests {
             read(&bytes, Tools::default(), Wobble::classic(1.0)),
             Ok((tools, wobble))
         );
+    }
+
+    #[test]
+    fn a_preset_without_a_pattern_takes_the_pattern_away() {
+        let plain = Tools::default();
+        let bytes = write(&plain, wobble());
+        let halftone = Tools {
+            pattern: Some(ugu_core::pattern::PATTERNS[13].pattern),
+            ..Tools::default()
+        };
+        let (read, _) = read(&bytes, halftone, Wobble::classic(1.0)).unwrap();
+        assert_eq!(read.pattern, None);
     }
 
     #[test]
