@@ -39,7 +39,7 @@ use ugu_core::store::{self, Asset, Brush, BrushEngine, Point, Stroke};
 use crate::animating::OnCel;
 pub use crate::animating::Posing;
 pub use crate::filling::{FillError, FillSettings, Reads};
-pub use crate::gradienting::GradientSettings;
+pub use crate::gradienting::{GRADIENT_PRESETS, GradientPreset, GradientSettings, SavedGradient};
 pub use crate::placing::{Placed, TextDrawing, TextSettings, TextStyle};
 pub use crate::selecting::{Lasso, ShapeKind};
 pub use crate::shaping::{Drag, Shape, ShapeFill, ShapePaint, ShapeSettings, outline};

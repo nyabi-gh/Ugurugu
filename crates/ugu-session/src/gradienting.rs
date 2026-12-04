@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use ugu_core::command;
 use ugu_core::edit::Outcome;
-use ugu_core::filter::{Dither, Effect, Gradient, Quantize};
+use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Stop, UNIT};
 use ugu_core::gradient::{GradientFill, SUBPIXEL, Shape, Spread};
+use ugu_core::ops::Rgba8;
 use ugu_core::selection::Selection;
 
 use crate::{FillError, Session, Tools, selecting};
@@ -36,6 +37,98 @@ impl Default for GradientSettings {
             spread: Spread::Ordered(Dither::None),
         }
     }
+}
+
+/// A gradient the app offers by name, to the gradient tool and gradient
+/// maps alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GradientPreset {
+    /// Its name in the interface catalogue is `gradient-preset-` and this.
+    pub id: &'static str,
+    pub stops: &'static [Stop],
+}
+
+impl GradientPreset {
+    pub fn gradient(&self) -> Gradient {
+        Gradient {
+            stops: self.stops.to_vec(),
+        }
+    }
+}
+
+const fn stop(at: u32, [r, g, b, a]: [u8; 4]) -> Stop {
+    Stop {
+        at,
+        color: Rgba8([r, g, b, a]),
+    }
+}
+
+/// The places are the NewfolderGames fork's in `UNIT`ths, rounded.
+pub const GRADIENT_PRESETS: [GradientPreset; 7] = [
+    GradientPreset {
+        id: "black-white",
+        stops: &[stop(0, [0, 0, 0, 255]), stop(UNIT, [255, 255, 255, 255])],
+    },
+    GradientPreset {
+        id: "ink-transparent",
+        stops: &[stop(0, [0, 0, 0, 255]), stop(UNIT, [0, 0, 0, 0])],
+    },
+    GradientPreset {
+        id: "green-screen",
+        stops: &[
+            stop(0, [15, 56, 15, 255]),
+            stop(21627, [48, 98, 48, 255]),
+            stop(43909, [139, 172, 15, 255]),
+            stop(UNIT, [155, 188, 15, 255]),
+        ],
+    },
+    GradientPreset {
+        id: "sepia",
+        stops: &[
+            stop(0, [36, 20, 12, 255]),
+            stop(29491, [142, 88, 52, 255]),
+            stop(UNIT, [246, 228, 198, 255]),
+        ],
+    },
+    GradientPreset {
+        id: "sunset",
+        stops: &[
+            stop(0, [34, 24, 72, 255]),
+            stop(27525, [198, 58, 92, 255]),
+            stop(49807, [246, 148, 62, 255]),
+            stop(UNIT, [255, 232, 146, 255]),
+        ],
+    },
+    GradientPreset {
+        id: "neon",
+        stops: &[
+            stop(0, [12, 8, 36, 255]),
+            stop(32768, [232, 42, 148, 255]),
+            stop(UNIT, [64, 242, 248, 255]),
+        ],
+    },
+    GradientPreset {
+        id: "heat",
+        stops: &[
+            stop(0, [10, 12, 42, 255]),
+            stop(22938, [138, 28, 128, 255]),
+            stop(45875, [238, 92, 32, 255]),
+            stop(UNIT, [252, 244, 154, 255]),
+        ],
+    },
+];
+
+/// A gradient the user saved under a name of their own, kept in the
+/// settings file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedGradient {
+    pub name: String,
+    pub gradient: Gradient,
+}
+
+impl SavedGradient {
+    /// At most as many characters as a layer's name.
+    pub const NAME_CHARS: usize = ugu_core::document::limits::LAYER_NAME_CHARS;
 }
 
 /// `position`, in pixels, in `SUBPIXEL`ths.
@@ -98,5 +191,29 @@ impl Session {
                 group.apply(|document| command::gradient(document, layer, fill, clip))
             })?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_are_gradients_with_names_of_their_own() {
+        let mut ids: Vec<&str> = GRADIENT_PRESETS.iter().map(|preset| preset.id).collect();
+        for preset in GRADIENT_PRESETS {
+            assert!(preset.gradient().is_valid(), "{}", preset.id);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), GRADIENT_PRESETS.len());
+    }
+
+    #[test]
+    fn the_first_preset_is_what_the_tool_starts_with() {
+        assert_eq!(
+            GRADIENT_PRESETS[0].gradient(),
+            GradientSettings::default().gradient
+        );
     }
 }

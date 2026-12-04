@@ -12,8 +12,8 @@ use ugu_core::gradient::{Shape as GradientShape, Spread};
 use ugu_core::ops::{Rgba8, Sampling};
 use ugu_core::store::limits::{FADE, STROKE_WIDTH};
 use ugu_session::{
-    Brushes, ColorHistory, FillSettings, Kept, Reads, Shape, ShapeKind, ShapePaint, ShapeSettings,
-    TextSettings, Tool, ToolSettings, Tools, is_pixel,
+    Brushes, ColorHistory, FillSettings, Kept, Reads, SavedGradient, Shape, ShapeKind, ShapePaint,
+    ShapeSettings, TextSettings, Tool, ToolSettings, Tools, is_pixel,
 };
 
 const TOOLS: [(Tool, &str); 11] = [
@@ -435,25 +435,9 @@ fn read_gradient(object: &Map<String, Value>, into: &mut ugu_session::GradientSe
     named(object, "shape", &GRADIENT_SHAPES, &mut into.shape);
     named(object, "dither", &SPREADS, &mut into.spread);
     if let Some(stops) = object.get("stops") {
-        let read = stops.as_array().and_then(|stops| {
-            stops
-                .iter()
-                .map(|stop| {
-                    let at = stop
-                        .get("at")?
-                        .as_u64()
-                        .filter(|at| *at <= u64::from(UNIT))?;
-                    let color = parse_color(stop.get("color")?.as_str()?)?;
-                    Some(Stop {
-                        at: at as u32,
-                        color,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()
-        });
-        match read.map(|stops| Gradient { stops }) {
-            Some(gradient) if gradient.is_valid() => into.gradient = gradient,
-            _ => tracing::warn!(%stops, "the gradient tool's stops make no gradient"),
+        match read_stops(stops) {
+            Some(gradient) => into.gradient = gradient,
+            None => tracing::warn!(%stops, "the gradient tool's stops make no gradient"),
         }
     }
     let Some(quantize) = object.get("quantize") else {
@@ -483,16 +467,38 @@ fn read_gradient(object: &Map<String, Value>, into: &mut ugu_session::GradientSe
     };
 }
 
-fn gradient_to_json(gradient: &ugu_session::GradientSettings) -> Value {
-    let stops: Vec<Value> = gradient
-        .gradient
+/// A list of `{ "at", "color" }` stops as a gradient, if they make one.
+fn read_stops(stops: &Value) -> Option<Gradient> {
+    let stops = stops
+        .as_array()?
+        .iter()
+        .map(|stop| {
+            let at = stop
+                .get("at")?
+                .as_u64()
+                .filter(|at| *at <= u64::from(UNIT))?;
+            let color = parse_color(stop.get("color")?.as_str()?)?;
+            Some(Stop {
+                at: at as u32,
+                color,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Gradient { stops }).filter(Gradient::is_valid)
+}
+
+fn stops_to_json(gradient: &Gradient) -> Value {
+    gradient
         .stops
         .iter()
         .map(|stop| json!({ "at": stop.at, "color": color_text(stop.color) }))
-        .collect();
+        .collect()
+}
+
+fn gradient_to_json(gradient: &ugu_session::GradientSettings) -> Value {
     json!({
         "shape": name(&GRADIENT_SHAPES, gradient.shape),
-        "stops": stops,
+        "stops": stops_to_json(&gradient.gradient),
         "quantize": match gradient.quantize {
             Quantize::Smooth => json!("smooth"),
             Quantize::Overall(levels) => json!({ "overall": levels }),
@@ -562,6 +568,44 @@ pub(super) fn history_to_json(history: &ColorHistory) -> Value {
         .colors()
         .iter()
         .map(|color| Value::from(color_text(*color)))
+        .collect()
+}
+
+/// The saved gradients `value` lists; one without a name or whose stops
+/// make no gradient is left out.
+pub(super) fn parse_gradients(value: &Value) -> Vec<SavedGradient> {
+    let Some(list) = value.as_array() else {
+        tracing::warn!("the saved gradients are not a list");
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|entry| {
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|name| {
+                    name.trim()
+                        .chars()
+                        .take(SavedGradient::NAME_CHARS)
+                        .collect::<String>()
+                })
+                .filter(|name| !name.is_empty());
+            let gradient = entry.get("stops").and_then(read_stops);
+            let saved = name
+                .zip(gradient)
+                .map(|(name, gradient)| SavedGradient { name, gradient });
+            if saved.is_none() {
+                tracing::warn!(%entry, "a saved gradient is left out");
+            }
+            saved
+        })
+        .collect()
+}
+
+pub(super) fn gradients_to_json(gradients: &[SavedGradient]) -> Value {
+    gradients
+        .iter()
+        .map(|saved| json!({ "name": saved.name, "stops": stops_to_json(&saved.gradient) }))
         .collect()
 }
 

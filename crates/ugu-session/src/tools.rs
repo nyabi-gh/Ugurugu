@@ -224,6 +224,8 @@ pub struct Tools {
     pub colors: ColorHistory,
     /// The user's own brushes, in the order shown.
     pub mine: Vec<MyBrush>,
+    /// The gradients the user saved, in the order shown.
+    pub gradients: Vec<crate::SavedGradient>,
 }
 
 /// One of the user's own brushes: an airbrush whose tip is `tip`
@@ -255,6 +257,7 @@ impl Default for Tools {
             text: TextSettings::DEFAULT,
             colors: ColorHistory::default(),
             mine: Vec::new(),
+            gradients: Vec::new(),
         }
     }
 }

@@ -258,6 +258,9 @@ impl Settings {
         if let Some(value) = object.remove("colorHistory") {
             settings.tools.colors = tools::parse_history(&value);
         }
+        if let Some(value) = object.remove("gradients") {
+            settings.tools.gradients = tools::parse_gradients(&value);
+        }
         if let Some(value) = object.remove("shortcuts") {
             settings.shortcuts = Shortcuts::parse(&value);
         }
@@ -340,6 +343,12 @@ impl Settings {
             object.insert(
                 "colorHistory".to_owned(),
                 tools::history_to_json(&self.tools.colors),
+            );
+        }
+        if !self.tools.gradients.is_empty() {
+            object.insert(
+                "gradients".to_owned(),
+                tools::gradients_to_json(&self.tools.gradients),
             );
         }
         if let Some(shortcuts) = self.shortcuts.to_json() {
@@ -844,6 +853,10 @@ mod tests {
                     ..Tools::default()
                 };
                 tools.colors.record(ugu_core::ops::Rgba8([1, 2, 3, 4]));
+                tools.gradients.push(ugu_session::SavedGradient {
+                    name: "노을 2".to_owned(),
+                    gradient: ugu_session::GRADIENT_PRESETS[4].gradient(),
+                });
                 tools
             },
             shortcuts: {
@@ -905,6 +918,36 @@ mod tests {
         assert!(text.contains("\"format\": \"ugurugu.settings\""), "{text}");
         assert!(text.contains("\"accent\": \"#12abef\""), "{text}");
         assert!(text.contains("\"fit\": \"F\""), "{text}");
+    }
+
+    #[test]
+    fn saved_gradients_without_a_name_or_a_gradient_are_left_out() {
+        let settings = Settings::parse(
+            r##"{"gradients": [
+                {"name": "  Mine  ", "stops": [{"at": 0, "color": "#ff0000ff"}, {"at": 65536, "color": "#0000ff80"}]},
+                {"name": "   ", "stops": [{"at": 0, "color": "#ff0000ff"}, {"at": 65536, "color": "#0000ffff"}]},
+                {"name": "One stop", "stops": [{"at": 0, "color": "#ff0000ff"}]},
+                {"name": "Past the end", "stops": [{"at": 0, "color": "#ff0000ff"}, {"at": 65537, "color": "#0000ffff"}]},
+                {"stops": [{"at": 0, "color": "#ff0000ff"}, {"at": 65536, "color": "#0000ffff"}]}
+            ]}"##,
+        );
+        let names: Vec<&str> = settings
+            .tools
+            .gradients
+            .iter()
+            .map(|saved| saved.name.as_str())
+            .collect();
+        assert_eq!(names, ["Mine"]);
+        assert_eq!(
+            settings.tools.gradients[0].gradient.stops[1].color,
+            ugu_core::ops::Rgba8([0, 0, 255, 0x80])
+        );
+        assert!(
+            Settings::parse(r#"{"gradients": {}}"#)
+                .tools
+                .gradients
+                .is_empty()
+        );
     }
 
     #[test]

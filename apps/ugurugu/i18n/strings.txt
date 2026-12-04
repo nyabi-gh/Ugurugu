@@ -343,6 +343,18 @@ filter-banding-segment | Between each pair of stops | 정지점 사이마다 | �
 filter-levels | Levels | 단계 수 | 階調数 | 色阶数
 filter-steps | Steps between stops | 정지점 사이 단계 | ストップ間の段階 | 色标间步数
 filter-dither | Dither | 디더 | ディザ | 抖动
+gradient-preset | Preset | 프리셋 | プリセット | 预设
+gradient-preset-custom | Custom | 사용자 지정 | カスタム | 自定义
+gradient-preset-save | Save as preset | 프리셋으로 저장 | プリセットとして保存 | 存为预设
+gradient-preset-delete | Delete preset | 프리셋 삭제 | プリセットを削除 | 删除预设
+gradient-preset-name | Preset name | 프리셋 이름 | プリセット名 | 预设名称
+gradient-preset-black-white | Black to white | 검정에서 흰색 | 黒から白 | 黑到白
+gradient-preset-ink-transparent | Black to transparent | 검정에서 투명 | 黒から透明 | 黑到透明
+gradient-preset-green-screen | Four greens | 녹색 4단계 | 緑の4階調 | 四阶绿
+gradient-preset-sepia | Sepia | 세피아 | セピア | 棕褐色
+gradient-preset-sunset | Sunset | 노을 | 夕焼け | 晚霞
+gradient-preset-neon | Neon | 네온 | ネオン | 霓虹
+gradient-preset-heat | Heat | 열 | 熱 | 热度
 dither-none | None | 없음 | なし | 无
 dither-checker | Checker | 체커 | チェッカー | 棋盘格
 dither-lines | Horizontal lines | 가로줄 | 横線 | 横线

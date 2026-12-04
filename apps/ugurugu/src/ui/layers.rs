@@ -1212,7 +1212,11 @@ impl LayerDock {
             unreachable!("set above");
         };
         let shown = draft(&mut self.effect, current, effect.clone());
-        ui.add_enabled_ui(!locked, |ui| editor.show(ui, shown));
+        let mut saved = canvas.tools().gradients.clone();
+        ui.add_enabled_ui(!locked, |ui| editor.show(ui, shown, &mut saved));
+        if saved != canvas.tools().gradients {
+            canvas.tools_mut().gradients = saved;
+        }
         if *shown != effect && !ui.input(|input| input.pointer.any_down()) {
             let next = shown.clone();
             let result = canvas.edit(|session| session.set_filter_effect(current, next));
@@ -1629,6 +1633,109 @@ mod tests {
         canvas.edit(|session| session.undo()).unwrap();
         assert_eq!(stops(&canvas), 2);
         assert_eq!(canvas.session().undo_label(), Some("Add filter layer"));
+    }
+
+    #[test]
+    fn a_gradient_map_is_saved_as_a_preset_and_deleted_without_an_undo_step() {
+        use ugu_core::filter::{Effect, Gradient, Quantize, Stop, UNIT};
+        use ugu_core::ops::Rgba8;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let gradient = Gradient {
+            stops: vec![
+                Stop {
+                    at: 0,
+                    color: Rgba8([200, 10, 10, 255]),
+                },
+                Stop {
+                    at: UNIT,
+                    color: Rgba8([10, 10, 200, 255]),
+                },
+            ],
+        };
+        let effect = Effect::GradientMap {
+            gradient: gradient.clone(),
+            quantize: Quantize::Smooth,
+            dither: ugu_core::filter::Dither::None,
+        };
+        canvas
+            .edit(|session| session.add_filter_layer(effect.clone()))
+            .unwrap();
+        let current = canvas.session().current_layer();
+        let mut dock = LayerDock::default();
+        let mut frame = |canvas: &mut Canvas, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 900.0))),
+                    events,
+                    ..RawInput::default()
+                },
+                |ui| {
+                    ui.allocate_ui(vec2(300.0, 900.0), |ui| {
+                        dock.properties(ui, canvas, current);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let click = |canvas: &mut Canvas,
+                     frame: &mut dyn FnMut(
+            &mut Canvas,
+            Vec<egui::Event>,
+        ) -> egui::accesskit::TreeUpdate,
+                     label: &str| {
+            let tree = frame(canvas, Vec::new());
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label().is_some_and(|each| each == label))
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("no {label}"));
+            let at = Pos2::new(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for events in [
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(true)],
+                vec![button(false)],
+                Vec::new(),
+            ] {
+                frame(canvas, events);
+            }
+        };
+        click(&mut canvas, &mut frame, tr("gradient-preset-save"));
+        for events in [
+            vec![egui::Event::Text("Red to blue".to_owned())],
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            Vec::new(),
+        ] {
+            frame(&mut canvas, events);
+        }
+        let saved = &canvas.tools().gradients;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Red to blue");
+        assert_eq!(saved[0].gradient, gradient);
+        assert_eq!(effect_of(&canvas, current), effect);
+        assert_eq!(canvas.session().undo_label(), Some("Add filter layer"));
+
+        click(&mut canvas, &mut frame, tr("gradient-preset-delete"));
+        assert!(canvas.tools().gradients.is_empty());
+        assert_eq!(effect_of(&canvas, current), effect);
     }
 
     #[test]

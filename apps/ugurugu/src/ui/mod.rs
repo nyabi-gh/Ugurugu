@@ -825,9 +825,13 @@ fn fill_settings(ui: &mut egui::Ui, canvas: &mut Canvas, bucket: bool) {
 
 fn gradient_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
     let mut settings = canvas.tools().gradient.clone();
-    filter::tool_settings(ui, &mut settings);
+    let mut saved = canvas.tools().gradients.clone();
+    filter::tool_settings(ui, &mut settings, &mut saved);
     if settings != canvas.tools().gradient {
         canvas.tools_mut().gradient = settings;
+    }
+    if saved != canvas.tools().gradients {
+        canvas.tools_mut().gradients = saved;
     }
 }
 

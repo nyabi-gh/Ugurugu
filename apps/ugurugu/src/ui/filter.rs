@@ -10,7 +10,7 @@ use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Ui};
 use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, ToneShape, UNIT, limits};
 use ugu_core::gradient::{Shape, Spread};
 use ugu_core::ops::Rgba8;
-use ugu_session::GradientSettings;
+use ugu_session::{GRADIENT_PRESETS, GradientSettings, SavedGradient};
 
 use crate::i18n::{tr, tr_with};
 use crate::icons::Glyph;
@@ -46,22 +46,52 @@ enum Picking {
 
 /// What the controls remember between frames for one filter layer or the
 /// gradient tool.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Editor {
     /// The gradient stop chosen.
     stop: usize,
     picking: Option<Picking>,
+    /// The name being typed to save the gradient under.
+    naming: Option<String>,
+}
+
+/// The preset `gradient` is, as its name: one of the app's, or of `saved`.
+fn preset_name<'a>(gradient: &Gradient, saved: &'a [SavedGradient]) -> Option<&'a str> {
+    GRADIENT_PRESETS
+        .iter()
+        .find(|preset| preset.stops == gradient.stops.as_slice())
+        .map(|preset| built_in_name(preset.id))
+        .or_else(|| {
+            saved
+                .iter()
+                .find(|saved| saved.gradient == *gradient)
+                .map(|saved| saved.name.as_str())
+        })
+}
+
+fn built_in_name(id: &str) -> &'static str {
+    match id {
+        "black-white" => tr("gradient-preset-black-white"),
+        "ink-transparent" => tr("gradient-preset-ink-transparent"),
+        "green-screen" => tr("gradient-preset-green-screen"),
+        "sepia" => tr("gradient-preset-sepia"),
+        "sunset" => tr("gradient-preset-sunset"),
+        "neon" => tr("gradient-preset-neon"),
+        "heat" => tr("gradient-preset-heat"),
+        _ => unreachable!("every preset is named"),
+    }
 }
 
 impl Editor {
-    /// Changes `effect` as the controls are used.
-    pub fn show(&mut self, ui: &mut Ui, effect: &mut Effect) {
+    /// Changes `effect` as the controls are used, and `saved` as gradients
+    /// are saved and deleted.
+    pub fn show(&mut self, ui: &mut Ui, effect: &mut Effect, saved: &mut Vec<SavedGradient>) {
         match effect {
             Effect::GradientMap {
                 gradient,
                 quantize,
                 dither,
-            } => self.gradient_map(ui, gradient, quantize, dither),
+            } => self.gradient_map(ui, gradient, quantize, dither, saved),
             Effect::Screentone(tone) => self.screentone(ui, tone),
         }
     }
@@ -72,8 +102,9 @@ impl Editor {
         gradient: &mut Gradient,
         quantize: &mut Quantize,
         dither: &mut Dither,
+        saved: &mut Vec<SavedGradient>,
     ) {
-        self.gradient(ui, gradient);
+        self.gradient(ui, gradient, saved);
         banding(ui, quantize);
         // Without bands there is nothing to pick between.
         ui.add_enabled_ui(*quantize != Quantize::Smooth, |ui| {
@@ -82,8 +113,14 @@ impl Editor {
     }
 
     /// The gradient's stops: where each lies and its colour, and adding and
-    /// removing them.
-    pub fn gradient(&mut self, ui: &mut Ui, gradient: &mut Gradient) {
+    /// removing them; and the presets, the user's own in `saved` too.
+    pub fn gradient(
+        &mut self,
+        ui: &mut Ui,
+        gradient: &mut Gradient,
+        saved: &mut Vec<SavedGradient>,
+    ) {
+        self.presets(ui, gradient, saved);
         self.stop = self.stop.min(gradient.stops.len() - 1);
         widgets::field_label(ui, tr("filter-gradient"));
         self.gradient_bar(ui, gradient);
@@ -144,6 +181,102 @@ impl Editor {
                 self.stop = self.stop.saturating_sub(1);
             }
         });
+    }
+
+    /// A list to choose a preset from, and saving the gradient as one of
+    /// the user's or deleting the one of theirs it is.
+    fn presets(&mut self, ui: &mut Ui, gradient: &mut Gradient, saved: &mut Vec<SavedGradient>) {
+        let label = tr("gradient-preset");
+        let shown = preset_name(gradient, saved)
+            .unwrap_or(tr("gradient-preset-custom"))
+            .to_owned();
+        let mut chosen = None;
+        widgets::form_row(ui, label, |ui| {
+            egui::ComboBox::from_id_salt("gradient-preset")
+                .width(ui.available_width())
+                .selected_text(&shown)
+                .show_ui(ui, |ui| {
+                    for preset in &GRADIENT_PRESETS {
+                        let on = preset.stops == gradient.stops.as_slice();
+                        if ui.selectable_label(on, built_in_name(preset.id)).clicked() {
+                            chosen = Some(preset.gradient());
+                        }
+                    }
+                    if !saved.is_empty() {
+                        ui.separator();
+                    }
+                    for mine in saved.iter() {
+                        let on = mine.gradient == *gradient;
+                        if ui.selectable_label(on, &mine.name).clicked() {
+                            chosen = Some(mine.gradient.clone());
+                        }
+                    }
+                })
+                .response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label));
+        });
+        if let Some(chosen) = chosen {
+            *gradient = chosen;
+            self.stop = 0;
+        }
+
+        let mine = saved.iter().position(|mine| mine.gradient == *gradient);
+        match &mut self.naming {
+            None => {
+                ui.horizontal(|ui| {
+                    let save = tr("gradient-preset-save");
+                    let built_in = GRADIENT_PRESETS
+                        .iter()
+                        .any(|preset| preset.stops == gradient.stops.as_slice());
+                    if ui
+                        .add_enabled_ui(mine.is_none() && !built_in, |ui| {
+                            widgets::text_icon_button(ui, Glyph::Add, save, save)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.naming = Some(String::new());
+                    }
+                    let delete = tr("gradient-preset-delete");
+                    if let Some(index) = mine
+                        && widgets::text_icon_button(ui, Glyph::Delete, delete, delete).clicked()
+                    {
+                        saved.remove(index);
+                    }
+                });
+            }
+            Some(name) => {
+                let label = tr("gradient-preset-name");
+                let mut done = None;
+                widgets::form_row(ui, label, |ui| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(name)
+                            .id_salt("gradient-preset-name")
+                            .char_limit(SavedGradient::NAME_CHARS)
+                            .desired_width(ui.available_width()),
+                    );
+                    edit.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, label)
+                    });
+                    if !edit.has_focus() && !edit.lost_focus() && name.is_empty() {
+                        edit.request_focus();
+                    }
+                    if edit.lost_focus() {
+                        // Escape gives up the name typed, as it does for a
+                        // layer's.
+                        let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                        done = Some(!escaped);
+                    }
+                });
+                if let Some(keep) = done {
+                    let typed = name.trim().to_owned();
+                    if keep && !typed.is_empty() {
+                        save_gradient(saved, typed, gradient.clone());
+                    }
+                    self.naming = None;
+                }
+            }
+        }
     }
 
     /// The gradient, with a marker under it for each stop that chooses it.
@@ -338,7 +471,7 @@ fn dithers() -> [(Dither, &'static str); 9] {
 
 /// The gradient tool's settings: its shape, the gradient, its bands and
 /// how they are dithered, error diffusion included.
-pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings) {
+pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings, saved: &mut Vec<SavedGradient>) {
     widgets::panel_heading(ui, tr("gradient-shape"));
     widgets::segmented(
         ui,
@@ -354,7 +487,7 @@ pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings) {
     let mut editor = ui
         .data(|data| data.get_temp::<Editor>(id))
         .unwrap_or_default();
-    editor.gradient(ui, &mut settings.gradient);
+    editor.gradient(ui, &mut settings.gradient, saved);
     ui.data_mut(|data| data.insert_temp(id, editor));
     banding(ui, &mut settings.quantize);
     let mut spreads: Vec<(Spread, &str)> = dithers()
@@ -380,6 +513,14 @@ pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings) {
             .size(theme::SMALL)
             .color(theme::muted()),
     );
+}
+
+/// Saves `gradient` as `name`, in place of one saved under that name.
+fn save_gradient(saved: &mut Vec<SavedGradient>, name: String, gradient: Gradient) {
+    match saved.iter_mut().find(|mine| mine.name == name) {
+        Some(mine) => mine.gradient = gradient,
+        None => saved.push(SavedGradient { name, gradient }),
+    }
 }
 
 fn colour_swatch(ui: &mut Ui, color: Rgba8, label: &str, open: bool) -> egui::Response {
