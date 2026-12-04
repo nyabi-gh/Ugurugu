@@ -32,4 +32,4 @@
 
 ## 그 밖
 
-사람과 에이전트가 함께 따르는 작업 규칙은 AGENTS.md, 사용자 안내는 루트 README(ko·en·ja), 빌드는 BUILDING.md, 기여는 CONTRIBUTING.md, 보안은 SECURITY.md, 판별 변경 내용은 `release-notes/`에 있다. 제3자 고지는 저장소에 두지 않고 패키지를 만들 때 `tools/third_party_notices.py`가 `THIRD_PARTY_NOTICES.txt`로 만든다.
+사람과 에이전트가 함께 따르는 작업 규칙은 AGENTS.md(Claude Code는 루트 CLAUDE.md의 `@AGENTS.md`로 같은 파일을 읽는다), 사용자 안내는 루트 README(ko·en·ja), 빌드는 BUILDING.md, 기여는 CONTRIBUTING.md, 보안은 SECURITY.md, 판별 변경 내용은 `release-notes/`에 있다. 제3자 고지는 저장소에 두지 않고 패키지를 만들 때 `tools/third_party_notices.py`가 `THIRD_PARTY_NOTICES.txt`로 만든다.
