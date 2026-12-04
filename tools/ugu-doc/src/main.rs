@@ -100,7 +100,7 @@ use ugu_core::ops::{
 use ugu_core::store::{Asset, Brush, BrushEngine, Mask, Point, Stroke};
 
 const USAGE: &str = "usage: ugu-doc fixture <1-5> <out.ugurugu> | many <operations> <layers> <out.ugurugu> | info <file.ugurugu> \
-     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | filter <in.ugurugu> <out.ugurugu> <map|tone> | gradient <in.ugurugu> <out.ugurugu> <linear|radial|diffused> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
+     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | filter <in.ugurugu> <out.ugurugu> <map|tone> | gradient <in.ugurugu> <out.ugurugu> <linear|radial|diffused> | pattern <in.ugurugu> <out.ugurugu> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -179,6 +179,7 @@ fn main() -> ExitCode {
             .and_then(|width| outline(Path::new(from), Path::new(to), which, width)),
         ["filter", from, to, which] => filter(Path::new(from), Path::new(to), which),
         ["gradient", from, to, which] => gradient(Path::new(from), Path::new(to), which),
+        ["pattern", from, to] => pattern(Path::new(from), Path::new(to)),
         ["outline-live", file, engine, per_frame] => per_frame
             .parse()
             .map_err(|_| USAGE.to_owned())
@@ -1644,6 +1645,34 @@ fn layers(path: &Path, threads: usize) -> Result<(), String> {
         sum / threads as f64
     );
     Ok(())
+}
+
+/// Every stroke and fill through one of the built-in patterns, taken in
+/// turn, so each kind of tile is drawn.
+fn pattern(from: &Path, to: &Path) -> Result<(), String> {
+    use ugu_core::pattern::PATTERNS;
+    let mut document = open(from)?;
+    for (id, stroke) in &mut document.store.strokes {
+        stroke.pattern = Some(PATTERNS[id.0 as usize % PATTERNS.len()].pattern);
+    }
+    fn fills(ops: &mut [Op], next: &mut usize) {
+        for op in ops {
+            match op {
+                Op::Fill { pattern, .. } => {
+                    *pattern = Some(PATTERNS[*next % PATTERNS.len()].pattern);
+                    *next += 1;
+                }
+                Op::Isolated(section) => fills(&mut section.ops, next),
+                _ => {}
+            }
+        }
+    }
+    let mut next = 0;
+    each_paint(&mut document.layers, &mut |paint| {
+        fills(&mut paint.ops, &mut next)
+    });
+    document.validate().map_err(|error| error.to_string())?;
+    save(&document, to)
 }
 
 fn fade(from: &Path, to: &Path, length: f32) -> Result<(), String> {
