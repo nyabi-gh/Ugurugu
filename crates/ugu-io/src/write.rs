@@ -10,7 +10,8 @@
 use std::collections::BTreeSet;
 use std::io::{Seek, Write};
 
-use ugu_core::document::{Document, Layer, LayerId, LayerKind};
+use ugu_core::document::{Document, FilterLayer, Layer, LayerId, LayerKind};
+use ugu_core::filter::{Dither, Effect, Quantize, ToneShape};
 use ugu_core::keys::{Ease, Keys};
 use ugu_core::ops::{AssetId, Blend, MaskId, MotionStyle, Op, Sampling, StrokeId, Wobble};
 use ugu_core::store::{BrushEngine, Mask, Point, Store, TipShape};
@@ -74,6 +75,7 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
                 .any(|id| document.store.strokes[id].brush.tip_image().is_some()),
             IMAGE_TIP_FEATURE,
         ),
+        (filters(&document.layers), FILTER_LAYER_FEATURE),
     ]
     .into_iter()
     .filter(|(used, _)| *used)
@@ -86,7 +88,7 @@ fn locks(layers: &[ugu_core::document::Layer]) -> bool {
     layers.iter().any(|layer| {
         layer.locked
             || match &layer.kind {
-                LayerKind::Paint(_) => false,
+                LayerKind::Paint(_) | LayerKind::Filter(_) => false,
                 LayerKind::Group(group) => locks(&group.children),
             }
     })
@@ -97,6 +99,16 @@ fn outlines(layers: &[ugu_core::document::Layer]) -> bool {
     layers.iter().any(|layer| match &layer.kind {
         LayerKind::Paint(paint) => paint.outline.is_some(),
         LayerKind::Group(group) => outlines(&group.children),
+        LayerKind::Filter(_) => false,
+    })
+}
+
+/// Whether a layer in `layers`, inside groups too, is a filter.
+fn filters(layers: &[ugu_core::document::Layer]) -> bool {
+    layers.iter().any(|layer| match &layer.kind {
+        LayerKind::Paint(_) => false,
+        LayerKind::Group(group) => filters(&group.children),
+        LayerKind::Filter(_) => true,
     })
 }
 
@@ -113,6 +125,7 @@ fn fills_behind(layers: &[ugu_core::document::Layer]) -> bool {
     layers.iter().any(|layer| match &layer.kind {
         ugu_core::document::LayerKind::Paint(paint) => ops_behind(&paint.ops),
         ugu_core::document::LayerKind::Group(group) => fills_behind(&group.children),
+        ugu_core::document::LayerKind::Filter(_) => false,
     })
 }
 
@@ -324,6 +337,7 @@ impl Used {
             match &layer.kind {
                 LayerKind::Paint(paint) => self.ops(&paint.ops),
                 LayerKind::Group(group) => self.layers(&group.children),
+                LayerKind::Filter(_) => {}
             }
         }
     }
@@ -388,9 +402,19 @@ fn sampling(sampling: Sampling) -> SamplingDto {
 }
 
 fn layer(layer: &Layer) -> LayerDto {
-    let (paint, group) = match &layer.kind {
-        LayerKind::Paint(paint) => (
-            Some(PaintDto {
+    let mut dto = LayerDto {
+        id: layer.id.0,
+        name: layer.name.clone(),
+        visible: layer.visible,
+        reference: layer.reference,
+        locked: layer.locked,
+        paint: None,
+        group: None,
+        filter: None,
+    };
+    match &layer.kind {
+        LayerKind::Paint(paint) => {
+            dto.paint = Some(PaintDto {
                 opacity: paint.opacity,
                 blend: blend(paint.blend),
                 clip_to_below: paint.clip_to_below,
@@ -402,12 +426,10 @@ fn layer(layer: &Layer) -> LayerDto {
                     width: outline.width,
                     color: color_hex(outline.color.0),
                 }),
-            }),
-            None,
-        ),
-        LayerKind::Group(group) => (
-            None,
-            Some(GroupDto {
+            });
+        }
+        LayerKind::Group(group) => {
+            dto.group = Some(GroupDto {
                 opacity: group.opacity,
                 blend: blend(group.blend),
                 clip_to_below: group.clip_to_below,
@@ -421,17 +443,71 @@ fn layer(layer: &Layer) -> LayerDto {
                         })
                         .collect()
                 }),
-            }),
-        ),
-    };
-    LayerDto {
-        id: layer.id.0,
-        name: layer.name.clone(),
-        visible: layer.visible,
-        reference: layer.reference,
-        locked: layer.locked,
-        paint,
-        group,
+            });
+        }
+        LayerKind::Filter(own) => dto.filter = Some(filter(own)),
+    }
+    dto
+}
+
+fn filter(filter: &FilterLayer) -> FilterDto {
+    let (mut gradient_map, mut screentone) = (None, None);
+    match &filter.effect {
+        Effect::GradientMap {
+            gradient,
+            quantize,
+            dither,
+        } => {
+            gradient_map = Some(GradientMapDto {
+                stops: gradient
+                    .stops
+                    .iter()
+                    .map(|stop| StopDto {
+                        at: stop.at,
+                        color: color_hex(stop.color.0),
+                    })
+                    .collect(),
+                quantize: match *quantize {
+                    Quantize::Smooth => QuantizeDto::Smooth,
+                    Quantize::Overall(levels) => QuantizeDto::Overall(levels),
+                    Quantize::PerSegment(steps) => QuantizeDto::PerSegment(steps),
+                },
+                dither: match dither {
+                    Dither::None => DitherDto::None,
+                    Dither::Checker => DitherDto::Checker,
+                    Dither::Lines => DitherDto::Lines,
+                    Dither::Diagonal => DitherDto::Diagonal,
+                    Dither::Crosshatch => DitherDto::Crosshatch,
+                    Dither::Halftone => DitherDto::Halftone,
+                    Dither::Bayer2 => DitherDto::Bayer2,
+                    Dither::Bayer4 => DitherDto::Bayer4,
+                    Dither::Bayer8 => DitherDto::Bayer8,
+                },
+            });
+        }
+        Effect::Screentone(tone) => {
+            screentone = Some(ScreentoneDto {
+                shape: match tone.shape {
+                    ToneShape::Dot => ToneShapeDto::Dot,
+                    ToneShape::Square => ToneShapeDto::Square,
+                    ToneShape::Line => ToneShapeDto::Line,
+                    ToneShape::Cross => ToneShapeDto::Cross,
+                    ToneShape::Bayer => ToneShapeDto::Bayer,
+                },
+                size: tone.size,
+                angle: tone.angle,
+                ink: color_hex(tone.ink.0),
+                paper: tone.paper.map(|paper| color_hex(paper.0)),
+            });
+        }
+    }
+    FilterDto {
+        opacity: filter.opacity,
+        blend: blend(filter.blend),
+        clip_to_below: filter.clip_to_below,
+        keys: keys(&filter.keys),
+        gradient_map,
+        screentone,
     }
 }
 

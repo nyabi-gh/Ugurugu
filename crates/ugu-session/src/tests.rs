@@ -34,7 +34,7 @@ fn draw(session: &mut Session, tools: &Tools, from: f64, to: f64) -> Outcome {
 fn ops(session: &Session, layer: LayerId) -> Vec<Op> {
     match &session.document().layer(layer).unwrap().kind {
         LayerKind::Paint(paint) => paint.ops.clone(),
-        LayerKind::Group(_) => unreachable!(),
+        LayerKind::Group(_) | LayerKind::Filter(_) => unreachable!(),
     }
 }
 
@@ -1864,6 +1864,7 @@ fn paint_layers(layers: &[Layer]) -> Vec<LayerId> {
         .flat_map(|layer| match &layer.kind {
             LayerKind::Paint(_) => vec![layer.id],
             LayerKind::Group(group) => paint_layers(&group.children),
+            LayerKind::Filter(_) => Vec::new(),
         })
         .collect()
 }
@@ -3382,7 +3383,7 @@ fn a_cel_added_to_draw_on_is_one_step_with_the_drawing_and_gone_without_it() {
     session.expose(None).unwrap();
     let cels = |session: &Session| match &session.document().layer(folder).unwrap().kind {
         LayerKind::Group(group) => group.children.len(),
-        LayerKind::Paint(_) => unreachable!(),
+        LayerKind::Paint(_) | LayerKind::Filter(_) => unreachable!(),
     };
     let label = session.undo_label().map(str::to_owned);
     // A stroke given up leaves no cel and no step.

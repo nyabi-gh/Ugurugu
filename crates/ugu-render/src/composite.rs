@@ -11,6 +11,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use std::sync::Arc;
+
+use ugu_core::filter::Kernel;
 use ugu_core::ops::Blend;
 use vello_cpu::Pixmap;
 
@@ -70,7 +73,7 @@ pub fn blend(mode: Blend, target: &mut Pixel, source: Pixel) {
 /// One step of putting sources together. A program is made from a render
 /// plan by `program`, or by the editing split, which puts together ahead of
 /// time what does not depend on the layer being edited.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Put {
     /// Starts a group's transparent surface.
     Begin,
@@ -84,6 +87,9 @@ pub enum Put {
     /// Makes the next source, at this opacity, the base that clipped steps
     /// after it are cut to.
     Base(f32),
+    /// Changes the current surface with a filter. Takes no source and is
+    /// no base.
+    Filter(Arc<Kernel>, Composite),
 }
 
 /// The program that puts `plan`'s layers together, one source per layer.
@@ -94,6 +100,7 @@ pub fn program(plan: &RenderPlan) -> Vec<Put> {
             Step::Begin(_) => Put::Begin,
             Step::End(_, composite) => Put::End(*composite),
             Step::Paint(_, composite) => Put::Over(*composite),
+            Step::Filter(_, composite, filter) => Put::Filter(filter.kernel.clone(), *composite),
         })
         .collect()
 }
@@ -189,6 +196,14 @@ fn bases_needed(puts: &[Put]) -> Vec<bool> {
                 composite
             }
             Put::Over(composite) => composite,
+            Put::Filter(_, composite) => {
+                if composite.clipped
+                    && let Some(base) = *last_unclipped.last().expect("the document level")
+                {
+                    needed[base] = true;
+                }
+                continue;
+            }
             Put::Backdrop => continue,
             Put::Base(_) => {
                 *last_unclipped.last_mut().expect("the document level") = None;
@@ -422,7 +437,55 @@ impl Row<'_, '_> {
                     levels[depth].base = Some((row, opacity_level(*opacity)));
                     next += 1;
                 }
+                Put::Filter(kernel, composite) => {
+                    let level = &mut levels[depth];
+                    let base = level.base.as_ref().filter(|_| composite.clipped);
+                    filter(&mut level.row, base, kernel, *composite, left, self.y);
+                }
             }
+        }
+    }
+}
+
+/// Changes `row`, which starts at `left` on row `y`, with `kernel`: its
+/// colour blended over each pixel, mixed in by the opacity (cut to `base`
+/// when clipped), keeping each pixel's alpha.
+fn filter(
+    row: &mut [Pixel],
+    base: Option<&(Vec<Pixel>, u8)>,
+    kernel: &Kernel,
+    composite: Composite,
+    left: usize,
+    y: usize,
+) {
+    let opacity = opacity_level(composite.opacity);
+    for (offset, target) in row.iter_mut().enumerate() {
+        let share = match base {
+            Some((base, base_opacity)) => mul(mul(base[offset][3], *base_opacity), opacity),
+            None if composite.clipped => 0,
+            None => opacity,
+        };
+        if share == 0 || target[3] == 0 {
+            continue;
+        }
+        let made = kernel.apply((left + offset) as u32, y as u32, *target);
+        let changed = if composite.blend == Blend::Normal {
+            made
+        } else {
+            let mut blended = *target;
+            blend(composite.blend, &mut blended, made);
+            let alpha = target[3];
+            [
+                blended[0].min(alpha),
+                blended[1].min(alpha),
+                blended[2].min(alpha),
+                alpha,
+            ]
+        };
+        let (share, rest) = (u32::from(share), u32::from(255 - share));
+        for channel in 0..3 {
+            target[channel] =
+                div255(u32::from(changed[channel]) * share + u32::from(target[channel]) * rest);
         }
     }
 }
@@ -527,6 +590,11 @@ impl Stream {
     /// Runs `put`, the next step of the program, with `source` for steps
     /// that take one.
     pub fn step(&mut self, put: Put, source: Option<Kept>) {
+        if let Put::Filter(kernel, composite) = &put {
+            self.at += 1;
+            self.filter(kernel, *composite);
+            return;
+        }
         let keep = self.needed[self.at];
         self.at += 1;
         match put {
@@ -559,6 +627,54 @@ impl Stream {
                     moved: None,
                 });
             }
+            Put::Filter(..) => unreachable!("run above"),
+        }
+    }
+
+    fn filter(&mut self, kernel: &Kernel, composite: Composite) {
+        let width = self.size[0] as usize;
+        let threads = self.threads;
+        let (target, base) = self.levels.last_mut().expect("the document level");
+        let base = base.as_ref().filter(|_| composite.clipped);
+        let stripes: Vec<std::sync::Mutex<(usize, &mut [Pixel])>> = target
+            .data_as_u8_slice_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .chunks_mut(STRIPE * width)
+            .enumerate()
+            .map(|(index, rows)| std::sync::Mutex::new((index * STRIPE, rows)))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let work = || {
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(stripe) = stripes.get(index) else {
+                    return;
+                };
+                let mut stripe = stripe.lock().expect("one thread per stripe");
+                let (first, rows) = &mut *stripe;
+                for (offset, line) in rows.chunks_mut(width).enumerate() {
+                    let y = *first + offset;
+                    let base_row = base.map(|base| {
+                        let source = base.kept.source();
+                        let row = match &base.moved {
+                            Some(moved) => transform::row(source, moved, y, 0, width, None),
+                            None => source.row(y, 0, width),
+                        };
+                        (row, base.opacity)
+                    });
+                    filter(line, base_row.as_ref(), kernel, composite, 0, y);
+                }
+            }
+        };
+        if threads <= 1 || stripes.len() < 2 {
+            work();
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..threads.min(stripes.len()) {
+                    scope.spawn(work);
+                }
+            });
         }
     }
 

@@ -1,0 +1,754 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Nyabi (nyabi-gh)
+
+//! Filter layers: a gradient map or a screentone over what the layers
+//! below them in the same group put together. Every value is a whole
+//! number, so each CPU gives the same bytes (docs/rust/decisions.md
+//! section 2). Positions, lightness and coverage run from 0 to `UNIT`.
+//!
+//! A filter keeps the coverage of what it changes: it lays its colour over
+//! each pixel's own colour and keeps the pixel's alpha.
+
+use crate::ops::Rgba8;
+
+pub const UNIT: u32 = 1 << 16;
+
+pub mod limits {
+    pub const STOPS: std::ops::RangeInclusive<usize> = 2..=32;
+    pub const OVERALL_LEVELS: std::ops::RangeInclusive<u8> = 2..=64;
+    pub const SEGMENT_STEPS: std::ops::RangeInclusive<u8> = 1..=32;
+    pub const TONE_SIZE: std::ops::RangeInclusive<u8> = 2..=64;
+    pub const TONE_ANGLE: std::ops::RangeInclusive<i8> = -90..=90;
+}
+
+/// A colour at a place along a gradient, from 0 to `UNIT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stop {
+    pub at: u32,
+    pub color: Rgba8,
+}
+
+/// Stops in order of place; two at one place make a hard edge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gradient {
+    pub stops: Vec<Stop>,
+}
+
+/// How a gradient's colours are cut into flat bands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quantize {
+    Smooth,
+    /// This many evenly spaced places over the whole gradient.
+    Overall(u8),
+    /// This many steps between each pair of stops.
+    PerSegment(u8),
+}
+
+/// The pattern that picks between the two bands a pixel lies between. Each
+/// is a threshold that depends only on the pixel's place, so rows can be
+/// worked on apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dither {
+    /// The nearer band.
+    None,
+    Checker,
+    /// Horizontal lines.
+    Lines,
+    Diagonal,
+    Crosshatch,
+    /// Clustered dots.
+    Halftone,
+    Bayer2,
+    Bayer4,
+    Bayer8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToneShape {
+    Dot,
+    Square,
+    Line,
+    Cross,
+    /// An ordered Bayer pattern, square to the canvas.
+    Bayer,
+}
+
+/// Ink in a pattern that covers more of each cell where the picture is
+/// darker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Screentone {
+    pub shape: ToneShape,
+    /// A cell's edge in document pixels.
+    pub size: u8,
+    /// Degrees, clockwise on screen; Bayer ignores it.
+    pub angle: i8,
+    pub ink: Rgba8,
+    /// Laid where there is no ink; `None` leaves the picture there.
+    pub paper: Option<Rgba8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Each pixel's lightness picks a colour of the gradient.
+    GradientMap {
+        gradient: Gradient,
+        quantize: Quantize,
+        dither: Dither,
+    },
+    Screentone(Screentone),
+}
+
+impl Gradient {
+    pub fn is_valid(&self) -> bool {
+        limits::STOPS.contains(&self.stops.len())
+            && self.stops.iter().all(|stop| stop.at <= UNIT)
+            && self.stops.is_sorted_by_key(|stop| stop.at)
+    }
+
+    /// The premultiplied colour at `at`, each channel from 0 to 255², with
+    /// alpha weighting the mix so a transparent stop adds no grey.
+    pub fn at(&self, at: u32) -> [u32; 4] {
+        let stops = &self.stops;
+        let premultiplied = |stop: &Stop| {
+            let [r, g, b, a] = stop.color.0.map(u32::from);
+            [r * a, g * a, b * a, a * 255]
+        };
+        let first = &stops[0];
+        let last = &stops[stops.len() - 1];
+        if at <= first.at {
+            return premultiplied(first);
+        }
+        if at >= last.at {
+            return premultiplied(last);
+        }
+        // The last stop at or before `at`, so a hard edge shows its later
+        // colour at its place.
+        let index = stops.partition_point(|stop| stop.at <= at) - 1;
+        let (from, to) = (&stops[index], &stops[index + 1]);
+        let weight = i64::from((at - from.at) * UNIT / (to.at - from.at));
+        let [a, b] = [premultiplied(from), premultiplied(to)];
+        std::array::from_fn(|channel| {
+            let (a, b) = (i64::from(a[channel]), i64::from(b[channel]));
+            (a + ((b - a) * weight + i64::from(UNIT / 2)).div_euclid(i64::from(UNIT))) as u32
+        })
+    }
+
+    /// The colour of each band `quantize` cuts the gradient into: the
+    /// levels over the whole of it, or each segment's steps in turn.
+    fn bands(&self, quantize: Quantize) -> Vec<[u32; 4]> {
+        match quantize {
+            Quantize::Smooth => Vec::new(),
+            Quantize::Overall(levels) => {
+                let steps = u32::from(levels) - 1;
+                (0..=steps)
+                    .map(|level| self.at(place(level, steps)))
+                    .collect()
+            }
+            Quantize::PerSegment(steps) => {
+                let steps = u32::from(steps);
+                self.stops
+                    .windows(2)
+                    .flat_map(|pair| {
+                        let (from, span) = (pair[0].at, pair[1].at - pair[0].at);
+                        (0..=steps).map(move |level| {
+                            let share = u64::from(place(level, steps));
+                            // At the next stop's place, its own colour.
+                            from + ((share * u64::from(span)) >> 16) as u32
+                        })
+                    })
+                    .map(|at| self.at(at))
+                    .collect()
+            }
+        }
+    }
+}
+
+/// Where `level` of `steps` lies, from 0 to `UNIT`.
+fn place(level: u32, steps: u32) -> u32 {
+    ((u64::from(level) * u64::from(UNIT)) / u64::from(steps)) as u32
+}
+
+/// The band `share` (0 to `UNIT`) of `steps` lies in, the upper one at or
+/// past `threshold`.
+fn level(share: u32, steps: u32, threshold: u32) -> u32 {
+    let scaled = u64::from(share) * u64::from(steps);
+    let level = (scaled >> 16) as u32;
+    level + u32::from(level < steps && (scaled as u32 & (UNIT - 1)) >= threshold)
+}
+
+impl Quantize {
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Smooth => true,
+            Self::Overall(levels) => limits::OVERALL_LEVELS.contains(&levels),
+            Self::PerSegment(steps) => limits::SEGMENT_STEPS.contains(&steps),
+        }
+    }
+}
+
+impl Effect {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::GradientMap {
+                gradient, quantize, ..
+            } => gradient.is_valid() && quantize.is_valid(),
+            Self::Screentone(tone) => {
+                limits::TONE_SIZE.contains(&tone.size) && limits::TONE_ANGLE.contains(&tone.angle)
+            }
+        }
+    }
+
+    /// The effect ready to apply to surfaces drawn at 1/`shrink` of the
+    /// canvas size: a tone's cells shrink with them.
+    pub fn kernel(&self, shrink: u32) -> Kernel {
+        match self {
+            Self::GradientMap {
+                gradient,
+                quantize,
+                dither,
+            } => Kernel::Map {
+                bands: gradient.bands(*quantize),
+                gradient: gradient.clone(),
+                quantize: *quantize,
+                thresholds: Thresholds::of(*dither),
+            },
+            Self::Screentone(tone) => {
+                let (sin, cos) = sin_cos(tone.angle);
+                let cell = (i64::from(tone.size) << 16) / i64::from(shrink.max(1));
+                let order = match tone.size {
+                    8.. => 8,
+                    4..8 => 4,
+                    _ => 2,
+                };
+                Kernel::Tone {
+                    shape: tone.shape,
+                    cell: cell.max(1),
+                    sin,
+                    cos,
+                    bayer: Thresholds::bayer(order),
+                    ink: tone.ink,
+                    paper: tone.paper,
+                }
+            }
+        }
+    }
+}
+
+/// An ordered threshold pattern, `size` square, each from 0 to `UNIT`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thresholds {
+    size: u32,
+    values: Vec<u32>,
+}
+
+impl Thresholds {
+    fn of(dither: Dither) -> Self {
+        let ranks = |size: u32, rank: &dyn Fn(u32, u32) -> u32, count: u32| Self {
+            size,
+            values: (0..size * size)
+                .map(|index| {
+                    let rank = rank(index % size, index / size);
+                    (2 * rank + 1) * UNIT / (2 * count)
+                })
+                .collect(),
+        };
+        match dither {
+            Dither::None => Self {
+                size: 1,
+                values: vec![UNIT / 2],
+            },
+            Dither::Checker => ranks(2, &|x, y| (x + y) % 2, 2),
+            Dither::Lines => ranks(4, &|_, y| [0, 2, 1, 3][y as usize], 4),
+            Dither::Diagonal => ranks(4, &|x, y| [0, 2, 1, 3][((x + y) % 4) as usize], 4),
+            Dither::Crosshatch => {
+                // One diagonal, then the other, then the cells between them.
+                let class = |x: u32, y: u32| {
+                    let (sum, difference) = ((x + y) % 4, (x + 4 - y) % 4);
+                    match (sum, difference) {
+                        (0, _) => 0,
+                        (_, 0) => 1,
+                        (2, _) => 2,
+                        (_, 2) => 3,
+                        _ => 4,
+                    }
+                };
+                let bayer = Self::bayer(4);
+                let mut cells: Vec<(u32, u32, u32)> = (0..16)
+                    .map(|index| {
+                        (
+                            class(index % 4, index / 4),
+                            bayer.values[index as usize],
+                            index,
+                        )
+                    })
+                    .collect();
+                cells.sort_unstable();
+                let mut rank = [0; 16];
+                for (order, (_, _, index)) in cells.into_iter().enumerate() {
+                    rank[index as usize] = order as u32;
+                }
+                ranks(4, &|x, y| rank[(y * 4 + x) as usize], 16)
+            }
+            Dither::Halftone => {
+                const CLUSTER: [u32; 16] = [12, 5, 6, 13, 4, 0, 1, 7, 11, 3, 2, 8, 15, 10, 9, 14];
+                ranks(4, &|x, y| CLUSTER[(y * 4 + x) as usize], 16)
+            }
+            Dither::Bayer2 => Self::bayer(2),
+            Dither::Bayer4 => Self::bayer(4),
+            Dither::Bayer8 => Self::bayer(8),
+        }
+    }
+
+    /// The Bayer pattern of `size`, a power of two.
+    fn bayer(size: u32) -> Self {
+        let rank = |x: u32, y: u32| {
+            let mut rank = 0;
+            let mut bit = size / 2;
+            while bit > 0 {
+                let (xb, yb) = (u32::from(x & bit != 0), u32::from(y & bit != 0));
+                rank = rank * 4 + (2 * (xb ^ yb) + yb);
+                bit /= 2;
+            }
+            rank
+        };
+        let count = size * size;
+        Self {
+            size,
+            values: (0..count)
+                .map(|index| (2 * rank(index % size, index / size) + 1) * UNIT / (2 * count))
+                .collect(),
+        }
+    }
+
+    fn at(&self, x: u32, y: u32) -> u32 {
+        self.values[((y % self.size) * self.size + x % self.size) as usize]
+    }
+}
+
+/// `sin` and `cos` of whole degrees within -90..=90, times `UNIT`.
+fn sin_cos(degrees: i8) -> (i64, i64) {
+    const SIN: [i64; 91] = [
+        0, 1144, 2287, 3430, 4572, 5712, 6850, 7987, 9121, 10252, 11380, 12505, 13626, 14742,
+        15855, 16962, 18064, 19161, 20252, 21336, 22415, 23486, 24550, 25607, 26656, 27697, 28729,
+        29753, 30767, 31772, 32768, 33754, 34729, 35693, 36647, 37590, 38521, 39441, 40348, 41243,
+        42126, 42995, 43852, 44695, 45525, 46341, 47143, 47930, 48703, 49461, 50203, 50931, 51643,
+        52339, 53020, 53684, 54332, 54963, 55578, 56175, 56756, 57319, 57865, 58393, 58903, 59396,
+        59870, 60326, 60764, 61183, 61584, 61966, 62328, 62672, 62997, 63303, 63589, 63856, 64104,
+        64332, 64540, 64729, 64898, 65048, 65177, 65287, 65376, 65446, 65496, 65526, 65536,
+    ];
+    let turn = usize::from(degrees.unsigned_abs().min(90));
+    let sin = SIN[turn];
+    (if degrees < 0 { -sin } else { sin }, SIN[90 - turn])
+}
+
+/// Rec. 709 lightness of a premultiplied pixel with some alpha, from 0 to
+/// `UNIT`, with its straight colour.
+fn lightness(pixel: [u8; 4]) -> (u32, [u32; 3]) {
+    let alpha = u32::from(pixel[3]);
+    let straight = if alpha == 255 {
+        [0, 1, 2].map(|channel| u32::from(pixel[channel]))
+    } else {
+        [0, 1, 2].map(|channel| (u32::from(pixel[channel]) * 255 + alpha / 2) / alpha)
+    };
+    // 0.2126, 0.7152 and 0.0722 in 65536ths, summing to 65536.
+    let sum = 13_933 * straight[0] + 46_871 * straight[1] + 4_732 * straight[2];
+    ((sum + 127) / 255, straight)
+}
+
+/// A filter ready to apply.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kernel {
+    Map {
+        gradient: Gradient,
+        quantize: Quantize,
+        thresholds: Thresholds,
+        /// `Gradient::bands`, worked out once.
+        bands: Vec<[u32; 4]>,
+    },
+    Tone {
+        shape: ToneShape,
+        /// A cell's edge in surface pixels, times `UNIT`.
+        cell: i64,
+        sin: i64,
+        cos: i64,
+        bayer: Thresholds,
+        ink: Rgba8,
+        paper: Option<Rgba8>,
+    },
+}
+
+impl Kernel {
+    /// What the filter makes of the premultiplied `pixel` at `x`, `y`:
+    /// premultiplied, with its alpha.
+    pub fn apply(&self, x: u32, y: u32, pixel: [u8; 4]) -> [u8; 4] {
+        if pixel[3] == 0 {
+            return pixel;
+        }
+        let (light, straight) = lightness(pixel);
+        let paint = match self {
+            Self::Map {
+                gradient,
+                quantize,
+                thresholds,
+                bands,
+            } => {
+                let threshold = thresholds.at(x, y);
+                match *quantize {
+                    Quantize::Smooth => gradient.at(light),
+                    Quantize::Overall(levels) => {
+                        bands[level(light, u32::from(levels) - 1, threshold) as usize]
+                    }
+                    Quantize::PerSegment(steps) => {
+                        let stops = &gradient.stops;
+                        if light <= stops[0].at || light >= stops[stops.len() - 1].at {
+                            gradient.at(light)
+                        } else {
+                            let index = stops.partition_point(|stop| stop.at <= light) - 1;
+                            let (from, to) = (stops[index].at, stops[index + 1].at);
+                            let share =
+                                ((u64::from(light - from) << 16) / u64::from(to - from)) as u32;
+                            let steps = u32::from(steps);
+                            let band = level(share, steps, threshold);
+                            bands[index * (steps as usize + 1) + band as usize]
+                        }
+                    }
+                }
+            }
+            Self::Tone { ink, paper, .. } => {
+                let color = if self.inked(x, y, UNIT - light) {
+                    ink
+                } else {
+                    match paper {
+                        Some(paper) => paper,
+                        None => return pixel,
+                    }
+                };
+                let [r, g, b, a] = color.0.map(u32::from);
+                [r * a, g * a, b * a, a * 255]
+            }
+        };
+        let alpha = u32::from(pixel[3]);
+        let mut out = [0, 0, 0, pixel[3]];
+        for channel in 0..3 {
+            // Paint over the pixel's own straight colour, 0 to 255².
+            let mixed = paint[channel] + straight[channel] * (255 * 255 - paint[3]) / 255;
+            out[channel] = ((mixed * alpha + 65_025 / 2) / 65_025) as u8;
+        }
+        out
+    }
+
+    /// Whether the tone inks the pixel at `x`, `y` where `cover` of each
+    /// cell is to be inked.
+    fn inked(&self, x: u32, y: u32, cover: u32) -> bool {
+        let Self::Tone {
+            shape,
+            cell,
+            sin,
+            cos,
+            bayer,
+            ..
+        } = self
+        else {
+            unreachable!("only a tone inks");
+        };
+        if cover == 0 {
+            return false;
+        }
+        if cover >= UNIT {
+            return true;
+        }
+        // Products stay within 2⁶⁰: a cell is at most 2²² and a place 2²⁹.
+        let (cell, cover) = (*cell, i64::from(cover));
+        let unit = i64::from(UNIT);
+        // The pixel's centre.
+        let [px, py] = [x, y].map(|value| (i64::from(value) * 2 + 1) << 15);
+        if *shape == ToneShape::Bayer {
+            let block = (cell / i64::from(bayer.size)).max(1);
+            let [bx, by] = [px, py].map(|value| (value / block) as u32);
+            return cover >= i64::from(bayer.at(bx, by));
+        }
+        let (sin, cos) = (*sin, *cos);
+        let u = (px * cos + py * sin) >> 16;
+        let v = (py * cos - px * sin) >> 16;
+        let [du, dv] = [u, v].map(|value| (value.rem_euclid(cell) - cell / 2).abs());
+        let area = cell * cell;
+        match shape {
+            ToneShape::Dot => {
+                // A circle of the right area while it fits in the cell
+                // (`cover` up to π/4); past that, cut by the cell's edges,
+                // its radius² over the cell's area at 32 evenly spaced
+                // covers, in 2⁻²⁰ths, worked out to the nearest.
+                const QUARTER_PI: i64 = 51_472;
+                const PAST: [i64; 33] = [
+                    262_145, 264_582, 267_218, 270_009, 272_944, 276_018, 279_231, 282_585,
+                    286_085, 289_735, 293_541, 297_513, 301_658, 305_987, 310_514, 315_253,
+                    320_221, 325_438, 330_927, 336_717, 342_841, 349_341, 356_266, 363_683,
+                    371_672, 380_344, 389_849, 400_404, 412_342, 426_224, 443_144, 465_926,
+                    524_288,
+                ];
+                let radius2 = if cover <= QUARTER_PI {
+                    (i128::from(cover) * i128::from(area) * 10_000 / i128::from(unit * 31_416))
+                        as i64
+                } else {
+                    let place = (cover - QUARTER_PI) * 32;
+                    let span = unit - QUARTER_PI;
+                    let (index, rest) = ((place / span) as usize, place % span);
+                    let share = match PAST.get(index + 1) {
+                        Some(next) => PAST[index] + (next - PAST[index]) * rest / span,
+                        None => PAST[index],
+                    };
+                    ((i128::from(area) * i128::from(share)) >> 20) as i64
+                };
+                du * du + dv * dv < radius2
+            }
+            ToneShape::Square => {
+                let half = du.max(dv);
+                4 * half * half * unit < cover * area
+            }
+            ToneShape::Line => 2 * dv * unit < cover * cell,
+            ToneShape::Cross => {
+                // Two bars of width w cover 2·w·cell − w² of the cell.
+                let rest = ((unit - cover) * unit) as u64;
+                let width = cell * (unit - rest.isqrt() as i64) / unit;
+                2 * du.min(dv) < width
+            }
+            ToneShape::Bayer => unreachable!("handled above"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gradient(stops: &[(u32, [u8; 4])]) -> Gradient {
+        Gradient {
+            stops: stops
+                .iter()
+                .map(|&(at, color)| Stop {
+                    at,
+                    color: Rgba8(color),
+                })
+                .collect(),
+        }
+    }
+
+    fn map(gradient: Gradient, quantize: Quantize, dither: Dither) -> Kernel {
+        Effect::GradientMap {
+            gradient,
+            quantize,
+            dither,
+        }
+        .kernel(1)
+    }
+
+    const BLACK_WHITE: [(u32, [u8; 4]); 2] = [(0, [0, 0, 0, 255]), (UNIT, [255, 255, 255, 255])];
+
+    #[test]
+    fn stops_must_be_in_order_and_within_the_limits() {
+        assert!(gradient(&BLACK_WHITE).is_valid());
+        assert!(gradient(&[(0, [0; 4]), (0, [0; 4])]).is_valid());
+        assert!(!gradient(&[(0, [0; 4])]).is_valid());
+        assert!(!gradient(&[(10, [0; 4]), (5, [0; 4])]).is_valid());
+        assert!(!gradient(&[(0, [0; 4]), (UNIT + 1, [0; 4])]).is_valid());
+        assert!(!Quantize::Overall(1).is_valid());
+        assert!(!Quantize::PerSegment(33).is_valid());
+    }
+
+    #[test]
+    fn a_transparent_stop_fades_without_turning_grey() {
+        let fade = gradient(&[(0, [255, 0, 0, 255]), (UNIT, [0, 0, 0, 0])]);
+        let middle = fade.at(UNIT / 2);
+        // Half of opaque red, no black mixed in.
+        let half = (255 * 255_u32).div_ceil(2);
+        assert_eq!(middle, [half, 0, 0, half]);
+    }
+
+    #[test]
+    fn a_hard_edge_shows_the_later_colour_at_its_place() {
+        let edge = gradient(&[
+            (0, [0, 0, 0, 255]),
+            (UNIT / 2, [0, 0, 0, 255]),
+            (UNIT / 2, [255, 255, 255, 255]),
+            (UNIT, [255, 255, 255, 255]),
+        ]);
+        assert_eq!(edge.at(UNIT / 2 - 1)[0], 0);
+        assert_eq!(edge.at(UNIT / 2)[0], 255 * 255);
+    }
+
+    #[test]
+    fn a_map_keeps_alpha_and_greys_map_along_the_gradient() {
+        let kernel = map(gradient(&BLACK_WHITE), Quantize::Smooth, Dither::None);
+        assert_eq!(kernel.apply(0, 0, [0, 0, 0, 0]), [0, 0, 0, 0]);
+        assert_eq!(kernel.apply(0, 0, [255, 255, 255, 255]), [255; 4]);
+        assert_eq!(kernel.apply(0, 0, [0, 0, 0, 255]), [0, 0, 0, 255]);
+        // Pure green is 71.52% light; half-covered keeps half alpha.
+        let green = kernel.apply(0, 0, [0, 128, 0, 128]);
+        assert_eq!(green[3], 128);
+        assert_eq!(green[0], green[1]);
+        assert!((90..=92).contains(&green[0]), "{green:?}");
+    }
+
+    #[test]
+    fn overall_levels_band_the_gradient() {
+        let kernel = map(gradient(&BLACK_WHITE), Quantize::Overall(2), Dither::None);
+        let grey = |value: u8| kernel.apply(0, 0, [value, value, value, 255])[0];
+        assert_eq!(grey(100), 0);
+        assert_eq!(grey(160), 255);
+        let kernel = map(gradient(&BLACK_WHITE), Quantize::Overall(3), Dither::None);
+        let grey = |value: u8| kernel.apply(0, 0, [value, value, value, 255])[0];
+        assert_eq!([grey(40), grey(128), grey(220)], [0, 128, 255]);
+    }
+
+    #[test]
+    fn per_segment_steps_band_between_each_pair_of_stops() {
+        let three = gradient(&[
+            (0, [0, 0, 0, 255]),
+            (UNIT / 2, [255, 0, 0, 255]),
+            (UNIT, [255, 255, 255, 255]),
+        ]);
+        let kernel = map(three, Quantize::PerSegment(1), Dither::None);
+        let at = |value: u8| kernel.apply(0, 0, [value, value, value, 255]);
+        assert_eq!(at(20), [0, 0, 0, 255]);
+        assert_eq!(at(110), [255, 0, 0, 255]);
+        assert_eq!(at(240), [255, 255, 255, 255]);
+    }
+
+    /// The share of `size`² pixels a kernel paints white over flat grey.
+    fn white_share(kernel: &Kernel, grey: u8, size: u32) -> f64 {
+        let mut white = 0;
+        for y in 0..size {
+            for x in 0..size {
+                white += u32::from(kernel.apply(x, y, [grey, grey, grey, 255])[0] == 255);
+            }
+        }
+        f64::from(white) / f64::from(size * size)
+    }
+
+    #[test]
+    fn every_dither_mixes_two_bands_in_proportion() {
+        for dither in [
+            Dither::Checker,
+            Dither::Lines,
+            Dither::Diagonal,
+            Dither::Crosshatch,
+            Dither::Halftone,
+            Dither::Bayer2,
+            Dither::Bayer4,
+            Dither::Bayer8,
+        ] {
+            let kernel = map(gradient(&BLACK_WHITE), Quantize::Overall(2), dither);
+            assert_eq!(white_share(&kernel, 0, 8), 0.0, "{dither:?}");
+            assert_eq!(white_share(&kernel, 255, 8), 1.0, "{dither:?}");
+            let half = white_share(&kernel, 128, 8);
+            assert!((0.25..=0.75).contains(&half), "{dither:?} {half}");
+            assert!(
+                white_share(&kernel, 64, 8) <= half && half <= white_share(&kernel, 192, 8),
+                "{dither:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn thresholds_rank_each_cell_once() {
+        for dither in [
+            Dither::Crosshatch,
+            Dither::Halftone,
+            Dither::Bayer2,
+            Dither::Bayer4,
+            Dither::Bayer8,
+        ] {
+            let thresholds = Thresholds::of(dither);
+            let mut values = thresholds.values.clone();
+            values.sort_unstable();
+            values.dedup();
+            assert_eq!(values.len(), thresholds.values.len(), "{dither:?}");
+        }
+    }
+
+    fn tone(shape: ToneShape, size: u8, angle: i8) -> Kernel {
+        Effect::Screentone(Screentone {
+            shape,
+            size,
+            angle,
+            ink: Rgba8([0, 0, 0, 255]),
+            paper: Some(Rgba8([255, 255, 255, 255])),
+        })
+        .kernel(1)
+    }
+
+    #[test]
+    fn tones_ink_about_as_much_as_the_picture_is_dark() {
+        for shape in [
+            ToneShape::Dot,
+            ToneShape::Square,
+            ToneShape::Line,
+            ToneShape::Cross,
+            ToneShape::Bayer,
+        ] {
+            for angle in [0, 30, -45] {
+                let kernel = tone(shape, 8, angle);
+                let ink = |grey: u8| 1.0 - white_share(&kernel, grey, 64);
+                assert_eq!(ink(255), 0.0, "{shape:?}");
+                assert_eq!(ink(0), 1.0, "{shape:?}");
+                let greys = [224u8, 192, 160, 128, 96, 64, 32];
+                assert!(
+                    greys.windows(2).all(|pair| ink(pair[0]) <= ink(pair[1])),
+                    "{shape:?} {angle}°"
+                );
+                // Square to the canvas, shapes grow by a whole pixel on
+                // each side at a time, so only turned ones are checked.
+                if angle != 0 || shape == ToneShape::Bayer {
+                    for grey in greys {
+                        let dark = 1.0 - f64::from(grey) / 255.0;
+                        assert!(
+                            (ink(grey) - dark).abs() < 0.03,
+                            "{shape:?} {angle}° grey {grey}: {} inked",
+                            ink(grey)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tone_without_paper_leaves_the_picture_between_its_ink() {
+        let kernel = Effect::Screentone(Screentone {
+            shape: ToneShape::Line,
+            size: 4,
+            angle: 0,
+            ink: Rgba8([0, 0, 255, 255]),
+            paper: None,
+        })
+        .kernel(1);
+        let pixel = [200, 100, 50, 255];
+        let column: Vec<_> = (0..4).map(|y| kernel.apply(0, y, pixel)).collect();
+        assert!(column.contains(&pixel));
+        assert!(column.contains(&[0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn a_tone_shrinks_with_the_surface() {
+        let effect = Effect::Screentone(Screentone {
+            shape: ToneShape::Dot,
+            size: 8,
+            angle: 0,
+            ink: Rgba8([0, 0, 0, 255]),
+            paper: None,
+        });
+        let [whole, half] = [1, 2].map(|shrink| effect.kernel(shrink));
+        let cell = |kernel: &Kernel| match kernel {
+            Kernel::Tone { cell, .. } => *cell,
+            Kernel::Map { .. } => unreachable!(),
+        };
+        assert_eq!(cell(&whole), 2 * cell(&half));
+    }
+
+    #[test]
+    fn angles_come_from_a_table() {
+        assert_eq!(sin_cos(0), (0, 65_536));
+        assert_eq!(sin_cos(90), (65_536, 0));
+        assert_eq!(sin_cos(-30), (-32_768, 56_756));
+    }
+}

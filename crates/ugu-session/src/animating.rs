@@ -456,7 +456,7 @@ fn find_mut(
         }
         match &mut layer.kind {
             LayerKind::Group(group) => find_mut(&mut group.children, id),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         }
     })
 }

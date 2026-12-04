@@ -2490,7 +2490,7 @@ fn thumbnail_keys(
     let mut all = std::collections::hash_map::DefaultHasher::new();
     for layer in layers {
         let key = match &layer.kind {
-            LayerKind::Paint(_) => revisions.of(layer.id),
+            LayerKind::Paint(_) | LayerKind::Filter(_) => revisions.of(layer.id),
             LayerKind::Group(group) => {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 thumbnail_keys(&group.children, revisions, each).hash(&mut hasher);
@@ -2498,10 +2498,7 @@ fn thumbnail_keys(
             }
         };
         each(layer.id, key);
-        let (opacity, blend, clip) = match &layer.kind {
-            LayerKind::Paint(paint) => (paint.opacity, paint.blend, paint.clip_to_below),
-            LayerKind::Group(group) => (group.opacity, group.blend, group.clip_to_below),
-        };
+        let (opacity, blend, clip) = (layer.opacity(), layer.blend(), layer.clip_to_below());
         (
             layer.id.0,
             key,
@@ -4693,7 +4690,7 @@ mod tests {
             let layer = canvas.session().current_layer();
             match &canvas.session().document().layer(layer).unwrap().kind {
                 LayerKind::Paint(paint) => paint.ops.len(),
-                LayerKind::Group(_) => unreachable!(),
+                LayerKind::Group(_) | LayerKind::Filter(_) => unreachable!(),
             }
         };
 

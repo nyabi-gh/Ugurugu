@@ -193,7 +193,7 @@ fn flatten(
                 LayerKind::Paint(paint) => {
                     Some(paint.wobble.unwrap_or(document.wobble).amount > 0.0)
                 }
-                LayerKind::Group(_) => None,
+                LayerKind::Group(_) | LayerKind::Filter(_) => None,
             },
             keyed: !layer.keys().is_empty(),
             folder: layer.cels().is_some(),
@@ -401,6 +401,7 @@ impl LayerDock {
                         Some((key, size, pixmap.data_as_u8_slice().to_vec()))
                     })
                 }
+                LayerKind::Filter(_) => None,
             };
             if let Some((key, size, pixels)) = made {
                 let image = on_paper(&pixels, size, paper);
@@ -1042,6 +1043,7 @@ impl LayerDock {
                 {
                     LayerKind::Paint(paint) => paint.blend = chosen,
                     LayerKind::Group(group) => group.blend = chosen,
+                    LayerKind::Filter(filter) => filter.blend = chosen,
                 })
             });
             canvas.report(result);
@@ -1081,6 +1083,7 @@ impl LayerDock {
                     match &mut layer.kind {
                         LayerKind::Paint(paint) => paint.clip_to_below = clip,
                         LayerKind::Group(group) => group.clip_to_below = clip,
+                        LayerKind::Filter(filter) => filter.clip_to_below = clip,
                     }
                 })
             });
@@ -1128,6 +1131,7 @@ impl LayerDock {
                 session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
                     LayerKind::Paint(paint) => paint.opacity = value,
                     LayerKind::Group(group) => group.opacity = value,
+                    LayerKind::Filter(filter) => filter.opacity = value,
                 })
             });
             canvas.report(result);

@@ -29,7 +29,9 @@ pub const LAYER_LOCK_FEATURE: &str = "layer-lock";
 /// Strokes drawn with an image tip, which 3.7.1 would take for a damaged
 /// file.
 pub const IMAGE_TIP_FEATURE: &str = "image-tip";
-pub const FEATURES: [&str; 9] = [
+/// A filter layer, which 3.7 would take for a damaged file.
+pub const FILTER_LAYER_FEATURE: &str = "filter-layer";
+pub const FEATURES: [&str; 10] = [
     KEYS_FEATURE,
     CELS_FEATURE,
     FRAMES_FEATURE,
@@ -39,6 +41,7 @@ pub const FEATURES: [&str; 9] = [
     LAYER_OUTLINE_FEATURE,
     LAYER_LOCK_FEATURE,
     IMAGE_TIP_FEATURE,
+    FILTER_LAYER_FEATURE,
 ];
 
 pub const MANIFEST: &str = "manifest.json";
@@ -124,11 +127,91 @@ pub struct LayerDto {
     /// Left out when unlocked, so earlier versions open the file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
-    /// Exactly one of `paint` and `group` is present.
+    /// Exactly one of `paint`, `group` and `filter` is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<PaintDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<FilterDto>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilterDto {
+    pub opacity: f32,
+    pub blend: BlendDto,
+    pub clip_to_below: bool,
+    /// Left out without keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<KeysDto>,
+    /// Exactly one of `gradient_map` and `screentone` is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_map: Option<GradientMapDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screentone: Option<ScreentoneDto>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradientMapDto {
+    pub stops: Vec<StopDto>,
+    pub quantize: QuantizeDto,
+    pub dither: DitherDto,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopDto {
+    /// From 0 to 65536.
+    pub at: u32,
+    /// `#rrggbbaa`.
+    pub color: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuantizeDto {
+    Smooth,
+    Overall(u8),
+    PerSegment(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DitherDto {
+    None,
+    Checker,
+    Lines,
+    Diagonal,
+    Crosshatch,
+    Halftone,
+    Bayer2,
+    Bayer4,
+    Bayer8,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreentoneDto {
+    pub shape: ToneShapeDto,
+    pub size: u8,
+    /// Degrees, clockwise.
+    pub angle: i8,
+    /// `#rrggbbaa`.
+    pub ink: String,
+    /// `#rrggbbaa`; `null` leaves the picture between the ink.
+    pub paper: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToneShapeDto {
+    Dot,
+    Square,
+    Line,
+    Cross,
+    Bayer,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

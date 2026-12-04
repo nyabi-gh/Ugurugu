@@ -161,7 +161,7 @@ pub fn restyle(
 fn paint(document: &Document, layer: LayerId) -> Option<&crate::ops::PaintLayer> {
     match &document.layer(layer)?.kind {
         LayerKind::Paint(paint) => Some(paint),
-        LayerKind::Group(_) => None,
+        LayerKind::Group(_) | LayerKind::Filter(_) => None,
     }
 }
 
@@ -188,6 +188,7 @@ fn strokes_of(layer: &Layer, except: LayerId, out: &mut HashSet<StrokeId>) {
                 strokes_of(child, except, out);
             }
         }
+        LayerKind::Filter(_) => {}
     }
 }
 

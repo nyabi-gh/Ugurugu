@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use ugu_core::document::{Document, LayerId, LayerKind};
+use ugu_core::filter::Kernel;
 use vello_cpu::Pixmap;
 
 use crate::composite::{Kept, Put, Stream};
@@ -38,12 +39,29 @@ impl From<Kept> for Held {
 enum Node {
     Paint(LayerId, Composite),
     Group(Composite, Vec<Node>),
+    Filter(Arc<Kernel>, Composite),
 }
 
 impl Node {
     fn composite(&self) -> Composite {
         match self {
-            Self::Paint(_, composite) | Self::Group(composite, _) => *composite,
+            Self::Paint(_, composite) | Self::Group(composite, _) | Self::Filter(_, composite) => {
+                *composite
+            }
+        }
+    }
+
+    /// Whether clipped nodes after it are cut to it.
+    fn is_base(&self) -> bool {
+        !self.composite().clipped && !matches!(self, Self::Filter(..))
+    }
+
+    /// How it is put together over the surface below: its source by
+    /// `composite`, or the filter itself.
+    fn put(&self) -> Put {
+        match self {
+            Self::Filter(kernel, composite) => Put::Filter(kernel.clone(), *composite),
+            _ => Put::Over(self.composite()),
         }
     }
 }
@@ -62,6 +80,10 @@ fn tree(steps: &[Step]) -> Vec<Node> {
                 .last_mut()
                 .expect("the document level")
                 .push(Node::Paint(*id, *composite)),
+            Step::Filter(_, composite, filter) => levels
+                .last_mut()
+                .expect("the document level")
+                .push(Node::Filter(filter.kernel.clone(), *composite)),
         }
     }
     levels.pop().expect("the document level")
@@ -78,6 +100,7 @@ fn path_to(nodes: &[Node], layer: LayerId) -> Option<Vec<usize>> {
                 rest.insert(0, index);
                 rest
             }),
+            Node::Filter(..) => None,
         })
 }
 
@@ -169,9 +192,7 @@ impl DocumentRenderer {
         program.puts.push(Put::Backdrop);
         program.sources.push(Held::Whole(Arc::new(before)));
         if element.composite().clipped
-            && let Some(base) = siblings[..at]
-                .iter()
-                .rposition(|node| !node.composite().clipped)
+            && let Some(base) = siblings[..at].iter().rposition(Node::is_base)
         {
             let mut kept = self.alone(run, &siblings[base])?;
             // The base is cut to where it is shown.
@@ -196,6 +217,7 @@ impl DocumentRenderer {
                 self.reduce(run, children, &path[1..], None, program)?;
                 program.puts.push(Put::End(*composite));
             }
+            Node::Filter(..) => unreachable!("the path leads to a paint layer"),
         }
         // What comes after, each on its own with what is clipped to it, and
         // laid over in turn as a full render lays it: put together ahead of
@@ -203,9 +225,7 @@ impl DocumentRenderer {
         let rest = &siblings[at + 1..];
         let mut index = self.each_clipped(run, rest, 0, program)?;
         while let Some(node) = rest.get(index) {
-            let kept = self.alone(run, node)?;
-            program.puts.push(Put::Over(node.composite()));
-            program.sources.push(kept.into());
+            self.lay(run, node, program)?;
             index = self.each_clipped(run, rest, index + 1, program)?;
         }
         Some(())
@@ -221,12 +241,21 @@ impl DocumentRenderer {
         program: &mut Program,
     ) -> Option<usize> {
         while let Some(node) = nodes.get(index).filter(|node| node.composite().clipped) {
-            let kept = self.alone(run, node)?;
-            program.puts.push(Put::Over(node.composite()));
-            program.sources.push(kept.into());
+            self.lay(run, node, program)?;
             index += 1;
         }
         Some(index)
+    }
+
+    /// Puts `node` into `program` on its own: a filter as it is, anything
+    /// else drawn alone as a source.
+    fn lay(&mut self, run: &Run<'_>, node: &Node, program: &mut Program) -> Option<()> {
+        if !matches!(node, Node::Filter(..)) {
+            let kept = self.alone(run, node)?;
+            program.sources.push(kept.into());
+        }
+        program.puts.push(node.put());
+        Some(())
     }
 
     /// `node` alone on a transparent surface.
@@ -234,6 +263,7 @@ impl DocumentRenderer {
         match node {
             Node::Paint(id, _) => self.layer_alone(run, *id).map(Kept::Tiles),
             Node::Group(_, children) => self.stream(run, children, None).map(Kept::Whole),
+            Node::Filter(..) => unreachable!("a filter has no surface of its own"),
         }
     }
 
@@ -275,6 +305,7 @@ impl DocumentRenderer {
                         program(children, puts);
                         puts.push(Put::End(*composite));
                     }
+                    Node::Filter(..) => puts.push(node.put()),
                 }
             }
         }
@@ -298,6 +329,7 @@ impl DocumentRenderer {
                     self.feed(run, children, stream)?;
                     stream.step(Put::End(*composite), None);
                 }
+                Node::Filter(..) => stream.step(node.put(), None),
             }
         }
         Some(())

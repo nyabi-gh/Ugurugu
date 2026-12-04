@@ -13,7 +13,8 @@ use std::io::{Read, Seek};
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
-use ugu_core::document::{Document, DocumentError, Group, Layer, LayerId, LayerKind};
+use ugu_core::document::{Document, DocumentError, FilterLayer, Group, Layer, LayerId, LayerKind};
+use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, Stop, ToneShape};
 use ugu_core::keys::{Ease, Exposure, Key, Keys, Pose};
 use ugu_core::ops::{
     Affine, AssetId, Blend, MaskId, Motion, MotionStyle, Op, Outline, PaintLayer, Rgba8, Sampling,
@@ -633,8 +634,8 @@ fn outline(dto: &OutlineDto) -> Result<Outline, ReadError> {
 }
 
 fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
-    let kind = match (&dto.paint, &dto.group) {
-        (Some(paint), None) => LayerKind::Paint(PaintLayer {
+    let kind = match (&dto.paint, &dto.group, &dto.filter) {
+        (Some(paint), None, None) => LayerKind::Paint(PaintLayer {
             ops: paint.ops.iter().map(op).collect::<Result<_, _>>()?,
             outline: paint.outline.as_ref().map(outline).transpose()?,
             opacity: paint.opacity,
@@ -644,7 +645,7 @@ fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
             initial_size: paint.initial_size,
             keys: keys(paint.keys.as_ref()),
         }),
-        (None, Some(group)) => LayerKind::Group(Group {
+        (None, Some(group), None) => LayerKind::Group(Group {
             opacity: group.opacity,
             blend: blend(group.blend),
             clip_to_below: group.clip_to_below,
@@ -659,9 +660,10 @@ fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
                     .collect()
             }),
         }),
+        (None, None, Some(filter)) => LayerKind::Filter(self::filter(filter)?),
         _ => {
             return Err(corrupt(format!(
-                "layer {} must be either paint or group",
+                "layer {} must be one of paint, group and filter",
                 dto.id
             )));
         }
@@ -673,6 +675,71 @@ fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
         reference: dto.reference,
         locked: dto.locked,
         kind,
+    })
+}
+
+fn filter(dto: &FilterDto) -> Result<FilterLayer, ReadError> {
+    let color = |hex: &str| {
+        parse_color(hex)
+            .map(Rgba8)
+            .ok_or_else(|| corrupt("filter colour"))
+    };
+    let effect = match (&dto.gradient_map, &dto.screentone) {
+        (Some(map), None) => Effect::GradientMap {
+            gradient: Gradient {
+                stops: map
+                    .stops
+                    .iter()
+                    .map(|stop| {
+                        Ok(Stop {
+                            at: stop.at,
+                            color: color(&stop.color)?,
+                        })
+                    })
+                    .collect::<Result<_, ReadError>>()?,
+            },
+            quantize: match map.quantize {
+                QuantizeDto::Smooth => Quantize::Smooth,
+                QuantizeDto::Overall(levels) => Quantize::Overall(levels),
+                QuantizeDto::PerSegment(steps) => Quantize::PerSegment(steps),
+            },
+            dither: match map.dither {
+                DitherDto::None => Dither::None,
+                DitherDto::Checker => Dither::Checker,
+                DitherDto::Lines => Dither::Lines,
+                DitherDto::Diagonal => Dither::Diagonal,
+                DitherDto::Crosshatch => Dither::Crosshatch,
+                DitherDto::Halftone => Dither::Halftone,
+                DitherDto::Bayer2 => Dither::Bayer2,
+                DitherDto::Bayer4 => Dither::Bayer4,
+                DitherDto::Bayer8 => Dither::Bayer8,
+            },
+        },
+        (None, Some(tone)) => Effect::Screentone(Screentone {
+            shape: match tone.shape {
+                ToneShapeDto::Dot => ToneShape::Dot,
+                ToneShapeDto::Square => ToneShape::Square,
+                ToneShapeDto::Line => ToneShape::Line,
+                ToneShapeDto::Cross => ToneShape::Cross,
+                ToneShapeDto::Bayer => ToneShape::Bayer,
+            },
+            size: tone.size,
+            angle: tone.angle,
+            ink: color(&tone.ink)?,
+            paper: tone.paper.as_deref().map(color).transpose()?,
+        }),
+        _ => {
+            return Err(corrupt(
+                "a filter must be one of gradient map and screentone",
+            ));
+        }
+    };
+    Ok(FilterLayer {
+        opacity: dto.opacity,
+        blend: blend(dto.blend),
+        clip_to_below: dto.clip_to_below,
+        keys: keys(dto.keys.as_ref()),
+        effect,
     })
 }
 

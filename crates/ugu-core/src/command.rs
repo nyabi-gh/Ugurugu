@@ -162,6 +162,40 @@ pub fn add_paint_layer(
     )
 }
 
+/// A filter layer with `effect` at `index` in `parent` (`None` for the top
+/// level).
+pub fn add_filter_layer(
+    document: &Document,
+    parent: Option<LayerId>,
+    index: usize,
+    name: String,
+    effect: crate::filter::Effect,
+) -> (LayerId, Vec<Change>) {
+    let id = next_layer_id(document);
+    let layer = Layer {
+        id,
+        name,
+        visible: true,
+        reference: false,
+        locked: false,
+        kind: LayerKind::Filter(crate::document::FilterLayer {
+            opacity: 1.0,
+            blend: Blend::Normal,
+            clip_to_below: false,
+            keys: Keys::default(),
+            effect,
+        }),
+    };
+    (
+        id,
+        vec![Change::InsertLayer {
+            parent,
+            index,
+            layer,
+        }],
+    )
+}
+
 /// Removes `id`, its exposures when it is a cel, and the strokes, masks
 /// and images only it drew. The store's limits count what is stored, and
 /// undo puts them back.
@@ -207,6 +241,7 @@ impl Used {
             match &layer.kind {
                 LayerKind::Paint(paint) => self.ops(&paint.ops, store),
                 LayerKind::Group(group) => self.layers(&group.children, except, store),
+                LayerKind::Filter(_) => {}
             }
         }
     }
@@ -337,6 +372,7 @@ pub fn wrap_in_group(
     let clip_to_below = std::mem::take(match &mut inside.kind {
         LayerKind::Paint(paint) => &mut paint.clip_to_below,
         LayerKind::Group(group) => &mut group.clip_to_below,
+        LayerKind::Filter(filter) => &mut filter.clip_to_below,
     });
     let group = Layer {
         id,
@@ -471,6 +507,7 @@ pub fn ungroup(document: &Document, group: LayerId) -> Result<Vec<Change>, EditE
             match &mut layer.kind {
                 LayerKind::Paint(paint) => paint.clip_to_below = true,
                 LayerKind::Group(group) => group.clip_to_below = true,
+                LayerKind::Filter(filter) => filter.clip_to_below = true,
             }
         }
         Change::InsertLayer {
@@ -496,7 +533,9 @@ pub fn move_to_group(
             Some(LayerKind::Group(content)) => content.children.len().saturating_sub(usize::from(
                 content.children.iter().any(|child| child.id == id),
             )),
-            Some(LayerKind::Paint(_)) => return Err(EditError::NotGroup(group)),
+            Some(LayerKind::Paint(_) | LayerKind::Filter(_)) => {
+                return Err(EditError::NotGroup(group));
+            }
             None => return Err(EditError::NoSuchLayer(group)),
         },
         None => {
@@ -523,7 +562,7 @@ fn contains(layer: &Layer, id: LayerId) -> bool {
             .children
             .iter()
             .any(|child| child.id == id || contains(child, id)),
-        LayerKind::Paint(_) => false,
+        LayerKind::Paint(_) | LayerKind::Filter(_) => false,
     }
 }
 
@@ -533,7 +572,7 @@ pub fn siblings(document: &Document, parent: Option<LayerId>) -> Option<&[Layer]
         None => Some(&document.layers),
         Some(id) => match &document.layer(id)?.kind {
             LayerKind::Group(group) => Some(&group.children),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         },
     }
 }
@@ -681,6 +720,7 @@ fn canvas_change(document: &Document, size: [u32; 2], op: Op) -> Vec<Change> {
                     op: op.clone(),
                 }),
                 LayerKind::Group(group) => each_paint(&group.children, changes, op),
+                LayerKind::Filter(_) => {}
             }
         }
     }

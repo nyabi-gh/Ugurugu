@@ -12,12 +12,18 @@
 //! opacity. Clipped layers whose base is not shown are left out, and a
 //! hidden clipped layer does not change the base, as in 2.2.13.
 //!
+//! A filter layer changes what is put together below it on its surface; it
+//! is no base, so what is clipped after it is cut to the base below it.
+//!
 //! A plan is made for one frame: an animation folder shows only the child
 //! exposed then, and a keyed layer is moved by its pose and its groups'
 //! poses then. Groups pass their poses on to the layers in them, so every
 //! render puts moved layer surfaces together the same way.
 
+use std::sync::Arc;
+
 use ugu_core::document::{Document, Layer, LayerId, LayerKind};
+use ugu_core::filter::{Effect, Kernel};
 use ugu_core::motion::frame_in_cycle;
 use ugu_core::ops::{Affine, Blend, Op, Wobble};
 use ugu_core::store::Store;
@@ -55,6 +61,15 @@ pub enum Step {
     End(LayerId, Composite),
     /// Puts a paint layer's surface over the current one.
     Paint(LayerId, Composite),
+    /// Changes the current surface with a filter layer.
+    Filter(LayerId, Composite, Filter),
+}
+
+/// A filter layer's effect, and its kernel for the plan's surface size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filter {
+    pub effect: Arc<Effect>,
+    pub kernel: Arc<Kernel>,
 }
 
 /// Which layers a tool that reads the frame sees.
@@ -160,7 +175,9 @@ impl RenderPlan {
             .reduce(|inner, outer| inner.then(outer));
         // As without its opacity, so without the keys' too.
         plan.add_one(layer, Composite::PLAIN, document, false, outer);
-        if let Some(Step::Paint(_, composite) | Step::End(_, composite)) = plan
+        if let Some(
+            Step::Paint(_, composite) | Step::End(_, composite) | Step::Filter(_, composite, _),
+        ) = plan
             .steps
             .iter_mut()
             .rev()
@@ -187,6 +204,14 @@ impl RenderPlan {
                     Step::Begin(id) => Step::Begin(*id),
                     Step::End(id, composite) => Step::End(*id, scale(composite)),
                     Step::Paint(id, composite) => Step::Paint(*id, scale(composite)),
+                    Step::Filter(id, composite, filter) => Step::Filter(
+                        *id,
+                        *composite,
+                        Filter {
+                            effect: filter.effect.clone(),
+                            kernel: Arc::new(filter.effect.kernel(shrink)),
+                        },
+                    ),
                 })
                 .collect(),
             ..self.clone()
@@ -223,14 +248,12 @@ impl RenderPlan {
     }
 
     fn shown(&self, layer: &Layer, references: bool) -> bool {
-        let (opacity, paint) = match &layer.kind {
-            LayerKind::Paint(paint) => (paint.opacity, true),
-            LayerKind::Group(group) => (group.opacity, false),
-        };
+        // A tool reading the marked layers reads filters only when marked.
+        let own = !matches!(layer.kind, LayerKind::Group(_));
         layer.visible
-            && opacity > 0.0
+            && layer.opacity() > 0.0
             && !(self.purpose == Purpose::Export && layer.reference)
-            && !(references && paint && !layer.reference)
+            && !(references && own && !layer.reference)
     }
 
     /// Adds `layers`, held by groups that move them by `outer`.
@@ -243,10 +266,20 @@ impl RenderPlan {
     ) {
         let mut has_base = false;
         for layer in layers {
-            let (blend, opacity, clipped) = match &layer.kind {
-                LayerKind::Paint(paint) => (paint.blend, paint.opacity, paint.clip_to_below),
-                LayerKind::Group(group) => (group.blend, group.opacity, group.clip_to_below),
-            };
+            let (blend, opacity, clipped) = (layer.blend(), layer.opacity(), layer.clip_to_below());
+            if let LayerKind::Filter(_) = layer.kind {
+                // No base, so it neither makes one nor loses one.
+                if self.shown(layer, references) && (!clipped || has_base) {
+                    let composite = Composite {
+                        blend,
+                        opacity,
+                        clipped,
+                        moved: None,
+                    };
+                    self.add_one(layer, composite, document, references, outer);
+                }
+                continue;
+            }
             if !self.shown(layer, references) {
                 if !clipped {
                     has_base = false;
@@ -306,6 +339,12 @@ impl RenderPlan {
                 self.add(&shown, document, references, moved);
                 self.steps.push(Step::End(layer.id, composite));
             }
+            LayerKind::Filter(filter) => {
+                let effect = Arc::new(filter.effect.clone());
+                let kernel = Arc::new(effect.kernel(1));
+                self.steps
+                    .push(Step::Filter(layer.id, composite, Filter { effect, kernel }));
+            }
         }
     }
 }
@@ -316,6 +355,7 @@ fn collect_paint(layers: &[Layer], out: &mut Vec<LayerId>) {
         match &layer.kind {
             LayerKind::Paint(_) => out.push(layer.id),
             LayerKind::Group(group) => collect_paint(&group.children, out),
+            LayerKind::Filter(_) => {}
         }
     }
 }
@@ -390,6 +430,7 @@ mod tests {
         match &mut layer.kind {
             LayerKind::Paint(paint) => paint.clip_to_below = true,
             LayerKind::Group(group) => group.clip_to_below = true,
+            LayerKind::Filter(filter) => filter.clip_to_below = true,
         }
         layer
     }
@@ -476,6 +517,79 @@ mod tests {
                 Step::End(LayerId(11), normal(true)),
             ]
         );
+    }
+
+    fn filter(id: u32) -> Layer {
+        use ugu_core::filter::{Effect, Screentone, ToneShape};
+        Layer {
+            id: LayerId(id),
+            name: format!("{id}"),
+            visible: true,
+            reference: false,
+            locked: false,
+            kind: LayerKind::Filter(ugu_core::document::FilterLayer {
+                opacity: 1.0,
+                blend: Blend::Normal,
+                clip_to_below: false,
+                keys: Default::default(),
+                effect: Effect::Screentone(Screentone {
+                    shape: ToneShape::Dot,
+                    size: 8,
+                    angle: 0,
+                    ink: ugu_core::ops::Rgba8([0, 0, 0, 255]),
+                    paper: None,
+                }),
+            }),
+        }
+    }
+
+    /// Each step as a paint layer's or a filter's id, and whether clipped.
+    fn put_together(layers: Vec<Layer>) -> Vec<(u32, bool)> {
+        RenderPlan::new(&document(layers), Purpose::Display, 0)
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Paint(id, composite) | Step::Filter(id, composite, _) => {
+                    Some((id.0, composite.clipped))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_filter_is_no_base_and_hiding_it_keeps_the_base() {
+        // Clipped layers after a filter are cut to the base below it.
+        assert_eq!(
+            put_together(vec![paint(1), filter(2), clipped(paint(3))]),
+            [(1, false), (2, false), (3, true)]
+        );
+        assert_eq!(
+            put_together(vec![paint(1), hidden(filter(2)), clipped(paint(3))]),
+            [(1, false), (3, true)]
+        );
+        // Without a base, a clipped filter and what follows are left out.
+        assert_eq!(
+            put_together(vec![filter(1), clipped(filter(2)), clipped(paint(3))]),
+            [(1, false)]
+        );
+        assert_eq!(
+            put_together(vec![paint(1), clipped(filter(2))]),
+            [(1, false), (2, true)]
+        );
+    }
+
+    #[test]
+    fn a_scaled_plan_shrinks_its_filters() {
+        let plan = RenderPlan::new(&document(vec![paint(1), filter(2)]), Purpose::Display, 0);
+        let cell = |plan: &RenderPlan| match &plan.steps[1] {
+            Step::Filter(_, _, filter) => match *filter.kernel {
+                ugu_core::filter::Kernel::Tone { cell, .. } => cell,
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        };
+        assert_eq!(cell(&plan), 4 * cell(&plan.scaled(4)));
     }
 
     #[test]
@@ -583,7 +697,7 @@ mod tests {
                     assert!(composite.moved.is_none(), "groups pass their moves on");
                     None
                 }
-                Step::Begin(_) => None,
+                Step::Begin(_) | Step::Filter(..) => None,
             })
             .collect()
     }

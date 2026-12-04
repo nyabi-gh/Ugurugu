@@ -128,6 +128,11 @@ impl LayerRevisions {
                     self.layers.insert(after.id, next_revision());
                 }
             }
+            (LayerKind::Filter(old), LayerKind::Filter(new)) => {
+                if old.effect != new.effect {
+                    self.layers.insert(after.id, next_revision());
+                }
+            }
             (LayerKind::Group(old), LayerKind::Group(new)) => {
                 for child in &new.children {
                     match old.children.iter().find(|each| each.id == child.id) {
@@ -451,6 +456,7 @@ fn operations(layer: &Layer) -> usize {
     match &layer.kind {
         LayerKind::Paint(paint) => count(&paint.ops),
         LayerKind::Group(group) => group.children.iter().map(operations).sum(),
+        LayerKind::Filter(_) => 0,
     }
 }
 

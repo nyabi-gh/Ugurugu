@@ -1099,6 +1099,7 @@ fn paint_outside(layers: &[Layer], id: LayerId) -> bool {
             && match &layer.kind {
                 LayerKind::Paint(_) => true,
                 LayerKind::Group(group) => paint_outside(&group.children, id),
+                LayerKind::Filter(_) => false,
             }
     })
 }
@@ -1116,6 +1117,7 @@ fn top_paint_layer(layers: &[Layer]) -> Option<LayerId> {
     layers.iter().rev().find_map(|layer| match &layer.kind {
         LayerKind::Paint(_) => Some(layer.id),
         LayerKind::Group(group) => top_paint_layer(&group.children),
+        LayerKind::Filter(_) => None,
     })
 }
 

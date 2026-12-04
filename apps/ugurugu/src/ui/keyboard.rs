@@ -804,7 +804,7 @@ fn csp_style_default_shortcuts_act() {
     assert!(window.canvas.session().folder().is_some());
     let cels = |window: &Window| match &window.canvas.session().document().layers[0].kind {
         LayerKind::Group(group) => group.children.len(),
-        LayerKind::Paint(_) => 0,
+        LayerKind::Paint(_) | LayerKind::Filter(_) => 0,
     };
     let before_cels = cels(&window);
     window.key(ctrl | Modifiers::ALT, Key::N);

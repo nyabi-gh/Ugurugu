@@ -175,7 +175,7 @@ impl Document {
         };
         match find_mut(&mut self.layers, parent).map(|layer| &mut layer.kind) {
             Some(LayerKind::Group(group)) => Ok(&mut group.children),
-            Some(LayerKind::Paint(_)) => Err(EditError::NotGroup(parent)),
+            Some(LayerKind::Paint(_) | LayerKind::Filter(_)) => Err(EditError::NotGroup(parent)),
             None => Err(EditError::NoSuchLayer(parent)),
         }
     }
@@ -183,7 +183,7 @@ impl Document {
     fn paint_ops_mut(&mut self, id: LayerId) -> Result<&mut Vec<Op>, EditError> {
         match find_mut(&mut self.layers, id).map(|layer| &mut layer.kind) {
             Some(LayerKind::Paint(paint)) => Ok(&mut paint.ops),
-            Some(LayerKind::Group(_)) => Err(EditError::NotPaintLayer(id)),
+            Some(LayerKind::Group(_) | LayerKind::Filter(_)) => Err(EditError::NotPaintLayer(id)),
             None => Err(EditError::NoSuchLayer(id)),
         }
     }
@@ -196,7 +196,7 @@ fn find(layers: &[Layer], id: LayerId) -> Option<&Layer> {
         }
         match &layer.kind {
             LayerKind::Group(group) => find(&group.children, id),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         }
     })
 }
@@ -208,7 +208,7 @@ fn find_mut(layers: &mut [Layer], id: LayerId) -> Option<&mut Layer> {
         }
         match &mut layer.kind {
             LayerKind::Group(group) => find_mut(&mut group.children, id),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         }
     })
 }
@@ -224,7 +224,7 @@ fn position(
         }
         match &layer.kind {
             LayerKind::Group(group) => position(&group.children, Some(layer.id), id),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         }
     })
 }

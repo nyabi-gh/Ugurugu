@@ -276,6 +276,82 @@ fn a_lock_reads_back_and_is_left_out_when_unlocked() {
     assert!(!String::from_utf8(document).unwrap().contains("locked"));
 }
 
+fn filter_layer(id: u32, effect: ugu_core::filter::Effect) -> Layer {
+    Layer {
+        id: LayerId(id),
+        name: format!("Filter {id}"),
+        visible: true,
+        reference: false,
+        locked: false,
+        kind: LayerKind::Filter(ugu_core::document::FilterLayer {
+            opacity: 0.5,
+            blend: Blend::Multiply,
+            clip_to_below: false,
+            keys: Default::default(),
+            effect,
+        }),
+    }
+}
+
+#[test]
+fn filter_layers_read_back_and_name_their_feature() {
+    use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, Stop, ToneShape, UNIT};
+    let map = Effect::GradientMap {
+        gradient: Gradient {
+            stops: vec![
+                Stop {
+                    at: 0,
+                    color: Rgba8([0, 0, 64, 255]),
+                },
+                Stop {
+                    at: UNIT / 3,
+                    color: Rgba8([200, 10, 10, 128]),
+                },
+                Stop {
+                    at: UNIT,
+                    color: Rgba8([255, 255, 200, 255]),
+                },
+            ],
+        },
+        quantize: Quantize::PerSegment(3),
+        dither: Dither::Crosshatch,
+    };
+    let tone = Effect::Screentone(Screentone {
+        shape: ToneShape::Cross,
+        size: 12,
+        angle: -30,
+        ink: Rgba8([0, 0, 0, 255]),
+        paper: None,
+    });
+    let mut document = sample_as_saved();
+    document.layers.push(filter_layer(90, map));
+    let LayerKind::Group(group) = &mut document.layers[1].kind else {
+        panic!("the second layer is the group");
+    };
+    group.children.push(filter_layer(91, tone));
+    let bytes = written(&document);
+    assert!(
+        manifest_of(&bytes).ends_with(r#""required":["filter-layer"]}"#),
+        "{}",
+        manifest_of(&bytes)
+    );
+    assert_eq!(read_bytes(bytes).unwrap().0, document);
+    // Settings outside the limits are refused.
+    let LayerKind::Filter(filter) = &mut document.layers.last_mut().unwrap().kind else {
+        unreachable!();
+    };
+    let Effect::GradientMap { quantize, .. } = &mut filter.effect else {
+        unreachable!();
+    };
+    *quantize = Quantize::Overall(65);
+    assert!(matches!(
+        read_bytes(written(&document)),
+        Err(ReadError::Invalid(
+            ugu_core::document::DocumentError::Filter(LayerId(90))
+        ))
+    ));
+}
+
 #[test]
 fn the_same_document_writes_the_same_bytes() {
     let document = sample();
@@ -1054,7 +1130,7 @@ fn first_paint(document: &mut Document) -> &mut PaintLayer {
         .iter_mut()
         .find_map(|layer| match &mut layer.kind {
             LayerKind::Paint(paint) => Some(paint),
-            LayerKind::Group(_) => None,
+            LayerKind::Group(_) | LayerKind::Filter(_) => None,
         })
         .expect("the sample has a paint layer")
 }

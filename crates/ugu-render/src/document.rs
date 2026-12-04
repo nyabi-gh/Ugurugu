@@ -504,9 +504,9 @@ impl DocumentRenderer {
         surface
     }
 
-    /// Paint layer `id`'s own pixels on frame 0, drawn smaller by a whole
-    /// factor so that they fit in `fit`; `None` for a group or a missing
-    /// layer.
+    /// Layer `id`'s own pixels on frame 0, drawn smaller by a whole factor
+    /// so that they fit in `fit`; `None` for a filter, which has none, or a
+    /// missing layer.
     pub fn thumbnail(&mut self, document: &Document, id: LayerId, fit: [u32; 2]) -> Option<Pixmap> {
         let layer = document.layer(id)?;
         let shrink = (0..2)
@@ -517,6 +517,7 @@ impl DocumentRenderer {
         Some(match &layer.kind {
             LayerKind::Paint(paint) => self.draw_alone(document, 0, shrink, paint).to_pixmap(),
             LayerKind::Group(_) => self.group_alone(document, layer, shrink.next_power_of_two()),
+            LayerKind::Filter(_) => return None,
         })
     }
 
@@ -2271,7 +2272,7 @@ mod tests {
     fn paint_layer(document: &mut Document) -> &mut PaintLayer {
         match &mut document.layers[0].kind {
             LayerKind::Paint(paint) => paint,
-            LayerKind::Group(_) => unreachable!(),
+            LayerKind::Group(_) | LayerKind::Filter(_) => unreachable!(),
         }
     }
 

@@ -290,6 +290,7 @@ impl Layer {
         match &self.kind {
             LayerKind::Paint(paint) => &paint.keys,
             LayerKind::Group(group) => &group.keys,
+            LayerKind::Filter(filter) => &filter.keys,
         }
     }
 
@@ -297,6 +298,7 @@ impl Layer {
         match &mut self.kind {
             LayerKind::Paint(paint) => &mut paint.keys,
             LayerKind::Group(group) => &mut group.keys,
+            LayerKind::Filter(filter) => &mut filter.keys,
         }
     }
 
@@ -304,7 +306,7 @@ impl Layer {
     pub fn cels(&self) -> Option<&[Exposure]> {
         match &self.kind {
             LayerKind::Group(group) => group.cels.as_deref(),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         }
     }
 }

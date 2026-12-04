@@ -19,6 +19,9 @@
 //!   everything else, to tell what brushes cost from the rest.
 //! - `ugu-doc outline <in.ugurugu> <out.ugurugu> <one|all> <width>`: gives the
 //!   layer with the most operations, or every paint layer, a white outline.
+//! - `ugu-doc filter <in.ugurugu> <out.ugurugu> <map|tone>`: puts a filter
+//!   layer on top: a three-stop gradient map in four Bayer-dithered bands,
+//!   or a 45° tone of 8-pixel dots on white, to measure what filters cost.
 //! - `ugu-doc outline-live <file.ugurugu> <line|air> <samples per frame>`: what
 //!   drawing on the layer with the most operations costs per frame.
 //! - `ugu-doc gaps <brush id>`: draws rings with an opening with that brush
@@ -91,7 +94,7 @@ use ugu_core::ops::{
 use ugu_core::store::{Asset, Brush, BrushEngine, Mask, Point, Stroke};
 
 const USAGE: &str = "usage: ugu-doc fixture <1-5> <out.ugurugu> | many <operations> <layers> <out.ugurugu> | info <file.ugurugu> \
-     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
+     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | filter <in.ugurugu> <out.ugurugu> <map|tone> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -168,6 +171,7 @@ fn main() -> ExitCode {
             .parse()
             .map_err(|_| USAGE.to_owned())
             .and_then(|width| outline(Path::new(from), Path::new(to), which, width)),
+        ["filter", from, to, which] => filter(Path::new(from), Path::new(to), which),
         ["outline-live", file, engine, per_frame] => per_frame
             .parse()
             .map_err(|_| USAGE.to_owned())
@@ -332,6 +336,7 @@ fn paint_ops<'a>(layers: &'a [Layer], out: &mut Vec<(&'a str, &'a Op)>) {
                 out.extend(paint.ops.iter().map(|op| (layer.name.as_str(), op)))
             }
             LayerKind::Group(group) => paint_ops(&group.children, out),
+            LayerKind::Filter(_) => {}
         }
     }
 }
@@ -342,6 +347,7 @@ fn tree(layers: &[Layer], depth: usize) {
         let (kind, operations) = match &layer.kind {
             LayerKind::Paint(paint) => ("paint", paint.ops.len()),
             LayerKind::Group(group) => ("group", group.children.len()),
+            LayerKind::Filter(_) => ("filter", 0),
         };
         println!(
             "{:indent$}{kind} \"{}\" {operations} {:?} {:.0}%{}{}{}",
@@ -370,6 +376,7 @@ fn count(layers: &[Layer], total: &mut usize, operations: &mut usize) {
         match &layer.kind {
             LayerKind::Paint(paint) => *operations += paint.ops.len(),
             LayerKind::Group(group) => count(&group.children, total, operations),
+            LayerKind::Filter(_) => {}
         }
     }
 }
@@ -492,7 +499,7 @@ fn onion(path: &Path, threads: u16) -> Result<(), String> {
         layers.iter().find_map(|layer| match &layer.kind {
             LayerKind::Group(group) if group.cels.is_some() => Some(layer.id),
             LayerKind::Group(group) => folder(&group.children),
-            LayerKind::Paint(_) => None,
+            LayerKind::Paint(_) | LayerKind::Filter(_) => None,
         })
     }
 
@@ -582,6 +589,7 @@ fn animate(from: &Path, to: &Path, keyed: usize, cels: u32) -> Result<(), String
             match &layer.kind {
                 LayerKind::Paint(_) => out.push(layer.id),
                 LayerKind::Group(group) => paint_ids(&group.children, out),
+                LayerKind::Filter(_) => {}
             }
         }
     }
@@ -824,6 +832,7 @@ fn top_paint(layers: &mut [Layer]) -> Option<&mut PaintLayer> {
         .find_map(|layer| match &mut layer.kind {
             LayerKind::Paint(paint) => Some(paint),
             LayerKind::Group(group) => top_paint(&mut group.children),
+            LayerKind::Filter(_) => None,
         })
 }
 
@@ -832,6 +841,7 @@ fn each_paint(layers: &mut [Layer], visit: &mut impl FnMut(&mut PaintLayer)) {
         match &mut layer.kind {
             LayerKind::Paint(paint) => visit(paint),
             LayerKind::Group(group) => each_paint(&mut group.children, visit),
+            LayerKind::Filter(_) => {}
         }
     }
 }
@@ -1542,6 +1552,7 @@ fn layers(path: &Path, threads: usize) -> Result<(), String> {
                     }
                 }
                 LayerKind::Group(group) => keep_only(&mut group.children, keep),
+                LayerKind::Filter(_) => {}
             }
         }
     }
@@ -1684,6 +1695,7 @@ fn most_operations(document: &mut Document) -> Option<LayerId> {
                     }
                 }
                 LayerKind::Group(group) => visit(&group.children, most),
+                LayerKind::Filter(_) => {}
             }
         }
     }
@@ -1701,6 +1713,7 @@ fn outline(from: &Path, to: &Path, which: &str, width: f32) -> Result<(), String
                     }
                 }
                 LayerKind::Group(group) => set(&mut group.children, only, line),
+                LayerKind::Filter(_) => {}
             }
         }
     }
@@ -1715,6 +1728,47 @@ fn outline(from: &Path, to: &Path, which: &str, width: f32) -> Result<(), String
         color: Rgba8([255, 255, 255, 255]),
     };
     set(&mut document.layers, only, line);
+    document.validate().map_err(|error| error.to_string())?;
+    save(&document, to)
+}
+
+fn filter(from: &Path, to: &Path, which: &str) -> Result<(), String> {
+    use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, Stop, ToneShape, UNIT};
+    let effect = match which {
+        "map" => Effect::GradientMap {
+            gradient: Gradient {
+                stops: vec![
+                    Stop {
+                        at: 0,
+                        color: Rgba8([20, 12, 40, 255]),
+                    },
+                    Stop {
+                        at: UNIT / 2,
+                        color: Rgba8([200, 70, 60, 255]),
+                    },
+                    Stop {
+                        at: UNIT,
+                        color: Rgba8([250, 240, 200, 255]),
+                    },
+                ],
+            },
+            quantize: Quantize::Overall(4),
+            dither: Dither::Bayer4,
+        },
+        "tone" => Effect::Screentone(Screentone {
+            shape: ToneShape::Dot,
+            size: 8,
+            angle: 45,
+            ink: Rgba8([0, 0, 0, 255]),
+            paper: Some(Rgba8([255, 255, 255, 255])),
+        }),
+        _ => return Err(USAGE.to_owned()),
+    };
+    let mut document = open(from)?;
+    let index = document.layers.len();
+    let (_, changes) =
+        ugu_core::command::add_filter_layer(&document, None, index, "Filter".into(), effect);
+    ugu_core::edit::commit(&mut document, changes).map_err(|error| error.to_string())?;
     document.validate().map_err(|error| error.to_string())?;
     save(&document, to)
 }

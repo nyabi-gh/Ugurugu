@@ -7,6 +7,7 @@
 //! validation checks only what the types cannot: limits, unique ids and the
 //! canvas each paint layer ends on.
 
+use crate::filter::Effect;
 use crate::keys::{Exposure, Keys};
 use crate::ops::{Blend, Motion, Op, PaintLayer, Rgba8, Wobble};
 use crate::store::{Store, StoreError};
@@ -69,6 +70,18 @@ pub struct Layer {
 pub enum LayerKind {
     Paint(PaintLayer),
     Group(Group),
+    Filter(FilterLayer),
+}
+
+/// Changes what the layers below it in its group put together, without
+/// pixels of its own. Its keys fade it; their moves change nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterLayer {
+    pub opacity: f32,
+    pub blend: Blend,
+    pub clip_to_below: bool,
+    pub keys: Keys,
+    pub effect: Effect,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +102,7 @@ impl Layer {
         match &self.kind {
             LayerKind::Paint(paint) => paint.clip_to_below,
             LayerKind::Group(group) => group.clip_to_below,
+            LayerKind::Filter(filter) => filter.clip_to_below,
         }
     }
 
@@ -96,6 +110,7 @@ impl Layer {
         match &self.kind {
             LayerKind::Paint(paint) => paint.opacity,
             LayerKind::Group(group) => group.opacity,
+            LayerKind::Filter(filter) => filter.opacity,
         }
     }
 
@@ -103,6 +118,7 @@ impl Layer {
         match &self.kind {
             LayerKind::Paint(paint) => paint.blend,
             LayerKind::Group(group) => group.blend,
+            LayerKind::Filter(filter) => filter.blend,
         }
     }
 }
@@ -132,6 +148,8 @@ pub enum DocumentError {
     /// Keys or exposures are out of order, past the last frame or outside
     /// the limits, or an exposure shows a layer outside its folder.
     Animation(LayerId),
+    /// A filter's settings are outside the limits.
+    Filter(LayerId),
     Store(StoreError),
 }
 
@@ -158,6 +176,7 @@ impl std::fmt::Display for DocumentError {
             Self::MissingData(id) => write!(f, "layer {} refers to data that is not stored", id.0),
             Self::Transform(id) => write!(f, "layer {} has a transform that is not finite", id.0),
             Self::Animation(id) => write!(f, "layer {} has invalid keys or exposures", id.0),
+            Self::Filter(id) => write!(f, "filter layer {} is outside the limits", id.0),
             Self::OutlineWidth(id, width) => {
                 write!(f, "layer {} has outline width {width}", id.0)
             }
@@ -300,6 +319,12 @@ impl Walk<'_> {
                     self.layers(&group.children, depth + 1)?;
                 }
                 LayerKind::Paint(paint) => self.paint(layer.id, paint)?,
+                LayerKind::Filter(filter) => {
+                    check_opacity(layer.id, filter.opacity)?;
+                    if !filter.effect.is_valid() {
+                        return Err(DocumentError::Filter(layer.id));
+                    }
+                }
             }
         }
         Ok(())

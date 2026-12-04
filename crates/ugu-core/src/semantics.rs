@@ -310,6 +310,7 @@ impl World {
         match &layers.first().expect("a layer").kind {
             LayerKind::Paint(paint) => paint.final_size(),
             LayerKind::Group(group) => self.size_of(&group.children),
+            LayerKind::Filter(_) => self.size_of(&layers[1..]),
         }
     }
 
@@ -318,10 +319,20 @@ impl World {
     fn children(&self, layers: &[Layer], frame: u32, shift: [i32; 2], result: &mut Surface) {
         let mut base: Option<(Surface, f32)> = None;
         for layer in layers {
-            let (blend, opacity, clipped) = match &layer.kind {
-                LayerKind::Paint(paint) => (paint.blend, paint.opacity, paint.clip_to_below),
-                LayerKind::Group(group) => (group.blend, group.opacity, group.clip_to_below),
-            };
+            let (blend, opacity, clipped) = (layer.blend(), layer.opacity(), layer.clip_to_below());
+            if let LayerKind::Filter(filter) = &layer.kind {
+                if layer.visible && opacity > 0.0 {
+                    let cut = match (&base, clipped) {
+                        (_, false) => None,
+                        (Some(base), true) => Some(base),
+                        (None, true) => continue,
+                    };
+                    filtered(&filter.effect, blend, opacity, cut, result);
+                }
+                // Not a base: what is clipped after it is cut to the base
+                // below it.
+                continue;
+            }
             if !layer.visible || opacity <= 0.0 {
                 if !clipped {
                     base = None;
@@ -346,6 +357,7 @@ impl World {
                     self.children(&shown, frame, shift, &mut surface);
                     surface
                 }
+                LayerKind::Filter(_) => unreachable!("handled above"),
             };
             if clipped {
                 let Some((base, base_opacity)) = &base else {
@@ -362,6 +374,36 @@ impl World {
                 base = Some((image, opacity));
             }
         }
+    }
+}
+
+/// `result` changed by `effect`: its colour blended over each pixel with
+/// `mode`, then mixed in by `opacity` (times the base's alpha and opacity
+/// when cut to `base`), keeping each pixel's alpha.
+fn filtered(
+    effect: &crate::filter::Effect,
+    mode: Blend,
+    opacity: f32,
+    base: Option<&(Surface, f32)>,
+    result: &mut Surface,
+) {
+    let kernel = effect.kernel(1);
+    let width = result.size[0];
+    for (index, pixel) in result.pixels.iter_mut().enumerate() {
+        let (x, y) = (index as u32 % width, index as u32 / width);
+        let bytes = pixel.map(|c| (c * 255.0).round() as u8);
+        let made = kernel.apply(x, y, bytes).map(|c| f32::from(c) / 255.0);
+        let mut changed = match mode {
+            Blend::Normal => made,
+            _ => blend_over(mode, made, *pixel),
+        };
+        changed[3] = pixel[3];
+        let share = opacity
+            * base.map_or(1.0, |(base, base_opacity)| {
+                base.pixels[index][3] * base_opacity
+            });
+        *pixel =
+            std::array::from_fn(|c| pixel[c] + (changed[c].min(changed[3]) - pixel[c]) * share);
     }
 }
 
@@ -779,6 +821,128 @@ fn a_group_is_drawn_on_its_own_surface() {
         CLEAR,
     );
     assert_eq!([multiplied.at(0, 0), multiplied.at(1, 0)], [black, black]);
+}
+
+/// A filter layer mapping lightness from black to white over `colors`.
+fn map_filter(
+    id: u32,
+    colors: [[u8; 4]; 2],
+    update: impl FnOnce(&mut crate::document::FilterLayer),
+) -> Layer {
+    use crate::filter::{Dither, Effect, Gradient, Quantize, Stop, UNIT};
+    let mut filter = crate::document::FilterLayer {
+        opacity: 1.0,
+        blend: Blend::Normal,
+        clip_to_below: false,
+        keys: Default::default(),
+        effect: Effect::GradientMap {
+            gradient: Gradient {
+                stops: vec![
+                    Stop {
+                        at: 0,
+                        color: Rgba8(colors[0]),
+                    },
+                    Stop {
+                        at: UNIT,
+                        color: Rgba8(colors[1]),
+                    },
+                ],
+            },
+            quantize: Quantize::Smooth,
+            dither: Dither::None,
+        },
+    };
+    update(&mut filter);
+    Layer {
+        id: LayerId(id),
+        name: String::new(),
+        visible: true,
+        reference: false,
+        locked: false,
+        kind: LayerKind::Filter(filter),
+    }
+}
+
+/// Maps black to red and white to blue.
+const RED_TO_BLUE: [[u8; 4]; 2] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+
+#[test]
+fn a_filter_changes_what_is_below_it_in_its_group_and_keeps_alpha() {
+    let mut world = World::default();
+    let white = world.stroke([0, 0, 1, 1], [1.0; 4]);
+    let faint = world.stroke([1, 0, 2, 1], [0.0, 0.0, 0.0, 0.5]);
+    let after = world.stroke([2, 0, 3, 1], [1.0; 4]);
+    let layers = [
+        shown(1, &[white, faint], [4, 1]),
+        map_filter(2, RED_TO_BLUE, |_| {}),
+        shown(3, &[after], [4, 1]),
+    ];
+    let result = world.tree(&layers, 0, CLEAR);
+    assert_eq!(result.at(0, 0), BLUE);
+    // Black at half alpha maps to red at half alpha.
+    assert_eq!(result.at(1, 0), [0.5, 0.0, 0.0, 0.5]);
+    // Above the filter and outside what is drawn, nothing changes.
+    assert_eq!(result.at(2, 0), [1.0; 4]);
+    assert_eq!(result.at(3, 0), CLEAR);
+    // In a group, it reaches only the group's layers.
+    let group = Layer {
+        id: LayerId(10),
+        name: String::new(),
+        visible: true,
+        reference: false,
+        locked: false,
+        kind: LayerKind::Group(Group {
+            opacity: 1.0,
+            blend: Blend::Normal,
+            clip_to_below: false,
+            children: vec![map_filter(2, RED_TO_BLUE, |_| {})],
+            cels: None,
+            keys: Default::default(),
+        }),
+    };
+    let result = world.tree(&[shown(1, &[white], [4, 1]), group], 0, CLEAR);
+    assert_eq!(result.at(0, 0), [1.0; 4]);
+}
+
+#[test]
+fn a_filter_fades_by_opacity_and_is_cut_but_is_no_base() {
+    let mut world = World::default();
+    let white = world.stroke([0, 0, 2, 1], [1.0; 4]);
+    let base = world.stroke([0, 0, 1, 1], GREEN);
+    let over = world.stroke([0, 0, 2, 1], [1.0; 4]);
+    let half = world.tree(
+        &[
+            shown(1, &[white], [2, 1]),
+            map_filter(2, RED_TO_BLUE, |filter| filter.opacity = 0.5),
+        ],
+        0,
+        CLEAR,
+    );
+    assert_eq!(half.at(0, 0), [0.5, 0.5, 1.0, 1.0]);
+    // Cut to the green base below it, and the white layer clipped after the
+    // filter is cut to that base too.
+    let layers = [
+        shown(1, &[white], [2, 1]),
+        shown(2, &[base], [2, 1]),
+        map_filter(3, [[0, 0, 0, 255], [0, 0, 0, 255]], |filter| {
+            filter.clip_to_below = true
+        }),
+        clipped(shown(4, &[over], [2, 1])),
+    ];
+    let result = world.tree(&layers, 0, CLEAR);
+    assert_eq!([result.at(0, 0), result.at(1, 0)], [[1.0; 4], [1.0; 4]]);
+    let layers = [
+        shown(1, &[white], [2, 1]),
+        shown(2, &[base], [2, 1]),
+        map_filter(3, [[0, 0, 0, 255], [0, 0, 0, 255]], |filter| {
+            filter.clip_to_below = true
+        }),
+    ];
+    let result = world.tree(&layers, 0, CLEAR);
+    assert_eq!(
+        [result.at(0, 0), result.at(1, 0)],
+        [[0.0, 0.0, 0.0, 1.0], [1.0; 4]]
+    );
 }
 
 #[test]

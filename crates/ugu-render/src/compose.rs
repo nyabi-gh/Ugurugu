@@ -554,7 +554,7 @@ impl Split {
 fn line_of(document: &Document, layer: LayerId) -> Option<Outline> {
     match &document.layer(layer)?.kind {
         LayerKind::Paint(paint) => paint.outline,
-        LayerKind::Group(_) => None,
+        LayerKind::Group(_) | LayerKind::Filter(_) => None,
     }
 }
 
@@ -1276,7 +1276,9 @@ mod tests {
                                 motion,
                             });
                         }
-                        LayerKind::Group(_) => unreachable!("a paint layer"),
+                        LayerKind::Group(_) | LayerKind::Filter(_) => {
+                            unreachable!("a paint layer")
+                        }
                     })
                     .unwrap()
                 })
@@ -1995,11 +1997,14 @@ mod tests {
     #[test]
     fn over_the_budget_the_split_keeps_every_layer_editable() {
         for history in histories().into_iter().chain(animated_histories()) {
-            over_the_budget(history);
+            over_the_budget(history, 0);
         }
     }
 
-    fn over_the_budget(mut history: History) {
+    /// Checks editing each layer of `history` over the budget; after a
+    /// stroke is stamped, `crossing` pixels in a thousand may differ by more
+    /// than a level.
+    fn over_the_budget(mut history: History, crossing: usize) {
         // The layers shown on the frame edited.
         let shown: Vec<LayerId> = RenderPlan::new(history.document(), Purpose::Display, 4)
             .layers
@@ -2051,8 +2056,20 @@ mod tests {
                 })
                 .unwrap();
             // A stamped stroke is within a level, as within the budget.
-            let most = max_difference(&shown, &render(history.document(), 4));
-            assert!(most <= 1, "{layer:?} after a stroke: differs by {most}");
+            let full = render(history.document(), 4);
+            let pixels = (full.width() as usize) * (full.height() as usize);
+            let off = shown
+                .data_as_u8_slice()
+                .chunks(4)
+                .zip(full.data_as_u8_slice().chunks(4))
+                .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 1))
+                .count();
+            assert!(
+                off * 1000 <= pixels * crossing,
+                "{layer:?} after a stroke: {off} pixels differ by more than a level, \
+                 most by {}",
+                max_difference(&shown, &full)
+            );
         }
     }
 
@@ -2366,6 +2383,171 @@ mod tests {
 
     fn animated_histories() -> Vec<History> {
         histories().into_iter().map(animated).collect()
+    }
+
+    /// `history` with filter layers: a dithered gradient map low down, a
+    /// tone clipped to the layer the third layer is clipped to, one in the
+    /// top group if there is one, and a faded tone without paper on top.
+    fn filtered(mut history: History) -> History {
+        use ugu_core::filter::{
+            Dither, Effect, Gradient, Quantize, Screentone, Stop, ToneShape, UNIT,
+        };
+        let map = Effect::GradientMap {
+            gradient: Gradient {
+                stops: vec![
+                    Stop {
+                        at: 0,
+                        color: Rgba8([20, 10, 60, 255]),
+                    },
+                    Stop {
+                        at: UNIT / 2,
+                        color: Rgba8([220, 60, 40, 160]),
+                    },
+                    Stop {
+                        at: UNIT,
+                        color: Rgba8([255, 250, 200, 255]),
+                    },
+                ],
+            },
+            quantize: Quantize::Overall(4),
+            dither: Dither::Bayer4,
+        };
+        let tone = |shape, angle, paper| {
+            Effect::Screentone(Screentone {
+                shape,
+                size: 6,
+                angle,
+                ink: Rgba8([10, 10, 40, 255]),
+                paper,
+            })
+        };
+        let add = |history: &mut History,
+                   parent: Option<LayerId>,
+                   index: usize,
+                   effect: Effect,
+                   change: &dyn Fn(&mut ugu_core::document::FilterLayer)| {
+            let mut added = LayerId(0);
+            history
+                .edit("Add filter", |document| {
+                    let (id, changes) =
+                        command::add_filter_layer(document, parent, index, "f".into(), effect);
+                    added = id;
+                    changes
+                })
+                .unwrap();
+            history
+                .edit("Change filter", |document| {
+                    command::update_layer(document, added, |layer| {
+                        if let LayerKind::Filter(filter) = &mut layer.kind {
+                            change(filter);
+                        }
+                    })
+                    .unwrap()
+                })
+                .unwrap();
+        };
+        let top = history.document().layers.len();
+        let group = history
+            .document()
+            .layers
+            .iter()
+            .rfind(|layer| matches!(layer.kind, LayerKind::Group(_)))
+            .map(|layer| layer.id);
+        add(
+            &mut history,
+            None,
+            top,
+            tone(ToneShape::Dot, 30, None),
+            &|filter| filter.opacity = 0.6,
+        );
+        if let Some(group) = group {
+            add(
+                &mut history,
+                Some(group),
+                1,
+                tone(ToneShape::Line, -45, Some(Rgba8([240, 240, 255, 255]))),
+                &|filter| filter.blend = Blend::Multiply,
+            );
+        }
+        add(
+            &mut history,
+            None,
+            3,
+            tone(ToneShape::Cross, 0, Some(Rgba8([255, 255, 255, 128]))),
+            &|filter| {
+                filter.clip_to_below = true;
+                filter.blend = Blend::Screen;
+            },
+        );
+        add(&mut history, None, 1, map, &|filter| filter.opacity = 0.8);
+        history
+    }
+
+    fn filtered_histories() -> Vec<History> {
+        histories()
+            .into_iter()
+            .chain(animated_histories())
+            .map(filtered)
+            .collect()
+    }
+
+    #[test]
+    fn filter_layers_draw_alike_on_every_path_and_thread_count() {
+        for (history, plain) in filtered_histories()
+            .into_iter()
+            .zip(histories().into_iter().chain(animated_histories()))
+        {
+            let document = history.document();
+            for frame in [0, 3] {
+                let full = render(document, frame);
+                assert!(
+                    full.data_as_u8_slice() != render(plain.document(), frame).data_as_u8_slice(),
+                    "the filters change the frame"
+                );
+                let mut threaded = canvas(document);
+                DocumentRenderer::new(8).render(document, frame, Purpose::Display, &mut threaded);
+                assert!(threaded.data_as_u8_slice() == full.data_as_u8_slice());
+                let mut streamed = canvas(document);
+                let mut renderer = DocumentRenderer::new(4);
+                renderer.set_surface_budget(0);
+                renderer.render(document, frame, Purpose::Display, &mut streamed);
+                assert!(
+                    streamed.data_as_u8_slice() == full.data_as_u8_slice(),
+                    "frame {frame} streamed: differs by {}",
+                    max_difference(&streamed, &full)
+                );
+                let mut exported = canvas(document);
+                DocumentRenderer::new(2).render(document, frame, Purpose::Export, &mut exported);
+                assert!(exported.data_as_u8_slice() == full.data_as_u8_slice());
+                for layer in RenderPlan::new(document, Purpose::Display, frame)
+                    .layers
+                    .iter()
+                    .map(|(id, _)| *id)
+                {
+                    let (split, display) = split(&history, layer, frame);
+                    assert!(display.data_as_u8_slice() == full.data_as_u8_slice());
+                    let mut pieces = canvas(document);
+                    let [w, h] = document.canvas;
+                    for rect in [[0, 0, w, h / 3], [0, h / 3, w / 2, h], [w / 2, h / 3, w, h]] {
+                        composite(&split, &[], rect, &mut pieces);
+                    }
+                    assert!(
+                        pieces.data_as_u8_slice() == full.data_as_u8_slice(),
+                        "{layer:?} frame {frame}: differs by {}",
+                        max_difference(&pieces, &full)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn over_the_budget_the_split_keeps_layers_under_filters_editable() {
+        // A filter that bands or inks turns a level the stamp is off by
+        // into a band where it crosses a threshold, at a few pixels.
+        for history in filtered_histories() {
+            over_the_budget(history, 1);
+        }
     }
 
     #[test]

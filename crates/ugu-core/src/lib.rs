@@ -10,6 +10,7 @@ pub mod clip;
 pub mod command;
 pub mod document;
 pub mod edit;
+pub mod filter;
 pub mod history;
 pub mod keys;
 pub mod motion;

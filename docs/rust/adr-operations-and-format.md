@@ -120,6 +120,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 획 `brush` | `engine`(`line`·`airbrush`·`spray`·`pixel`), `tip`(`round`·`square`), `opacity`, `flow`, `hardness`, `spacing`, `scatter`, `particle_size`, `density`, `opacity_dynamics`, `size_jitter`, `animated_jitter`, `antialias` | M4-6 | 2.2.13 `BrushSettings`의 모든 필드. `pixel`은 M5-16 픽셀 연필 |
 | 문서·레이어·`isolated`의 `wobble` | `amount`, `style`(`classic`·`smooth`·`stepped`), `poses`, `detail`, `linked`, `randomness`, `broken`, `break_amount`, `break_range` | M2(`style`), M4-7(나머지) | 2.2.13 `MotionSettings`. `poses`는 1~60을 그대로 두고 렌더할 때 프레임 수로 줄인다 |
 | 문서 | `pixel` | M6-17 | 문서 단위 픽셀 모드(decisions.md 픽셀 모드). 꺼져 있으면 쓰지 않으므로 그 파일의 바이트는 전과 같다. render revision은 그대로 |
+| 레이어 | `filter` | 필터 레이어 | `paint`·`group` 대신 둔다. `opacity`, `blend`, `clip_to_below`, `keys`(없으면 생략)와 `gradient_map`·`screentone` 중 하나. `gradient_map`은 `stops`(2~32개, 자리 순, `at`은 0~65536 정수, `color`는 `#rrggbbaa`), `quantize`(`"smooth"`, `{"overall": 2~64}`, `{"per_segment": 1~32}`), `dither`(`none`·`checker`·`lines`·`diagonal`·`crosshatch`·`halftone`·`bayer2`·`bayer4`·`bayer8`). `screentone`은 `shape`(`dot`·`square`·`line`·`cross`·`bayer`), `size`(2~64), `angle`(-90~90 정수 도), `ink`, `paper`(`null`이면 종이 없음). 의미는 decisions.md 4절, 이름은 manifest `required`의 `"filter-layer"`(8절) |
 | 문서 | `active_layer` | M6(2절 23) | 저장할 때 편집하던 페인트 레이어 id. 선택 필드이고, 열 때 페인트 레이어가 아니면 무시한다. 프레임은 저장하지 않는다(2.2.13과 같음). API는 `ugu_io::write_with`·`read_with`·`save_with` |
 
 그 밖의 검증 한도(`ugu_core::document::limits`): 레이어 256개, 그룹 깊이 9단계(2.2.13 파일을 받으려고 8에서 올림, ugu-import.md 2절 3), 연산 20,000개, section 깊이 16단계, 캔버스 한 변 1~4096, 프레임 2~240(`limits::FRAMES`, 3.3.0부터이고 3.2 이하는 60). 저장소(`ugu_core::store`): mask는 0~4096 안, 이미지 화소 합 4096²×64. 읽기(`ugu_io::read::limits`): 획 20,000개, mask 40,000개, 이미지 20,000개, 파일 길이 약 223MiB.
@@ -141,7 +142,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `paint`·`group` | `keys` | `"keys"` | `pivot`(문서 px [x, y]), `keys`(프레임 순): `frame`(0 ≤ frame < 문서 프레임 수, 프레임마다 하나), `offset`(px, ±32767), `rotation`(도, 시계 방향, ±3600), `scale`(0.05~20), `flip`(켜졌을 때만 씀), `opacity`(0~1, 레이어 불투명도에 곱함, 1이면 쓰지 않음, 3.3.0), `ease`(`linear`·`smooth`·`hold`, 이 키에서 다음 키까지) |
 | `group` | `cels` | `"cels"` | 애니메이션 폴더의 노출표(프레임 순): `frame`, `cel`(그 그룹의 바로 아래 자식 id, `null`은 빈 프레임). 다음 노출 전까지 유지, 첫 노출 전 프레임은 마지막 노출 |
 
-3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을 더했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip` 아홉이다.
+3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 필터 레이어가 `filter-layer`를 더했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip`·`filter-layer` 열이다.
 
 | `required` | 넣는 때 | 그 이름을 모르는 판이 읽으면(`format.rs` 주석) |
 |---|---|---|
@@ -152,5 +153,6 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `"layer-outline"` | 페인트 레이어 하나라도 `outline`이 있을 때(그룹 안 포함). 필드는 `{ width: 1~250, color: "#rrggbbaa" }` | 외곽선을 빼고 그린다 |
 | `"layer-lock"` | 레이어 하나라도 `locked: true`일 때(그룹 안 포함) | 3.7.1 이하는 모르는 필드라 손상된 파일로 본다 |
 | `"image-tip"` | 저장되는 획 하나라도 `tip`이 `image`일 때 | 3.7.1 이하는 모르는 값이라 손상된 파일로 본다 |
+| `"filter-layer"` | 레이어 하나라도 `filter`일 때(그룹 안 포함) | 3.7 이하는 모르는 필드라 손상된 파일로 본다 |
 
 키가 있는 레이어의 화소는 그 프레임의 자세를 중심에 대해 크기·반전 → 회전 → 이동 순으로 적용한 위치에 그린다. 그룹의 키는 안의 레이어마다 자기 키 뒤에 곱한다(그룹 결과를 재샘플하지 않음). 검증 위반은 `DocumentError::Animation`이다.
