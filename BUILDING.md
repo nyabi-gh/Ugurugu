@@ -192,9 +192,13 @@ To keep a development run apart from `~/.config/ugurugu/3` and
 `~/.local/state/ugurugu/3`, set `UGURUGU_SETTINGS_PATH`,
 `UGURUGU_RECOVERY_PATH` and `UGURUGU_LOG_PATH`.
 
-The package is a Velopack AppImage, built on Ubuntu 22.04 for its glibc.
-`vpk` needs .NET 10 and `mksquashfs` (`squashfs-tools`); the smoke run needs
-an X server (`xvfb-run`) and the X11 client libraries:
+The package is a Velopack AppImage, built on Ubuntu 22.04 for its glibc. It
+carries the X11 and keyboard libraries that not every system has, copied
+from the build system (`LINUX_LIBRARIES` in `tools/package_unix.py`), so
+that system needs them installed (`libxcursor1`, `libxi6`,
+`libxkbcommon-x11-0`). `vpk` needs .NET 10 and `mksquashfs`
+(`squashfs-tools`); the smoke run needs an X server (`xvfb-run`) and checks
+that the run took those libraries from the package:
 
 ```sh
 python3 tools/package_unix.py linux target/release/ugurugu artifacts

@@ -9,6 +9,9 @@ tools/package_smoke.ps1 does for the Windows setup. Neither updates: that was tr
     python3 tools/package_smoke_unix.py macos artifacts/Ugurugu-3.7.0-macOS-arm64.dmg WORK
     python3 tools/package_smoke_unix.py linux artifacts/Ugurugu-3.7.0-Linux-x64.AppImage WORK
 
+On Linux it also checks, with the loader's `LD_DEBUG`, that the libraries
+the AppImage carries are the ones the run opened.
+
 `--notarized` also asks Gatekeeper to accept the disk image and the app
 and checks that both carry a stapled ticket.
 
@@ -27,6 +30,8 @@ import subprocess
 import sys
 import time
 
+from package_unix import LINUX_LIBRARIES
+
 APP = "Ugurugu 3.app"
 MACOS_FILES = [
     "Contents/Info.plist",
@@ -39,7 +44,14 @@ MACOS_FILES = [
     "Contents/Resources/sq.version",
     "Contents/_CodeSignature/CodeResources",
 ]
-LINUX_FILES = ["LICENSE.txt", "THIRD_PARTY_NOTICES.txt", "UpdateNix", "sq.version", "ugurugu"]
+LINUX_FILES = [
+    "LICENSE.txt",
+    "THIRD_PARTY_NOTICES.txt",
+    "UpdateNix",
+    "sq.version",
+    "ugurugu",
+    *(f"lib/{name}" for name in LINUX_LIBRARIES),
+]
 READY = "selected GPU adapter"
 
 
@@ -94,6 +106,28 @@ def unpack_linux(package: pathlib.Path, work: pathlib.Path) -> list[str]:
     return [str(root / "AppRun")]
 
 
+def check_carried_libraries(loads: pathlib.Path, root: pathlib.Path) -> None:
+    """Each library the AppImage carries that the run opened came from it,
+    even where the system has its own copy: X11's keyboard library, which
+    the app opens on X11, at least."""
+    carried = root / "usr" / "bin" / "lib"
+    opened = {}
+    for record in loads.glob("ld.*"):
+        for line in record.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "calling init:" in line:
+                path = pathlib.Path(line.split("calling init:", 1)[1].strip())
+                opened.setdefault(path.name, set()).add(path.parent)
+    if "libxkbcommon-x11.so.0" not in opened:
+        raise SystemExit("The run did not open libxkbcommon-x11.so.0; run it on X11")
+    elsewhere = [
+        f"{name} from {', '.join(map(str, sorted(folders)))}"
+        for name, folders in sorted(opened.items())
+        if name in LINUX_LIBRARIES and folders != {carried}
+    ]
+    if elsewhere:
+        raise SystemExit("Libraries the AppImage carries came from elsewhere: " + "; ".join(elsewhere))
+
+
 def wait_until_ready(process: subprocess.Popen, logs: pathlib.Path, seconds: int) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -134,6 +168,10 @@ def main() -> None:
         UGURUGU_RECOVERY_PATH=str(work / "recovery"),
         UGURUGU_LOG_PATH=str(logs),
     )
+    loads = work / "loads"
+    if args.system == "linux":
+        loads.mkdir()
+        environment.update(LD_DEBUG="libs", LD_DEBUG_OUTPUT=str(loads / "ld"))
     print("Running", flush=True)
     process = subprocess.Popen(command, env=environment)
     wait_until_ready(process, logs, args.start_seconds)
@@ -157,6 +195,8 @@ def main() -> None:
     ]
     if problems:
         raise SystemExit("The run left crash records or errors: " + "; ".join(problems))
+    if args.system == "linux":
+        check_carried_libraries(loads, work / "squashfs-root")
     print("Unpack and run passed")
 
 

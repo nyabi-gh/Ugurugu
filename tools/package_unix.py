@@ -28,6 +28,7 @@ import sys
 import tempfile
 
 import macos_app
+import third_party_notices
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TITLE = "Ugurugu 3"
@@ -40,6 +41,27 @@ TARGETS = {
         # For trying the package in an arm64 container; not released.
         "linux-arm64": "aarch64-unknown-linux-gnu",
     },
+}
+# What the app opens at run time on X11 and Wayland that AppImage's
+# excludelist does not count on every system, and what those need in turn:
+# the AppImage carries them in `lib`, where the executable's RPATH looks
+# first (apps/ugurugu/build.rs). Without them the app ended at start on
+# systems that lack them (docs/rust/decisions.md section 10).
+LINUX_LIBRARIES = [
+    "libXcursor.so.1",
+    "libXext.so.6",
+    "libXfixes.so.3",
+    "libXi.so.6",
+    "libXrender.so.1",
+    "libxcb-xkb.so.1",
+    "libxkbcommon-x11.so.0",
+    "libxkbcommon.so.0",
+]
+# What those may need from the system: on AppImage's excludelist.
+LINUX_SYSTEM = {"libc.so.6", "libX11.so.6", "libxcb.so.1", "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1"}
+MULTIARCH = {
+    "x86_64-unknown-linux-gnu": "x86_64-linux-gnu",
+    "aarch64-unknown-linux-gnu": "aarch64-linux-gnu",
 }
 # The names on the release page; Velopack names them by package ID alone.
 SHOWN = {
@@ -121,13 +143,43 @@ def make_disk_image(portable: pathlib.Path, image: pathlib.Path, args: argparse.
         run("xcrun", "stapler", "staple", image)
 
 
+def needed(library: pathlib.Path) -> list[str]:
+    dynamic = subprocess.run(["readelf", "-d", str(library)], check=True, capture_output=True, encoding="utf-8").stdout
+    return [line.split("[", 1)[1].split("]", 1)[0] for line in dynamic.splitlines() if "(NEEDED)" in line]
+
+
+def library_notice(library: pathlib.Path) -> str:
+    """The copyright file of the Debian package that installed `library`."""
+    owner = subprocess.run(["dpkg", "-S", str(library)], check=True, capture_output=True, encoding="utf-8").stdout
+    package = owner.split(":", 1)[0]
+    copyright = pathlib.Path("/usr/share/doc") / package / "copyright"
+    return third_party_notices.section(
+        f"{library.name} ({package})",
+        "From the build system's package, carried in the AppImage's lib folder.\n\n"
+        + third_party_notices.read(copyright),
+    )
+
+
 def stage_linux(executable: pathlib.Path, staging: pathlib.Path, target: str) -> pathlib.Path:
     folder = staging / "app"
     folder.mkdir()
     shutil.copy2(executable, folder / "ugurugu")
     shutil.copy2(ROOT / "LICENSE", folder / "LICENSE.txt")
     notices(target, folder / "THIRD_PARTY_NOTICES.txt")
-    expect(files_under(folder), ["LICENSE.txt", "THIRD_PARTY_NOTICES.txt", "ugurugu"], "Staged files")
+    (folder / "lib").mkdir()
+    system = pathlib.Path("/usr/lib") / MULTIARCH[target]
+    parts = []
+    for name in LINUX_LIBRARIES:
+        library = (system / name).resolve(strict=True)
+        missing = set(needed(library)) - set(LINUX_LIBRARIES) - LINUX_SYSTEM
+        if missing:
+            raise SystemExit(f"{name} needs what the AppImage neither carries nor counts on: {', '.join(sorted(missing))}")
+        shutil.copy2(library, folder / "lib" / name)
+        parts.append(library_notice(library))
+    with open(folder / "THIRD_PARTY_NOTICES.txt", "a", encoding="utf-8", newline="\n") as notices_file:
+        notices_file.write("\n\n" + "\n\n".join(parts))
+    expected = ["LICENSE.txt", "THIRD_PARTY_NOTICES.txt", "ugurugu", *(f"lib/{name}" for name in LINUX_LIBRARIES)]
+    expect(files_under(folder), expected, "Staged files")
     return folder
 
 
@@ -146,6 +198,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.notary_profile and args.sign_identity == "-":
         raise SystemExit("--notary-profile needs a Developer ID in --sign-identity")
+    if args.system == "linux" and sys.platform != "linux":
+        raise SystemExit("The Linux package carries the build system's libraries: make it on Linux")
 
     runtimes = TARGETS[args.system]
     runtime = args.runtime or next(iter(runtimes))
@@ -159,11 +213,8 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ugurugu-package-") as folder:
         staging = pathlib.Path(folder)
-        # vpk packs for the OS it runs on unless a directive names another.
-        directive = ["[linux]"] if args.system == "linux" and sys.platform != "linux" else []
         pack = [
             args.vpk,
-            *directive,
             "pack",
             "--packId", PACK_ID,
             "--packVersion", version,

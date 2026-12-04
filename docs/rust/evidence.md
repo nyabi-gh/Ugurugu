@@ -3074,3 +3074,21 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 (최대 RSS, MiB, 2번)
 
 **결론:** 그라데이션 셋이 두 모드에서 최대 RSS를 약 100~110MiB 늘렸다. 캐시가 두는 몫은 코드로 16MiB씩 48MiB이고, 나머지는 화소를 만드는 동안의 버퍼와 그라데이션을 얹은 레이어 표면으로 보이지만 나눠 재지 않았다(**가설**). 흘려 그리는 경로는 매 렌더 모든 레이어를 그리므로 캐시는 그 사이 내내 남는다. 4096²에 그라데이션 여덟이면 캐시만 512MiB가 된다(계산, 재지 않음).
+
+## 156. Linux AppImage가 담는 라이브러리 (2026-12-05)
+
+**질문:** AppImage 카탈로그의 자동 시험(Ubuntu 22.04 러너, xvfb)에서 3.7.2 AppImage가 "Library libxkbcommon-x11.so could not be loaded"로 시작하자마자 끝났다. 앱이 실제로 여는 라이브러리 중 무엇을 담아야 하고, 담으면 그런 시스템에서 뜨는가.
+
+**방법:** Apple M4 macOS 27.2.1의 Docker, Ubuntu 24.04 arm64 컨테이너(`ugu-linux`), `affeb0f` 위 작업 트리.
+
+- 연 것: release 빌드를 `xvfb-run`에서 `LD_DEBUG=libs`로 띄워 앱 프로세스가 연(`calling init`) 라이브러리를 모았다.
+- 패키지: `package_unix.py linux ... --runtime linux-arm64`로 담기 전(`affeb0f`의 스크립트와 빌드)과 담은 뒤의 AppImage를 만들고, 새 smoke를 돌렸다. 담은 뒤의 스크립트에 RPATH 없는 빌드를 넣은 패키지로도 smoke를 돌렸다.
+- 깨끗한 시스템: `ubuntu:24.04` 이미지에 `xvfb xauth mesa-vulkan-drivers libfontconfig1`만 깔아(libxkbcommon·libxkbcommon-x11·libXcursor·libXi·libxcb-xkb 없음) 두 AppImage를 풀고 `AppRun`을 20초 띄웠다. 22.04 이미지는 이 빌드가 glibc 2.39를 요구해 쓰지 못했다.
+
+**결과:**
+
+- X11에서 앱이 연 것: libX11·libX11-xcb·libxcb(·libXau·libXdmcp)·libwayland-client·libXcursor·libXrender·libXfixes·libXi·libXext·libxkbcommon·libxkbcommon-x11·libxcb-xkb·libvulkan과 Mesa 드라이버 쪽. 앞의 다섯은 AppImage excludelist에 있다.
+- 담은 뒤의 smoke는 통과했고, RPATH 없는 빌드로 만든 패키지에서는 담은 여덟 모두 `/lib/aarch64-linux-gnu`에서 열렸다며 실패했다.
+- 깨끗한 24.04에서 담기 전 AppImage는 "cannot create the event loop"로 exit 1, 담은 뒤의 것은 GPU(llvmpipe)를 골라 시간 제한까지 떠 있었다.
+
+**결론:** 담은 여덟과 RPATH로, X11 클라이언트 라이브러리와 xkbcommon이 없는 시스템에서도 뜬다. x64 패키지와 Wayland 세션, 카탈로그 시험 자체는 다시 보지 않았다.

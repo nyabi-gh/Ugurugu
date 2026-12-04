@@ -3,10 +3,18 @@
 
 //! Puts the icon and the version into the Windows executable, as 2.2.13
 //! did. The icon is resource 1, which the window and the file association
-//! use.
+//! use. On Linux, has the executable look for libraries in `lib` beside it.
 
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    let target = std::env::var("CARGO_CFG_TARGET_OS");
+    if target.as_deref() == Ok("linux") {
+        // The AppImage carries there the X11 and keyboard libraries many
+        // systems lack (decisions.md section 10). An RPATH, unlike the
+        // RUNPATH linkers now write, is also searched for what libraries
+        // opened at run time need in turn.
+        println!("cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags,-rpath,$ORIGIN/lib");
+    }
+    if target.as_deref() != Ok("windows") {
         return;
     }
     // Cargo picks target-specific build dependencies by the host, so only a
