@@ -975,7 +975,15 @@ impl LayerDock {
             if widgets::icon_button(ui, Glyph::Add, 16.0, tr("layer-add"), true).clicked() {
                 chosen = Some(LayerAction::Add);
             }
-            if text_button(ui, Glyph::Add, "G", tr("layer-add-group"), true).clicked() {
+            if text_button(
+                ui,
+                Glyph::Add,
+                "G",
+                tr("layer-add-group"),
+                able(LayerAction::AddGroup),
+            )
+            .clicked()
+            {
                 chosen = Some(LayerAction::AddGroup);
             }
             let filter = text_button(ui, Glyph::Add, "F", tr("layer-add-filter"), true);
