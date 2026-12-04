@@ -51,8 +51,9 @@ Press `F1` any time for help.
 
 - **Wobble** — choose how strongly and how your drawing moves, and let each layer move or stay still.
 - **Animation** — key a layer to move, turn and scale it between frames, or draw each frame anew in an animation folder (Animation → Animation tools).
-- **Drawing** — pen, marker, airbrush and spray brushes with pen pressure, lines and shapes, selections and transforms, and text.
+- **Drawing** — pen, marker, airbrush and spray brushes with pen pressure, lines and shapes, gradients, selections and transforms, and text.
 - **Pixel art** — draw crisp pixel art in pixel mode and export it enlarged.
+- **Filters and tones** — recolor and tone what lies below with gradient map and screentone filter layers, and shade in a pixel-art way with dithering and one-bit patterns.
 - **Tabs** — work on several drawings in one window.
 - **Make it yours** — arrange the panels, pick a light or dark theme and change any shortcut. If the app closes unexpectedly, your work comes back.
 
