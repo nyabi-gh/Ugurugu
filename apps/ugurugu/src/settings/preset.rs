@@ -107,7 +107,9 @@ pub fn read(bytes: &[u8], tools: Tools, wobble: Wobble) -> Result<(Tools, Wobble
                 uses_pressure,
                 // `write` names a pattern only when there is one, and 3.7
                 // wrote none: a preset that names none paints without one.
-                pattern: found.get("pattern").and(read.pattern),
+                pattern: found.as_object().map_or(read.pattern, |object| {
+                    object.get("pattern").and(read.pattern)
+                }),
                 ..read
             }
         }
@@ -239,8 +241,14 @@ mod tests {
             pattern: Some(ugu_core::pattern::PATTERNS[13].pattern),
             ..Tools::default()
         };
-        let (read, _) = read(&bytes, halftone, Wobble::classic(1.0)).unwrap();
-        assert_eq!(read.pattern, None);
+        let (read_back, _) = read(&bytes, halftone.clone(), Wobble::classic(1.0)).unwrap();
+        assert_eq!(read_back.pattern, None);
+        // Tools that are not an object are left as they were, as in the
+        // settings file.
+        let broken = json!({ "format": FORMAT, "version": VERSION, "tools": "oops" });
+        let bytes = serde_json::to_vec(&broken).unwrap();
+        let (kept, _) = read(&bytes, halftone.clone(), Wobble::classic(1.0)).unwrap();
+        assert_eq!(kept.pattern, halftone.pattern);
     }
 
     #[test]
