@@ -3092,3 +3092,24 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 - 깨끗한 24.04에서 담기 전 AppImage는 "cannot create the event loop"로 exit 1, 담은 뒤의 것은 GPU(llvmpipe)를 골라 시간 제한까지 떠 있었다.
 
 **결론:** 담은 여덟과 RPATH로, X11 클라이언트 라이브러리와 xkbcommon이 없는 시스템에서도 뜬다. x64 패키지와 Wayland 세션, 카탈로그 시험 자체는 다시 보지 않았다.
+
+## 157. 3.8.0 전 회귀 재확인 (2026-12-05)
+
+**질문:** 154절 뒤에 들어간 변경(PR #263·#264·#265, `3e12b9a`까지)이 3.7.3과의 화소·파일 호환과 스레드 간 같음을 바꿨는가.
+
+**방법:** 154절과 같다. Apple M4(10코어) macOS 27.2.1, Rust 1.99.0 release, `v3.7.3`과 `3e12b9a`의 작업 트리에서 각각 `ugu-doc`을 빌드했다. 3.7.3으로 fixture ①~⑤와 `outline ② all 3`·`fade ③ 40`·`reframe ② both`·`animate ① 3 4`·`fills ③`·`tip ② 30 true`를 만들어 두 판의 `digest <file> 8`을 견줬다. `3e12b9a`가 새 기능 없이 쓴 `pen-only ②`·`outline ③ all 2`를 3.7.3의 `info`·`digest`로, 새 기능 파일 여섯(`filter map|tone`, `gradient linear|radial|diffused`, `pattern`)을 3.7.3의 `info`로 열었다. 그 여덟의 `digest`를 1·3·8스레드로 견줬다. `UGU_WORKER_THREADS=8 ugu-doc render ② 8`을 두 판 번갈아 5번 쟀다.
+
+**결과:**
+
+- 3.7.3이 쓴 11개 문서의 digest가 두 판에서 같다.
+- 새 기능 없이 쓴 둘은 3.7.3이 열고 digest도 같다. 새 기능 파일 여섯은 3.7.3이 "made by a newer version of Ugurugu"(`filter-layer`·`gradient-op`·`pattern`)로 거절한다.
+- 여덟 파일의 digest가 1·3·8스레드에서 같다.
+
+| 판 | composite p50 | 프레임 p50(8스레드) |
+|---|---|---|
+| 3.7.3 | 13.4~16.0 | 52.7~61.5 |
+| `3e12b9a` | 14.8~16.0 | 58.8~62.6 |
+
+(ms, 5번)
+
+**결론:** 3.7.3이 쓴 문서는 같은 바이트를 그리고, 파일 호환은 새 기능이 있을 때만 막힌다. 시간은 두 판의 범위가 겹친다. 3.7.3의 낮은 값(52.7·54.9)은 각각 한 번씩이라 차이인지 흔들림인지 가려내지 못했다. ② 밖의 문서 시간, 앱 화면과 GPU 표시는 보지 않았다.
