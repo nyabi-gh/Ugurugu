@@ -302,8 +302,8 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
         .and_then(|(parent, index)| Some((command::siblings(document, parent)?.len(), index)))
         .unwrap_or((0, 0));
     match action {
+        LayerAction::AddGroup => !matches!(layer.kind, LayerKind::Filter(_)),
         LayerAction::Add
-        | LayerAction::AddGroup
         | LayerAction::AddGradientMap
         | LayerAction::AddScreentone
         | LayerAction::ShowOrHide

@@ -229,6 +229,33 @@ fn effect_of(session: &Session, id: LayerId) -> ugu_core::filter::Effect {
 }
 
 #[test]
+fn a_filter_added_on_a_cel_goes_above_its_folder() {
+    use ugu_core::filter::Effect;
+    let mut session = session();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    let cel = session.exposed(folder).unwrap();
+    session.select_layer(cel).unwrap();
+    session.add_filter_layer(Effect::new_screentone()).unwrap();
+    let filter = session.current_layer();
+    assert_eq!(
+        session.document().position(filter),
+        Some((None, session.document().position(folder).unwrap().1 + 1))
+    );
+}
+
+#[test]
+fn a_filter_layer_is_not_grouped_alone() {
+    use ugu_core::filter::Effect;
+    let mut session = session();
+    session.add_filter_layer(Effect::new_screentone()).unwrap();
+    let filter = session.current_layer();
+    let before = session.document().clone();
+    assert_eq!(session.add_group(), Err(EditError::FilterAlone(filter)));
+    assert_eq!(session.document(), &before);
+}
+
+#[test]
 fn a_filter_layer_is_added_above_the_current_layer_as_one_step() {
     use ugu_core::filter::Effect;
     let mut session = session();

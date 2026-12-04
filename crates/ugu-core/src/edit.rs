@@ -70,6 +70,10 @@ pub enum EditError {
     /// The group is clipped and a layer in it is clipped to another: flat
     /// clipping has no way to keep that once the group is gone.
     NestedClipping(LayerId),
+    /// A filter layer would be grouped on its own: there is nothing in the
+    /// group for it to change, and the empty group would hide what is
+    /// clipped above it.
+    FilterAlone(LayerId),
     /// The layer, or a group holding it, is locked.
     Locked(LayerId),
     Store(StoreError),
@@ -91,6 +95,7 @@ impl std::fmt::Display for EditError {
             Self::NestedClipping(id) => {
                 write!(f, "clipped group {} holds clipped layers", id.0)
             }
+            Self::FilterAlone(id) => write!(f, "filter layer {} would be grouped alone", id.0),
             Self::Locked(id) => write!(f, "layer {} is locked", id.0),
             Self::Store(error) => error.fmt(f),
             Self::Document(error) => error.fmt(f),

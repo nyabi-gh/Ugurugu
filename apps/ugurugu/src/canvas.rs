@@ -1842,10 +1842,14 @@ impl Canvas {
     /// Why the current layer cannot be drawn on when it is no paint layer,
     /// in 2.2.13's words.
     fn no_paint_layer(&self) -> &'static str {
-        if self.tab.session.document().layers.is_empty() {
-            tr("draw-no-layer")
-        } else {
-            tr("draw-on-group")
+        let document = self.tab.session.document();
+        match document
+            .layer(self.tab.session.current_layer())
+            .map(|layer| &layer.kind)
+        {
+            _ if document.layers.is_empty() => tr("draw-no-layer"),
+            Some(LayerKind::Filter(_)) => tr("draw-on-filter"),
+            _ => tr("draw-on-group"),
         }
     }
 
@@ -2594,6 +2598,7 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
         (EditError::Merge(MergeRefusal::CanvasChange), _) => tr("merge-canvas-change"),
         (EditError::Merge(MergeRefusal::CanvasEpoch), _) => tr("merge-epoch"),
         (EditError::NestedClipping(_), _) => tr("ungroup-nested-clipping"),
+        (EditError::FilterAlone(_), _) => tr("group-filter-alone"),
         (EditError::Locked(_), _) => tr("edit-locked"),
         _ => tr("edit-internal"),
     }
@@ -2741,6 +2746,16 @@ mod tests {
         refuse(&mut canvas);
         canvas.replace(Document::new([16, 16]), true);
         assert_eq!(canvas.notice(), None, "a document opened in its place");
+    }
+
+    #[test]
+    fn drawing_on_a_filter_layer_is_refused_as_on_a_filter_layer() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas
+            .edit(|session| session.add_filter_layer(ugu_core::filter::Effect::new_screentone()))
+            .unwrap();
+        canvas.start_drawing(Err(StrokeRefused::NoLayer), false);
+        assert_eq!(canvas.notice(), Some(tr("draw-on-filter")));
     }
 
     #[test]

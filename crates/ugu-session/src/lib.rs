@@ -819,14 +819,18 @@ impl Session {
         Ok(outcome)
     }
 
-    /// Adds a filter layer with `effect` above the current layer and makes
+    /// Adds a filter layer with `effect` above the current layer, or above
+    /// the animation folder when that layer is one of its cels, and makes
     /// it current.
     pub fn add_filter_layer(&mut self, effect: Effect) -> Result<Outcome, EditError> {
         self.settle()?;
-        let (parent, index) = self
-            .document()
-            .position(self.layer)
-            .map_or((None, self.document().layers.len()), |(parent, index)| {
+        // A folder shows one cel a frame, so a filter beside the cels would
+        // change nothing there.
+        let above = self.folder().unwrap_or(self.layer);
+        let document = self.document();
+        let (parent, index) = document
+            .position(above)
+            .map_or((None, document.layers.len()), |(parent, index)| {
                 (parent, index + 1)
             });
         let name = self.first_free_name(match effect {
@@ -947,6 +951,11 @@ impl Session {
     /// Puts the current layer in a new group in its place.
     pub fn add_group(&mut self) -> Result<Outcome, EditError> {
         self.settle()?;
+        if let Some(LayerKind::Filter(_)) =
+            self.document().layer(self.layer).map(|layer| &layer.kind)
+        {
+            return Err(EditError::FilterAlone(self.layer));
+        }
         let name = self.first_free_name(Named::Group);
         let (_, changes) = command::wrap_in_group(self.document(), self.layer, name)?;
         self.history_mut()?.edit("Add layer group", |_| changes)

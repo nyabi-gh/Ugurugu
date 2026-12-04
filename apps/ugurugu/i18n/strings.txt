@@ -372,6 +372,7 @@ tone-ink | Ink | 잉크 | インク | 油墨
 tone-paper | Paper | 종이 | 紙 | 纸张
 tone-paper-tip | Without paper, the picture shows between the ink | 종이가 없으면 잉크 사이로 그림이 보입니다 | 紙がないとインクの間に絵が見えます | 没有纸张时，油墨之间显示原画面
 tone-paper-color | Paper color | 종이 색 | 紙の色 | 纸张颜色
+group-filter-alone | A filter layer can't be grouped on its own: the group would hold nothing for it to change. Group it with the layers it should change. | 필터 레이어만 그룹으로 묶을 수는 없습니다. 그룹 안에 필터가 바꿀 것이 없습니다. 필터가 바꿀 레이어와 함께 묶으세요. | フィルターレイヤーだけをグループにすることはできません。グループ内にフィルターが変えるものがありません。変えたいレイヤーと一緒にグループにしてください。 | 不能只将滤镜图层编组：组内没有可供滤镜改变的内容。请将它与要改变的图层一起编组。
 ungroup-nested-clipping | This group is clipped and holds clipped layers, so ungrouping it would change the picture | 이 그룹은 클리핑되어 있고 안에 클리핑된 레이어가 있어, 그룹을 해제하면 그림이 달라집니다 | このグループはクリッピングされていて、中にクリッピングされたレイヤーがあるため、グループを解除すると絵が変わります | 此组已剪贴，且组内有剪贴图层，取消编组会改变画面
 layer-duplicate | Duplicate layer | 레이어 복제 | レイヤーを複製 | 复制图层
 layer-copy-name | %1 copy | %1 사본 | %1のコピー | %1 副本 | args=name
@@ -684,6 +685,7 @@ draw-group-hidden | The group holding the active layer is hidden. Make it visibl
 draw-layer-locked | The active layer is locked. Unlock it to edit it. | 활성 레이어가 잠겨 있습니다. 잠금을 푼 후 편집할 수 있습니다. | アクティブレイヤーはロックされています。編集するにはロックを解除してください。 | 当前图层已锁定。请先解锁再编辑。
 draw-group-locked | The group holding the active layer is locked. Unlock it to edit the layer. | 활성 레이어가 속한 그룹이 잠겨 있습니다. 잠금을 푼 후 편집할 수 있습니다. | アクティブレイヤーが入っているグループはロックされています。編集するにはロックを解除してください。 | 当前图层所在的组已锁定。请先解锁再编辑。
 draw-on-group | Groups can't be painted on. Select a paint layer to draw. | 그룹에는 그릴 수 없습니다. 그리려면 페인트 레이어를 선택하세요. | グループには描画できません。描画するにはペイントレイヤーを選択してください。 | 不能在组上绘制。请选择一个绘画图层。
+draw-on-filter | Filter layers can't be painted on. Select a paint layer to draw. | 필터 레이어에는 그릴 수 없습니다. 그리려면 페인트 레이어를 선택하세요. | フィルターレイヤーには描画できません。描画するにはペイントレイヤーを選択してください。 | 不能在滤镜图层上绘制。请选择一个绘画图层。
 draw-no-layer | Add a layer before using this tool. | 이 도구를 사용하기 전에 레이어를 추가하세요. | このツールを使う前にレイヤーを追加してください。 | 使用此工具前请先添加图层。
 stroke-failed | The stroke could not be added. | 선을 추가하지 못했습니다. | ストロークを追加できませんでした。 | 无法添加笔触。
 stroke-point-limit | The stroke could not be added because the project point limit was reached. | 프로젝트의 점 한도에 도달하여 선을 추가하지 못했습니다. | プロジェクトのポイント数の上限に達したため、ストロークを追加できませんでした。 | 已达到项目的点数上限，无法添加笔触。
