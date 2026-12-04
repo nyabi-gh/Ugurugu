@@ -793,6 +793,7 @@ mod tests {
             unreachable!()
         };
         paint.ops.push(Op::Fill {
+            pattern: None,
             coverage: MaskId(0),
             color: Rgba8([0, 0, 0, 255]),
             antialias: false,

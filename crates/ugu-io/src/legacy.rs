@@ -722,6 +722,7 @@ impl<'a> Importer<'a> {
                     return Ok(None);
                 };
                 Op::Fill {
+                    pattern: None,
                     coverage,
                     color: Rgba8(rgba),
                     antialias,
@@ -813,6 +814,7 @@ impl<'a> Importer<'a> {
         self.store.strokes.insert(
             id,
             Stroke {
+                pattern: None,
                 points: points.into(),
                 color: Rgba8(rgba),
                 width: dto.width as f32,

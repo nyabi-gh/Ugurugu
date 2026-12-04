@@ -158,6 +158,9 @@ pub struct Stroke {
     pub brush: Brush,
     /// Fixes the stroke's motion; never changes once drawn.
     pub seed: u64,
+    /// Painting it paints only the pattern's pixels. Erasing with it
+    /// ignores the pattern.
+    pub pattern: Option<crate::pattern::Pattern>,
 }
 
 /// One bit per pixel inside `bounds`, rows padded to whole bytes, the
@@ -302,6 +305,7 @@ pub enum StoreError {
     StrokeBrush(StrokeId),
     /// The stroke's tip is an image the store does not hold.
     StrokeTip(StrokeId),
+    StrokePattern(StrokeId),
     TooManyPoints(usize),
     MaskSize(MaskId),
     MaskBounds(MaskId),
@@ -318,6 +322,7 @@ impl std::fmt::Display for StoreError {
             Self::StrokeWidth(id) => write!(f, "stroke {} has an invalid width", id.0),
             Self::StrokeBrush(id) => write!(f, "stroke {} has a brush setting out of range", id.0),
             Self::StrokeTip(id) => write!(f, "stroke {} has a missing brush tip image", id.0),
+            Self::StrokePattern(id) => write!(f, "stroke {} has an invalid pattern", id.0),
             Self::TooManyPoints(count) => write!(f, "{count} points is over the limit"),
             Self::MaskSize(id) => write!(f, "mask {} does not match its bounds", id.0),
             Self::MaskBounds(id) => write!(f, "mask {} lies outside the largest canvas", id.0),
@@ -412,6 +417,9 @@ pub fn check_stroke(id: StrokeId, stroke: &Stroke) -> Result<(), StoreError> {
     }
     if !brush_in_range(&stroke.brush) {
         return Err(StoreError::StrokeBrush(id));
+    }
+    if stroke.pattern.is_some_and(|pattern| !pattern.is_valid()) {
+        return Err(StoreError::StrokePattern(id));
     }
     Ok(())
 }
@@ -523,6 +531,7 @@ mod tests {
 
     fn stroke(points: Vec<Point>) -> Stroke {
         Stroke {
+            pattern: None,
             points: points.into(),
             color: Rgba8([0, 0, 0, 255]),
             width: 6.0,
@@ -699,6 +708,7 @@ mod image_tips {
 
     fn tipped(engine: BrushEngine, angle: f32) -> Stroke {
         Stroke {
+            pattern: None,
             points: vec![Point {
                 x: 1.0,
                 y: 1.0,

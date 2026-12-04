@@ -152,6 +152,8 @@ pub enum DocumentError {
     Filter(LayerId),
     /// A gradient's settings are outside the limits.
     Gradient(LayerId),
+    /// A fill's pattern is not one.
+    Pattern(LayerId),
     Store(StoreError),
 }
 
@@ -180,6 +182,7 @@ impl std::fmt::Display for DocumentError {
             Self::Animation(id) => write!(f, "layer {} has invalid keys or exposures", id.0),
             Self::Filter(id) => write!(f, "filter layer {} is outside the limits", id.0),
             Self::Gradient(id) => write!(f, "a gradient on layer {} is outside the limits", id.0),
+            Self::Pattern(id) => write!(f, "a fill on layer {} has an invalid pattern", id.0),
             Self::OutlineWidth(id, width) => {
                 write!(f, "layer {} has outline width {width}", id.0)
             }
@@ -405,6 +408,14 @@ impl Walk<'_> {
             {
                 return Err(DocumentError::Gradient(id));
             }
+            if let Op::Fill {
+                pattern: Some(pattern),
+                ..
+            } = op
+                && !pattern.is_valid()
+            {
+                return Err(DocumentError::Pattern(id));
+            }
             if let Op::Isolated(section) = op {
                 let canvas_change = section
                     .ops
@@ -596,6 +607,7 @@ mod tests {
         store.strokes.insert(
             StrokeId(0),
             Stroke {
+                pattern: None,
                 points: vec![Point {
                     x: 1.0,
                     y: 1.0,

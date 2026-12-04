@@ -880,6 +880,7 @@ mod tests {
             document.store.strokes.insert(
                 id,
                 Stroke {
+                    pattern: None,
                     points: points.into(),
                     color: Rgba8(color),
                     width: 1.0,

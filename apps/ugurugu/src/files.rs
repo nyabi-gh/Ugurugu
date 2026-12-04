@@ -3093,6 +3093,7 @@ mod tests {
         let good = folder.join("good.ugurugu");
         ugu_io::save::save(&document, [7; 16], &good, &ugu_platform::file::replace_file).unwrap();
         let airbrush = ugu_core::store::Stroke {
+            pattern: None,
             points: vec![ugu_core::store::Point {
                 x: 4.0,
                 y: 4.0,
@@ -3342,6 +3343,7 @@ mod tests {
         document.store.strokes.insert(
             StrokeId(0),
             Stroke {
+                pattern: None,
                 points: Shared::from(points),
                 color: Rgba8([200, 60, 20, 160]),
                 width: 7.0,

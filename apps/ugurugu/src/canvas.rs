@@ -1819,15 +1819,15 @@ impl Canvas {
         let after = self.key();
         let document = self.tab.session.document();
         let added = match self.tab.split.as_mut() {
-            Some((key, split)) if *key == before && after.layer == before.layer => {
-                last_fill(document, after.layer).and_then(
-                    |(coverage, clip, antialias, color, behind)| {
-                        let changed = split.stamp_fill(coverage, clip, antialias, color, behind);
-                        *key = after;
-                        changed
-                    },
-                )
-            }
+            Some((key, split)) if *key == before && after.layer == before.layer => last_fill(
+                document,
+                after.layer,
+            )
+            .and_then(|(coverage, clip, antialias, color, behind, pattern)| {
+                let changed = split.stamp_fill(coverage, clip, antialias, color, behind, pattern);
+                *key = after;
+                changed
+            }),
             _ => None,
         };
         self.recomposite(added);
@@ -2026,6 +2026,7 @@ impl Canvas {
             spare,
         )
         .with_clip(live.clip.as_ref().map(|selection| selection.mask().clone()))
+        .with_pattern(template.pattern)
     }
 
     /// Drags the shape to `sample`; the next frame shows it.
@@ -2176,12 +2177,12 @@ impl Canvas {
                 for (index, op) in ops.iter().enumerate() {
                     if let Some(stroke) = op_stroke(document, op) {
                         strokes.push(stroke);
-                    } else if let Some((coverage, clip, antialias, color, behind)) =
+                    } else if let Some((coverage, clip, antialias, color, behind, pattern)) =
                         op_fill(document, op)
                     {
                         changed = union(
                             changed,
-                            split.stamp_fill(coverage, clip, antialias, color, behind),
+                            split.stamp_fill(coverage, clip, antialias, color, behind, pattern),
                         );
                     }
                     let next_is_stroke = ops
@@ -2475,13 +2476,15 @@ fn committed(outcome: Outcome) -> bool {
     matches!(outcome, Outcome::Committed(_))
 }
 
-/// A fill's coverage, clip, antialiasing, colour and whether it goes behind.
+/// A fill's coverage, clip, antialiasing, colour, whether it goes behind
+/// and its pattern.
 type FillParts<'a> = (
     &'a ugu_core::store::Mask,
     Option<&'a ugu_core::store::Mask>,
     bool,
     [u8; 4],
     bool,
+    Option<ugu_core::pattern::Pattern>,
 );
 
 /// The fill on top of `layer`'s operations.
@@ -2497,6 +2500,7 @@ fn op_fill<'a>(document: &'a Document, op: &Op) -> Option<FillParts<'a>> {
         antialias,
         clip,
         behind,
+        pattern,
     } = op
     else {
         return None;
@@ -2506,7 +2510,14 @@ fn op_fill<'a>(document: &'a Document, op: &Op) -> Option<FillParts<'a>> {
         Some(mask) => Some(masks.get(mask)?),
         None => None,
     };
-    Some((masks.get(coverage)?, clip, *antialias, color.0, *behind))
+    Some((
+        masks.get(coverage)?,
+        clip,
+        *antialias,
+        color.0,
+        *behind,
+        *pattern,
+    ))
 }
 
 /// Calls `each` with every paint layer's id, inside groups too.

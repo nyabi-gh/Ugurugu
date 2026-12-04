@@ -390,6 +390,26 @@ brush-larger | Larger brush | 브러시 크게 | ブラシを大きく | 放大�
 color-swap | Swap current and previous color | 현재 색상과 이전 색상 바꾸기 | 現在の色と前の色を入れ替え | 交换当前颜色和上一个颜色
 color-transparent | Transparent color | 투명색 | 透明色 | 透明色
 color-transparent-tip | Draw with the transparent color: the brush and the shape tool erase in their own shapes. Choosing a color ends it. | 투명색으로 그립니다. 브러시와 도형 도구가 제 모양대로 지웁니다. 색상을 고르면 끝납니다. | 透明色で描きます。ブラシと図形ツールがそれぞれの形で消します。色を選ぶと終わります。 | 用透明色绘制：画笔和形状工具按各自的形状擦除。选择颜色后结束。
+pattern-button | Pattern: %1 | 패턴: %1 | パターン: %1 | 图案：%1 | args=name
+pattern-tip | The pen and fills paint only the pattern's pixels, which stay put on the canvas. The eraser and shapes ignore it. | 펜과 채우기는 캔버스에 고정된 패턴의 화소만 칠합니다. 지우개와 도형에는 적용되지 않습니다. | ペンと塗りつぶしは、キャンバスに固定されたパターンの画素だけを塗ります。消しゴムと図形には適用されません。 | 画笔和填充只绘制固定在画布上的图案像素。橡皮擦和形状不受影响。
+pattern-none | Solid | 단색 | 単色 | 纯色
+pattern-other | Custom | 사용자 지정 | カスタム | 自定义
+pattern-dither-12 | 12% dots | 12% 점 | 12% の点 | 12% 点
+pattern-dither-25 | 25% dots | 25% 점 | 25% の点 | 25% 点
+pattern-checker-50 | Checker | 체크 | 市松模様 | 棋盘格
+pattern-dither-75 | 75% dots | 75% 점 | 75% の点 | 75% 点
+pattern-dither-87 | 87% dots | 87% 점 | 87% の点 | 87% 点
+pattern-horizontal-2 | Horizontal lines | 가로줄 | 横線 | 横线
+pattern-vertical-2 | Vertical lines | 세로줄 | 縦線 | 竖线
+pattern-diagonal-left | Rising diagonals | 오른쪽 위로 사선 | 右上がりの斜線 | 右上斜线
+pattern-diagonal-right | Falling diagonals | 오른쪽 아래로 사선 | 右下がりの斜線 | 右下斜线
+pattern-crosshatch-4 | Grid | 격자 | 格子 | 网格
+pattern-diagonal-cross | Diagonal crosses | 사선 교차 | 斜めの交差 | 斜向交叉
+pattern-polka-4 | Sparse dots | 성긴 점 | まばらな点 | 稀疏点
+pattern-halftone-4 | Halftone | 망점 | 網点 | 网点
+pattern-brick-8 | Bricks | 벽돌 | レンガ | 砖块
+pattern-weave-4 | Weave | 직조 | 織り目 | 编织
+pattern-stipple-8 | Stipple | 점묘 | 点描 | 点描
 layer-up | Move layer up | 레이어 위로 이동 | レイヤーを上へ移動 | 上移图层
 layer-down | Move layer down | 레이어 아래로 이동 | レイヤーを下へ移動 | 下移图层
 layer-move | Move layer | 레이어 이동 | レイヤーの移動 | 移动图层

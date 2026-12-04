@@ -226,6 +226,9 @@ pub struct Tools {
     pub mine: Vec<MyBrush>,
     /// The gradients the user saved, in the order shown.
     pub gradients: Vec<crate::SavedGradient>,
+    /// What the pen and fills paint through, in `color`; the eraser and
+    /// the shape tool do not use it.
+    pub pattern: Option<ugu_core::pattern::Pattern>,
 }
 
 /// One of the user's own brushes: an airbrush whose tip is `tip`
@@ -258,6 +261,7 @@ impl Default for Tools {
             colors: ColorHistory::default(),
             mine: Vec::new(),
             gradients: Vec::new(),
+            pattern: None,
         }
     }
 }

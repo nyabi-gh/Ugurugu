@@ -21,6 +21,7 @@ use ugu_core::ops::{
     Affine, AssetId, Blend, MaskId, Motion, MotionStyle, Op, Outline, PaintLayer, Rgba8, Sampling,
     Section, StrokeId, Wobble,
 };
+use ugu_core::pattern::Pattern;
 use ugu_core::store::{self, Asset, Brush, BrushEngine, Mask, Point, Store, Stroke, TipShape};
 use zip::ZipArchive;
 
@@ -106,6 +107,17 @@ fn draws_as(png: &[u8], size: [u32; 2]) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// A pattern's rows, one for each of its height; the rest is checked with
+/// the document.
+fn pattern(dto: &PatternDto) -> Result<Pattern, ReadError> {
+    let mut rows = [0; 8];
+    if dto.rows.len() != usize::from(dto.height) || dto.rows.len() > rows.len() {
+        return Err(corrupt("a pattern's rows do not match its height"));
+    }
+    rows[..dto.rows.len()].copy_from_slice(&dto.rows);
+    Ok(Pattern::new(dto.width, dto.height, rows))
 }
 
 fn corrupt(reason: impl Into<String>) -> ReadError {
@@ -388,6 +400,7 @@ impl<R: Read + Seek> Entries<R> {
             let seed = parse_hex::<8>(&stroke.seed)
                 .ok_or_else(|| corrupt(format!("stroke {} seed", stroke.id)))?;
             let value = Stroke {
+                pattern: stroke.pattern.as_ref().map(pattern).transpose()?,
                 points: points.into(),
                 color: Rgba8(parse_color(&stroke.color).ok_or_else(|| corrupt("stroke colour"))?),
                 width: stroke.width,
@@ -808,7 +821,9 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
             antialias,
             clip: mask,
             behind,
+            pattern: tile,
         } => Op::Fill {
+            pattern: tile.as_ref().map(pattern).transpose()?,
             coverage: MaskId(*coverage),
             color: Rgba8(parse_color(color).ok_or_else(|| corrupt("fill colour"))?),
             antialias: *antialias,

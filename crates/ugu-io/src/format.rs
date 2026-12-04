@@ -34,7 +34,10 @@ pub const FILTER_LAYER_FEATURE: &str = "filter-layer";
 /// A gradient laid by the gradient tool, which 3.8 would take for a
 /// damaged file.
 pub const GRADIENT_OP_FEATURE: &str = "gradient-op";
-pub const FEATURES: [&str; 11] = [
+/// A stroke or fill painting through a pattern, which 3.8 would take for a
+/// damaged file.
+pub const PATTERN_FEATURE: &str = "pattern";
+pub const FEATURES: [&str; 12] = [
     KEYS_FEATURE,
     CELS_FEATURE,
     FRAMES_FEATURE,
@@ -46,6 +49,7 @@ pub const FEATURES: [&str; 11] = [
     IMAGE_TIP_FEATURE,
     FILTER_LAYER_FEATURE,
     GRADIENT_OP_FEATURE,
+    PATTERN_FEATURE,
 ];
 
 pub const MANIFEST: &str = "manifest.json";
@@ -361,6 +365,8 @@ pub enum OpDto {
         clip: Option<u32>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         behind: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<PatternDto>,
     },
     Image {
         image: String,
@@ -410,6 +416,18 @@ pub struct StrokeDto {
     pub brush: BrushDto,
     /// 16 hex digits: a u64 does not fit a JSON number exactly.
     pub seed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<PatternDto>,
+}
+
+/// A tile of `width` × `height` bits, a row a number with its leftmost
+/// pixel in the highest bit.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatternDto {
+    pub width: u8,
+    pub height: u8,
+    pub rows: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

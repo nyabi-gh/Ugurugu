@@ -755,6 +755,7 @@ fn fills(from: &Path, to: &Path) -> Result<(), String> {
         paint.ops.insert(
             at,
             Op::Fill {
+                pattern: None,
                 coverage: disc,
                 color: Rgba8([40, 140, 200, 200]),
                 antialias: true,
@@ -1350,6 +1351,7 @@ fn gaps(brush: &str) -> Result<(), String> {
                     builder.document.store.strokes.insert(
                         StrokeId(0),
                         Stroke {
+                            pattern: None,
                             points: points.into(),
                             color: Rgba8([0, 0, 0, 255]),
                             width,
@@ -1999,6 +2001,7 @@ fn live(
         .collect();
     let color = [20, 40, 200, 255];
     let stroke = Stroke {
+        pattern: None,
         points: points.clone().into(),
         color: Rgba8(color),
         width: stroke_width,
@@ -2330,6 +2333,7 @@ fn make_stroke(seed: u64, canvas: [u32; 2], shape: Shape) -> Stroke {
         })
         .collect::<Vec<_>>();
     Stroke {
+        pattern: None,
         points: points.into(),
         color: Rgba8(color),
         width,

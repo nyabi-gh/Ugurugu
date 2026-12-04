@@ -210,6 +210,8 @@ pub enum Op {
         /// Laid behind what the layer holds instead of replacing it: a
         /// bucket that stops at lines, whose coverage reaches under them.
         behind: bool,
+        /// Fills only the pattern's pixels, leaving the rest as they were.
+        pattern: Option<crate::pattern::Pattern>,
     },
     /// Lays a gradient over what the layer holds, within `clip`, fixed to
     /// the pixels when it was made: it does not move with motion.

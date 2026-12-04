@@ -10,6 +10,7 @@ use ugu_core::brush::{self, Preset, PresetId};
 use ugu_core::filter::{Dither, Gradient, Quantize, Stop, UNIT, limits as filter_limits};
 use ugu_core::gradient::{Shape as GradientShape, Spread};
 use ugu_core::ops::{Rgba8, Sampling};
+use ugu_core::pattern::Pattern;
 use ugu_core::store::limits::{FADE, STROKE_WIDTH};
 use ugu_session::{
     Brushes, ColorHistory, FillSettings, Kept, Reads, SavedGradient, Shape, ShapeKind, ShapePaint,
@@ -350,6 +351,12 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     if let Some(gradient) = object(value, "gradient") {
         read_gradient(gradient, &mut tools.gradient);
     }
+    if let Some(pattern) = value.get("pattern") {
+        match read_pattern(pattern) {
+            Some(read) => tools.pattern = Some(read),
+            None => tracing::warn!(%pattern, "the pattern in the settings is not one"),
+        }
+    }
     if let Some(text) = object(value, "text") {
         match text.get("family") {
             None | Some(Value::Null) => {}
@@ -467,6 +474,22 @@ fn read_gradient(object: &Map<String, Value>, into: &mut ugu_session::GradientSe
     };
 }
 
+/// `{ "width", "height", "rows" }` as a pattern, as documents keep it, if
+/// it is one.
+fn read_pattern(value: &Value) -> Option<Pattern> {
+    let size = |key| u8::try_from(value.get(key)?.as_u64()?).ok();
+    let (width, height) = (size("width")?, size("height")?);
+    let listed = value.get("rows")?.as_array()?;
+    let mut rows = [0; 8];
+    if listed.len() != usize::from(height) || listed.len() > rows.len() {
+        return None;
+    }
+    for (row, value) in rows.iter_mut().zip(listed) {
+        *row = u8::try_from(value.as_u64()?).ok()?;
+    }
+    Some(Pattern::new(width, height, rows)).filter(Pattern::is_valid)
+}
+
 /// A list of `{ "at", "color" }` stops as a gradient, if they make one.
 fn read_stops(stops: &Value) -> Option<Gradient> {
     let stops = stops
@@ -542,6 +565,13 @@ pub(super) fn to_json(tools: &Tools) -> Value {
         "text": text,
     });
     let object = value.as_object_mut().expect("an object");
+    if let Some(pattern) = tools.pattern {
+        let rows = &pattern.rows[..usize::from(pattern.height)];
+        object.insert(
+            "pattern".to_owned(),
+            json!({ "width": pattern.width, "height": pattern.height, "rows": rows }),
+        );
+    }
     object.extend(brushes_to_json(&tools.plain));
     if let Some(Value::Object(brush)) = object.get_mut("brush") {
         brush.insert("color".to_owned(), color_text(tools.color).into());
@@ -693,6 +723,7 @@ mod tests {
             quantize: ugu_core::filter::Quantize::PerSegment(5),
             spread: ugu_core::gradient::Spread::Atkinson,
         };
+        tools.pattern = Some(ugu_core::pattern::PATTERNS[13].pattern);
         tools.text = TextSettings {
             family: Some("Malgun Gothic".to_owned()),
             size: 120.0,
@@ -791,6 +822,29 @@ mod tests {
         assert_eq!(gradient.spread, ugu_core::gradient::Spread::Atkinson);
         assert_eq!(tools.text.size, *TextSettings::SIZE.start());
         assert_eq!(tools.text.family, None);
+    }
+
+    #[test]
+    fn a_pattern_that_is_not_one_is_left_as_it_was() {
+        let kept = changed();
+        for bad in [
+            json!({ "width": 2, "height": 2, "rows": [32, 0] }),
+            json!({ "width": 9, "height": 1, "rows": [255] }),
+            json!({ "width": 2, "height": 2, "rows": [128] }),
+            json!({ "width": 2, "height": 1, "rows": [300] }),
+            json!("checker-50"),
+        ] {
+            let tools = read(&json!({ "pattern": bad }), kept.clone());
+            assert_eq!(tools.pattern, kept.pattern, "{bad}");
+        }
+        let tools = read(
+            &json!({ "pattern": { "width": 3, "height": 1, "rows": [160] } }),
+            Tools::default(),
+        );
+        assert_eq!(
+            tools.pattern,
+            Some(Pattern::new(3, 1, [160, 0, 0, 0, 0, 0, 0, 0]))
+        );
     }
 
     #[test]

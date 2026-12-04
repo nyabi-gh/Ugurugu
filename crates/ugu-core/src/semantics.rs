@@ -160,18 +160,24 @@ impl World {
                 // As 2.2.13 `applyFillStroke`: the colour replaces what the
                 // coverage holds, and an antialiased fill goes behind the
                 // pixels just outside it, within the clip.
+                // A pattern leaves the pixels it does not paint as they were.
                 Op::Fill {
                     coverage,
                     color,
                     antialias,
                     clip,
                     behind,
+                    pattern,
                 } => {
                     let [r, g, b, a] = color.0.map(|c| f32::from(c) / 255.0);
                     let color = [r * a, g * a, b * a, a];
+                    let reaches = |x: i32, y: i32| {
+                        self.masked(*clip, x, y)
+                            && pattern.is_none_or(|pattern| pattern.paints(x, y))
+                    };
                     let covered: Vec<_> = self.masks[coverage].cells().collect();
                     for &(x, y) in &covered {
-                        if !self.masked(*clip, x, y) {
+                        if !reaches(x, y) {
                             continue;
                         }
                         if *behind {
@@ -189,7 +195,7 @@ impl World {
                         fringe.sort_unstable();
                         fringe.dedup();
                         for (x, y) in fringe {
-                            if self.masked(*clip, x, y) {
+                            if reaches(x, y) {
                                 surface.under(x, y, color);
                             }
                         }
@@ -594,6 +600,7 @@ fn a_fill_keeps_its_coverage_while_lines_move() {
     let outline = world.stroke([0, 0, 1, 3], BLUE);
     let inside = world.mask([1, 0, 3, 3]);
     let fill = Op::Fill {
+        pattern: None,
         coverage: inside,
         color: Rgba8([0, 255, 0, 255]),
         antialias: false,
@@ -681,6 +688,7 @@ fn a_fill_replaces_what_it_covers_and_goes_behind_its_edge() {
     let inside = world.mask([1, 0, 3, 1]);
     let half_green = Rgba8([0, 255, 0, 128]);
     let fill = |antialias| Op::Fill {
+        pattern: None,
         coverage: inside,
         color: half_green,
         antialias,

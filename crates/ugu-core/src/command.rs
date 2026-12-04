@@ -65,7 +65,9 @@ pub fn draw(
 }
 
 /// Fills `coverage`, a stored mask, with `color` on top of `layer`'s
-/// operations, behind what is there when `behind`.
+/// operations, behind what is there when `behind`, only the pixels
+/// `pattern` paints when there is one.
+#[allow(clippy::too_many_arguments)]
 pub fn fill(
     document: &Document,
     layer: LayerId,
@@ -74,9 +76,11 @@ pub fn fill(
     antialias: bool,
     clip: Option<MaskId>,
     behind: bool,
+    pattern: Option<crate::pattern::Pattern>,
 ) -> Vec<Change> {
     let index = top_of(document, layer);
     let op = Op::Fill {
+        pattern,
         coverage,
         color,
         antialias,
@@ -757,6 +761,7 @@ mod tests {
 
     fn stroke(x: f32) -> Stroke {
         Stroke {
+            pattern: None,
             points: vec![Point {
                 x,
                 y: 1.0,

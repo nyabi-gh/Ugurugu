@@ -15,6 +15,7 @@ use ugu_core::filter::{Dither, Effect, Quantize, ToneShape};
 use ugu_core::gradient::{Shape, Spread};
 use ugu_core::keys::{Ease, Keys};
 use ugu_core::ops::{AssetId, Blend, MaskId, MotionStyle, Op, Sampling, StrokeId, Wobble};
+use ugu_core::pattern::Pattern;
 use ugu_core::store::{BrushEngine, Mask, Point, Store, TipShape};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -78,6 +79,13 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
         ),
         (filters(&document.layers), FILTER_LAYER_FEATURE),
         (gradients(&document.layers), GRADIENT_OP_FEATURE),
+        (
+            used.strokes
+                .iter()
+                .any(|id| document.store.strokes[id].pattern.is_some())
+                || patterned_fills(&document.layers),
+            PATTERN_FEATURE,
+        ),
     ]
     .into_iter()
     .filter(|(used, _)| *used)
@@ -133,6 +141,31 @@ fn gradients(layers: &[ugu_core::document::Layer]) -> bool {
 
 /// Whether a fill in `layers`, inside groups and merged sections too, is
 /// laid behind.
+/// Whether `layers`, inside groups and merged sections too, hold a fill
+/// with a pattern.
+fn patterned_fills(layers: &[ugu_core::document::Layer]) -> bool {
+    fn ops_patterned(ops: &[Op]) -> bool {
+        ops.iter().any(|op| match op {
+            Op::Fill { pattern, .. } => pattern.is_some(),
+            Op::Isolated(section) => ops_patterned(&section.ops),
+            _ => false,
+        })
+    }
+    layers.iter().any(|layer| match &layer.kind {
+        LayerKind::Paint(paint) => ops_patterned(&paint.ops),
+        LayerKind::Group(group) => patterned_fills(&group.children),
+        LayerKind::Filter(_) => false,
+    })
+}
+
+fn pattern(pattern: Pattern) -> PatternDto {
+    PatternDto {
+        width: pattern.width,
+        height: pattern.height,
+        rows: pattern.rows[..usize::from(pattern.height)].to_vec(),
+    }
+}
+
 fn fills_behind(layers: &[ugu_core::document::Layer]) -> bool {
     fn ops_behind(ops: &[Op]) -> bool {
         ops.iter().any(|op| match op {
@@ -252,6 +285,7 @@ pub fn write_with<W: Write + Seek>(
                         fade: stroke.brush.fade,
                     },
                     seed: format!("{:016x}", stroke.seed),
+                    pattern: stroke.pattern.map(pattern),
                 }
             })
             .collect(),
@@ -583,12 +617,14 @@ fn op(op: &Op) -> OpDto {
             antialias,
             clip,
             behind,
+            pattern: tile,
         } => OpDto::Fill {
             coverage: coverage.0,
             color: color_hex(color.0),
             antialias: *antialias,
             clip: clip.map(|mask| mask.0),
             behind: *behind,
+            pattern: tile.map(pattern),
         },
         Op::PlaceImage {
             asset,

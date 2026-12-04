@@ -925,6 +925,7 @@ fn pen_up_cost_on_a_large_document() {
         document.store.strokes.insert(
             id,
             Stroke {
+                pattern: None,
                 points: Arc::from(points),
                 color: Rgba8([0, 0, 0, 255]),
                 width: 4.0,
@@ -4007,4 +4008,66 @@ fn a_gradient_needs_a_paint_layer_it_can_change() {
         Err(FillError::NoLayer)
     );
     assert_eq!(*session.document(), before);
+}
+
+#[test]
+fn the_pen_and_fills_paint_through_the_pattern_and_the_eraser_and_shapes_do_not() {
+    use ugu_core::pattern::PATTERNS;
+    let checker = PATTERNS[2].pattern;
+    let mut session = session();
+    let layer = session.current_layer();
+    let mut tools = Tools {
+        color: Rgba8([200, 30, 30, 255]),
+        pattern: Some(checker),
+        ..Tools::default()
+    };
+    let patterns = |session: &Session| -> Vec<Option<ugu_core::pattern::Pattern>> {
+        ops(session, layer)
+            .iter()
+            .map(|op| match op {
+                Op::Paint { stroke, .. } | Op::Erase { stroke, .. } => {
+                    session.document().store.strokes[stroke].pattern
+                }
+                Op::Fill { pattern, .. } => *pattern,
+                _ => unreachable!("only strokes and fills are made here"),
+            })
+            .collect()
+    };
+    draw(&mut session, &tools, 10.0, 60.0);
+    tools.tool = Tool::Eraser;
+    draw(&mut session, &tools, 20.0, 30.0);
+    tools.tool = Tool::Pen;
+    tools.transparent = true;
+    draw(&mut session, &tools, 30.0, 40.0);
+    tools.transparent = false;
+    assert!(matches!(
+        ops(&session, layer)[..],
+        [Op::Paint { .. }, Op::Erase { .. }, Op::Erase { .. }]
+    ));
+    assert_eq!(patterns(&session), [Some(checker), None, None]);
+
+    tools.tool = Tool::Shape;
+    tools.shape = ShapeSettings {
+        shape: Shape::Rectangle,
+        paint: ShapePaint::Both,
+        ..ShapeSettings::DEFAULT
+    };
+    session.begin_shape(&tools, [100.0, 20.0]).unwrap();
+    session.end_shape([150.0, 60.0], Drag::default()).unwrap();
+    assert_eq!(patterns(&session)[3..], [None, None]);
+
+    tools.tool = Tool::Fill;
+    let reference = boxed();
+    session
+        .bucket(&tools, [60.0, 50.0], Some(reference.as_slice()))
+        .unwrap();
+    drag(
+        &mut session,
+        ShapeKind::Ellipse,
+        [20.0, 20.0],
+        [80.0, 70.0],
+        Combine::Replace,
+    );
+    session.fill_selection(&tools).unwrap();
+    assert_eq!(patterns(&session)[5..], [Some(checker), Some(checker)]);
 }

@@ -609,6 +609,7 @@ mod tests {
         document.store.strokes.insert(
             id,
             Stroke {
+                pattern: None,
                 points: Arc::from(vec![Point {
                     x: 1.0,
                     y: 1.0,

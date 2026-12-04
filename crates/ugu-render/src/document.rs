@@ -16,8 +16,8 @@ use ugu_core::document::{Document, Layer, LayerId, LayerKind};
 use ugu_core::history::LayerRevisions;
 use ugu_core::motion::frame_in_cycle;
 use ugu_core::ops::{self, AssetId, MaskId, Op, PaintLayer, Sampling, Wobble};
+use ugu_core::pattern::Pattern;
 use ugu_core::store::{BrushEngine, Mask, Stroke};
-use vello_cpu::color::AlphaColor;
 use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Shape, Vec2};
 use vello_cpu::peniko::{BlendMode, Compose, ImageQuality, ImageSampler, Mix};
 use vello_cpu::{Image, ImageSource, Pixmap, RasterizerSettings, RenderContext, Resources};
@@ -26,6 +26,7 @@ use crate::composite::{self, Source};
 use crate::dab::{self, Dab};
 use crate::mask::Runs;
 use crate::outline;
+use crate::patterned;
 use crate::pixel;
 use crate::plan::RenderPlan;
 use crate::raster::document_level;
@@ -213,6 +214,8 @@ enum Step<'a> {
         color: [u8; 4],
         ready: Arc<Ready>,
         behind: bool,
+        /// Only the pixels it paints change.
+        pattern: Option<Pattern>,
     },
     /// Removes what is in the area.
     Clear {
@@ -1115,15 +1118,15 @@ impl Raster {
                         }
                     }
                     Step::Fill {
-                        color: [r, g, b, a],
+                        color,
                         ready,
                         behind: true,
+                        pattern,
                     } => {
-                        let color = AlphaColor::from_rgba8(*r, *g, *b, *a);
                         let behind = BlendMode::new(Mix::Normal, Compose::DestOver);
                         self.context
                             .push_layer(None, Some(behind), None, None, None);
-                        self.context.set_paint(color);
+                        self.context.set_paint(patterned::paint(*color, *pattern));
                         self.context.fill_path(&ready.area);
                         if let Some(fringe) = &ready.fringe {
                             self.context.fill_path(fringe);
@@ -1131,19 +1134,20 @@ impl Raster {
                         self.context.pop_layer();
                     }
                     Step::Fill {
-                        color: [r, g, b, a],
+                        color,
                         ready,
                         behind: false,
+                        pattern,
                     } => {
-                        let color = AlphaColor::from_rgba8(*r, *g, *b, *a);
-                        self.take_away(&ready.area);
-                        self.context.set_paint(color);
+                        let paint = patterned::paint(*color, *pattern);
+                        self.take_away_through(&ready.area, *pattern);
+                        self.context.set_paint(paint.clone());
                         self.context.fill_path(&ready.area);
                         if let Some(fringe) = &ready.fringe {
                             let behind = BlendMode::new(Mix::Normal, Compose::DestOver);
                             self.context
                                 .push_layer(None, Some(behind), None, None, None);
-                            self.context.set_paint(color);
+                            self.context.set_paint(paint);
                             self.context.fill_path(fringe);
                             self.context.pop_layer();
                         }
@@ -1354,14 +1358,11 @@ impl Raster {
         }
         self.context
             .set_aliasing_threshold((!stroke.brush.antialias).then_some(128));
-        let paint = if erase {
-            [0, 0, 0, alpha]
+        self.context.set_paint(if erase {
+            patterned::paint([0, 0, 0, alpha], None)
         } else {
-            [r, g, b, alpha]
-        };
-        self.context.set_paint(AlphaColor::from_rgba8(
-            paint[0], paint[1], paint[2], paint[3],
-        ));
+            patterned::paint([r, g, b, alpha], stroke.pattern)
+        });
         self.context.fill_path(path);
         self.context.set_aliasing_threshold(None);
         if layer {
@@ -1410,7 +1411,8 @@ impl Raster {
                         }
                         let [r, g, b, _] = if *erase { [0; 4] } else { stroke.color.0 };
                         let look = dab::look(&stroke.brush, *tip);
-                        jobs.push((index, placement, look, [r, g, b]));
+                        let pattern = stroke.pattern.filter(|_| !*erase);
+                        jobs.push((index, placement, look, [r, g, b], pattern));
                     }
                     index += 1;
                 }
@@ -1424,8 +1426,8 @@ impl Raster {
         }
         let mut buffers = self.buffers[self.used..self.used + painting].iter_mut();
         let mut tasks = Vec::new();
-        for (slot, (_, placement, look, rgb)) in jobs.iter().enumerate() {
-            let Some((_, [width, height])) = placement else {
+        for (slot, (_, placement, look, rgb, pattern)) in jobs.iter().enumerate() {
+            let Some((origin, [width, height])) = placement else {
                 continue;
             };
             let buffer = buffers.next().expect("one for each");
@@ -1434,7 +1436,8 @@ impl Raster {
             }
             let pixels = Arc::get_mut(buffer).expect("just made");
             pixels.resize(*width, *height);
-            let task = (pixels, &self.placed[slot], look, *rgb);
+            let cut = pattern.map(|pattern| (pattern, *origin));
+            let task = (pixels, &self.placed[slot], look, *rgb, cut);
             tasks.push(std::sync::Mutex::new(task));
         }
         let threads = self.threads.min(tasks.len()).max(1);
@@ -1443,14 +1446,18 @@ impl Raster {
         self.painters
             .resize_with(threads.max(self.painters.len()), Default::default);
         let next = std::sync::atomic::AtomicUsize::new(0);
+        let to_layer = here.inverse();
         let work = |painter: &mut dab::Painter| {
             while let Some(task) = tasks.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let mut task = task.lock().expect("no panic while painting");
-                let (pixels, placed, look, rgb) = &mut *task;
+                let (pixels, placed, look, rgb, cut) = &mut *task;
                 let width = usize::from(pixels.width());
                 let bytes = pixels.data_as_u8_slice_mut();
                 bytes.fill(0);
                 painter.paint(bytes, width, placed, look, *rgb, per_task);
+                if let Some((pattern, origin)) = cut {
+                    patterned::cut(pixels, *origin, to_layer, *pattern);
+                }
             }
         };
         if threads == 1 {
@@ -1494,9 +1501,15 @@ impl Raster {
 
     /// Removes what is under `area`.
     fn take_away(&mut self, area: &BezPath) {
+        self.take_away_through(area, None);
+    }
+
+    /// Removes what is under the pixels of `area` that `pattern` paints.
+    fn take_away_through(&mut self, area: &BezPath, pattern: Option<Pattern>) {
         let mode = BlendMode::new(Mix::Normal, Compose::DestOut);
         self.context.push_layer(None, Some(mode), None, None, None);
-        self.context.set_paint(AlphaColor::from_rgba8(0, 0, 0, 255));
+        self.context
+            .set_paint(patterned::paint([0, 0, 0, 255], pattern));
         self.context.fill_path(area);
         self.context.pop_layer();
     }
@@ -2178,6 +2191,7 @@ fn collect<'a>(
                 antialias,
                 clip,
                 behind,
+                pattern,
             } => {
                 let Some(coverage) = store.masks.get(coverage) else {
                     continue;
@@ -2189,6 +2203,7 @@ fn collect<'a>(
                         color: color.0,
                         ready,
                         behind: *behind,
+                        pattern: *pattern,
                     });
                 }
             }
@@ -2360,6 +2375,7 @@ mod tests {
         document.store.strokes.insert(
             id,
             Stroke {
+                pattern: None,
                 points: Arc::from(points),
                 color: Rgba8(color),
                 width: 8.0,
@@ -3007,6 +3023,7 @@ mod tests {
                             clip: None,
                         },
                         Op::Fill {
+                            pattern: None,
                             coverage,
                             color: half_green,
                             antialias: true,
@@ -3052,6 +3069,7 @@ mod tests {
         let coverage = add_mask(&mut document, [10, 4, 70, 40], blob);
         let clip = add_mask(&mut document, [0, 0, 60, 48], |x, y| (x + y) % 9 != 0);
         let fill = Op::Fill {
+            pattern: None,
             coverage,
             color: Rgba8([0, 160, 90, 200]),
             antialias: true,
@@ -3620,6 +3638,7 @@ mod tests {
             (x - 40) * (x - 40) + (y - 20) * (y - 20) < 220
         });
         let fill = Op::Fill {
+            pattern: None,
             coverage: mask,
             color: Rgba8([250, 200, 0, 200]),
             antialias: true,
@@ -3685,6 +3704,7 @@ mod tests {
         document.store.strokes.insert(
             id,
             Stroke {
+                pattern: None,
                 points: Arc::from(points),
                 color: Rgba8(color),
                 width,

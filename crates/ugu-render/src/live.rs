@@ -16,6 +16,7 @@
 //! they too are walked once up to the samples that no longer move.
 
 use ugu_core::motion::{Breaks, Walk};
+use ugu_core::pattern::Pattern;
 use ugu_core::store::{Asset, BrushEngine, Mask, Point};
 use vello_cpu::Pixmap;
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -25,6 +26,7 @@ use crate::compose::{
 };
 use crate::dab::{self, Dab, Look};
 use crate::mask::Runs;
+use crate::patterned::paints;
 use crate::pixel;
 use crate::raster::PixelRect;
 use crate::stroke::{self, Pen, Resampler};
@@ -63,6 +65,8 @@ pub struct LiveStroke {
     placed: Vec<Dab>,
     /// The selection the stroke is cut to.
     clip: Option<Mask>,
+    /// What the stroke paints through.
+    pattern: Option<Pattern>,
     /// Where a broken line breaks; `None` when it shows whole.
     breaks: Option<Breaks>,
     /// A pixel brush's pixels so far, in `coverage` at full coverage.
@@ -147,6 +151,7 @@ impl LiveStroke {
             painter: dab::Painter::default(),
             placed: Vec::new(),
             clip: None,
+            pattern: None,
             breaks: pen.motion.breaks(pen.seed, frame),
             pixels: (pen.brush.engine == BrushEngine::Pixel).then(pixel::Cells::default),
             walk: Walk::default(),
@@ -162,6 +167,13 @@ impl LiveStroke {
     /// selection.
     pub fn with_clip(mut self, clip: Option<Mask>) -> Self {
         self.clip = clip;
+        self
+    }
+
+    /// Paints only the pixels `pattern` paints, as the renderer paints a
+    /// stroke through it; an eraser ignores it.
+    pub fn with_pattern(mut self, pattern: Option<Pattern>) -> Self {
+        self.pattern = pattern.filter(|_| !self.erase);
         self
     }
 
@@ -461,6 +473,7 @@ impl LiveStroke {
             coverage: &self.coverage,
             tail: self.tail.as_ref(),
             clip: self.clip.as_ref(),
+            pattern: self.pattern,
             dabs: self.dabs.is_some(),
             antialias: self.pen.brush.antialias || self.exact,
             line: self.line,
@@ -482,6 +495,7 @@ pub struct Painting<'a> {
     coverage: &'a Pixmap,
     tail: Option<&'a (PixelRect, Pixmap)>,
     clip: Option<&'a Mask>,
+    pattern: Option<Pattern>,
     dabs: bool,
     antialias: bool,
     line: [u8; 4],
@@ -540,6 +554,9 @@ impl Painting<'_> {
             {
                 dest_over(layer, filled.color);
             }
+        }
+        if !paints(self.pattern, x as i32, y as i32) {
+            return;
         }
         if self.dabs {
             let pixel = self.pixel(x, y);

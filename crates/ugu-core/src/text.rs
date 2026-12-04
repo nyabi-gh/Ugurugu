@@ -120,6 +120,7 @@ mod tests {
 
     fn template() -> Stroke {
         Stroke {
+            pattern: None,
             points: Arc::from([]),
             color: Rgba8([200, 40, 40, 255]),
             width: 4.0,

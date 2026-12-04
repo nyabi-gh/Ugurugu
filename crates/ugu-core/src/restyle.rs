@@ -587,6 +587,7 @@ mod tests {
 
     fn stroke(points: &[[f32; 2]], width: f32, color: [u8; 4]) -> Stroke {
         Stroke {
+            pattern: None,
             points: points
                 .iter()
                 .map(|&[x, y]| Point {
@@ -688,6 +689,7 @@ mod tests {
                 clip: Some(MaskId(0)),
             },
             Op::Fill {
+                pattern: None,
                 coverage: MaskId(0),
                 color: Rgba8([255, 0, 0, 255]),
                 antialias: false,

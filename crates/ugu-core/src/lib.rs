@@ -16,6 +16,7 @@ pub mod history;
 pub mod keys;
 pub mod motion;
 pub mod ops;
+pub mod pattern;
 pub mod restyle;
 pub mod selection;
 pub mod store;

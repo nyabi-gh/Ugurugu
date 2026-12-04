@@ -10,6 +10,7 @@
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use ugu_core::ops::Rgba8;
+use ugu_core::pattern::{PATTERNS, Pattern};
 
 use crate::canvas::Canvas;
 use crate::i18n::{tr, tr_with};
@@ -429,7 +430,10 @@ impl ColorDock {
                     }
                     canvas.tools_mut().choose_color(typed);
                 }
-                transparent_swatch(ui, canvas);
+                ui.horizontal(|ui| {
+                    transparent_swatch(ui, canvas);
+                    pattern_button(ui, canvas, picked);
+                });
             });
         });
         let rest = ui.cursor().min.y - top - side;
@@ -465,6 +469,138 @@ impl ColorDock {
         }
         parse_hex(&typed?, picked.0[3])
     }
+}
+
+/// A pattern's name in the interface.
+fn pattern_name(pattern: Option<Pattern>) -> &'static str {
+    let Some(pattern) = pattern else {
+        return tr("pattern-none");
+    };
+    match PATTERNS
+        .iter()
+        .find(|preset| preset.pattern == pattern)
+        .map(|preset| preset.id)
+    {
+        Some("dither-12") => tr("pattern-dither-12"),
+        Some("dither-25") => tr("pattern-dither-25"),
+        Some("checker-50") => tr("pattern-checker-50"),
+        Some("dither-75") => tr("pattern-dither-75"),
+        Some("dither-87") => tr("pattern-dither-87"),
+        Some("horizontal-2") => tr("pattern-horizontal-2"),
+        Some("vertical-2") => tr("pattern-vertical-2"),
+        Some("diagonal-left") => tr("pattern-diagonal-left"),
+        Some("diagonal-right") => tr("pattern-diagonal-right"),
+        Some("crosshatch-4") => tr("pattern-crosshatch-4"),
+        Some("diagonal-cross") => tr("pattern-diagonal-cross"),
+        Some("polka-4") => tr("pattern-polka-4"),
+        Some("halftone-4") => tr("pattern-halftone-4"),
+        Some("brick-8") => tr("pattern-brick-8"),
+        Some("weave-4") => tr("pattern-weave-4"),
+        Some("stipple-8") => tr("pattern-stipple-8"),
+        // Read from a settings file, perhaps of a later version.
+        _ => tr("pattern-other"),
+    }
+}
+
+/// `pattern` repeated over `rect` in opaque `color` on the panel's base,
+/// `cell` points to a pixel of it; solid colour for none.
+fn paint_pattern(ui: &Ui, rect: Rect, pattern: Option<Pattern>, color: Rgba8, cell: f32) {
+    let [r, g, b, _] = color.0;
+    let ink = Color32::from_rgb(r, g, b);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let Some(pattern) = pattern else {
+        painter.rect_filled(rect, CornerRadius::ZERO, ink);
+        return;
+    };
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::base());
+    let [columns, rows] = [rect.width(), rect.height()].map(|edge| (edge / cell).ceil() as i32);
+    for y in 0..rows {
+        for x in 0..columns {
+            if pattern.paints(x, y) {
+                let at = rect.min + egui::vec2(x as f32 * cell, y as f32 * cell);
+                painter.rect_filled(
+                    Rect::from_min_size(at, Vec2::splat(cell)),
+                    CornerRadius::ZERO,
+                    ink,
+                );
+            }
+        }
+    }
+}
+
+/// What the pen and fills paint through: a swatch of the pattern that
+/// opens the patterns, each in the current colour.
+fn pattern_button(ui: &mut Ui, canvas: &mut Canvas, picked: Rgba8) {
+    let current = canvas.tools().pattern;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 16.0), Sense::click());
+    let response = response.on_hover_text(tr("pattern-tip"));
+    let label = tr_with(
+        "pattern-button",
+        &super::args([("name", pattern_name(current).to_owned())]),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    paint_pattern(ui, rect, current, picked, 2.0);
+    let ring = if current.is_some() {
+        Stroke::new(3.0, theme::accent_ink())
+    } else {
+        Stroke::new(1.0, theme::border())
+    };
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(theme::radius::SMALL),
+        ring,
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        crate::widgets::focus_ring(ui.painter(), rect, theme::radius::SMALL);
+    }
+    let mut chosen = None;
+    egui::Popup::from_toggle_button_response(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let choices = std::iter::once(None).chain(PATTERNS.iter().map(|p| Some(p.pattern)));
+            egui::Grid::new("patterns")
+                .spacing(Vec2::splat(theme::space::XS))
+                .show(ui, |ui| {
+                    for (index, pattern) in choices.enumerate() {
+                        if pattern_choice(ui, pattern, picked, pattern == current).clicked() {
+                            chosen = Some(pattern);
+                        }
+                        if index % 4 == 3 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        });
+    if let Some(pattern) = chosen {
+        canvas.tools_mut().pattern = pattern;
+        egui::Popup::close_all(ui.ctx());
+    }
+}
+
+/// One of the patterns to choose from, ringed when it is chosen.
+fn pattern_choice(ui: &mut Ui, pattern: Option<Pattern>, color: Rgba8, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+    let name = pattern_name(pattern);
+    let response = response.on_hover_text(name);
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name));
+    paint_pattern(ui, rect.shrink(2.0), pattern, color, 3.0);
+    let ring = if on {
+        Stroke::new(3.0, theme::accent_ink())
+    } else {
+        Stroke::new(1.0, theme::border())
+    };
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(theme::radius::SMALL),
+        ring,
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        crate::widgets::focus_ring(ui.painter(), rect, theme::radius::SMALL);
+    }
+    response
 }
 
 /// The transparent colour: a checkered swatch that is ringed while the
@@ -518,6 +654,90 @@ fn transparent_swatch(ui: &mut Ui, canvas: &mut Canvas) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pattern_button_opens_the_patterns_and_chooses_one() {
+        use egui::accesskit::{Role, TreeUpdate};
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let mut dock = ColorDock::default();
+        let mut shape = ColorField::Square;
+        let mut frame = |canvas: &mut Canvas, events: Vec<Event>| -> TreeUpdate {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 700.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| dock.show(ui, canvas, &mut shape, Some(600.0)));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let find = |tree: &TreeUpdate, role: Role, label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.role() == role && node.label() == Some(label))
+                .and_then(|(_, node)| node.bounds())
+                .map(|bounds| {
+                    Pos2::new(
+                        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+                    )
+                })
+        };
+        let click = |canvas: &mut Canvas,
+                     frame: &mut dyn FnMut(&mut Canvas, Vec<Event>) -> TreeUpdate,
+                     at: Pos2| {
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            for events in [
+                vec![Event::PointerMoved(at)],
+                vec![press(true)],
+                vec![press(false)],
+            ] {
+                frame(canvas, events);
+            }
+            frame(canvas, Vec::new())
+        };
+        frame(&mut canvas, Vec::new());
+        let tree = frame(&mut canvas, Vec::new());
+        let solid = tr_with(
+            "pattern-button",
+            &crate::ui::args([("name", tr("pattern-none").to_owned())]),
+        );
+        let button = find(&tree, Role::Button, &solid).expect("the pattern button");
+        assert!(
+            find(&tree, Role::RadioButton, tr("pattern-checker-50")).is_none(),
+            "the patterns are shut"
+        );
+        click(&mut canvas, &mut frame, button);
+        // Once laid out: a popup's first frame only measures it.
+        let tree = frame(&mut canvas, Vec::new());
+        assert!(find(&tree, Role::RadioButton, tr("pattern-none")).is_some());
+        let checker = find(&tree, Role::RadioButton, tr("pattern-checker-50"))
+            .expect("the patterns are open");
+        let tree = click(&mut canvas, &mut frame, checker);
+        assert_eq!(
+            canvas.tools().pattern,
+            Some(ugu_core::pattern::PATTERNS[2].pattern)
+        );
+        let named = tr_with(
+            "pattern-button",
+            &crate::ui::args([("name", tr("pattern-checker-50").to_owned())]),
+        );
+        assert!(find(&tree, Role::Button, &named).is_some());
+        assert!(
+            find(&tree, Role::RadioButton, tr("pattern-none")).is_none(),
+            "chosen, it shuts"
+        );
+    }
 
     #[test]
     fn a_click_on_the_current_colour_does_not_swap_it() {

@@ -15,6 +15,7 @@ pub mod mask;
 pub mod moving;
 pub mod outline;
 pub mod overview;
+pub mod patterned;
 pub mod pixel;
 pub mod placing;
 pub mod plan;

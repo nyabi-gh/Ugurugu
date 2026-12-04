@@ -496,6 +496,7 @@ fn brush_preview(
         (at, pressed)
     });
     let stroke = store::Stroke {
+        pattern: None,
         points: points(curve, scale),
         color: text_color(255),
         width: preset.size.min(14.0) * scale,
@@ -519,6 +520,7 @@ fn brush_preview(
 fn eraser_preview(preset: &Preset, scale: f32) -> Document {
     let mut document = preview_document(ERASER_PREVIEW, scale);
     let band = store::Stroke {
+        pattern: None,
         points: points([([4.0, 18.0], 1.0), ([66.0, 18.0], 1.0)].into_iter(), scale),
         color: text_color(255),
         width: 20.0 * scale,
@@ -535,6 +537,7 @@ fn eraser_preview(preset: &Preset, scale: f32) -> Document {
         ([26.0 + t * 18.0, 4.0 + t * 28.0], 1.0)
     });
     let rub = store::Stroke {
+        pattern: None,
         points: points(diagonal, scale),
         color: Rgba8([0, 0, 0, 255]),
         width: 16.0 * scale,

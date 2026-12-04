@@ -93,6 +93,7 @@ mod tests {
             document.store.strokes.insert(
                 StrokeId(index),
                 Stroke {
+                    pattern: None,
                     points: Arc::from(points),
                     color: Rgba8([200, 40 + index as u8 * 50, 30, 150]),
                     width: 1.3 + index as f32 * 5.0,

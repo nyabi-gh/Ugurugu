@@ -20,6 +20,7 @@ const ID: [u8; 16] = [0xab; 16];
 
 pub(crate) fn stroke(x: f32, seed: u64) -> Stroke {
     Stroke {
+        pattern: None,
         points: vec![
             Point {
                 x,
@@ -103,6 +104,7 @@ pub(crate) fn sample() -> Document {
             clip: Some(MaskId(0)),
         },
         Op::Fill {
+            pattern: None,
             coverage: MaskId(0),
             color: Rgba8([1, 2, 3, 4]),
             antialias: true,
@@ -802,6 +804,7 @@ fn masks_that_fill_the_store_read_back() {
             },
         );
         base.ops.push(Op::Fill {
+            pattern: None,
             coverage: MaskId(id),
             color: Rgba8([1, 2, 3, 4]),
             antialias: false,
@@ -1253,6 +1256,79 @@ fn a_stroke_that_fades_reads_back_and_is_named_as_required() {
         read_bytes(bytes).unwrap().0.store.strokes[&id].brush.fade,
         250.0
     );
+}
+
+#[test]
+fn patterns_read_back_and_name_their_feature() {
+    use ugu_core::pattern::{PATTERNS, Pattern};
+    let mut document = sample_as_saved();
+    let checker = PATTERNS[2].pattern;
+    let brick = PATTERNS[13].pattern;
+    document
+        .store
+        .strokes
+        .get_mut(&StrokeId(0))
+        .unwrap()
+        .pattern = Some(brick);
+    let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+        panic!("the first layer paints");
+    };
+    let fill = |pattern| Op::Fill {
+        coverage: MaskId(0),
+        color: Rgba8([10, 200, 30, 128]),
+        antialias: true,
+        clip: None,
+        behind: false,
+        pattern,
+    };
+    paint.ops.push(fill(Some(checker)));
+    paint
+        .ops
+        .push(Op::Isolated(Box::new(ugu_core::ops::Section {
+            opacity: 1.0,
+            wobble: None,
+            ops: vec![fill(Some(Pattern::new(3, 1, [0xA0, 0, 0, 0, 0, 0, 0, 0])))],
+        })));
+    assert_eq!(document.validate(), Ok(()));
+    let bytes = written(&document);
+    assert!(
+        manifest_of(&bytes).ends_with(r#""required":["pattern"]}"#),
+        "{}",
+        manifest_of(&bytes)
+    );
+    assert_eq!(read_bytes(bytes).unwrap().0, document);
+
+    // A pattern only in a fill names it too.
+    document
+        .store
+        .strokes
+        .get_mut(&StrokeId(0))
+        .unwrap()
+        .pattern = None;
+    assert!(manifest_of(&written(&document)).ends_with(r#""required":["pattern"]}"#));
+    // Bits past a pattern's width are refused, in strokes and in fills.
+    let dirty = Pattern::new(2, 2, [0x20, 0, 0, 0, 0, 0, 0, 0]);
+    let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+        unreachable!();
+    };
+    paint.ops.push(fill(Some(dirty)));
+    assert!(matches!(
+        read_bytes(written(&document)),
+        Err(ReadError::Invalid(
+            ugu_core::document::DocumentError::Pattern(_)
+        ))
+    ));
+    let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+        unreachable!();
+    };
+    paint.ops.pop();
+    document
+        .store
+        .strokes
+        .get_mut(&StrokeId(0))
+        .unwrap()
+        .pattern = Some(dirty);
+    assert!(read_bytes(written(&document)).is_err());
 }
 
 /// The sample with stroke 1, an airbrush stroke, given an image tip that

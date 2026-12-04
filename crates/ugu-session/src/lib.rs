@@ -575,6 +575,8 @@ impl Session {
             settings.width
         };
         let template = Stroke {
+            // The shape tool's outlines and erasing keep their own shapes.
+            pattern: tools.pattern.filter(|_| tools.tool == Tool::Pen && !erase),
             points: Arc::from([]),
             color: if erase {
                 Rgba8([0, 0, 0, 255])

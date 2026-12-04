@@ -518,6 +518,7 @@ mod tests {
 
     fn stroke(x: f32) -> Stroke {
         Stroke {
+            pattern: None,
             points: vec![Point {
                 x,
                 y: 1.0,

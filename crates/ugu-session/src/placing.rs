@@ -150,6 +150,7 @@ impl Session {
         let placed = self.placed.as_ref()?;
         let style = &self.style.text;
         let template = Stroke {
+            pattern: None,
             points: Arc::from([]),
             color: style.color,
             width: style
@@ -275,6 +276,7 @@ pub(crate) fn text_into(
                 drawing.antialias,
                 clip,
                 false,
+                None,
             )
         })?;
     }

@@ -439,6 +439,7 @@ mod tests {
 
     fn stroke(points: &[[f32; 2]], width: f32) -> Stroke {
         Stroke {
+            pattern: None,
             points: Arc::from(
                 points
                     .iter()

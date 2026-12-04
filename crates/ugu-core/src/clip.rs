@@ -277,7 +277,9 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
             antialias,
             clip,
             behind,
+            pattern,
         } => Op::Fill {
+            pattern: *pattern,
             coverage: mask(coverage),
             color: *color,
             antialias: *antialias,
@@ -324,6 +326,7 @@ mod tests {
 
     fn stroke(y: f32) -> Stroke {
         Stroke {
+            pattern: None,
             points: Arc::from(
                 (0..10)
                     .map(|step| Point {

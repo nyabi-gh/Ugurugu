@@ -15,6 +15,7 @@ use std::sync::Arc;
 use ugu_core::document::{Document, LayerId, LayerKind};
 use ugu_core::history::LayerRevisions;
 use ugu_core::ops::{Outline, Wobble};
+use ugu_core::pattern::Pattern;
 use ugu_core::store::{BrushEngine, Mask, Stroke};
 use vello_common::geometry::RectU16;
 use vello_common::strip::{StripFillSegment, visit_strip_fill_segments};
@@ -31,6 +32,7 @@ use crate::document::{DocumentRenderer, Purpose, drawn_from, tiles_reached};
 use crate::live::LiveStroke;
 use crate::mask::Runs;
 use crate::outline::{Look, Scratch};
+use crate::patterned::paints;
 use crate::pixel;
 use crate::plan::RenderPlan;
 use crate::raster::{PixelRect, document_level};
@@ -383,6 +385,7 @@ impl Split {
                         color: premultiplied(stroke_color(stroke, erase)),
                         erase,
                         clip,
+                        pattern: stroke_pattern(stroke, erase),
                     });
                     *rect
                 })
@@ -469,7 +472,8 @@ impl Split {
 
     /// Adds a committed fill to the edited layer as drawing it again at
     /// full size does: the covered pixels become `color` (straight), the
-    /// fringe goes behind what is there. Returns the pixels it changed.
+    /// fringe goes behind what is there, only where `pattern` paints.
+    /// Returns the pixels it changed.
     pub fn stamp_fill(
         &mut self,
         coverage: &Mask,
@@ -477,6 +481,7 @@ impl Split {
         antialias: bool,
         color: [u8; 4],
         behind: bool,
+        pattern: Option<Pattern>,
     ) -> Option<PixelRect> {
         let (area, fringe) = Runs::fill(coverage, clip, antialias);
         let bounds = [area.bounds(), fringe.as_ref().and_then(Runs::bounds)]
@@ -510,18 +515,26 @@ impl Split {
             let span = |&[from, to]: &[i32; 2]| {
                 (from.clamp(left, right) - left) as usize..(to.clamp(left, right) - left) as usize
             };
+            let painted = |x: usize| paints(pattern, left + x as i32, y);
             for run in area.row(y) {
-                if behind {
-                    for target in &mut line[span(run)] {
+                let span = span(run);
+                let from = span.start;
+                for (x, target) in line[span].iter_mut().enumerate() {
+                    if !painted(from + x) {
+                    } else if behind {
                         dest_over(target, color);
+                    } else {
+                        *target = color;
                     }
-                } else {
-                    line[span(run)].fill(color);
                 }
             }
             for run in fringe.iter().flat_map(|fringe| fringe.row(y)) {
-                for target in &mut line[span(run)] {
-                    dest_over(target, color);
+                let span = span(run);
+                let from = span.start;
+                for (x, target) in line[span].iter_mut().enumerate() {
+                    if painted(from + x) {
+                        dest_over(target, color);
+                    }
                 }
             }
         }
@@ -1053,12 +1066,17 @@ impl Stamp {
         );
         surface.ensure(rect);
         let buffer = &self.buffer;
+        let pattern = stroke_pattern(stroke, erase);
         let lay = |rows: &mut [(u32, &mut [[u8; 4]])]| {
             for (y, line) in rows {
                 let from = (*y - top) as usize * width;
                 for (x, target) in line.iter_mut().enumerate() {
                     let source = &buffer[(from + x) * 4..(from + x) * 4 + 4];
-                    if source[3] == 0 || !inside(clip, left as usize + x, *y as usize) {
+                    let at = [left as usize + x, *y as usize];
+                    if source[3] == 0
+                        || !inside(clip, at[0], at[1])
+                        || !paints(pattern, at[0] as i32, at[1] as i32)
+                    {
                         continue;
                     }
                     if erase {
@@ -1121,6 +1139,7 @@ fn lay_line(
         color: premultiplied(stroke_color(stroke, erase)),
         erase,
         clip,
+        pattern: stroke_pattern(stroke, erase),
     };
     lay_lines(surface, std::slice::from_ref(&line), 1);
 }
@@ -1133,6 +1152,7 @@ struct Laid<'a> {
     color: [u8; 4],
     erase: bool,
     clip: Option<&'a Mask>,
+    pattern: Option<Pattern>,
 }
 
 impl Laid<'_> {
@@ -1152,7 +1172,10 @@ impl Laid<'_> {
         let row = (y - top) as usize * width;
         for x in start..end {
             let cover = source[(row + (x - from_x) as usize) * 4 + 3];
-            if cover == 0 || !inside(self.clip, x as usize, y as usize) {
+            if cover == 0
+                || !inside(self.clip, x as usize, y as usize)
+                || !paints(self.pattern, x as i32, y as i32)
+            {
                 continue;
             }
             let target = &mut line[(x - left) as usize];
@@ -1216,6 +1239,7 @@ fn apply_pixels(
     let cells = pixel::cells(&stroke.points, pen, frame);
     let rect = pixel_rect(&cells, surface.size())?;
     let color = premultiplied(stroke_color(stroke, erase));
+    let pattern = stroke_pattern(stroke, erase);
     surface.ensure(rect);
     let runs = cells.runs();
     let mut next = 0;
@@ -1229,7 +1253,7 @@ fn apply_pixels(
             let from = from.max(rect[0] as i32);
             let to = to.min(rect[2] as i32);
             for x in from..to {
-                if !inside(clip, x as usize, y as usize) {
+                if !inside(clip, x as usize, y as usize) || !paints(pattern, x, y) {
                     continue;
                 }
                 let target = &mut line[(x - rect[0] as i32) as usize];
@@ -1273,6 +1297,11 @@ pub fn clamp([left, top, right, bottom]: [f64; 4], size: [u32; 2]) -> Option<Pix
 
 /// The straight colour a pen or marker stroke is drawn in: an eraser's is
 /// black, and the alpha is `stroke::line_alpha`.
+/// The pattern a stroke paints through; erasing ignores it.
+pub fn stroke_pattern(stroke: &Stroke, erase: bool) -> Option<Pattern> {
+    stroke.pattern.filter(|_| !erase)
+}
+
 pub fn stroke_color(stroke: &Stroke, erase: bool) -> [u8; 4] {
     let [r, g, b, _] = if erase { [0; 4] } else { stroke.color.0 };
     [r, g, b, stroke::line_alpha(stroke)]
@@ -1292,6 +1321,7 @@ mod tests {
 
     fn stroke(from: [f32; 2], to: [f32; 2], color: [u8; 4], seed: u64) -> Stroke {
         Stroke {
+            pattern: None,
             points: Arc::from(
                 (0..=30)
                     .map(|step| {
@@ -1423,6 +1453,7 @@ mod tests {
                     bits: bits.into(),
                 };
                 let fill = ugu_core::ops::Op::Fill {
+                    pattern: None,
                     coverage: mask,
                     color: Rgba8([20, 120, 220, 170]),
                     antialias: true,
@@ -1868,6 +1899,7 @@ mod tests {
     /// 390×300 canvas as `files::end_to_end` draws it.
     fn ink(seed: u64) -> Stroke {
         Stroke {
+            pattern: None,
             points: Arc::from(
                 (0..=40)
                     .map(|step| Point {
@@ -2008,6 +2040,7 @@ mod tests {
                             antialias,
                             color,
                             behind,
+                            None,
                         )
                         .unwrap();
                     assert!(rect[2] > rect[0]);
@@ -2029,6 +2062,7 @@ mod tests {
                                     antialias,
                                     clip,
                                     behind,
+                                    None,
                                 )
                             })
                         })
@@ -2186,7 +2220,7 @@ mod tests {
             .unwrap();
             ugu_core::edit::commit(&mut document, changes).unwrap();
             let color = Rgba8([30 + 20 * i, 130 - 5 * i, 57 + 14 * i, 100 + 11 * i]);
-            let changes = command::fill(&document, id, mask, color, true, None, false);
+            let changes = command::fill(&document, id, mask, color, true, None, false, None);
             ugu_core::edit::commit(&mut document, changes).unwrap();
         }
         document
@@ -3067,18 +3101,27 @@ mod tests {
         let wobble = layer_wobble(document, first);
         let mut spray = stroke([20.0, 70.0], [100.0, 10.0], [10, 120, 40, 255], 9);
         spray.brush.engine = BrushEngine::Spray;
+        // Patterns too, which the eraser ignores.
+        let patterned = |mut stroke: Stroke, index: usize| {
+            stroke.pattern = Some(ugu_core::pattern::PATTERNS[index].pattern);
+            stroke
+        };
+        spray = patterned(spray, 12);
         let strokes = [
             (
                 stroke([10.0, 20.0], [110.0, 60.0], [200, 30, 30, 255], 11),
                 false,
             ),
             (
-                stroke([110.0, 20.0], [10.0, 60.0], [30, 30, 200, 255], 12),
+                patterned(
+                    stroke([110.0, 20.0], [10.0, 60.0], [30, 30, 200, 255], 12),
+                    2,
+                ),
                 false,
             ),
             (spray, false),
             (
-                stroke([10.0, 40.0], [110.0, 40.0], [0, 0, 0, 255], 13),
+                patterned(stroke([10.0, 40.0], [110.0, 40.0], [0, 0, 0, 255], 13), 9),
                 true,
             ),
             (
@@ -3259,6 +3302,7 @@ mod tests {
         for (index, (slope, pressure)) in lines.into_iter().enumerate() {
             let y = 8.3 + index as f32 * 12.0;
             let stroke = Stroke {
+                pattern: None,
                 points: Arc::from(
                     (0..=40)
                         .map(|step| {
@@ -3315,6 +3359,329 @@ mod tests {
                         );
                     }
                     before = Some(inked);
+                }
+            }
+        }
+    }
+
+    /// `history` with, on each paint layer, a fill (behind on every other
+    /// layer) and strokes of each kind of brush, each through a pattern;
+    /// the first layer's strokes also cut to the selection mask.
+    fn with_patterns(mut history: History) -> History {
+        use ugu_core::pattern::PATTERNS;
+        let find = |id| ugu_core::brush::find(id).unwrap().brush;
+        let canvas = history.document().canvas;
+        let [w, h] = canvas.map(|edge| edge as f32);
+        let disc = Selection::of_shape(
+            &Shape::Ellipse(
+                [f64::from(w) * 0.2, f64::from(h) * 0.15],
+                [f64::from(w) * 0.8, f64::from(h) * 0.85],
+            ),
+            canvas,
+        )
+        .unwrap();
+        let aliased = Brush {
+            antialias: false,
+            ..stroke([0.0; 2], [1.0; 2], [0; 4], 0).brush
+        };
+        let brushes = [
+            stroke([0.0; 2], [1.0; 2], [0; 4], 0).brush,
+            aliased,
+            find("pixel-pencil"),
+            find("rough-spray"),
+            find("soft-airbrush"),
+        ];
+        for (index, layer) in paint_layers(&history).into_iter().enumerate() {
+            let pattern = |n: usize| Some(PATTERNS[(index * 5 + n) % PATTERNS.len()].pattern);
+            let coverage = ugu_core::ops::MaskId(60 + index as u32);
+            history
+                .edit("Fill", |document| {
+                    let mut changes = vec![Change::InsertMask(coverage, disc.mask().clone())];
+                    changes.extend(command::fill(
+                        document,
+                        layer,
+                        coverage,
+                        Rgba8([20, 160, 90, 200]),
+                        true,
+                        None,
+                        index % 2 == 1,
+                        pattern(0),
+                    ));
+                    changes
+                })
+                .unwrap();
+            for (n, brush) in brushes.into_iter().enumerate() {
+                let y = 8.0 + 13.0 * n as f32;
+                let mut line = stroke(
+                    [4.0, y],
+                    [w - 4.0, h - y],
+                    [180, 40, 120, 220],
+                    900 + n as u64,
+                );
+                line.brush = brush;
+                line.pattern = pattern(n + 1);
+                let clip = (index == 0).then_some(ugu_core::ops::MaskId(0));
+                history
+                    .edit("Draw", |document| {
+                        command::draw(document, layer, line, false, clip)
+                    })
+                    .unwrap();
+            }
+        }
+        history
+    }
+
+    #[test]
+    fn patterned_strokes_and_fills_draw_alike_on_every_path_and_thread_count() {
+        for (history, plain) in histories()
+            .into_iter()
+            .chain(animated_histories())
+            .map(with_patterns)
+            .zip(histories().into_iter().chain(animated_histories()))
+        {
+            let document = history.document();
+            for frame in [0, 3] {
+                let full = render(document, frame);
+                assert!(
+                    full.data_as_u8_slice() != render(plain.document(), frame).data_as_u8_slice(),
+                    "the patterns change the frame"
+                );
+                let mut threaded = canvas(document);
+                DocumentRenderer::new(8).render(document, frame, Purpose::Display, &mut threaded);
+                assert!(threaded.data_as_u8_slice() == full.data_as_u8_slice());
+                let mut streamed = canvas(document);
+                let mut renderer = DocumentRenderer::new(4);
+                renderer.set_surface_budget(0);
+                renderer.render(document, frame, Purpose::Display, &mut streamed);
+                assert!(
+                    streamed.data_as_u8_slice() == full.data_as_u8_slice(),
+                    "frame {frame} streamed: differs by {}",
+                    max_difference(&streamed, &full)
+                );
+                let mut exported = canvas(document);
+                DocumentRenderer::new(2).render(document, frame, Purpose::Export, &mut exported);
+                assert!(exported.data_as_u8_slice() == full.data_as_u8_slice());
+                for layer in paint_layers(&history) {
+                    let (split, display) = split(&history, layer, frame);
+                    assert!(display.data_as_u8_slice() == full.data_as_u8_slice());
+                    let mut pieces = canvas(document);
+                    let [w, h] = document.canvas;
+                    for rect in [[0, 0, w, h / 3], [0, h / 3, w / 2, h], [w / 2, h / 3, w, h]] {
+                        composite(&split, &[], rect, &mut pieces);
+                    }
+                    assert!(
+                        pieces.data_as_u8_slice() == full.data_as_u8_slice(),
+                        "{layer:?} frame {frame}: differs by {}",
+                        max_difference(&pieces, &full)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pattern_paints_only_its_pixels_of_the_layer_grid() {
+        use ugu_core::pattern::PATTERNS;
+        let find = |id| ugu_core::brush::find(id).unwrap().brush;
+        let weave = PATTERNS[14].pattern;
+        let disc =
+            Selection::of_shape(&Shape::Ellipse([10.0, 8.0], [110.0, 72.0]), [120, 80]).unwrap();
+        let coverage = ugu_core::ops::MaskId(70);
+        for brush in [
+            None,
+            Some(find("ink-pen")),
+            Some(find("pixel-pencil")),
+            Some(find("rough-spray")),
+        ] {
+            for behind in [false, true] {
+                let mut history = history();
+                let layer = LayerId(1);
+                let before = render(history.document(), 0);
+                let drawn_before = {
+                    let mut renderer = DocumentRenderer::new(0);
+                    renderer.render(
+                        history.document(),
+                        0,
+                        Purpose::Display,
+                        &mut canvas(history.document()),
+                    );
+                    renderer.surface(layer).unwrap().to_pixmap()
+                };
+                history
+                    .edit("Paint", |document| match brush {
+                        None => {
+                            let mut changes =
+                                vec![Change::InsertMask(coverage, disc.mask().clone())];
+                            changes.extend(command::fill(
+                                document,
+                                layer,
+                                coverage,
+                                Rgba8([20, 160, 90, 255]),
+                                true,
+                                None,
+                                behind,
+                                Some(weave),
+                            ));
+                            changes
+                        }
+                        Some(brush) => {
+                            let mut line =
+                                stroke([0.0, 40.0], [120.0, 35.0], [20, 160, 90, 255], 77);
+                            line.brush = brush;
+                            line.width = 30.0;
+                            line.pattern = Some(weave);
+                            command::draw(document, layer, line, false, None)
+                        }
+                    })
+                    .unwrap();
+                let mut renderer = DocumentRenderer::new(0);
+                let after = {
+                    let mut pixmap = canvas(history.document());
+                    renderer.render(history.document(), 0, Purpose::Display, &mut pixmap);
+                    pixmap
+                };
+                assert!(after.data_as_u8_slice() != before.data_as_u8_slice());
+                let drawn = renderer.surface(layer).unwrap().to_pixmap();
+                let width = usize::from(drawn.width());
+                let [old, new] = [&drawn_before, &drawn].map(Pixmap::data_as_u8_slice);
+                for (index, (old, new)) in old.chunks(4).zip(new.chunks(4)).enumerate() {
+                    let (x, y) = ((index % width) as i32, (index / width) as i32);
+                    if !weave.paints(x, y) {
+                        assert_eq!(old, new, "{brush:?} behind {behind}: {x}, {y} changed");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn patterned_strokes_and_fills_stamped_and_shown_live_are_as_without_a_pattern_where_it_paints()
+    {
+        use ugu_core::pattern::PATTERNS;
+        let find = |id| ugu_core::brush::find(id).unwrap().brush;
+        let aliased = Brush {
+            antialias: false,
+            ..stroke([0.0; 2], [1.0; 2], [0; 4], 0).brush
+        };
+        let brushes = [
+            stroke([0.0; 2], [1.0; 2], [0; 4], 0).brush,
+            aliased,
+            find("pixel-pencil"),
+            find("rough-spray"),
+            find("soft-airbrush"),
+        ];
+        let disc =
+            Selection::of_shape(&Shape::Ellipse([15.0, 10.0], [105.0, 70.0]), [120, 80]).unwrap();
+        let coverage = ugu_core::ops::MaskId(70);
+        let selection = ugu_core::ops::MaskId(0);
+        for (n, brush) in brushes.into_iter().enumerate() {
+            let tile = PATTERNS[(n * 3 + 1) % PATTERNS.len()].pattern;
+            for layer in paint_layers(&history()) {
+                for clip in [None, Some(selection)] {
+                    // How far the live stroke is from the stamped one, and
+                    // the stamped stroke and fill from a full render.
+                    let errors = |pattern: Option<ugu_core::pattern::Pattern>| {
+                        let mut history = history();
+                        let (mut split, before) = split(&history, layer, 0);
+                        let document = history.document();
+                        let mut new = stroke(
+                            [0.0, 40.0],
+                            [120.0, 35.0],
+                            [90, 20, 150, 220],
+                            600 + n as u64,
+                        );
+                        new.brush = brush;
+                        new.width = 16.0;
+                        new.pattern = pattern;
+                        let wobble = layer_wobble(document, layer);
+                        let clip_mask = clip.and_then(|id| document.store.masks.get(&id));
+                        let pen = crate::stroke::Pen::new(&new, wobble, document.frames);
+                        let mut live =
+                            LiveStroke::new([120, 80], pen, 0, new.color.0, false, None, None)
+                                .with_clip(clip_mask.cloned())
+                                .with_pattern(pattern);
+                        live.update(&new.points);
+                        let mut shown_live = canvas(document);
+                        composite(&split, &[&live], whole(document), &mut shown_live);
+                        if let Some(tile) = pattern {
+                            let width = usize::from(before.width());
+                            let pixels = shown_live.data_as_u8_slice().chunks(4);
+                            for (index, (shown, was)) in
+                                pixels.zip(before.data_as_u8_slice().chunks(4)).enumerate()
+                            {
+                                let (x, y) = ((index % width) as i32, (index / width) as i32);
+                                if !tile.paints(x, y) {
+                                    assert_eq!(
+                                        shown, was,
+                                        "{layer:?} {:?}: live {x}, {y}",
+                                        brush.engine
+                                    );
+                                }
+                            }
+                        }
+                        split.stamp(
+                            &mut Stamp::default(),
+                            &new,
+                            false,
+                            wobble,
+                            document.frames,
+                            clip_mask,
+                            &document.store.assets,
+                        );
+                        let mut shown_stamped = canvas(document);
+                        composite(&split, &[], whole(document), &mut shown_stamped);
+                        let live_error = max_difference(&shown_live, &shown_stamped);
+                        let layer_error = |history: &History, split: &Split| {
+                            let mut renderer = DocumentRenderer::new(0);
+                            let mut full = canvas(history.document());
+                            let plan = RenderPlan::new(history.document(), Purpose::Display, 0);
+                            renderer.render_plan(history.document(), &plan, 0, None, &mut full);
+                            let Held::Tiles(stamped) = &split.sources[split.edited.unwrap()] else {
+                                unreachable!("a paint layer's pixels are tiles");
+                            };
+                            let drawn = renderer.surface(layer).unwrap().to_pixmap();
+                            max_difference(&stamped.to_pixmap(), &drawn)
+                        };
+                        history
+                            .edit("Draw", |document| {
+                                command::draw(document, layer, new, false, clip)
+                            })
+                            .unwrap();
+                        let stroke_error = layer_error(&history, &split);
+
+                        let color = [30, 140, 90, 200];
+                        let behind = n % 2 == 1;
+                        let document = history.document();
+                        let clip_mask = clip.and_then(|id| document.store.masks.get(&id));
+                        split.stamp_fill(disc.mask(), clip_mask, true, color, behind, pattern);
+                        history
+                            .edit("Fill", |document| {
+                                let mut changes =
+                                    vec![Change::InsertMask(coverage, disc.mask().clone())];
+                                changes.extend(command::fill(
+                                    document,
+                                    layer,
+                                    coverage,
+                                    Rgba8(color),
+                                    true,
+                                    clip,
+                                    behind,
+                                    pattern,
+                                ));
+                                changes
+                            })
+                            .unwrap();
+                        [live_error, stroke_error, layer_error(&history, &split)]
+                    };
+                    let [live, stroke, fill] = errors(Some(tile));
+                    let [plain_live, ..] = errors(None);
+                    let name = format!("{layer:?} {:?} clip {clip:?}", brush.engine);
+                    assert!(
+                        live <= plain_live,
+                        "{name}: live {live}, without {plain_live}"
+                    );
+                    assert!(stroke <= 1, "{name}: stamped stroke differs by {stroke}");
+                    assert!(fill <= 1, "{name}: stamped fill differs by {fill}");
                 }
             }
         }
