@@ -951,11 +951,6 @@ impl Session {
     /// Puts the current layer in a new group in its place.
     pub fn add_group(&mut self) -> Result<Outcome, EditError> {
         self.settle()?;
-        if let Some(LayerKind::Filter(_)) =
-            self.document().layer(self.layer).map(|layer| &layer.kind)
-        {
-            return Err(EditError::FilterAlone(self.layer));
-        }
         let name = self.first_free_name(Named::Group);
         let (_, changes) = command::wrap_in_group(self.document(), self.layer, name)?;
         self.history_mut()?.edit("Add layer group", |_| changes)

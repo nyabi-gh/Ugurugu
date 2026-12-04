@@ -439,7 +439,12 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         A::NextTab | A::PreviousTab => canvas.tab_count() > 1,
         A::ToggleKey => can_toggle_key(canvas),
         A::NewCel => can_add_cel(canvas),
-        A::AnimationFolder => has_layer(canvas) && session.pending().is_none(),
+        // It wraps the current layer as a group does.
+        A::AnimationFolder => {
+            has_layer(canvas)
+                && layers::can(LayerAction::AddGroup, canvas)
+                && session.pending().is_none()
+        }
         // A drawing that moves keeps them on, so it can be seen why.
         A::AnimationTools => !animated(canvas),
         _ => true,

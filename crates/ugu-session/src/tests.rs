@@ -252,6 +252,10 @@ fn a_filter_layer_is_not_grouped_alone() {
     let filter = session.current_layer();
     let before = session.document().clone();
     assert_eq!(session.add_group(), Err(EditError::FilterAlone(filter)));
+    assert_eq!(
+        session.make_animation_folder(),
+        Err(EditError::FilterAlone(filter))
+    );
     assert_eq!(session.document(), &before);
 }
 

@@ -389,6 +389,9 @@ pub fn wrap_in_group(
         .ok_or(EditError::NoSuchLayer(child))?;
     let id = next_layer_id(document);
     let mut inside = document.layer(child).expect("found above").clone();
+    if let LayerKind::Filter(_) = inside.kind {
+        return Err(EditError::FilterAlone(child));
+    }
     let clip_to_below = std::mem::take(match &mut inside.kind {
         LayerKind::Paint(paint) => &mut paint.clip_to_below,
         LayerKind::Group(group) => &mut group.clip_to_below,

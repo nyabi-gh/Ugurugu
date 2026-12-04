@@ -70,9 +70,9 @@ pub enum EditError {
     /// The group is clipped and a layer in it is clipped to another: flat
     /// clipping has no way to keep that once the group is gone.
     NestedClipping(LayerId),
-    /// A filter layer would be grouped on its own: there is nothing in the
-    /// group for it to change, and the empty group would hide what is
-    /// clipped above it.
+    /// A filter layer would be put in a group or animation folder on its
+    /// own: there is nothing in it for the filter to change, and the empty
+    /// group would hide what is clipped above it.
     FilterAlone(LayerId),
     /// The layer, or a group holding it, is locked.
     Locked(LayerId),
