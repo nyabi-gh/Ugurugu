@@ -157,9 +157,14 @@ impl Split {
     }
 
     /// Brings the edited layer's outline up to date after the pixels `dirty`
-    /// changed, with `live` drawn on the layer. Returns the pixels of the
-    /// layer whose outlined look may differ.
-    pub fn refresh_outline(&mut self, live: &[&LiveStroke], dirty: PixelRect) -> PixelRect {
+    /// changed, with `live` drawn on the layer and `gradient` laid over it.
+    /// Returns the pixels of the layer whose outlined look may differ.
+    pub fn refresh_outline(
+        &mut self,
+        live: &[&LiveStroke],
+        gradient: Option<&GradientPreview>,
+        dirty: PixelRect,
+    ) -> PixelRect {
         let (Some(line), Some(edited)) = (self.outline.as_mut(), self.edited) else {
             return dirty;
         };
@@ -173,6 +178,11 @@ impl Split {
             for painting in &paintings {
                 for (index, pixel) in row.iter_mut().enumerate() {
                     painting.apply(left + index, y, pixel);
+                }
+            }
+            if let Some(gradient) = gradient {
+                for (index, pixel) in row.iter_mut().enumerate() {
+                    gradient.apply(left + index, y, pixel);
                 }
             }
         };
@@ -820,7 +830,8 @@ impl GradientPreview {
 }
 
 /// Puts the shown image together within `rect` with `gradient` laid over
-/// the edited layer, as it is once stamped.
+/// the edited layer, as it is once stamped; on a layer with an outline,
+/// `Split::refresh_outline` lays it.
 pub fn composite_gradient(
     split: &Split,
     gradient: &GradientPreview,
@@ -834,7 +845,8 @@ pub fn composite_gradient(
     } else {
         1
     };
-    let Some(source) = split.edited else {
+    // With an outline, the gradient is in its surface.
+    let Some(source) = split.edited.filter(|_| !split.has_outline()) else {
         composite::evaluate(
             &split.puts,
             split.background,
@@ -3105,7 +3117,7 @@ mod tests {
                             &Default::default(),
                         )
                         .expect("it reaches the canvas");
-                    let changed = split.refresh_outline(&[], rect);
+                    let changed = split.refresh_outline(&[], None, rect);
                     let size = history.document().canvas;
                     let shown = split.shown(changed, size).expect("it is shown");
                     composite(&split, &[], shown, &mut display);
@@ -3121,6 +3133,28 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_gradient_dragged_on_an_outlined_layer_is_outlined_as_once_stamped() {
+        let history = with_outlines(history());
+        let document = history.document();
+        let layer = paint_layers(&history)[1];
+        for fill in gradient_fills() {
+            let (mut split, _) = split(&history, layer, 4);
+            assert!(split.has_outline());
+            let size = split.edited_size().expect("a paint layer");
+            let preview = GradientPreview::new(&fill, None, size, 4);
+            let all = [0, 0, size[0], size[1]];
+            split.refresh_outline(&[], Some(&preview), all);
+            let mut dragged = canvas(document);
+            composite_gradient(&split, &preview, whole(document), &mut dragged);
+            let rect = split.stamp_gradient(&preview).expect("it covers pixels");
+            split.refresh_outline(&[], None, rect);
+            let mut shown = canvas(document);
+            composite(&split, &[], whole(document), &mut shown);
+            assert!(dragged.data_as_u8_slice() == shown.data_as_u8_slice());
         }
     }
 

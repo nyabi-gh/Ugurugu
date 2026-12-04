@@ -1340,7 +1340,14 @@ impl Canvas {
             return;
         };
         let drawn = drawn(&self.interaction);
-        let changed = split.refresh_outline(&drawn, changed);
+        let gradient = match &self.interaction {
+            Interaction::Gradient {
+                preview: Some(preview),
+                ..
+            } => Some(preview.as_ref()),
+            _ => None,
+        };
+        let changed = split.refresh_outline(&drawn, gradient, changed);
         let canvas = self.tab.session.document().canvas;
         let Some(rect) = split.shown(changed, canvas) else {
             return;

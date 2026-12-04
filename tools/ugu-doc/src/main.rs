@@ -2068,7 +2068,7 @@ fn live(
         }
         if let Some(rect) = changed {
             let line = Instant::now();
-            let rect = split.refresh_outline(&[&live], rect);
+            let rect = split.refresh_outline(&[&live], None, rect);
             spent = line.elapsed().as_secs_f64() * 1000.0;
             composite(&split, &[&live], rect, &mut display);
         }
@@ -2097,7 +2097,7 @@ fn live(
     );
     if let Some(rect) = committed {
         let rect = if split.has_outline() {
-            split.refresh_outline(&[], rect)
+            split.refresh_outline(&[], None, rect)
         } else {
             rect
         };
