@@ -489,8 +489,24 @@ impl Kernel {
     /// What the filter makes of the premultiplied `pixel` at `x`, `y`:
     /// premultiplied, with its alpha.
     pub fn apply(&self, x: u32, y: u32, pixel: [u8; 4]) -> [u8; 4] {
-        if pixel[3] == 0 {
+        let Some(made) = self.made(x, y, pixel) else {
             return pixel;
+        };
+        let alpha = u32::from(pixel[3]);
+        let mut out = [0, 0, 0, pixel[3]];
+        for channel in 0..3 {
+            out[channel] = ((made[channel] * alpha + 65_025 / 2) / 65_025) as u8;
+        }
+        out
+    }
+
+    /// The straight colour, each channel 0 to 255², the filter makes of the
+    /// premultiplied `pixel` at `x`, `y`; `None` where it leaves the pixel as
+    /// it is: where it is transparent, or between a tone's ink without
+    /// paper.
+    pub fn made(&self, x: u32, y: u32, pixel: [u8; 4]) -> Option<[u32; 3]> {
+        if pixel[3] == 0 {
+            return None;
         }
         let (light, straight) = lightness(pixel);
         let paint = match self {
@@ -504,23 +520,16 @@ impl Kernel {
                 let color = if self.inked(x, y, UNIT - light) {
                     ink
                 } else {
-                    match paper {
-                        Some(paper) => paper,
-                        None => return pixel,
-                    }
+                    paper.as_ref()?
                 };
                 let [r, g, b, a] = color.0.map(u32::from);
                 [r * a, g * a, b * a, a * 255]
             }
         };
-        let alpha = u32::from(pixel[3]);
-        let mut out = [0, 0, 0, pixel[3]];
-        for channel in 0..3 {
-            // Paint over the pixel's own straight colour, 0 to 255².
-            let mixed = paint[channel] + straight[channel] * (255 * 255 - paint[3]) / 255;
-            out[channel] = ((mixed * alpha + 65_025 / 2) / 65_025) as u8;
-        }
-        out
+        // Paint over the pixel's own straight colour.
+        Some(std::array::from_fn(|channel| {
+            paint[channel] + straight[channel] * (255 * 255 - paint[3]) / 255
+        }))
     }
 
     /// Whether the tone inks the pixel at `x`, `y` where `cover` of each

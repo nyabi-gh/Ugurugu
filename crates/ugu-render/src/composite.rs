@@ -468,19 +468,14 @@ fn filter(
         if share == 0 || target[3] == 0 {
             continue;
         }
-        let made = kernel.apply((left + offset) as u32, y as u32, *target);
+        let x = (left + offset) as u32;
         let changed = if composite.blend == Blend::Normal {
-            made
+            kernel.apply(x, y as u32, *target)
         } else {
-            let mut blended = *target;
-            blend(composite.blend, &mut blended, made);
-            let alpha = target[3];
-            [
-                blended[0].min(alpha),
-                blended[1].min(alpha),
-                blended[2].min(alpha),
-                alpha,
-            ]
+            let Some(made) = kernel.made(x, y as u32, *target) else {
+                continue;
+            };
+            blended_alike(composite.blend, *target, made)
         };
         let (share, rest) = (u32::from(share), u32::from(255 - share));
         for channel in 0..3 {
@@ -488,6 +483,25 @@ fn filter(
                 div255(u32::from(changed[channel]) * share + u32::from(target[channel]) * rest);
         }
     }
+}
+
+/// The straight colour `made` (each channel 0 to 255²) blended with `mode`
+/// over the premultiplied `target`. A filter covers each pixel exactly as
+/// the pixel does, so the two straight colours blend as if both were opaque
+/// and the result takes the pixel's alpha; blending them premultiplied would
+/// count the part each leaves uncovered.
+fn blended_alike(mode: Blend, target: Pixel, made: [u32; 3]) -> Pixel {
+    let alpha = u32::from(target[3]);
+    // Rounded as `ugu_core::filter` takes the pixel's straight colour.
+    let straight = |channel: usize| ((u32::from(target[channel]) * 255 + alpha / 2) / alpha) as u8;
+    let mut opaque = [straight(0), straight(1), straight(2), 255];
+    blend(
+        mode,
+        &mut opaque,
+        [div255(made[0]), div255(made[1]), div255(made[2]), 255],
+    );
+    let covered = |channel: usize| div255(u32::from(opaque[channel]) * alpha);
+    [covered(0), covered(1), covered(2), target[3]]
 }
 
 /// Puts `parts` of a surface (where each starts in the span, and its
@@ -825,6 +839,65 @@ mod tests {
                 }
                 assert!(target[..3].iter().all(|&value| value <= target[3]));
             }
+        }
+    }
+
+    #[test]
+    fn a_filter_blends_alike_over_a_half_covered_pixel_and_leaves_what_it_leaves() {
+        use ugu_core::filter::{Effect, Screentone, ToneShape};
+        use ugu_core::ops::Rgba8;
+        let tone = |paper| {
+            Effect::Screentone(Screentone {
+                shape: ToneShape::Dot,
+                size: 8,
+                angle: 0,
+                ink: Rgba8([0, 0, 0, 255]),
+                paper,
+            })
+            .kernel(1)
+        };
+        let filtered = |kernel: &Kernel, blend, x: usize, pixel| {
+            let mut row = vec![[0; 4]; x + 1];
+            row[x] = pixel;
+            let composite = Composite {
+                blend,
+                opacity: 1.0,
+                clipped: false,
+                moved: None,
+            };
+            filter(&mut row, None, kernel, composite, 0, 0);
+            row[x]
+        };
+        // White paper at a cell's corner: a half-covered grey changes as an
+        // opaque one does, and stays half covered.
+        let paper = tone(Some(Rgba8([255, 255, 255, 255])));
+        for (blend, opaque) in [
+            (Blend::Multiply, [128, 128, 128, 255]),
+            (Blend::Screen, [255; 4]),
+            (Blend::Overlay, [255; 4]),
+        ] {
+            assert_eq!(filtered(&paper, blend, 0, [128, 128, 128, 255]), opaque);
+            let half = opaque.map(|channel| div255(u32::from(channel) * 128));
+            assert_eq!(
+                filtered(&paper, blend, 0, [64, 64, 64, 128]),
+                [half[0], half[1], half[2], 128],
+                "{blend:?}"
+            );
+        }
+        // Without paper, the pixels between the ink stay as they are in any
+        // mode.
+        let ink = tone(None);
+        let grey = [150, 150, 150, 255];
+        let between = (0..8)
+            .find(|&x| ink.made(x as u32, 0, grey).is_none())
+            .expect("a pixel between the dots");
+        for blend in [
+            Blend::Normal,
+            Blend::Multiply,
+            Blend::Screen,
+            Blend::Overlay,
+        ] {
+            assert_eq!(filtered(&ink, blend, between, grey), grey, "{blend:?}");
         }
     }
 

@@ -397,7 +397,9 @@ impl World {
 
 /// `result` changed by `effect`: its colour blended over each pixel with
 /// `mode`, then mixed in by `opacity` (times the base's alpha and opacity
-/// when cut to `base`), keeping each pixel's alpha.
+/// when cut to `base`), keeping each pixel's alpha. The effect covers each
+/// pixel exactly as the pixel does, so their straight colours blend as if
+/// both were opaque.
 fn filtered(
     effect: &crate::filter::Effect,
     mode: Blend,
@@ -410,11 +412,17 @@ fn filtered(
     for (index, pixel) in result.pixels.iter_mut().enumerate() {
         let (x, y) = (index as u32 % width, index as u32 / width);
         let bytes = pixel.map(|c| (c * 255.0).round() as u8);
-        let made = kernel.apply(x, y, bytes).map(|c| f32::from(c) / 255.0);
-        let mut changed = match mode {
-            Blend::Normal => made,
-            _ => blend_over(mode, made, *pixel),
+        let Some(made) = kernel.made(x, y, bytes) else {
+            continue;
         };
+        let made = made.map(|c| c as f32 / 65_025.0);
+        let straight = [0, 1, 2].map(|c| pixel[c] / pixel[3]);
+        let opaque = blend_over(
+            mode,
+            [made[0], made[1], made[2], 1.0],
+            [straight[0], straight[1], straight[2], 1.0],
+        );
+        let mut changed = opaque.map(|c| c * pixel[3]);
         changed[3] = pixel[3];
         let share = opacity
             * base.map_or(1.0, |(base, base_opacity)| {
@@ -1022,6 +1030,22 @@ fn a_filter_fades_by_opacity_and_is_cut_but_is_no_base() {
         [result.at(0, 0), result.at(1, 0)],
         [[0.0, 0.0, 0.0, 1.0], [1.0; 4]]
     );
+}
+
+#[test]
+fn a_filter_blends_its_colour_with_a_half_covered_pixel_as_if_both_were_opaque() {
+    let mut world = World::default();
+    let faint = world.stroke([0, 0, 1, 1], [0.0, 0.0, 0.0, 0.5]);
+    let result = world.tree(
+        &[
+            shown(1, &[faint], [1, 1]),
+            map_filter(2, RED_TO_BLUE, |filter| filter.blend = Blend::Multiply),
+        ],
+        0,
+        CLEAR,
+    );
+    // Black times red is black, still half covered.
+    assert_eq!(result.at(0, 0), [0.0, 0.0, 0.0, 0.5]);
 }
 
 #[test]
