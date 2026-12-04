@@ -164,17 +164,37 @@ impl Session {
         self.layer_clip()
     }
 
+    /// Readies a gradient to be dragged over the current layer: refuses a
+    /// layer it cannot be laid on and, with an animation folder current,
+    /// goes to the cel it shows or adds one, as a stroke does, so the drag
+    /// shows over that cel.
+    pub fn begin_gradient(&mut self) -> Result<(), FillError> {
+        self.drop_live();
+        self.settle()?;
+        self.draw_on_cel()?;
+        let paintable = self.paintable();
+        if paintable.is_err() {
+            self.drop_cel();
+        }
+        paintable
+    }
+
+    /// Ends a drag begun with `begin_gradient` without laying it, taking
+    /// back the cel added for it.
+    pub fn cancel_gradient(&mut self) {
+        self.drop_cel();
+    }
+
     /// Lays the gradient dragged from `from` to `to` (document pixels) over
-    /// the current layer, cut to the selection.
+    /// the current layer, cut to the selection, as one undo step with the
+    /// cel `begin_gradient` added for it, if any.
     pub fn lay_gradient(
         &mut self,
         tools: &Tools,
         from: [f64; 2],
         to: [f64; 2],
     ) -> Result<Outcome, FillError> {
-        self.drop_live();
         self.settle()?;
-        self.paintable()?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
             session.paintable()?;

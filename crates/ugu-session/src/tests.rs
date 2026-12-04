@@ -3959,6 +3959,75 @@ fn a_gradient_is_laid_between_the_ends_dragged_as_one_step() {
 }
 
 #[test]
+fn a_gradient_dragged_on_an_animation_folder_is_laid_on_its_cel() {
+    let mut session = session();
+    let tools = Tools::default();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    session.set_frame(6).unwrap();
+    session.expose(None).unwrap();
+    assert_eq!(session.current_layer(), folder);
+    let before = session.document().clone();
+    // A frame without a cel gets one as the drag begins, and the drag
+    // shows over it.
+    session.begin_gradient().unwrap();
+    let cel = session.current_layer();
+    assert_ne!(cel, folder);
+    assert_eq!(session.exposed(folder), Some(cel));
+    assert!(matches!(
+        session.lay_gradient(&tools, [0.0, 0.0], [50.0, 0.0]),
+        Ok(Outcome::Committed(_))
+    ));
+    assert!(last_gradient(&session, cel).is_some());
+    // The cel and the gradient are one step.
+    session.undo().unwrap();
+    assert_eq!(*session.document(), before);
+    // A drag cancelled, or ending where it began, leaves no cel.
+    session.select_layer(folder).unwrap();
+    session.begin_gradient().unwrap();
+    session.cancel_gradient();
+    assert_eq!(*session.document(), before);
+    assert_eq!(session.current_layer(), folder);
+    session.begin_gradient().unwrap();
+    assert_eq!(
+        session.lay_gradient(&tools, [9.0, 9.0], [9.0, 9.0]),
+        Ok(Outcome::NoChange)
+    );
+    assert_eq!(*session.document(), before);
+    // A folder with a cel on the frame lays it there without adding one.
+    session.set_frame(0).unwrap();
+    session.select_layer(folder).unwrap();
+    let shown = session.exposed(folder).expect("the first cel");
+    session.begin_gradient().unwrap();
+    assert_eq!(session.current_layer(), shown);
+    assert!(matches!(
+        session.lay_gradient(&tools, [0.0, 0.0], [50.0, 0.0]),
+        Ok(Outcome::Committed(_))
+    ));
+    assert!(last_gradient(&session, shown).is_some());
+}
+
+#[test]
+fn a_gradient_is_refused_where_a_fill_is() {
+    let mut session = session();
+    let layer = session.current_layer();
+    lock(&mut session, layer, true);
+    let before = session.document().clone();
+    assert_eq!(session.begin_gradient(), Err(FillError::LockedLayer));
+    assert_eq!(*session.document(), before);
+    lock(&mut session, layer, false);
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    session.set_frame(6).unwrap();
+    session.expose(None).unwrap();
+    lock(&mut session, folder, true);
+    let before = session.document().clone();
+    assert_eq!(session.begin_gradient(), Err(FillError::LockedLayer));
+    assert_eq!(*session.document(), before);
+    assert_eq!(session.current_layer(), folder);
+}
+
+#[test]
 fn a_gradient_is_cut_to_the_selection_and_follows_a_moved_layer() {
     let mut session = session();
     let tools = Tools::default();

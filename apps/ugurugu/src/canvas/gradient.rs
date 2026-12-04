@@ -29,7 +29,7 @@ impl Canvas {
     pub(super) fn begin_gradient(&mut self, position: [f64; 2]) {
         self.notice = None;
         self.pause_playback();
-        if let Err(error) = self.tab.session.paintable() {
+        if let Err(error) = self.tab.session.begin_gradient() {
             return self.fill_notice(&error);
         }
         let at = self.to_document(position);
@@ -134,6 +134,7 @@ impl Canvas {
 
     /// Takes the dragged gradient off the canvas.
     pub(super) fn cancel_gradient(&mut self) {
+        self.tab.session.cancel_gradient();
         let rect = self.edited_rect();
         self.recomposite(rect);
     }

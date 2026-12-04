@@ -1061,9 +1061,15 @@ impl Canvas {
                 self.upload_all();
                 self.refresh_preview();
                 self.refresh_text_preview();
-                if let Interaction::Drawing { rect, .. } = &self.interaction {
-                    let rect = *rect;
-                    self.recomposite(rect);
+                match &mut self.interaction {
+                    Interaction::Drawing { rect, .. } => {
+                        let rect = *rect;
+                        self.recomposite(rect);
+                    }
+                    // Its preview is made for the edited layer of the split
+                    // shown, which a cel added as the drag began changes.
+                    Interaction::Gradient { moved, .. } => *moved = true,
+                    _ => {}
                 }
             }
             Rendered::Frame {
