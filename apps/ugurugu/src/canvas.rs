@@ -2520,9 +2520,10 @@ fn op_fill<'a>(document: &'a Document, op: &Op) -> Option<FillParts<'a>> {
     ))
 }
 
-/// Calls `each` with every paint layer's id, inside groups too.
-/// Each layer with what its thumbnail shows: a paint layer's pixels, or what
-/// a group's children are and how they are blended, clipped and shown.
+/// Calls `each` with every layer that has a thumbnail, inside groups too,
+/// and what it shows: a paint layer's pixels, or what a group's children are
+/// and how they are blended, clipped and shown. A filter has none: its row
+/// draws its effect itself, and the renderer makes no thumbnail of it.
 fn thumbnail_keys(
     layers: &[ugu_core::document::Layer],
     revisions: &ugu_core::history::LayerRevisions,
@@ -2539,7 +2540,9 @@ fn thumbnail_keys(
                 hasher.finish()
             }
         };
-        each(layer.id, key);
+        if !matches!(layer.kind, LayerKind::Filter(_)) {
+            each(layer.id, key);
+        }
         let (opacity, blend, clip) = (layer.opacity(), layer.blend(), layer.clip_to_below());
         (
             layer.id.0,
@@ -3150,6 +3153,33 @@ mod tests {
             .unwrap();
         play_until(&mut canvas, 150);
         assert_eq!(canvas.display().height(), 113);
+    }
+
+    #[test]
+    fn a_filter_layer_leaves_no_thumbnail_asked_for_again_and_again() {
+        let (to_test, renders) = std::sync::mpsc::channel();
+        let mut canvas = super::Canvas::new(Document::new([64, 64]), move |rendered| {
+            let _ = to_test.send(rendered);
+        });
+        canvas.set_area([0, 0, 64, 64]);
+        let settles = |canvas: &mut super::Canvas| {
+            for _ in 0..20 {
+                canvas.sync();
+                if !canvas.awaits_renders() {
+                    return true;
+                }
+                let rendered = renders
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("what was asked for renders");
+                canvas.adopt(rendered);
+            }
+            false
+        };
+        assert!(settles(&mut canvas));
+        canvas
+            .edit(|session| session.add_filter_layer(ugu_core::filter::Effect::new_screentone()))
+            .unwrap();
+        assert!(settles(&mut canvas));
     }
 
     /// Waits for the split of the state shown.
