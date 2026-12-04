@@ -643,8 +643,13 @@ pub fn merge_down(document: &Document, above: LayerId) -> Result<Vec<Change>, Ed
     {
         return Err(EditError::Locked(locked));
     }
-    // A layer clipped to `above` would then be clipped to both.
-    if siblings.get(index + 1).is_some_and(Layer::clip_to_below) {
+    // A layer clipped to `above` would then be clipped to both. Filters are
+    // no base, so one clipped after them is clipped to `above` too.
+    if siblings[index + 1..]
+        .iter()
+        .find(|layer| layer.clip_to_below() || !matches!(layer.kind, LayerKind::Filter(_)))
+        .is_some_and(Layer::clip_to_below)
+    {
         return Err(EditError::Merge(ops::MergeRefusal::Clipping));
     }
     let moved = [lower_paint, upper_paint]
@@ -1231,6 +1236,39 @@ mod tests {
             .unwrap()
         })
         .unwrap();
+        assert_eq!(
+            merge_down(&document, LayerId(2)),
+            Err(EditError::Merge(ops::MergeRefusal::Clipping))
+        );
+    }
+
+    #[test]
+    fn a_layer_clipped_past_a_filter_on_it_is_not_merged_down() {
+        let filter = |document: &Document, index| {
+            add_filter_layer(
+                document,
+                None,
+                index,
+                "F".to_owned(),
+                crate::filter::Effect::new_screentone(),
+            )
+            .1
+        };
+        let mut document = three_layers();
+        let changes = filter(&document, 2);
+        commit(&mut document, changes).unwrap();
+        // A filter alone above is no reason to refuse.
+        assert!(merge_down(&document, LayerId(2)).is_ok());
+        run(&mut document, |document| {
+            update_layer(document, LayerId(3), |layer| {
+                if let LayerKind::Paint(paint) = &mut layer.kind {
+                    paint.clip_to_below = true;
+                }
+            })
+            .unwrap()
+        })
+        .unwrap();
+        assert_eq!(ids(&document.layers)[3], 3);
         assert_eq!(
             merge_down(&document, LayerId(2)),
             Err(EditError::Merge(ops::MergeRefusal::Clipping))
