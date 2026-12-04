@@ -86,6 +86,21 @@ pub fn fill(
     vec![Change::InsertOp { layer, index, op }]
 }
 
+/// Lays `fill` over `layer`'s operations, within `clip`, a stored mask.
+pub fn gradient(
+    document: &Document,
+    layer: LayerId,
+    fill: crate::gradient::GradientFill,
+    clip: Option<MaskId>,
+) -> Vec<Change> {
+    let index = top_of(document, layer);
+    let op = Op::Gradient {
+        fill: Box::new(fill),
+        clip,
+    };
+    vec![Change::InsertOp { layer, index, op }]
+}
+
 /// Moves `mask`'s part of `layer` by `transform`, leaving the source in
 /// place when `keep_source`, on top of its operations.
 pub fn transform_selection(
@@ -262,6 +277,7 @@ impl Used {
                     self.masks.insert(*coverage);
                     self.masks.extend(clip);
                 }
+                Op::Gradient { clip, .. } => self.masks.extend(clip),
                 Op::PlaceImage { asset, .. } => {
                     self.assets.insert(*asset);
                 }

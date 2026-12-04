@@ -44,6 +44,7 @@ mod brush_size;
 pub mod brush_tip;
 mod clipboard;
 mod cursor;
+mod gradient;
 mod onion;
 mod picking;
 mod posing;
@@ -188,6 +189,15 @@ enum Interaction {
         start: [f64; 2],
         scale: f64,
         anchor: [f64; 2],
+    },
+    /// Dragging a gradient from `from` to `to` (document pixels) with the
+    /// gradient tool. `preview` shows it on the edited layer and is made
+    /// again once a frame after the drag `moved`.
+    Gradient {
+        from: [f64; 2],
+        to: [f64; 2],
+        moved: bool,
+        preview: Option<Box<ugu_render::compose::GradientPreview>>,
     },
     /// Two fingers, last `apart` physical pixels apart about `middle`, at
     /// `angle` degrees.
@@ -1308,8 +1318,7 @@ impl Canvas {
         let Some(rect) = split.shown(rect, canvas) else {
             return;
         };
-        let drawn = drawn(&self.interaction);
-        composite(split, &drawn, rect, &mut self.tab.display);
+        shown_while(&self.interaction, split, rect, &mut self.tab.display);
         self.tab.onion.cover(&mut self.tab.display, rect);
         self.upload = union(self.upload, Some(rect));
     }
@@ -1330,7 +1339,7 @@ impl Canvas {
         let Some(rect) = split.shown(changed, canvas) else {
             return;
         };
-        composite(split, &drawn, rect, &mut self.tab.display);
+        shown_while(&self.interaction, split, rect, &mut self.tab.display);
         self.tab.onion.cover(&mut self.tab.display, rect);
         self.upload = union(self.upload, Some(rect));
     }
@@ -1398,6 +1407,13 @@ impl Canvas {
             }
             // The eraser end of a pen erases, as with any tool.
             CanvasInput::Begin(Gesture::Draw, kind, sample)
+                if self.tools.tool == Tool::Gradient
+                    && !(kind == PointerKind::Pen && sample.inverted) =>
+            {
+                self.sample_count += 1;
+                self.begin_gradient(sample.position);
+            }
+            CanvasInput::Begin(Gesture::Draw, kind, sample)
                 if self.tools.tool == Tool::Shape
                     && !(kind == PointerKind::Pen && sample.inverted) =>
             {
@@ -1429,6 +1445,7 @@ impl Canvas {
                     Interaction::BrushSizing { .. } => self.drag_brush_size(sample.position),
                     Interaction::MovingText { .. } => self.drag_text(sample.position),
                     Interaction::Picking => self.pick(sample.position),
+                    Interaction::Gradient { .. } => self.drag_gradient(sample.position),
                     Interaction::Turning { .. } | Interaction::Zooming { .. } => {
                         self.drag_view(sample.position);
                     }
@@ -1490,6 +1507,15 @@ impl Canvas {
                         self.interaction = Interaction::Idle;
                     }
                     Interaction::Picking => self.pick(sample.position),
+                    gradient @ Interaction::Gradient { .. } => {
+                        self.interaction = gradient;
+                        self.drag_gradient(sample.position);
+                        if let Interaction::Gradient { from, to, .. } =
+                            std::mem::replace(&mut self.interaction, Interaction::Idle)
+                        {
+                            self.end_gradient(from, to);
+                        }
+                    }
                     view @ (Interaction::Turning { .. } | Interaction::Zooming { .. }) => {
                         self.interaction = view;
                         self.drag_view(sample.position);
@@ -1533,6 +1559,7 @@ impl Canvas {
             Interaction::Selecting => {
                 self.tab.session.cancel_selection();
             }
+            Interaction::Gradient { .. } => self.cancel_gradient(),
             Interaction::Transforming { base, .. } => {
                 self.tab.session.set_transform(base);
                 self.refresh_preview();
@@ -1869,6 +1896,9 @@ impl Canvas {
             FillError::OutsideSelection => tr("fill-outside").to_owned(),
             FillError::NoSelection => tr("fill-no-selection").to_owned(),
             FillError::Pending => tr("restyle-pending").to_owned(),
+            FillError::Edit(error) if self.tools.tool == Tool::Gradient => {
+                failed_because(tr("gradient-failed"), error)
+            }
             FillError::Edit(error) => failed_because(tr("fill-failed"), error),
         });
     }
@@ -2267,6 +2297,7 @@ impl Canvas {
     /// other pixels are shown than at the last call.
     pub fn take_upload(&mut self) -> Option<PixelRect> {
         self.show_shape();
+        self.show_gradient();
         self.show_stroke();
         self.show_outline_changes();
         let (pixels, shrink, origin) = self.shown();
@@ -2576,6 +2607,18 @@ pub(crate) fn is_point_limit(error: &EditError) -> bool {
         EditError::Store(StoreError::TooManyPoints(_))
             | EditError::Document(DocumentError::Store(StoreError::TooManyPoints(_)))
     )
+}
+
+/// Puts the shown image together within `rect` with what `interaction`
+/// draws on the edited layer: strokes being drawn or a gradient dragged.
+fn shown_while(interaction: &Interaction, split: &Split, rect: PixelRect, out: &mut Pixmap) {
+    match interaction {
+        Interaction::Gradient {
+            preview: Some(preview),
+            ..
+        } => ugu_render::compose::composite_gradient(split, preview, rect, out),
+        _ => composite(split, &drawn(interaction), rect, out),
+    }
 }
 
 /// The strokes being drawn, the hand-drawn one first, as they are committed.
@@ -4159,6 +4202,64 @@ mod tests {
             &mut full,
         );
         assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn a_dragged_gradient_shows_as_it_goes_and_ends_as_the_export_draws_it() {
+        let (to_test, renders) = std::sync::mpsc::channel();
+        let mut canvas = super::Canvas::new(Document::new([120, 90]), move |rendered| {
+            let _ = to_test.send(rendered);
+        });
+        canvas.set_area([0, 0, 120, 90]);
+        settle(&mut canvas, &renders);
+        let blank = canvas.display().clone();
+        canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.tools_mut().gradient.spread = ugu_core::gradient::Spread::FloydSteinberg;
+        canvas.tools_mut().gradient.quantize = ugu_core::filter::Quantize::Overall(4);
+        let at = |canvas: &super::Canvas, x: f64, y: f64| {
+            let [x, y] = canvas.to_client([x, y]);
+            press(x, y)
+        };
+        // Esc takes a drag back.
+        let begin = at(&canvas, 10.0, 10.0);
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
+        canvas.apply(CanvasInput::Extend(at(&canvas, 100.0, 40.0)));
+        canvas.take_upload();
+        assert!(canvas.display().data_as_u8_slice() != blank.data_as_u8_slice());
+        assert_eq!(canvas.gradient_ends(), Some([[10.0, 10.0], [100.0, 40.0]]));
+        canvas.escape();
+        canvas.take_upload();
+        assert!(canvas.display().data_as_u8_slice() == blank.data_as_u8_slice());
+        assert_eq!(canvas.session().undo_label(), None);
+
+        let begin = at(&canvas, 10.0, 10.0);
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
+        let end = at(&canvas, 100.0, 70.0);
+        canvas.apply(CanvasInput::Extend(end));
+        canvas.take_upload();
+        let dragged = canvas.display().clone();
+        canvas.apply(CanvasInput::End(end));
+        canvas.take_upload();
+        assert_eq!(canvas.session().undo_label(), Some("Gradient"));
+        assert!(canvas.display().data_as_u8_slice() == dragged.data_as_u8_slice());
+        let mut full = Pixmap::new(120, 90);
+        ugu_render::document::DocumentRenderer::new(0).render(
+            canvas.session().document(),
+            canvas.session().frame(),
+            ugu_render::document::Purpose::Display,
+            &mut full,
+        );
+        assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
+
+        // A filter layer takes none, and says why.
+        canvas
+            .edit(|session| session.add_filter_layer(ugu_core::filter::Effect::new_screentone()))
+            .unwrap();
+        let revision = canvas.session().revision();
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
+        canvas.apply(CanvasInput::End(end));
+        assert_eq!(canvas.session().revision(), revision);
+        assert!(canvas.notice().is_some());
     }
 
     #[test]

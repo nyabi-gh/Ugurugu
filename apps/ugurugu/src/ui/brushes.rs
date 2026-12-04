@@ -131,6 +131,7 @@ impl Presets {
             | Tool::Select
             | Tool::Wand
             | Tool::Fill
+            | Tool::Gradient
             | Tool::Text
             | Tool::Eyedropper
             | Tool::Shape
@@ -145,6 +146,7 @@ impl Presets {
             | Tool::Select
             | Tool::Wand
             | Tool::Fill
+            | Tool::Gradient
             | Tool::Text
             | Tool::Eyedropper
             | Tool::Shape
@@ -160,6 +162,7 @@ impl Presets {
             | Tool::Select
             | Tool::Wand
             | Tool::Fill
+            | Tool::Gradient
             | Tool::Text
             | Tool::Eyedropper
             | Tool::Shape

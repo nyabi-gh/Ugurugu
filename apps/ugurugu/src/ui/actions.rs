@@ -129,6 +129,7 @@ pub const TOOLS: &[Entry] = &[
     Do(A::Select),
     Do(A::Wand),
     Do(A::Fill),
+    Do(A::Gradient),
     Do(A::Text),
     Do(A::Eyedropper),
     Do(A::Shape),
@@ -320,6 +321,7 @@ pub fn tool(action: Action) -> Option<Tool> {
         A::Select => Tool::Select,
         A::Wand => Tool::Wand,
         A::Fill => Tool::Fill,
+        A::Gradient => Tool::Gradient,
         A::Text => Tool::Text,
         A::Eyedropper => Tool::Eyedropper,
         A::Shape => Tool::Shape,
@@ -568,6 +570,7 @@ pub fn glyph(action: Action) -> Option<Glyph> {
         A::Select => Glyph::Lasso,
         A::Wand => Glyph::Wand,
         A::Fill => Glyph::Bucket,
+        A::Gradient => Glyph::Gradient,
         A::Text => Glyph::Text,
         A::Shape => Glyph::Shape,
         A::SymmetryRuler => Glyph::Symmetry,
@@ -784,6 +787,7 @@ pub fn run(
         | A::Select
         | A::Wand
         | A::Fill
+        | A::Gradient
         | A::Text
         | A::Eyedropper
         | A::Shape

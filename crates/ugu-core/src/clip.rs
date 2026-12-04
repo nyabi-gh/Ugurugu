@@ -240,6 +240,11 @@ fn each_reference(op: &Op, each: &mut impl FnMut(Reference)) {
                 each(Reference::Mask(*clip));
             }
         }
+        Op::Gradient { clip, .. } => {
+            if let Some(clip) = clip {
+                each(Reference::Mask(*clip));
+            }
+        }
         Op::PlaceImage { asset, .. } => each(Reference::Asset(*asset)),
         Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
             each(Reference::Mask(*mask));
@@ -291,6 +296,10 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
             keep_source: *keep_source,
         },
         Op::ClearSelection { mask: id } => Op::ClearSelection { mask: mask(id) },
+        Op::Gradient { fill, clip } => Op::Gradient {
+            fill: fill.clone(),
+            clip: clip.as_ref().map(mask),
+        },
         Op::Isolated(section) => {
             let mut section = section.as_ref().clone();
             section.ops = section

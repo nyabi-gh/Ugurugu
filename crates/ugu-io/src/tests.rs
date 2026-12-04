@@ -353,6 +353,81 @@ fn filter_layers_read_back_and_name_their_feature() {
 }
 
 #[test]
+fn gradients_read_back_and_name_their_feature() {
+    use ugu_core::filter::{Dither, Gradient, Quantize, Stop, UNIT};
+    use ugu_core::gradient::{GradientFill, Shape, Spread};
+    let fill = |shape, quantize, spread| GradientFill {
+        gradient: Gradient {
+            stops: vec![
+                Stop {
+                    at: 0,
+                    color: Rgba8([0, 0, 64, 255]),
+                },
+                Stop {
+                    at: UNIT / 4,
+                    color: Rgba8([200, 10, 10, 0]),
+                },
+                Stop {
+                    at: UNIT,
+                    color: Rgba8([255, 255, 200, 255]),
+                },
+            ],
+        },
+        shape,
+        from: [-300, 5 * 256 + 17],
+        to: [40 * 256, -1],
+        quantize,
+        spread,
+    };
+    let mut document = sample_as_saved();
+    let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+        panic!("the first layer paints");
+    };
+    let gradients = [
+        (
+            Shape::Linear,
+            Quantize::Smooth,
+            Spread::Ordered(Dither::None),
+        ),
+        (Shape::Radial, Quantize::Overall(5), Spread::FloydSteinberg),
+        (Shape::Linear, Quantize::PerSegment(3), Spread::Atkinson),
+        (
+            Shape::Radial,
+            Quantize::Overall(64),
+            Spread::Ordered(Dither::Halftone),
+        ),
+    ];
+    for (index, (shape, quantize, spread)) in gradients.into_iter().enumerate() {
+        paint.ops.push(Op::Gradient {
+            fill: Box::new(fill(shape, quantize, spread)),
+            clip: (index % 2 == 1).then_some(MaskId(0)),
+        });
+    }
+    let bytes = written(&document);
+    assert!(
+        manifest_of(&bytes).ends_with(r#""required":["gradient-op"]}"#),
+        "{}",
+        manifest_of(&bytes)
+    );
+    assert_eq!(read_bytes(bytes).unwrap().0, document);
+    // A gradient with its ends at one place is refused.
+    let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+        unreachable!();
+    };
+    let Some(Op::Gradient { fill, .. }) = paint.ops.last_mut() else {
+        unreachable!();
+    };
+    fill.to = fill.from;
+    let id = document.layers[0].id;
+    assert!(matches!(
+        read_bytes(written(&document)),
+        Err(ReadError::Invalid(
+            ugu_core::document::DocumentError::Gradient(layer)
+        )) if layer == id
+    ));
+}
+
+#[test]
 fn the_same_document_writes_the_same_bytes() {
     let document = sample();
     assert_eq!(written(&document), written(&document.clone()));

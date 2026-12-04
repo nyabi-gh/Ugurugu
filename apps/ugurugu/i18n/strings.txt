@@ -123,6 +123,12 @@ shape-ellipse | Ellipse | 타원 | 楕円 | 椭圆
 shape-ellipse-tip | Drag to fit an oval area | 타원 영역에 맞게 드래그 | 楕円の領域に合わせてドラッグ | 拖动以框出椭圆区域
 tool-wand | Auto se&lect | 자동 선택(&W) | 自動選択(&L) | 自动选择(&L)
 tool-fill | Paint &bucket | 페인트 통(&G) | 塗りつぶし(&B) | 油漆桶(&B)
+tool-gradient | Gra&dient | 그라데이션(&D) | グラデーション(&D) | 渐变(&D)
+tool-gradient-rail | Gradient | 그라데이션 | グラデーション | 渐变
+gradient-shape | Shape | 모양 | 形 | 形状
+gradient-linear | Linear | 선형 | 線形 | 线性
+gradient-radial | Radial | 방사형 | 円形 | 径向
+gradient-hint | Drag on the canvas from where the gradient starts to where it ends. Shift turns the line in 15° steps; Esc cancels. With a selection, only the selection is painted. | 캔버스에서 그라데이션이 시작할 곳부터 끝날 곳까지 끕니다. Shift를 누르면 선이 15°씩 돌고, Esc는 취소합니다. 선택 영역이 있으면 그 안에만 칠합니다. | キャンバスでグラデーションの始点から終点までドラッグします。Shift で線が 15° ずつ回り、Esc でキャンセルします。選択範囲があればその中だけを塗ります。 | 在画布上从渐变起点拖到终点。按住 Shift 时线条以 15° 为单位旋转，Esc 取消。有选区时只在选区内绘制。
 edit-fill-selection | Fill selection | 선택 영역 채우기 | 選択範囲を塗りつぶす | 填充选区
 edit-fill-selection-tip | Fill the selected area with the brush color | 브러시 색상으로 선택 영역 채우기 | ブラシの色で選択範囲を塗りつぶす | 用画笔颜色填充选区
 lasso-mode | Mode | 모드 | モード | 模式
@@ -652,6 +658,7 @@ stroke-point-limit | The stroke could not be added because the project point lim
 text-failed | The text could not be added. | 텍스트를 추가하지 못했습니다. | テキストを追加できませんでした。 | 无法添加文字。
 text-point-limit | The text could not be added because the project point limit was reached. | 프로젝트의 점 한도에 도달하여 텍스트를 추가하지 못했습니다. | プロジェクトのポイント数の上限に達したため、テキストを追加できませんでした。 | 已达到项目的点数上限，无法添加文字。
 fill-failed | The fill could not be added. | 채우기를 추가하지 못했습니다. | 塗りつぶしを追加できませんでした。 | 无法添加填充。
+gradient-failed | The gradient could not be added. | 그라데이션을 추가하지 못했습니다. | グラデーションを追加できませんでした。 | 无法添加渐变。
 transform-failed | The transform could not be applied. | 변형을 적용하지 못했습니다. | 変形を適用できませんでした。 | 无法应用变换。
 edit-data-limit | The project data limit was reached. | 프로젝트 데이터 한도에 이르렀습니다. | プロジェクトのデータ上限に達しました。 | 已达到项目的数据上限。
 edit-layer-limit | The project layer limit was reached. | 프로젝트 레이어 수 한도에 이르렀습니다. | プロジェクトのレイヤー数の上限に達しました。 | 已达到项目的图层数上限。

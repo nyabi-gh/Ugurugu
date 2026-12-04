@@ -3917,3 +3917,94 @@ fn only_a_stroke_drawn_by_hand_with_the_brush_fades() {
     drawing.begin_stroke(&tools, at(10.0, 10.0, 0.0)).unwrap();
     assert_eq!(brush_of(&drawing).fade, 0.0);
 }
+
+fn last_gradient(
+    session: &Session,
+    layer: LayerId,
+) -> Option<(ugu_core::gradient::GradientFill, Option<MaskId>)> {
+    ops(session, layer)
+        .into_iter()
+        .rev()
+        .find_map(|op| match op {
+            Op::Gradient { fill, clip } => Some((*fill, clip)),
+            _ => None,
+        })
+}
+
+#[test]
+fn a_gradient_is_laid_between_the_ends_dragged_as_one_step() {
+    use ugu_core::gradient::{SUBPIXEL, Shape};
+    let mut session = session();
+    let mut tools = Tools::default();
+    tools.gradient.shape = Shape::Radial;
+    let layer = session.current_layer();
+    assert_eq!(
+        session.lay_gradient(&tools, [12.5, 40.0], [12.5, 40.0]),
+        Ok(Outcome::NoChange)
+    );
+    assert!(matches!(
+        session.lay_gradient(&tools, [12.5, 40.0], [80.25, 3.0]),
+        Ok(Outcome::Committed(_))
+    ));
+    assert_eq!(session.undo_label(), Some("Gradient"));
+    let (fill, clip) = last_gradient(&session, layer).expect("a gradient");
+    assert_eq!(clip, None);
+    assert_eq!(fill.shape, Shape::Radial);
+    assert_eq!(fill.gradient, tools.gradient.gradient);
+    assert_eq!(fill.from, [25 * SUBPIXEL / 2, 40 * SUBPIXEL]);
+    assert_eq!(fill.to, [80 * SUBPIXEL + SUBPIXEL / 4, 3 * SUBPIXEL]);
+    session.undo().unwrap();
+    assert_eq!(last_gradient(&session, layer), None);
+}
+
+#[test]
+fn a_gradient_is_cut_to_the_selection_and_follows_a_moved_layer() {
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    session.set_pose(layer, moved_by(5.0), [0.0, 0.0]).unwrap();
+    session.history_mut().unwrap().select(
+        "Select",
+        Selection::of_shape(
+            &ugu_core::selection::Shape::Rectangle([20.0, 0.0], [60.0, 40.0]),
+            [200, 100],
+        ),
+    );
+    session
+        .lay_gradient(&tools, [10.0, 10.0], [50.0, 10.0])
+        .unwrap();
+    let (fill, clip) = last_gradient(&session, layer).expect("a gradient");
+    let clip = clip.expect("cut to the selection");
+    assert!(session.document().store.masks.contains_key(&clip));
+    // In the layer's own pixels, five to the left.
+    assert_eq!(fill.from, [5 * 256, 10 * 256]);
+    assert_eq!(fill.to, [45 * 256, 10 * 256]);
+    // What the canvas shows while it is dragged is what is laid.
+    assert_eq!(
+        session.gradient_between(&tools, [10.0, 10.0], [50.0, 10.0]),
+        Some(fill)
+    );
+}
+
+#[test]
+fn a_gradient_needs_a_paint_layer_it_can_change() {
+    use ugu_core::filter::Effect;
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    lock(&mut session, layer, true);
+    assert_eq!(
+        session.lay_gradient(&tools, [0.0, 0.0], [9.0, 9.0]),
+        Err(FillError::LockedLayer)
+    );
+    lock(&mut session, layer, false);
+    session
+        .add_filter_layer(Effect::new_gradient_map())
+        .unwrap();
+    let before = session.document().clone();
+    assert_eq!(
+        session.lay_gradient(&tools, [0.0, 0.0], [9.0, 9.0]),
+        Err(FillError::NoLayer)
+    );
+    assert_eq!(*session.document(), before);
+}

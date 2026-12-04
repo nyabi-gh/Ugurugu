@@ -137,6 +137,7 @@ impl Brushes {
             | Tool::Select
             | Tool::Wand
             | Tool::Fill
+            | Tool::Gradient
             | Tool::Text
             | Tool::Eyedropper
             | Tool::Shape
@@ -152,6 +153,7 @@ impl Brushes {
             | Tool::Select
             | Tool::Wand
             | Tool::Fill
+            | Tool::Gradient
             | Tool::Text
             | Tool::Eyedropper
             | Tool::Shape
@@ -170,6 +172,7 @@ impl Brushes {
             | Tool::Select
             | Tool::Wand
             | Tool::Fill
+            | Tool::Gradient
             | Tool::Text
             | Tool::Eyedropper
             | Tool::Shape
@@ -215,6 +218,7 @@ pub struct Tools {
     pub shape: ShapeSettings,
     pub uses_pressure: bool,
     pub fill: FillSettings,
+    pub gradient: crate::GradientSettings,
     pub transform_sampling: Sampling,
     pub text: TextSettings,
     pub colors: ColorHistory,
@@ -246,6 +250,7 @@ impl Default for Tools {
             shape: ShapeSettings::DEFAULT,
             uses_pressure: true,
             fill: FillSettings::DEFAULT,
+            gradient: crate::GradientSettings::default(),
             transform_sampling: Sampling::Smooth,
             text: TextSettings::DEFAULT,
             colors: ColorHistory::default(),

@@ -218,6 +218,12 @@ enum Step<'a> {
     Clear {
         ready: Arc<Ready>,
     },
+    /// Lays a gradient over the canvas of `size` within `clip`.
+    Gradient {
+        fill: &'a ugu_core::gradient::GradientFill,
+        size: [u32; 2],
+        clip: Option<Arc<Ready>>,
+    },
     /// Draws `image` placed by `transform`, in document pixels.
     Image {
         image: Arc<Pixmap>,
@@ -1143,6 +1149,20 @@ impl Raster {
                         }
                     }
                     Step::Clear { ready } => self.take_away(&ready.area),
+                    Step::Gradient { fill, size, clip } => {
+                        let image = cache.gradient(fill, *size, shrink, self.threads);
+                        if let Some(clip) = clip {
+                            self.context
+                                .push_layer(Some(&clip.area), None, None, None, None);
+                        }
+                        self.context
+                            .set_transform(here * Affine::scale(f64::from(shrink)));
+                        self.put_image(&image, ImageQuality::Low);
+                        self.context.set_transform(here);
+                        if clip.is_some() {
+                            self.context.pop_layer();
+                        }
+                    }
                     Step::Image {
                         image,
                         transform,
@@ -1532,7 +1552,11 @@ fn take_buffer(free: &mut Vec<Pixmap>, cache: &DrawCache, size: [u16; 2]) -> Pix
 }
 
 /// What drawing `paint` takes, in order.
-fn layer_steps<'a>(document: &'a Document, paint: &PaintLayer, masks: &DrawCache) -> Vec<Step<'a>> {
+fn layer_steps<'a>(
+    document: &'a Document,
+    paint: &'a PaintLayer,
+    masks: &DrawCache,
+) -> Vec<Step<'a>> {
     let mut steps = Vec::new();
     let mut size = paint.initial_size;
     collect(
@@ -1544,6 +1568,23 @@ fn layer_steps<'a>(document: &'a Document, paint: &PaintLayer, masks: &DrawCache
         &mut steps,
     );
     steps
+}
+
+/// Where a gradient over a canvas of `size` lays pixels: all of it, or
+/// within `clip`'s bounds (left, top, right, bottom) when it has any.
+fn gradient_bounds(size: [u32; 2], clip: Option<Option<[i32; 4]>>) -> Option<[f64; 4]> {
+    let whole = [0, 0, size[0] as i32, size[1] as i32];
+    let [left, top, right, bottom] = match clip {
+        None => whole,
+        Some(None) => return None,
+        Some(Some(cut)) => [
+            cut[0].max(0),
+            cut[1].max(0),
+            cut[2].min(whole[2]),
+            cut[3].min(whole[3]),
+        ],
+    };
+    (left < right && top < bottom).then(|| [left, top, right, bottom].map(f64::from))
 }
 
 /// `transform` of the document as Vello's.
@@ -1644,6 +1685,12 @@ fn step_bounds(steps: &[Step<'_>], out: &mut Vec<[f64; 4]>) {
             Step::Fill { ready, .. } => {
                 out.extend(ready.bounds.map(|bounds| bounds.map(f64::from)))
             }
+            Step::Gradient { size, clip, .. } => {
+                out.extend(gradient_bounds(
+                    *size,
+                    clip.as_ref().map(|clip| clip.bounds),
+                ));
+            }
             Step::Image {
                 image, transform, ..
             } => out.push(moved_bounds(
@@ -1718,6 +1765,13 @@ fn op_bounds(
                 if bounds[0] < bounds[2] && bounds[1] < bounds[3] {
                     out.push(bounds.map(f64::from));
                 }
+            }
+            Op::Gradient { clip, .. } => {
+                let clip = clip.and_then(|id| store.masks.get(&id)).map(|mask| {
+                    let [left, top, width, height] = mask.bounds;
+                    Some([left, top, left + width, top + height])
+                });
+                out.extend(gradient_bounds(*size, clip));
             }
             Op::PlaceImage {
                 asset, transform, ..
@@ -1894,6 +1948,9 @@ pub(crate) struct DrawCache {
     /// Decoded assets and the render each was last used in; `None` when an
     /// asset cannot be decoded, which validation should have kept out.
     images: std::sync::Mutex<HashMap<AssetId, Decoded>>,
+    /// Gradients' pixels by what they are drawn from: the gradient, its
+    /// canvas and the shrink.
+    gradients: std::sync::Mutex<HashMap<GradientKey, Decoded>>,
     /// Buffers left over from drawing layers that move a selection or
     /// resample, for the next such layers, whichever thread draws them,
     /// until `release_scratch`.
@@ -1902,6 +1959,8 @@ pub(crate) struct DrawCache {
     spare_count: usize,
     render: u64,
 }
+
+type GradientKey = (ugu_core::gradient::GradientFill, [u32; 2], u32);
 
 struct Decoded {
     image: Option<Arc<Pixmap>>,
@@ -1994,6 +2053,40 @@ impl DrawCache {
         image
     }
 
+    /// `fill`'s pixels over a canvas of `size` drawn at 1/`shrink`, worked
+    /// out on up to `threads` threads the first time.
+    fn gradient(
+        &self,
+        fill: &ugu_core::gradient::GradientFill,
+        size: [u32; 2],
+        shrink: u32,
+        threads: usize,
+    ) -> Arc<Pixmap> {
+        let lock = || self.gradients.lock().expect("no panic while holding it");
+        let key = (fill.clone(), size, shrink);
+        if let Some(made) = lock().get_mut(&key) {
+            made.used = self.render;
+            return made.image.clone().expect("a gradient always draws");
+        }
+        let [width, height] = scaled_size(size, shrink);
+        let mut pixmap = Pixmap::new(width as u16, height as u16);
+        for (to, [r, g, b, a]) in
+            pixmap
+                .data_mut()
+                .iter_mut()
+                .zip(fill.pixels([width, height], shrink, threads))
+        {
+            *to = vello_cpu::color::PremulRgba8 { r, g, b, a };
+        }
+        let image = Arc::new(pixmap);
+        let made = Decoded {
+            image: Some(image.clone()),
+            used: self.render,
+        };
+        lock().insert(key, made);
+        image
+    }
+
     fn take_spare(&self, size: [u16; 2]) -> Option<Pixmap> {
         let mut spare = self.spare.lock().expect("no panic while holding it");
         let index = spare
@@ -2022,6 +2115,10 @@ impl DrawCache {
             .get_mut()
             .expect("no panic while holding it")
             .retain(|_, decoded| decoded.used + 1 >= render);
+        self.gradients
+            .get_mut()
+            .expect("no panic while holding it")
+            .retain(|_, made| made.used + 1 >= render);
     }
 }
 
@@ -2048,7 +2145,7 @@ fn moves_selection(ops: &[Op]) -> bool {
 }
 
 fn collect<'a>(
-    ops: &[Op],
+    ops: &'a [Op],
     document: &'a Document,
     masks: &DrawCache,
     wobble: Wobble,
@@ -2102,6 +2199,18 @@ fn collect<'a>(
                 let ready = masks.area(mask);
                 if ready.bounds.is_some() {
                     steps.push(Step::Clear { ready });
+                }
+            }
+            Op::Gradient { fill, clip } => {
+                let clip = clip
+                    .and_then(|id| store.masks.get(&id))
+                    .map(|mask| masks.area(mask));
+                if clip.as_ref().is_none_or(|clip| clip.bounds.is_some()) {
+                    steps.push(Step::Gradient {
+                        fill,
+                        size: *size,
+                        clip,
+                    });
                 }
             }
             Op::PlaceImage {

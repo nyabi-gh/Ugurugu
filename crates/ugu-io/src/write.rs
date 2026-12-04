@@ -12,6 +12,7 @@ use std::io::{Seek, Write};
 
 use ugu_core::document::{Document, FilterLayer, Layer, LayerId, LayerKind};
 use ugu_core::filter::{Dither, Effect, Quantize, ToneShape};
+use ugu_core::gradient::{Shape, Spread};
 use ugu_core::keys::{Ease, Keys};
 use ugu_core::ops::{AssetId, Blend, MaskId, MotionStyle, Op, Sampling, StrokeId, Wobble};
 use ugu_core::store::{BrushEngine, Mask, Point, Store, TipShape};
@@ -76,6 +77,7 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
             IMAGE_TIP_FEATURE,
         ),
         (filters(&document.layers), FILTER_LAYER_FEATURE),
+        (gradients(&document.layers), GRADIENT_OP_FEATURE),
     ]
     .into_iter()
     .filter(|(used, _)| *used)
@@ -109,6 +111,23 @@ fn filters(layers: &[ugu_core::document::Layer]) -> bool {
         LayerKind::Paint(_) => false,
         LayerKind::Group(group) => filters(&group.children),
         LayerKind::Filter(_) => true,
+    })
+}
+
+/// Whether `layers`, inside groups and merged sections too, hold a
+/// gradient.
+fn gradients(layers: &[ugu_core::document::Layer]) -> bool {
+    fn ops_gradient(ops: &[Op]) -> bool {
+        ops.iter().any(|op| match op {
+            Op::Gradient { .. } => true,
+            Op::Isolated(section) => ops_gradient(&section.ops),
+            _ => false,
+        })
+    }
+    layers.iter().any(|layer| match &layer.kind {
+        LayerKind::Paint(paint) => ops_gradient(&paint.ops),
+        LayerKind::Group(group) => gradients(&group.children),
+        LayerKind::Filter(_) => false,
     })
 }
 
@@ -353,6 +372,7 @@ impl Used {
                     self.masks.insert(*coverage);
                     self.masks.extend(clip);
                 }
+                Op::Gradient { clip, .. } => self.masks.extend(clip),
                 Op::PlaceImage { asset, .. } => {
                     self.assets.insert(*asset);
                 }
@@ -459,19 +479,8 @@ fn filter(filter: &FilterLayer) -> FilterDto {
             dither,
         } => {
             gradient_map = Some(GradientMapDto {
-                stops: gradient
-                    .stops
-                    .iter()
-                    .map(|stop| StopDto {
-                        at: stop.at,
-                        color: color_hex(stop.color.0),
-                    })
-                    .collect(),
-                quantize: match *quantize {
-                    Quantize::Smooth => QuantizeDto::Smooth,
-                    Quantize::Overall(levels) => QuantizeDto::Overall(levels),
-                    Quantize::PerSegment(steps) => QuantizeDto::PerSegment(steps),
-                },
+                stops: stops(gradient),
+                quantize: quantize_dto(*quantize),
                 dither: match dither {
                     Dither::None => DitherDto::None,
                     Dither::Checker => DitherDto::Checker,
@@ -511,8 +520,55 @@ fn filter(filter: &FilterLayer) -> FilterDto {
     }
 }
 
+fn stops(gradient: &ugu_core::filter::Gradient) -> Vec<StopDto> {
+    gradient
+        .stops
+        .iter()
+        .map(|stop| StopDto {
+            at: stop.at,
+            color: color_hex(stop.color.0),
+        })
+        .collect()
+}
+
+fn quantize_dto(quantize: Quantize) -> QuantizeDto {
+    match quantize {
+        Quantize::Smooth => QuantizeDto::Smooth,
+        Quantize::Overall(levels) => QuantizeDto::Overall(levels),
+        Quantize::PerSegment(steps) => QuantizeDto::PerSegment(steps),
+    }
+}
+
+fn spread(spread: Spread) -> SpreadDto {
+    match spread {
+        Spread::Ordered(Dither::None) => SpreadDto::None,
+        Spread::Ordered(Dither::Checker) => SpreadDto::Checker,
+        Spread::Ordered(Dither::Lines) => SpreadDto::Lines,
+        Spread::Ordered(Dither::Diagonal) => SpreadDto::Diagonal,
+        Spread::Ordered(Dither::Crosshatch) => SpreadDto::Crosshatch,
+        Spread::Ordered(Dither::Halftone) => SpreadDto::Halftone,
+        Spread::Ordered(Dither::Bayer2) => SpreadDto::Bayer2,
+        Spread::Ordered(Dither::Bayer4) => SpreadDto::Bayer4,
+        Spread::Ordered(Dither::Bayer8) => SpreadDto::Bayer8,
+        Spread::FloydSteinberg => SpreadDto::FloydSteinberg,
+        Spread::Atkinson => SpreadDto::Atkinson,
+    }
+}
+
 fn op(op: &Op) -> OpDto {
     match op {
+        Op::Gradient { fill, clip } => OpDto::Gradient {
+            shape: match fill.shape {
+                Shape::Linear => ShapeDto::Linear,
+                Shape::Radial => ShapeDto::Radial,
+            },
+            from: fill.from,
+            to: fill.to,
+            stops: stops(&fill.gradient),
+            quantize: quantize_dto(fill.quantize),
+            dither: spread(fill.spread),
+            clip: clip.map(|mask| mask.0),
+        },
         Op::Paint { stroke, clip } => OpDto::Paint {
             stroke: stroke.0,
             clip: clip.map(|mask| mask.0),

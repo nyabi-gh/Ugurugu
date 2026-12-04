@@ -22,20 +22,20 @@ pub mod limits {
 }
 
 /// A colour at a place along a gradient, from 0 to `UNIT`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Stop {
     pub at: u32,
     pub color: Rgba8,
 }
 
 /// Stops in order of place; two at one place make a hard edge.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Gradient {
     pub stops: Vec<Stop>,
 }
 
 /// How a gradient's colours are cut into flat bands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Quantize {
     Smooth,
     /// This many evenly spaced places over the whole gradient.
@@ -47,7 +47,7 @@ pub enum Quantize {
 /// The pattern that picks between the two bands a pixel lies between. Each
 /// is a threshold that depends only on the pixel's place, so rows can be
 /// worked on apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dither {
     /// The nearer band.
     None,
@@ -174,14 +174,20 @@ impl Gradient {
 
     /// The colour of each band `quantize` cuts the gradient into: the
     /// levels over the whole of it, or each segment's steps in turn.
-    fn bands(&self, quantize: Quantize) -> Vec<[u32; 4]> {
+    pub(crate) fn bands(&self, quantize: Quantize) -> Vec<[u32; 4]> {
+        self.band_places(quantize)
+            .into_iter()
+            .map(|at| self.at(at))
+            .collect()
+    }
+
+    /// Where each of `bands` lies, in the same order.
+    pub(crate) fn band_places(&self, quantize: Quantize) -> Vec<u32> {
         match quantize {
             Quantize::Smooth => Vec::new(),
             Quantize::Overall(levels) => {
                 let steps = u32::from(levels) - 1;
-                (0..=steps)
-                    .map(|level| self.at(place(level, steps)))
-                    .collect()
+                (0..=steps).map(|level| place(level, steps)).collect()
             }
             Quantize::PerSegment(steps) => {
                 let steps = u32::from(steps);
@@ -195,8 +201,38 @@ impl Gradient {
                             from + ((share * u64::from(span)) >> 16) as u32
                         })
                     })
-                    .map(|at| self.at(at))
                     .collect()
+            }
+        }
+    }
+
+    /// The premultiplied colour (each channel 0 to 255²) at `at` cut into
+    /// `bands` as `quantize` says, the upper of the two bands it lies
+    /// between at or past `threshold` (0 to `UNIT`).
+    pub(crate) fn banded(
+        &self,
+        quantize: Quantize,
+        bands: &[[u32; 4]],
+        at: u32,
+        threshold: u32,
+    ) -> [u32; 4] {
+        match quantize {
+            Quantize::Smooth => self.at(at),
+            Quantize::Overall(levels) => {
+                bands[level(at, u32::from(levels) - 1, threshold) as usize]
+            }
+            Quantize::PerSegment(steps) => {
+                let stops = &self.stops;
+                if at <= stops[0].at || at >= stops[stops.len() - 1].at {
+                    self.at(at)
+                } else {
+                    let index = stops.partition_point(|stop| stop.at <= at) - 1;
+                    let (from, to) = (stops[index].at, stops[index + 1].at);
+                    let share = ((u64::from(at - from) << 16) / u64::from(to - from)) as u32;
+                    let steps = u32::from(steps);
+                    let band = level(share, steps, threshold);
+                    bands[index * (steps as usize + 1) + band as usize]
+                }
             }
         }
     }
@@ -314,7 +350,7 @@ pub struct Thresholds {
 }
 
 impl Thresholds {
-    fn of(dither: Dither) -> Self {
+    pub(crate) fn of(dither: Dither) -> Self {
         let ranks = |size: u32, rank: &dyn Fn(u32, u32) -> u32, count: u32| Self {
             size,
             values: (0..size * size)
@@ -392,7 +428,7 @@ impl Thresholds {
         }
     }
 
-    fn at(&self, x: u32, y: u32) -> u32 {
+    pub(crate) fn at(&self, x: u32, y: u32) -> u32 {
         self.values[((y % self.size) * self.size + x % self.size) as usize]
     }
 }
@@ -463,29 +499,7 @@ impl Kernel {
                 quantize,
                 thresholds,
                 bands,
-            } => {
-                let threshold = thresholds.at(x, y);
-                match *quantize {
-                    Quantize::Smooth => gradient.at(light),
-                    Quantize::Overall(levels) => {
-                        bands[level(light, u32::from(levels) - 1, threshold) as usize]
-                    }
-                    Quantize::PerSegment(steps) => {
-                        let stops = &gradient.stops;
-                        if light <= stops[0].at || light >= stops[stops.len() - 1].at {
-                            gradient.at(light)
-                        } else {
-                            let index = stops.partition_point(|stop| stop.at <= light) - 1;
-                            let (from, to) = (stops[index].at, stops[index + 1].at);
-                            let share =
-                                ((u64::from(light - from) << 16) / u64::from(to - from)) as u32;
-                            let steps = u32::from(steps);
-                            let band = level(share, steps, threshold);
-                            bands[index * (steps as usize + 1) + band as usize]
-                        }
-                    }
-                }
-            }
+            } => gradient.banded(*quantize, bands, light, thresholds.at(x, y)),
             Self::Tone { ink, paper, .. } => {
                 let color = if self.inked(x, y, UNIT - light) {
                     ink

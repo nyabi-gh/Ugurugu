@@ -195,6 +195,18 @@ impl World {
                         }
                     }
                 }
+                // Over what is there within the clip, fixed to the pixel
+                // grid; it does not move with motion.
+                Op::Gradient { fill, clip } => {
+                    let pixels = fill.pixels(surface.size, 1, 1);
+                    for (index, pixel) in pixels.into_iter().enumerate() {
+                        let width = surface.size[0] as usize;
+                        let (x, y) = ((index % width) as i32, (index / width) as i32);
+                        if self.masked(*clip, x, y) {
+                            surface.over(x, y, pixel.map(|c| f32::from(c) / 255.0));
+                        }
+                    }
+                }
                 // Placed by whole pixels, over what is there; it does not
                 // move with motion.
                 Op::PlaceImage {
@@ -601,6 +613,65 @@ fn a_fill_keeps_its_coverage_while_lines_move() {
         [odd.at(0, 1), odd.at(1, 1), odd.at(2, 1), odd.at(3, 1)],
         [CLEAR, BLUE, GREEN, CLEAR]
     );
+}
+
+#[test]
+fn a_gradient_lies_over_the_layer_within_its_clip_and_stays_put() {
+    use crate::filter::{Dither, Gradient, Quantize, Stop, UNIT};
+    use crate::gradient::{GradientFill, SUBPIXEL, Shape, Spread};
+    let mut world = World::default();
+    let under = world.stroke([0, 0, 5, 1], RED);
+    let inside = world.mask([1, 0, 4, 1]);
+    // Clear to opaque blue, from the left edge to x = 5.
+    let fill = GradientFill {
+        gradient: Gradient {
+            stops: vec![
+                Stop {
+                    at: 0,
+                    color: Rgba8([0, 0, 255, 0]),
+                },
+                Stop {
+                    at: UNIT,
+                    color: Rgba8([0, 0, 255, 255]),
+                },
+            ],
+        },
+        shape: Shape::Linear,
+        from: [0, 0],
+        to: [5 * SUBPIXEL, 0],
+        quantize: Quantize::Smooth,
+        spread: Spread::Ordered(Dither::None),
+    };
+    let pixels = fill.pixels([6, 1], 1, 1);
+    let gradient = Op::Gradient {
+        fill: Box::new(fill),
+        clip: Some(inside),
+    };
+    let mut layered = layer(vec![paint(under), gradient], [6, 1]);
+    layered.wobble = Some(Wobble::classic(1.0));
+    for frame in [0, 1] {
+        let result = world.layer(&layered, frame);
+        let shift = frame as i32;
+        for x in 1..4 {
+            let [r, g, b, a] = pixels[x as usize].map(|c| f32::from(c) / 255.0);
+            let red = if (shift..5 + shift).contains(&x) {
+                1.0 - a
+            } else {
+                0.0
+            };
+            let expected = [r + red, g, b, a + red];
+            let got = result.at(x, 0);
+            assert!(
+                got.iter()
+                    .zip(expected)
+                    .all(|(got, want)| (got - want).abs() < 1e-6),
+                "frame {frame}, x {x}: {got:?} {expected:?}"
+            );
+        }
+        // Outside the clip, the red alone, moving as strokes do.
+        assert_eq!(result.at(4, 0), RED);
+        assert_eq!(result.at(0, 0), if shift == 0 { RED } else { CLEAR });
+    }
 }
 
 #[test]

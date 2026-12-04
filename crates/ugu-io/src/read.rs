@@ -15,6 +15,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use ugu_core::document::{Document, DocumentError, FilterLayer, Group, Layer, LayerId, LayerKind};
 use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, Stop, ToneShape};
+use ugu_core::gradient::{GradientFill, Shape, Spread};
 use ugu_core::keys::{Ease, Exposure, Key, Keys, Pose};
 use ugu_core::ops::{
     Affine, AssetId, Blend, MaskId, Motion, MotionStyle, Op, Outline, PaintLayer, Rgba8, Sampling,
@@ -686,23 +687,8 @@ fn filter(dto: &FilterDto) -> Result<FilterLayer, ReadError> {
     };
     let effect = match (&dto.gradient_map, &dto.screentone) {
         (Some(map), None) => Effect::GradientMap {
-            gradient: Gradient {
-                stops: map
-                    .stops
-                    .iter()
-                    .map(|stop| {
-                        Ok(Stop {
-                            at: stop.at,
-                            color: color(&stop.color)?,
-                        })
-                    })
-                    .collect::<Result<_, ReadError>>()?,
-            },
-            quantize: match map.quantize {
-                QuantizeDto::Smooth => Quantize::Smooth,
-                QuantizeDto::Overall(levels) => Quantize::Overall(levels),
-                QuantizeDto::PerSegment(steps) => Quantize::PerSegment(steps),
-            },
+            gradient: gradient(&map.stops)?,
+            quantize: quantize(map.quantize),
             dither: match map.dither {
                 DitherDto::None => Dither::None,
                 DitherDto::Checker => Dither::Checker,
@@ -743,9 +729,71 @@ fn filter(dto: &FilterDto) -> Result<FilterLayer, ReadError> {
     })
 }
 
+fn gradient(stops: &[StopDto]) -> Result<Gradient, ReadError> {
+    Ok(Gradient {
+        stops: stops
+            .iter()
+            .map(|stop| {
+                Ok(Stop {
+                    at: stop.at,
+                    color: Rgba8(
+                        parse_color(&stop.color).ok_or_else(|| corrupt("gradient colour"))?,
+                    ),
+                })
+            })
+            .collect::<Result<_, ReadError>>()?,
+    })
+}
+
+fn quantize(dto: QuantizeDto) -> Quantize {
+    match dto {
+        QuantizeDto::Smooth => Quantize::Smooth,
+        QuantizeDto::Overall(levels) => Quantize::Overall(levels),
+        QuantizeDto::PerSegment(steps) => Quantize::PerSegment(steps),
+    }
+}
+
+fn spread(dto: SpreadDto) -> Spread {
+    match dto {
+        SpreadDto::None => Spread::Ordered(Dither::None),
+        SpreadDto::Checker => Spread::Ordered(Dither::Checker),
+        SpreadDto::Lines => Spread::Ordered(Dither::Lines),
+        SpreadDto::Diagonal => Spread::Ordered(Dither::Diagonal),
+        SpreadDto::Crosshatch => Spread::Ordered(Dither::Crosshatch),
+        SpreadDto::Halftone => Spread::Ordered(Dither::Halftone),
+        SpreadDto::Bayer2 => Spread::Ordered(Dither::Bayer2),
+        SpreadDto::Bayer4 => Spread::Ordered(Dither::Bayer4),
+        SpreadDto::Bayer8 => Spread::Ordered(Dither::Bayer8),
+        SpreadDto::FloydSteinberg => Spread::FloydSteinberg,
+        SpreadDto::Atkinson => Spread::Atkinson,
+    }
+}
+
 fn op(dto: &OpDto) -> Result<Op, ReadError> {
     let clip = |mask: &Option<u32>| mask.map(MaskId);
     Ok(match dto {
+        OpDto::Gradient {
+            shape,
+            from,
+            to,
+            stops,
+            quantize: banding,
+            dither,
+            clip: mask,
+        } => Op::Gradient {
+            fill: Box::new(GradientFill {
+                gradient: gradient(stops)?,
+                shape: match shape {
+                    ShapeDto::Linear => Shape::Linear,
+                    ShapeDto::Radial => Shape::Radial,
+                },
+                from: *from,
+                to: *to,
+                quantize: quantize(*banding),
+                spread: spread(*dither),
+            }),
+            clip: clip(mask),
+        },
         OpDto::Paint { stroke, clip: mask } => Op::Paint {
             stroke: StrokeId(*stroke),
             clip: clip(mask),

@@ -98,7 +98,7 @@ impl Affine {
 }
 
 /// Straight-alpha sRGB colour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgba8(pub [u8; 4]);
 
 impl Rgba8 {
@@ -210,6 +210,12 @@ pub enum Op {
         /// Laid behind what the layer holds instead of replacing it: a
         /// bucket that stops at lines, whose coverage reaches under them.
         behind: bool,
+    },
+    /// Lays a gradient over what the layer holds, within `clip`, fixed to
+    /// the pixels when it was made: it does not move with motion.
+    Gradient {
+        fill: Box<crate::gradient::GradientFill>,
+        clip: Option<MaskId>,
     },
     PlaceImage {
         asset: AssetId,

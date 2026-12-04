@@ -150,6 +150,8 @@ pub enum DocumentError {
     Animation(LayerId),
     /// A filter's settings are outside the limits.
     Filter(LayerId),
+    /// A gradient's settings are outside the limits.
+    Gradient(LayerId),
     Store(StoreError),
 }
 
@@ -177,6 +179,7 @@ impl std::fmt::Display for DocumentError {
             Self::Transform(id) => write!(f, "layer {} has a transform that is not finite", id.0),
             Self::Animation(id) => write!(f, "layer {} has invalid keys or exposures", id.0),
             Self::Filter(id) => write!(f, "filter layer {} is outside the limits", id.0),
+            Self::Gradient(id) => write!(f, "a gradient on layer {} is outside the limits", id.0),
             Self::OutlineWidth(id, width) => {
                 write!(f, "layer {} has outline width {width}", id.0)
             }
@@ -380,6 +383,9 @@ impl Walk<'_> {
                     self.store.masks.contains_key(coverage)
                         && clip.is_none_or(|mask| self.store.masks.contains_key(&mask))
                 }
+                Op::Gradient { clip, .. } => {
+                    clip.is_none_or(|mask| self.store.masks.contains_key(&mask))
+                }
                 Op::PlaceImage { asset, .. } => self.store.assets.contains_key(asset),
                 Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
                     self.store.masks.contains_key(mask)
@@ -393,6 +399,11 @@ impl Walk<'_> {
                 && !transform.0.iter().all(|value| value.is_finite())
             {
                 return Err(DocumentError::Transform(id));
+            }
+            if let Op::Gradient { fill, .. } = op
+                && !fill.is_valid()
+            {
+                return Err(DocumentError::Gradient(id));
             }
             if let Op::Isolated(section) = op {
                 let canvas_change = section

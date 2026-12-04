@@ -7,6 +7,8 @@
 
 use serde_json::{Map, Value, json};
 use ugu_core::brush::{self, Preset, PresetId};
+use ugu_core::filter::{Dither, Gradient, Quantize, Stop, UNIT, limits as filter_limits};
+use ugu_core::gradient::{Shape as GradientShape, Spread};
 use ugu_core::ops::{Rgba8, Sampling};
 use ugu_core::store::limits::{FADE, STROKE_WIDTH};
 use ugu_session::{
@@ -14,12 +16,13 @@ use ugu_session::{
     TextSettings, Tool, ToolSettings, Tools, is_pixel,
 };
 
-const TOOLS: [(Tool, &str); 10] = [
+const TOOLS: [(Tool, &str); 11] = [
     (Tool::Pen, "brush"),
     (Tool::Eraser, "eraser"),
     (Tool::Select, "select"),
     (Tool::Wand, "wand"),
     (Tool::Fill, "fill"),
+    (Tool::Gradient, "gradient"),
     (Tool::Text, "text"),
     (Tool::Eyedropper, "eyedropper"),
     (Tool::Shape, "shape"),
@@ -49,6 +52,23 @@ const SHAPE_PAINTS: [(ShapePaint, &str); 3] = [
 ];
 const SAMPLINGS: [(Sampling, &str); 2] =
     [(Sampling::Smooth, "smooth"), (Sampling::Nearest, "nearest")];
+const GRADIENT_SHAPES: [(GradientShape, &str); 2] = [
+    (GradientShape::Linear, "linear"),
+    (GradientShape::Radial, "radial"),
+];
+const SPREADS: [(Spread, &str); 11] = [
+    (Spread::Ordered(Dither::None), "none"),
+    (Spread::Ordered(Dither::Checker), "checker"),
+    (Spread::Ordered(Dither::Lines), "lines"),
+    (Spread::Ordered(Dither::Diagonal), "diagonal"),
+    (Spread::Ordered(Dither::Crosshatch), "crosshatch"),
+    (Spread::Ordered(Dither::Halftone), "halftone"),
+    (Spread::Ordered(Dither::Bayer2), "bayer2"),
+    (Spread::Ordered(Dither::Bayer4), "bayer4"),
+    (Spread::Ordered(Dither::Bayer8), "bayer8"),
+    (Spread::FloydSteinberg, "floydSteinberg"),
+    (Spread::Atkinson, "atkinson"),
+];
 const READS: [(Reads, &str); 3] = [
     (Reads::Current, "current"),
     (Reads::Marked, "marked"),
@@ -327,6 +347,9 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
             tools.fill.gap = gap.round() as u8;
         }
     }
+    if let Some(gradient) = object(value, "gradient") {
+        read_gradient(gradient, &mut tools.gradient);
+    }
     if let Some(text) = object(value, "text") {
         match text.get("family") {
             None | Some(Value::Null) => {}
@@ -406,6 +429,79 @@ pub(super) fn leave_out_mine(value: &mut Value) {
     }
 }
 
+/// The gradient tool's settings in `object` into `into`; stops that make
+/// no gradient are left as they were.
+fn read_gradient(object: &Map<String, Value>, into: &mut ugu_session::GradientSettings) {
+    named(object, "shape", &GRADIENT_SHAPES, &mut into.shape);
+    named(object, "dither", &SPREADS, &mut into.spread);
+    if let Some(stops) = object.get("stops") {
+        let read = stops.as_array().and_then(|stops| {
+            stops
+                .iter()
+                .map(|stop| {
+                    let at = stop
+                        .get("at")?
+                        .as_u64()
+                        .filter(|at| *at <= u64::from(UNIT))?;
+                    let color = parse_color(stop.get("color")?.as_str()?)?;
+                    Some(Stop {
+                        at: at as u32,
+                        color,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        match read.map(|stops| Gradient { stops }) {
+            Some(gradient) if gradient.is_valid() => into.gradient = gradient,
+            _ => tracing::warn!(%stops, "the gradient tool's stops make no gradient"),
+        }
+    }
+    let Some(quantize) = object.get("quantize") else {
+        return;
+    };
+    let count = |key: &str, range: std::ops::RangeInclusive<u8>| {
+        number(
+            quantize.as_object()?,
+            key,
+            f32::from(*range.start())..=f32::from(*range.end()),
+        )
+        .map(|count| count.round() as u8)
+    };
+    into.quantize = match quantize.as_str() {
+        Some("smooth") => Quantize::Smooth,
+        _ => match (
+            count("overall", filter_limits::OVERALL_LEVELS),
+            count("perSegment", filter_limits::SEGMENT_STEPS),
+        ) {
+            (Some(levels), _) => Quantize::Overall(levels),
+            (None, Some(steps)) => Quantize::PerSegment(steps),
+            (None, None) => {
+                tracing::warn!(%quantize, "unknown gradient banding");
+                return;
+            }
+        },
+    };
+}
+
+fn gradient_to_json(gradient: &ugu_session::GradientSettings) -> Value {
+    let stops: Vec<Value> = gradient
+        .gradient
+        .stops
+        .iter()
+        .map(|stop| json!({ "at": stop.at, "color": color_text(stop.color) }))
+        .collect();
+    json!({
+        "shape": name(&GRADIENT_SHAPES, gradient.shape),
+        "stops": stops,
+        "quantize": match gradient.quantize {
+            Quantize::Smooth => json!("smooth"),
+            Quantize::Overall(levels) => json!({ "overall": levels }),
+            Quantize::PerSegment(steps) => json!({ "perSegment": steps }),
+        },
+        "dither": name(&SPREADS, gradient.spread),
+    })
+}
+
 pub(super) fn to_json(tools: &Tools) -> Value {
     let mut text = Map::new();
     if let Some(family) = &tools.text.family {
@@ -436,6 +532,7 @@ pub(super) fn to_json(tools: &Tools) -> Value {
             "antialias": tools.fill.antialias,
             "gap": tools.fill.gap,
         },
+        "gradient": gradient_to_json(&tools.gradient),
         "text": text,
     });
     let object = value.as_object_mut().expect("an object");
@@ -531,6 +628,27 @@ mod tests {
         tools.fill.tolerance = 7;
         tools.fill.antialias = false;
         tools.fill.gap = 7;
+        tools.gradient = ugu_session::GradientSettings {
+            gradient: ugu_core::filter::Gradient {
+                stops: vec![
+                    ugu_core::filter::Stop {
+                        at: 0,
+                        color: Rgba8([10, 20, 30, 0]),
+                    },
+                    ugu_core::filter::Stop {
+                        at: 40_000,
+                        color: Rgba8([200, 100, 50, 255]),
+                    },
+                    ugu_core::filter::Stop {
+                        at: ugu_core::filter::UNIT,
+                        color: Rgba8([1, 2, 3, 4]),
+                    },
+                ],
+            },
+            shape: ugu_core::gradient::Shape::Radial,
+            quantize: ugu_core::filter::Quantize::PerSegment(5),
+            spread: ugu_core::gradient::Spread::Atkinson,
+        };
         tools.text = TextSettings {
             family: Some("Malgun Gothic".to_owned()),
             size: 120.0,
@@ -555,6 +673,7 @@ mod tests {
             Tool::Select,
             Tool::Wand,
             Tool::Fill,
+            Tool::Gradient,
             Tool::Text,
             Tool::Eyedropper,
             Tool::Shape,
@@ -569,6 +688,7 @@ mod tests {
                 | Tool::Select
                 | Tool::Wand
                 | Tool::Fill
+                | Tool::Gradient
                 | Tool::Text
                 | Tool::Eyedropper
                 | Tool::Shape
@@ -595,6 +715,12 @@ mod tests {
             },
             "selection": { "shape": 3, "sampling": "nearest" },
             "fill": { "tolerance": 400, "reads": "marked", "gap": 400 },
+            "gradient": {
+                "shape": "spiral",
+                "stops": [{ "at": 9, "color": "#000000ff" }],
+                "quantize": { "overall": 900 },
+                "dither": "atkinson",
+            },
             "tablet": { "pressure": "off" },
             "text": { "size": 2, "family": "" },
         }));
@@ -613,6 +739,12 @@ mod tests {
         assert_eq!(tools.fill.tolerance, 255);
         assert_eq!(tools.fill.reads, Reads::Marked);
         assert_eq!(tools.fill.gap, FillSettings::WIDEST_GAP);
+        // One stop is no gradient; the rest is kept as read.
+        let gradient = &tools.gradient;
+        assert_eq!(gradient.gradient, Tools::default().gradient.gradient);
+        assert_eq!(gradient.shape, ugu_core::gradient::Shape::Linear);
+        assert_eq!(gradient.quantize, ugu_core::filter::Quantize::Overall(64));
+        assert_eq!(gradient.spread, ugu_core::gradient::Spread::Atkinson);
         assert_eq!(tools.text.size, *TextSettings::SIZE.start());
         assert_eq!(tools.text.family, None);
     }

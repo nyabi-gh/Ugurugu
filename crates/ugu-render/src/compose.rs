@@ -528,6 +528,29 @@ impl Split {
         Some(rect)
     }
 
+    /// The size of the edited layer's own pixels, if it is shown.
+    pub fn edited_size(&self) -> Option<[u32; 2]> {
+        self.edited_tiles().map(TiledSurface::size)
+    }
+
+    /// Adds a committed gradient to the edited layer as a full render
+    /// draws it. Returns the pixels it changed.
+    pub fn stamp_gradient(&mut self, gradient: &GradientPreview) -> Option<PixelRect> {
+        let rect = gradient.rect?;
+        self.reaches(rect.map(f64::from));
+        let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
+            unreachable!("a paint layer's pixels are tiles");
+        };
+        let surface = Arc::make_mut(surface);
+        surface.ensure(rect);
+        for (y, line) in surface.rows_mut(rect) {
+            for (offset, target) in line.iter_mut().enumerate() {
+                gradient.apply(rect[0] as usize + offset, y as usize, target);
+            }
+        }
+        Some(rect)
+    }
+
     /// The pixels of the shown image that a change to the edited layer
     /// within `rect` can reach, in a canvas of `size`.
     pub fn shown(&self, rect: PixelRect, size: [u32; 2]) -> Option<PixelRect> {
@@ -732,6 +755,98 @@ pub fn composite(split: &Split, live: &[&LiveStroke], rect: PixelRect, out: &mut
             );
         }
     }
+}
+
+/// A gradient on the edited layer's own pixels: shown over them while it
+/// is dragged and stamped on them once committed, as a full render lays
+/// `Op::Gradient`.
+pub struct GradientPreview {
+    width: usize,
+    /// Premultiplied, rows first.
+    pixels: Vec<[u8; 4]>,
+    clip: Option<Mask>,
+    /// What it covers; `None` when nothing.
+    rect: Option<PixelRect>,
+}
+
+impl GradientPreview {
+    /// `fill` over a layer whose pixels are `size`, cut to `clip`, worked
+    /// out on up to `threads` threads.
+    pub fn new(
+        fill: &ugu_core::gradient::GradientFill,
+        clip: Option<&Mask>,
+        size: [u32; 2],
+        threads: usize,
+    ) -> Self {
+        let mut rect = Some([0, 0, size[0], size[1]]);
+        if let Some(clip) = clip {
+            let [left, top, width, height] = clip.bounds;
+            rect = clamp([left, top, left + width, top + height].map(f64::from), size);
+        }
+        Self {
+            width: size[0] as usize,
+            pixels: fill.pixels(size, 1, threads),
+            clip: clip.cloned(),
+            rect,
+        }
+    }
+
+    /// Lays the gradient over the layer pixel at `x`, `y`.
+    pub fn apply(&self, x: usize, y: usize, pixel: &mut [u8; 4]) {
+        let Some([left, top, right, bottom]) = self.rect else {
+            return;
+        };
+        let (x32, y32) = (x as u32, y as u32);
+        if (left..right).contains(&x32)
+            && (top..bottom).contains(&y32)
+            && inside(self.clip.as_ref(), x, y)
+        {
+            src_over(pixel, &self.pixels[y * self.width + x]);
+        }
+    }
+}
+
+/// Puts the shown image together within `rect` with `gradient` laid over
+/// the edited layer, as it is once stamped.
+pub fn composite_gradient(
+    split: &Split,
+    gradient: &GradientPreview,
+    rect: PixelRect,
+    out: &mut Pixmap,
+) {
+    let sources = split.sources();
+    let [left, top, right, bottom] = rect;
+    let threads = if (right - left) * (bottom - top) > 65_536 {
+        std::thread::available_parallelism().map_or(1, |count| count.get().min(8))
+    } else {
+        1
+    };
+    let Some(source) = split.edited else {
+        composite::evaluate(
+            &split.puts,
+            split.background,
+            &sources,
+            rect,
+            out,
+            threads,
+            None,
+        );
+        return;
+    };
+    let apply = |x: usize, y: usize, pixel: &mut [u8; 4]| gradient.apply(x, y, pixel);
+    let overlay = Overlay {
+        source,
+        apply: &apply,
+    };
+    composite::evaluate_with(
+        &split.puts,
+        split.background,
+        &sources,
+        rect,
+        out,
+        threads,
+        &overlay,
+    );
 }
 
 /// The pixels a full render draws a layer of `surface` in, when its
@@ -1938,6 +2053,112 @@ mod tests {
         }
     }
 
+    fn gradient_fills() -> Vec<ugu_core::gradient::GradientFill> {
+        use ugu_core::filter::{Dither, Gradient, Quantize, Stop, UNIT};
+        use ugu_core::gradient::{GradientFill, SUBPIXEL, Shape, Spread};
+        let stops = |colors: [[u8; 4]; 3]| Gradient {
+            stops: [0, UNIT / 3, UNIT]
+                .into_iter()
+                .zip(colors)
+                .map(|(at, color)| Stop {
+                    at,
+                    color: Rgba8(color),
+                })
+                .collect(),
+        };
+        vec![
+            GradientFill {
+                gradient: stops([[255, 0, 0, 0], [20, 200, 90, 160], [0, 0, 255, 255]]),
+                shape: Shape::Linear,
+                from: [10 * SUBPIXEL, 7 * SUBPIXEL + 30],
+                to: [90 * SUBPIXEL + 5, 60 * SUBPIXEL],
+                quantize: Quantize::Smooth,
+                spread: Spread::Ordered(Dither::None),
+            },
+            GradientFill {
+                gradient: stops([[0, 0, 0, 255], [250, 250, 0, 200], [255, 255, 255, 40]]),
+                shape: Shape::Radial,
+                from: [60 * SUBPIXEL, 40 * SUBPIXEL],
+                to: [20 * SUBPIXEL, 20 * SUBPIXEL],
+                quantize: Quantize::Overall(5),
+                spread: Spread::FloydSteinberg,
+            },
+            GradientFill {
+                gradient: stops([[90, 0, 90, 255], [0, 90, 90, 255], [200, 200, 0, 255]]),
+                shape: Shape::Linear,
+                from: [-20 * SUBPIXEL, 0],
+                to: [40 * SUBPIXEL, 70 * SUBPIXEL],
+                quantize: Quantize::PerSegment(2),
+                spread: Spread::Ordered(Dither::Bayer4),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_gradient_shown_stamped_and_drawn_again_is_the_same() {
+        let selection = ugu_core::ops::MaskId(0);
+        for mut history in histories() {
+            // A layer of its own, which a full render draws from where the
+            // gradient starts.
+            let (fresh, changes) = command::add_paint_layer(
+                history.document(),
+                None,
+                history.document().layers.len(),
+                "Fresh".to_owned(),
+            );
+            history.edit("Add layer", |_| changes).unwrap();
+            for layer in paint_layers(&history) {
+                for (index, fill) in gradient_fills().into_iter().enumerate() {
+                    let clip = (index == 1).then_some(selection);
+                    let (mut split, _) = split(&history, layer, 4);
+                    let document = history.document();
+                    let preview = GradientPreview::new(
+                        &fill,
+                        clip.and_then(|id| document.store.masks.get(&id)),
+                        split.edited_size().expect("a paint layer"),
+                        4,
+                    );
+                    let mut dragged = canvas(document);
+                    composite_gradient(&split, &preview, whole(document), &mut dragged);
+                    let rect = split.stamp_gradient(&preview).expect("it covers pixels");
+                    assert!(rect[2] > rect[0] && rect[3] > rect[1]);
+                    let mut shown = canvas(document);
+                    composite(&split, &[], whole(document), &mut shown);
+                    assert!(
+                        dragged.data_as_u8_slice() == shown.data_as_u8_slice(),
+                        "{layer:?} gradient {index}: shown while dragged"
+                    );
+                    history
+                        .edit("Gradient", |document| {
+                            command::gradient(document, layer, fill.clone(), clip)
+                        })
+                        .unwrap();
+                    let mut renderer = DocumentRenderer::new(0);
+                    let mut full = canvas(history.document());
+                    let plan = RenderPlan::new(history.document(), Purpose::Display, 0);
+                    renderer.render_plan(history.document(), &plan, 4, None, &mut full);
+                    let Held::Tiles(stamped) = &split.sources[split.edited.unwrap()] else {
+                        unreachable!("a paint layer's pixels are tiles");
+                    };
+                    let drawn = renderer.surface(layer).unwrap().to_pixmap();
+                    let most = max_difference(&stamped.to_pixmap(), &drawn);
+                    // Over nothing it is the same; over pixels Vello rounds
+                    // an image laid over them within a level of `src_over`,
+                    // as it does a fill's edge.
+                    if layer == fresh && index == 0 {
+                        assert_eq!(most, 0, "gradient {index} on a fresh layer");
+                    }
+                    assert!(most <= 1, "{layer:?} gradient {index}: differs by {most}");
+                    let most = max_difference(&shown, &full);
+                    assert!(
+                        most <= 2,
+                        "{layer:?} gradient {index}: shown differs by {most}"
+                    );
+                }
+            }
+        }
+    }
+
     /// Eight translucent fills of the whole canvas, one on each layer, which
     /// layers put together ahead of time round differently from one by one.
     fn translucent_fills() -> Document {
@@ -2538,6 +2759,77 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// `history` with a gradient laid on each paint layer, the first cut to
+    /// the selection mask.
+    fn with_gradients(mut history: History) -> History {
+        let fills = gradient_fills();
+        for (index, layer) in paint_layers(&history).into_iter().enumerate() {
+            let fill = fills[index % fills.len()].clone();
+            let clip = (index == 0).then_some(ugu_core::ops::MaskId(0));
+            history
+                .edit("Gradient", |document| {
+                    command::gradient(document, layer, fill, clip)
+                })
+                .unwrap();
+        }
+        history
+    }
+
+    #[test]
+    fn gradients_draw_alike_on_every_path_and_thread_count() {
+        for (history, plain) in histories()
+            .into_iter()
+            .chain(animated_histories())
+            .map(with_gradients)
+            .zip(histories().into_iter().chain(animated_histories()))
+        {
+            let document = history.document();
+            for frame in [0, 3] {
+                let full = render(document, frame);
+                assert!(
+                    full.data_as_u8_slice() != render(plain.document(), frame).data_as_u8_slice(),
+                    "the gradients change the frame"
+                );
+                let mut threaded = canvas(document);
+                DocumentRenderer::new(8).render(document, frame, Purpose::Display, &mut threaded);
+                assert!(threaded.data_as_u8_slice() == full.data_as_u8_slice());
+                let mut streamed = canvas(document);
+                let mut renderer = DocumentRenderer::new(4);
+                renderer.set_surface_budget(0);
+                renderer.render(document, frame, Purpose::Display, &mut streamed);
+                assert!(
+                    streamed.data_as_u8_slice() == full.data_as_u8_slice(),
+                    "frame {frame} streamed: differs by {}",
+                    max_difference(&streamed, &full)
+                );
+                let mut exported = canvas(document);
+                DocumentRenderer::new(2).render(document, frame, Purpose::Export, &mut exported);
+                assert!(exported.data_as_u8_slice() == full.data_as_u8_slice());
+                for layer in paint_layers(&history) {
+                    let (split, display) = split(&history, layer, frame);
+                    assert!(display.data_as_u8_slice() == full.data_as_u8_slice());
+                    let mut pieces = canvas(document);
+                    let [w, h] = document.canvas;
+                    for rect in [[0, 0, w, h / 3], [0, h / 3, w / 2, h], [w / 2, h / 3, w, h]] {
+                        composite(&split, &[], rect, &mut pieces);
+                    }
+                    assert!(
+                        pieces.data_as_u8_slice() == full.data_as_u8_slice(),
+                        "{layer:?} frame {frame}: differs by {}",
+                        max_difference(&pieces, &full)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn over_the_budget_the_split_keeps_layers_with_gradients_editable() {
+        for history in histories().into_iter().map(with_gradients) {
+            over_the_budget(history, 0);
         }
     }
 

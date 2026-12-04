@@ -349,6 +349,7 @@ pub fn rail(
         (Tool::Select, Action::Select, "tool-select"),
         (Tool::Wand, Action::Wand, "tool-wand"),
         (Tool::Fill, Action::Fill, "tool-fill"),
+        (Tool::Gradient, Action::Gradient, "tool-gradient-rail"),
         (Tool::Text, Action::Text, "tool-text-rail"),
         (Tool::Shape, Action::Shape, "tool-shape-rail"),
         (Tool::Symmetry, Action::SymmetryRuler, "tool-symmetry-rail"),
@@ -404,6 +405,7 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
     match tool {
         Tool::Select => return selection_settings(ui, canvas),
         Tool::Wand | Tool::Fill => return fill_settings(ui, canvas, tool == Tool::Fill),
+        Tool::Gradient => return gradient_settings(ui, canvas),
         Tool::Text => return text::settings(ui, canvas),
         Tool::Move => return motion::settings(ui, canvas, &panels.keys),
         Tool::Symmetry => return symmetry_settings(ui, canvas),
@@ -430,6 +432,7 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         | Tool::Select
         | Tool::Wand
         | Tool::Fill
+        | Tool::Gradient
         | Tool::Text
         | Tool::Eyedropper
         | Tool::Shape
@@ -820,6 +823,14 @@ fn fill_settings(ui: &mut egui::Ui, canvas: &mut Canvas, bucket: bool) {
     }
 }
 
+fn gradient_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
+    let mut settings = canvas.tools().gradient.clone();
+    filter::tool_settings(ui, &mut settings);
+    if settings != canvas.tools().gradient {
+        canvas.tools_mut().gradient = settings;
+    }
+}
+
 /// How a transform resamples; always whole pixels in pixel mode.
 fn sampling_choice(ui: &mut egui::Ui, canvas: &mut Canvas) {
     if canvas.session().pixel_mode() {
@@ -1188,6 +1199,23 @@ fn corners_on_screen(ui: &egui::Ui, canvas: &Canvas, rect: [f64; 4]) -> [egui::P
     let [left, top, right, bottom] = rect;
     [[left, top], [right, top], [right, bottom], [left, bottom]]
         .map(|corner| to_screen(ui, canvas, corner))
+}
+
+/// The line a gradient is being dragged along, from its start to its end,
+/// dark under light to show on any drawing.
+pub fn gradient_overlay(ui: &mut egui::Ui, canvas: &Canvas) {
+    let Some(ends) = canvas.gradient_ends() else {
+        return;
+    };
+    let [from, to] = ends.map(|end| to_screen(ui, canvas, end));
+    let painter = ui.painter();
+    let dark = egui::Color32::from_rgba_unmultiplied(20, 20, 20, 220);
+    let light = egui::Color32::from_rgba_unmultiplied(250, 250, 250, 235);
+    painter.line_segment([from, to], egui::Stroke::new(3.0, dark));
+    painter.line_segment([from, to], egui::Stroke::new(1.0, light));
+    for (end, radius) in [(from, 4.0), (to, 3.0)] {
+        painter.circle(end, radius, light, egui::Stroke::new(1.5, dark));
+    }
 }
 
 /// The symmetry ruler's lines and centre, when it is on.

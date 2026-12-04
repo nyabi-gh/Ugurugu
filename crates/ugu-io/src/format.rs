@@ -31,7 +31,10 @@ pub const LAYER_LOCK_FEATURE: &str = "layer-lock";
 pub const IMAGE_TIP_FEATURE: &str = "image-tip";
 /// A filter layer, which 3.7 would take for a damaged file.
 pub const FILTER_LAYER_FEATURE: &str = "filter-layer";
-pub const FEATURES: [&str; 10] = [
+/// A gradient laid by the gradient tool, which 3.8 would take for a
+/// damaged file.
+pub const GRADIENT_OP_FEATURE: &str = "gradient-op";
+pub const FEATURES: [&str; 11] = [
     KEYS_FEATURE,
     CELS_FEATURE,
     FRAMES_FEATURE,
@@ -42,6 +45,7 @@ pub const FEATURES: [&str; 10] = [
     LAYER_LOCK_FEATURE,
     IMAGE_TIP_FEATURE,
     FILTER_LAYER_FEATURE,
+    GRADIENT_OP_FEATURE,
 ];
 
 pub const MANIFEST: &str = "manifest.json";
@@ -189,6 +193,30 @@ pub enum DitherDto {
     Bayer2,
     Bayer4,
     Bayer8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeDto {
+    Linear,
+    Radial,
+}
+
+/// A gradient's dither: a filter's, or error diffusion.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpreadDto {
+    None,
+    Checker,
+    Lines,
+    Diagonal,
+    Crosshatch,
+    Halftone,
+    Bayer2,
+    Bayer4,
+    Bayer8,
+    FloydSteinberg,
+    Atkinson,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -347,6 +375,16 @@ pub enum OpDto {
     },
     ClearSelection {
         mask: u32,
+    },
+    /// The ends are in 256ths of a pixel.
+    Gradient {
+        shape: ShapeDto,
+        from: [i32; 2],
+        to: [i32; 2],
+        stops: Vec<StopDto>,
+        quantize: QuantizeDto,
+        dither: SpreadDto,
+        clip: Option<u32>,
     },
     Crop {
         offset: [i32; 2],

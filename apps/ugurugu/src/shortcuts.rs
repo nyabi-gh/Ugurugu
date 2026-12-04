@@ -483,6 +483,7 @@ actions! {
     Select "lasso" "tool-select" [plain(Key::L)] [];
     Wand "wand" "tool-wand" [plain(Key::W)] [];
     Fill "bucket" "tool-fill" [plain(Key::G)] [];
+    Gradient "gradient" "tool-gradient" [shift(Key::G)] [];
     Text "text" "tool-text" [plain(Key::T)] [];
     Eyedropper "eyedropper" "tool-eyedropper" [plain(Key::I)] [];
     Shape "shape" "tool-shape" [plain(Key::U)] [];

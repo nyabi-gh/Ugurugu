@@ -3,11 +3,14 @@
 
 //! A filter layer's controls in the layer dock, and the swatch its row shows
 //! in place of a thumbnail: the effect over a grey ramp, since a filter has
-//! no pixels of its own.
+//! no pixels of its own. The gradient tool's settings share the gradient's
+//! controls.
 
 use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Ui};
 use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, ToneShape, UNIT, limits};
+use ugu_core::gradient::{Shape, Spread};
 use ugu_core::ops::Rgba8;
+use ugu_session::GradientSettings;
 
 use crate::i18n::{tr, tr_with};
 use crate::icons::Glyph;
@@ -41,8 +44,9 @@ enum Picking {
     Paper,
 }
 
-/// What the controls remember between frames for one filter layer.
-#[derive(Default)]
+/// What the controls remember between frames for one filter layer or the
+/// gradient tool.
+#[derive(Clone, Copy, Default)]
 pub struct Editor {
     /// The gradient stop chosen.
     stop: usize,
@@ -69,6 +73,17 @@ impl Editor {
         quantize: &mut Quantize,
         dither: &mut Dither,
     ) {
+        self.gradient(ui, gradient);
+        banding(ui, quantize);
+        // Without bands there is nothing to pick between.
+        ui.add_enabled_ui(*quantize != Quantize::Smooth, |ui| {
+            combo(ui, "filter-dither", tr("filter-dither"), dither, &dithers());
+        });
+    }
+
+    /// The gradient's stops: where each lies and its colour, and adding and
+    /// removing them.
+    pub fn gradient(&mut self, ui: &mut Ui, gradient: &mut Gradient) {
         self.stop = self.stop.min(gradient.stops.len() - 1);
         widgets::field_label(ui, tr("filter-gradient"));
         self.gradient_bar(ui, gradient);
@@ -128,60 +143,6 @@ impl Editor {
             {
                 self.stop = self.stop.saturating_sub(1);
             }
-        });
-
-        let kind = |quantize: Quantize| match quantize {
-            Quantize::Smooth => 0,
-            Quantize::Overall(_) => 1,
-            Quantize::PerSegment(_) => 2,
-        };
-        let mut chosen = kind(*quantize);
-        combo(
-            ui,
-            "filter-banding",
-            tr("filter-banding"),
-            &mut chosen,
-            &[
-                (0, tr("filter-banding-smooth")),
-                (1, tr("filter-banding-overall")),
-                (2, tr("filter-banding-segment")),
-            ],
-        );
-        if chosen != kind(*quantize) {
-            *quantize = match chosen {
-                0 => Quantize::Smooth,
-                1 => Quantize::Overall(4),
-                _ => Quantize::PerSegment(4),
-            };
-        }
-        match quantize {
-            Quantize::Smooth => {}
-            Quantize::Overall(levels) => {
-                whole_bar(ui, tr("filter-levels"), "", levels, limits::OVERALL_LEVELS);
-            }
-            Quantize::PerSegment(steps) => {
-                whole_bar(ui, tr("filter-steps"), "", steps, limits::SEGMENT_STEPS);
-            }
-        }
-        // Without bands there is nothing to pick between.
-        ui.add_enabled_ui(*quantize != Quantize::Smooth, |ui| {
-            combo(
-                ui,
-                "filter-dither",
-                tr("filter-dither"),
-                dither,
-                &[
-                    (Dither::None, tr("dither-none")),
-                    (Dither::Checker, tr("dither-checker")),
-                    (Dither::Lines, tr("dither-lines")),
-                    (Dither::Diagonal, tr("dither-diagonal")),
-                    (Dither::Crosshatch, tr("dither-crosshatch")),
-                    (Dither::Halftone, tr("dither-halftone")),
-                    (Dither::Bayer2, "Bayer 2×2"),
-                    (Dither::Bayer4, "Bayer 4×4"),
-                    (Dither::Bayer8, "Bayer 8×8"),
-                ],
-            );
         });
     }
 
@@ -322,6 +283,103 @@ impl Editor {
     fn toggle(&mut self, picking: Picking) {
         self.picking = (self.picking != Some(picking)).then_some(picking);
     }
+}
+
+/// How the gradient is cut into bands, and into how many.
+fn banding(ui: &mut Ui, quantize: &mut Quantize) {
+    let kind = |quantize: Quantize| match quantize {
+        Quantize::Smooth => 0,
+        Quantize::Overall(_) => 1,
+        Quantize::PerSegment(_) => 2,
+    };
+    let mut chosen = kind(*quantize);
+    combo(
+        ui,
+        "filter-banding",
+        tr("filter-banding"),
+        &mut chosen,
+        &[
+            (0, tr("filter-banding-smooth")),
+            (1, tr("filter-banding-overall")),
+            (2, tr("filter-banding-segment")),
+        ],
+    );
+    if chosen != kind(*quantize) {
+        *quantize = match chosen {
+            0 => Quantize::Smooth,
+            1 => Quantize::Overall(4),
+            _ => Quantize::PerSegment(4),
+        };
+    }
+    match quantize {
+        Quantize::Smooth => {}
+        Quantize::Overall(levels) => {
+            whole_bar(ui, tr("filter-levels"), "", levels, limits::OVERALL_LEVELS);
+        }
+        Quantize::PerSegment(steps) => {
+            whole_bar(ui, tr("filter-steps"), "", steps, limits::SEGMENT_STEPS);
+        }
+    }
+}
+
+fn dithers() -> [(Dither, &'static str); 9] {
+    [
+        (Dither::None, tr("dither-none")),
+        (Dither::Checker, tr("dither-checker")),
+        (Dither::Lines, tr("dither-lines")),
+        (Dither::Diagonal, tr("dither-diagonal")),
+        (Dither::Crosshatch, tr("dither-crosshatch")),
+        (Dither::Halftone, tr("dither-halftone")),
+        (Dither::Bayer2, "Bayer 2×2"),
+        (Dither::Bayer4, "Bayer 4×4"),
+        (Dither::Bayer8, "Bayer 8×8"),
+    ]
+}
+
+/// The gradient tool's settings: its shape, the gradient, its bands and
+/// how they are dithered, error diffusion included.
+pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings) {
+    widgets::panel_heading(ui, tr("gradient-shape"));
+    widgets::segmented(
+        ui,
+        &mut settings.shape,
+        &[
+            (Shape::Linear, tr("gradient-linear")),
+            (Shape::Radial, tr("gradient-radial")),
+        ],
+        2,
+    );
+    ui.add_space(theme::space::S);
+    let id = ui.id().with("gradient tool");
+    let mut editor = ui
+        .data(|data| data.get_temp::<Editor>(id))
+        .unwrap_or_default();
+    editor.gradient(ui, &mut settings.gradient);
+    ui.data_mut(|data| data.insert_temp(id, editor));
+    banding(ui, &mut settings.quantize);
+    let mut spreads: Vec<(Spread, &str)> = dithers()
+        .into_iter()
+        .map(|(dither, name)| (Spread::Ordered(dither), name))
+        .collect();
+    spreads.extend([
+        (Spread::FloydSteinberg, "Floyd-Steinberg"),
+        (Spread::Atkinson, "Atkinson"),
+    ]);
+    ui.add_enabled_ui(settings.quantize != Quantize::Smooth, |ui| {
+        combo(
+            ui,
+            "gradient-dither",
+            tr("filter-dither"),
+            &mut settings.spread,
+            &spreads,
+        );
+    });
+    ui.add_space(theme::space::S);
+    ui.label(
+        egui::RichText::new(tr("gradient-hint"))
+            .size(theme::SMALL)
+            .color(theme::muted()),
+    );
 }
 
 fn colour_swatch(ui: &mut Ui, color: Rgba8, label: &str, open: bool) -> egui::Response {

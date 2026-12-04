@@ -67,6 +67,9 @@ pub enum Glyph {
     FillSelection = 47,
     /// A locked layer.
     Lock = 48,
+    /// The gradient tool: bars thinning from one side to the other, as a
+    /// dithered gradient.
+    Gradient = 49,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -501,6 +504,20 @@ fn shapes(glyph: Glyph) -> Shapes {
                 [6.0, 11.0],
             ]);
             shapes.fills.push(circle([12.0, 15.4], 1.3, 12));
+        }
+        Glyph::Gradient => {
+            lines.push(vec![
+                [4.0, 5.0],
+                [20.0, 5.0],
+                [20.0, 19.0],
+                [4.0, 19.0],
+                [4.0, 5.0],
+            ]);
+            for [left, right] in [[4.0, 8.6], [9.8, 12.4], [13.6, 15.4], [16.6, 17.6]] {
+                shapes
+                    .fills
+                    .push(vec![[left, 5.0], [right, 5.0], [right, 19.0], [left, 19.0]]);
+            }
         }
         Glyph::Shape => {
             // A square, and a circle over its corner.

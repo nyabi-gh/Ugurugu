@@ -13,6 +13,7 @@
 mod animating;
 mod clipboard;
 mod filling;
+mod gradienting;
 mod placing;
 mod restyling;
 mod selecting;
@@ -38,6 +39,7 @@ use ugu_core::store::{self, Asset, Brush, BrushEngine, Point, Stroke};
 use crate::animating::OnCel;
 pub use crate::animating::Posing;
 pub use crate::filling::{FillError, FillSettings, Reads};
+pub use crate::gradienting::GradientSettings;
 pub use crate::placing::{Placed, TextDrawing, TextSettings, TextStyle};
 pub use crate::selecting::{Lasso, ShapeKind};
 pub use crate::shaping::{Drag, Shape, ShapeFill, ShapePaint, ShapeSettings, outline};
@@ -85,6 +87,8 @@ pub enum Tool {
     Select,
     Wand,
     Fill,
+    /// Lays a gradient dragged from one end to the other.
+    Gradient,
     Text,
     Eyedropper,
     Shape,

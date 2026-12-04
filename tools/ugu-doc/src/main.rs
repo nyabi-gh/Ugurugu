@@ -22,6 +22,12 @@
 //! - `ugu-doc filter <in.ugurugu> <out.ugurugu> <map|tone>`: puts a filter
 //!   layer on top: a three-stop gradient map in four Bayer-dithered bands,
 //!   or a 45° tone of 8-pixel dots on white, to measure what filters cost.
+//! - `ugu-doc gradient <in.ugurugu> <out.ugurugu> <linear|radial|diffused>`:
+//!   lays a three-stop gradient over the whole of the top paint layer, along
+//!   the canvas's diagonal or out from its middle, the last in four bands of
+//!   Floyd-Steinberg diffusion, and prints the p50 of making it ready to
+//!   show over the canvas on 8 threads, as a drag with the gradient tool
+//!   does each frame.
 //! - `ugu-doc outline-live <file.ugurugu> <line|air> <samples per frame>`: what
 //!   drawing on the layer with the most operations costs per frame.
 //! - `ugu-doc gaps <brush id>`: draws rings with an opening with that brush
@@ -94,7 +100,7 @@ use ugu_core::ops::{
 use ugu_core::store::{Asset, Brush, BrushEngine, Mask, Point, Stroke};
 
 const USAGE: &str = "usage: ugu-doc fixture <1-5> <out.ugurugu> | many <operations> <layers> <out.ugurugu> | info <file.ugurugu> \
-     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | filter <in.ugurugu> <out.ugurugu> <map|tone> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
+     | bench <file.ugurugu> [rounds] | render <file.ugurugu> [threads [tile]] | pen-only <in.ugurugu> <out.ugurugu> | sparse <in.ugurugu> <out.ugurugu> | fills <in.ugurugu> <out.ugurugu> | moves <in.ugurugu> <out.ugurugu> <count> <dx> <dy> | fade <in.ugurugu> <out.ugurugu> <length> | tip <in.ugurugu> <out.ugurugu> <angle> <follow> | outline <in.ugurugu> <out.ugurugu> <one|all> <width> | filter <in.ugurugu> <out.ugurugu> <map|tone> | gradient <in.ugurugu> <out.ugurugu> <linear|radial|diffused> | outline-live <file.ugurugu> <line|air> <samples per frame> | reframe <in.ugurugu> <out.ugurugu> <crop|resample|both> | animate <in.ugurugu> <out.ugurugu> <keyed> <cels> | play <file.ugurugu> <threads> | onion <file.ugurugu> <threads> | cd-only <entries> <out.ugurugu> | readmem <file> | digest <file.ugurugu> <threads> | stop <file.ugurugu> | layers <file.ugurugu> <threads> | gif <file.ugurugu> <out.gif> <percent> [threads] | webp <file.ugurugu> <out.webp> <percent> [threads] | compare <file.ugu> <frames> [diffs] | import <file.ugu> <out.ugurugu> | insert <image> | strokes <file.ugurugu> | wide <edge> <brush id> <width> <strokes> | gaps <brush id> | live <file.ugurugu or edge> <brush id> <width> <samples per frame>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -172,6 +178,7 @@ fn main() -> ExitCode {
             .map_err(|_| USAGE.to_owned())
             .and_then(|width| outline(Path::new(from), Path::new(to), which, width)),
         ["filter", from, to, which] => filter(Path::new(from), Path::new(to), which),
+        ["gradient", from, to, which] => gradient(Path::new(from), Path::new(to), which),
         ["outline-live", file, engine, per_frame] => per_frame
             .parse()
             .map_err(|_| USAGE.to_owned())
@@ -1771,6 +1778,140 @@ fn filter(from: &Path, to: &Path, which: &str) -> Result<(), String> {
     ugu_core::edit::commit(&mut document, changes).map_err(|error| error.to_string())?;
     document.validate().map_err(|error| error.to_string())?;
     save(&document, to)
+}
+
+fn gradient(from: &Path, to: &Path, which: &str) -> Result<(), String> {
+    use ugu_core::filter::{Dither, Gradient, Quantize, Stop, UNIT};
+    use ugu_core::gradient::{GradientFill, SUBPIXEL, Shape, Spread};
+    let mut document = open(from)?;
+    let [width, height] = document.canvas.map(|edge| edge as i32 * SUBPIXEL);
+    let (shape, from_end, to_end, quantize, spread) = match which {
+        "linear" => (
+            Shape::Linear,
+            [0, 0],
+            [width, height],
+            Quantize::Smooth,
+            Spread::Ordered(Dither::None),
+        ),
+        "radial" => (
+            Shape::Radial,
+            [width / 2, height / 2],
+            [width, height / 2],
+            Quantize::Smooth,
+            Spread::Ordered(Dither::None),
+        ),
+        "diffused" => (
+            Shape::Linear,
+            [0, 0],
+            [width, height],
+            Quantize::Overall(4),
+            Spread::FloydSteinberg,
+        ),
+        _ => return Err(USAGE.to_owned()),
+    };
+    let fill = GradientFill {
+        gradient: Gradient {
+            stops: vec![
+                Stop {
+                    at: 0,
+                    color: Rgba8([20, 12, 40, 200]),
+                },
+                Stop {
+                    at: UNIT / 2,
+                    color: Rgba8([200, 70, 60, 120]),
+                },
+                Stop {
+                    at: UNIT,
+                    color: Rgba8([250, 240, 200, 200]),
+                },
+            ],
+        },
+        shape,
+        from: from_end,
+        to: to_end,
+        quantize,
+        spread,
+    };
+    let mut times: Vec<f64> = (0..15)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            let preview =
+                ugu_render::compose::GradientPreview::new(&fill, None, document.canvas, 8);
+            std::hint::black_box(&preview);
+            started.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!("preview p50 {:.1} ms", times[times.len() / 2]);
+    shown_and_stamped(&document, &fill)?;
+    top_paint(&mut document.layers)
+        .ok_or("no paint layer")?
+        .ops
+        .push(Op::Gradient {
+            fill: Box::new(fill),
+            clip: None,
+        });
+    document.validate().map_err(|error| error.to_string())?;
+    save(&document, to)
+}
+
+/// Prints the p50 of showing `fill` over the top paint layer of the whole
+/// canvas, as each frame of a drag does, and of stamping it and showing the
+/// result, as letting go does.
+fn shown_and_stamped(
+    document: &Document,
+    fill: &ugu_core::gradient::GradientFill,
+) -> Result<(), String> {
+    use ugu_render::compose::{GradientPreview, composite, composite_gradient};
+    use ugu_render::document::DocumentRenderer;
+    fn top(layers: &[Layer]) -> Option<ugu_core::document::LayerId> {
+        layers.iter().rev().find_map(|layer| match &layer.kind {
+            LayerKind::Paint(_) => Some(layer.id),
+            LayerKind::Group(group) => top(&group.children),
+            LayerKind::Filter(_) => None,
+        })
+    }
+    let layer = top(&document.layers).ok_or("no paint layer")?;
+    let [width, height] = document.canvas;
+    let whole = [0, 0, width, height];
+    let mut display = vello_cpu::Pixmap::new(width as u16, height as u16);
+    let mut renderer = DocumentRenderer::new(8);
+    set_budget(&mut renderer);
+    let split = renderer
+        .split(document, layer, 0, None, &mut display)
+        .ok_or("stopped")?;
+    let size = split.edited_size().ok_or("the layer is not shown")?;
+    let preview = GradientPreview::new(fill, None, size, 8);
+    let p50 = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    };
+    let shown: Vec<f64> = (0..15)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            composite_gradient(&split, &preview, whole, &mut display);
+            started.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    let stamped = (0..7)
+        .map(|_| {
+            let mut split = renderer
+                .split(document, layer, 0, None, &mut display)
+                .ok_or("stopped")?;
+            let started = std::time::Instant::now();
+            let rect = split.stamp_gradient(&preview);
+            if let Some(rect) = rect.and_then(|rect| split.shown(rect, document.canvas)) {
+                composite(&split, &[], rect, &mut display);
+            }
+            Ok(started.elapsed().as_secs_f64() * 1000.0)
+        })
+        .collect::<Result<Vec<f64>, String>>()?;
+    println!(
+        "shown while dragged p50 {:.1} ms, pen-up p50 {:.1} ms",
+        p50(shown),
+        p50(stamped)
+    );
+    Ok(())
 }
 
 /// What a stroke drawn on the layer with the most operations costs per
