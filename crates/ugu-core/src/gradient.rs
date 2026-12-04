@@ -356,4 +356,46 @@ mod tests {
             assert!(!row[48..].contains(&BLACK));
         }
     }
+
+    #[test]
+    fn a_hard_edge_cuts_per_segment_bands_where_it_lies() {
+        let mut edge = fill(Shape::Linear, [0, 0], [100, 0]);
+        edge.gradient.stops = [
+            (0, BLACK),
+            (UNIT / 2, BLACK),
+            (UNIT / 2, WHITE),
+            (UNIT, WHITE),
+        ]
+        .map(|(at, color)| Stop {
+            at,
+            color: Rgba8(color),
+        })
+        .to_vec();
+        edge.quantize = Quantize::PerSegment(1);
+        for dither in [Dither::None, Dither::Bayer4] {
+            edge.spread = Spread::Ordered(dither);
+            let pixels = edge.pixels([100, 4], 1, 2);
+            for row in pixels.chunks(100) {
+                assert_eq!(whites(&row[..50]), 0, "{dither:?}");
+                assert_eq!(whites(&row[50..]), 50, "{dither:?}");
+            }
+        }
+        // Diffusion passes the difference on across the edge, which mixes a
+        // little of each side into the other, but no more.
+        for spread in [Spread::FloydSteinberg, Spread::Atkinson] {
+            edge.spread = spread;
+            let pixels = edge.pixels([100, 4], 1, 2);
+            let [below, above]: [Vec<_>; 2] = [0..50, 50..100].map(|half| {
+                pixels
+                    .chunks(100)
+                    .flat_map(|row| row[half.clone()].iter().copied())
+                    .collect()
+            });
+            assert!(whites(&below) * 20 < below.len(), "{spread:?}");
+            assert!(
+                (above.len() - whites(&above)) * 20 < above.len(),
+                "{spread:?}"
+            );
+        }
+    }
 }

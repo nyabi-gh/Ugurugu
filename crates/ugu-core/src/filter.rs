@@ -109,10 +109,6 @@ impl Gradient {
     /// alpha weighting the mix so a transparent stop adds no grey.
     pub fn at(&self, at: u32) -> [u32; 4] {
         let stops = &self.stops;
-        let premultiplied = |stop: &Stop| {
-            let [r, g, b, a] = stop.color.0.map(u32::from);
-            [r * a, g * a, b * a, a * 255]
-        };
         let first = &stops[0];
         let last = &stops[stops.len() - 1];
         if at <= first.at {
@@ -124,13 +120,7 @@ impl Gradient {
         // The last stop at or before `at`, so a hard edge shows its later
         // colour at its place.
         let index = stops.partition_point(|stop| stop.at <= at) - 1;
-        let (from, to) = (&stops[index], &stops[index + 1]);
-        let weight = i64::from((at - from.at) * UNIT / (to.at - from.at));
-        let [a, b] = [premultiplied(from), premultiplied(to)];
-        std::array::from_fn(|channel| {
-            let (a, b) = (i64::from(a[channel]), i64::from(b[channel]));
-            (a + ((b - a) * weight + i64::from(UNIT / 2)).div_euclid(i64::from(UNIT))) as u32
-        })
+        between(&stops[index], &stops[index + 1], at)
     }
 
     /// Adds a stop at `at` (0 to `UNIT`) with the colour the gradient has
@@ -175,10 +165,20 @@ impl Gradient {
     /// The colour of each band `quantize` cuts the gradient into: the
     /// levels over the whole of it, or each segment's steps in turn.
     pub(crate) fn bands(&self, quantize: Quantize) -> Vec<[u32; 4]> {
-        self.band_places(quantize)
-            .into_iter()
-            .map(|at| self.at(at))
-            .collect()
+        let places = self.band_places(quantize);
+        match quantize {
+            // From the segment's own stops: at a hard edge the gradient
+            // already has the next segment's colour.
+            Quantize::PerSegment(steps) => self
+                .stops
+                .windows(2)
+                .zip(places.chunks(usize::from(steps) + 1))
+                .flat_map(|(pair, places)| places.iter().map(|&at| between(&pair[0], &pair[1], at)))
+                .collect(),
+            Quantize::Smooth | Quantize::Overall(_) => {
+                places.into_iter().map(|at| self.at(at)).collect()
+            }
+        }
     }
 
     /// Where each of `bands` lies, in the same order.
@@ -236,6 +236,25 @@ impl Gradient {
             }
         }
     }
+}
+
+fn premultiplied(stop: &Stop) -> [u32; 4] {
+    let [r, g, b, a] = stop.color.0.map(u32::from);
+    [r * a, g * a, b * a, a * 255]
+}
+
+/// The premultiplied colour at `at`, from `from.at` to `to.at`, between two
+/// neighbouring stops; `to`'s where they share a place.
+fn between(from: &Stop, to: &Stop, at: u32) -> [u32; 4] {
+    let [a, b] = [premultiplied(from), premultiplied(to)];
+    if to.at == from.at {
+        return b;
+    }
+    let weight = i64::from((at - from.at) * UNIT / (to.at - from.at));
+    std::array::from_fn(|channel| {
+        let (a, b) = (i64::from(a[channel]), i64::from(b[channel]));
+        (a + ((b - a) * weight + i64::from(UNIT / 2)).div_euclid(i64::from(UNIT))) as u32
+    })
 }
 
 /// Where `level` of `steps` lies, from 0 to `UNIT`.
@@ -696,6 +715,24 @@ mod tests {
         // Half of opaque red, no black mixed in.
         let half = (255 * 255_u32).div_ceil(2);
         assert_eq!(middle, [half, 0, 0, half]);
+    }
+
+    #[test]
+    fn each_segments_bands_take_its_own_colours_up_to_a_hard_edge() {
+        let edge = gradient(&[
+            (0, [0, 0, 0, 255]),
+            (UNIT / 2, [0, 0, 0, 255]),
+            (UNIT / 2, [255, 255, 255, 255]),
+            (UNIT, [255, 255, 255, 255]),
+        ]);
+        let kernel = map(edge, Quantize::PerSegment(1), Dither::None);
+        // Below the edge, black to black in one step is black throughout.
+        for grey in [1, 77, 127] {
+            assert_eq!(kernel.apply(0, 0, [grey, grey, grey, 255]), [0, 0, 0, 255]);
+        }
+        for grey in [128, 200, 255] {
+            assert_eq!(kernel.apply(0, 0, [grey, grey, grey, 255]), [255; 4]);
+        }
     }
 
     #[test]
