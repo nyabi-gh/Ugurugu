@@ -280,6 +280,10 @@ impl LiveStroke {
 pub struct Session {
     history: History,
     layer: LayerId,
+    /// All selected layers, always holding `self.layer` when it exists.
+    selected_layers: Vec<LayerId>,
+    /// Where a Shift range selection in the layer list starts from.
+    layer_anchor: LayerId,
     frame: i64,
     live: Option<LiveStroke>,
     pending: Option<Pending>,
@@ -297,7 +301,7 @@ pub struct Session {
     /// Where the last stroke drawn by hand lifted, in document pixels, for
     /// `begin_joined_stroke`.
     stroke_end: Option<[f64; 2]>,
-    posing: Option<Posing>,
+    posing: Vec<Posing>,
     /// The folder the stroke or fill under way draws through.
     on_cel: Option<OnCel>,
     /// The symmetry ruler, set for a canvas of `symmetry_canvas`.
@@ -323,6 +327,8 @@ impl Session {
         let mut session = Self {
             history: History::new(document, saved),
             layer,
+            selected_layers: vec![layer],
+            layer_anchor: layer,
             frame: 0,
             live: None,
             pending: None,
@@ -338,7 +344,7 @@ impl Session {
             seeds: RandomState::new(),
             strokes_started: 0,
             stroke_end: None,
-            posing: None,
+            posing: Vec::new(),
             on_cel: None,
             symmetry: Symmetry::new(canvas),
             symmetry_canvas: canvas,
@@ -451,10 +457,108 @@ impl Session {
         self.layer
     }
 
+    /// All selected layers, always including `current_layer` when valid.
+    pub fn selected_layers(&self) -> &[LayerId] {
+        &self.selected_layers
+    }
+
+    pub fn is_layer_selected(&self, id: LayerId) -> bool {
+        self.selected_layers.contains(&id)
+    }
+
+    /// Selected layers in bottom-to-top document order, leaving out any whose
+    /// ancestor group is also selected.
+    pub fn top_selected_layers(&self) -> Vec<LayerId> {
+        fn collect(layers: &[Layer], selected: &[LayerId], out: &mut Vec<LayerId>) {
+            for layer in layers {
+                if selected.contains(&layer.id) {
+                    out.push(layer.id);
+                    continue;
+                }
+                if let LayerKind::Group(group) = &layer.kind {
+                    collect(&group.children, selected, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(&self.document().layers, &self.selected_layers, &mut out);
+        out
+    }
+
+    pub(crate) fn set_single_layer(&mut self, id: LayerId) {
+        self.layer = id;
+        self.selected_layers.clear();
+        self.selected_layers.push(id);
+        self.layer_anchor = id;
+    }
+
     pub fn select_layer(&mut self, id: LayerId) -> Result<(), EditError> {
-        if self.document().layer(id).is_some() && id != self.layer {
+        if self.document().layer(id).is_some()
+            && (id != self.layer || self.selected_layers.len() != 1)
+        {
+            if id != self.layer {
+                self.settle()?;
+            }
+            self.set_single_layer(id);
+        }
+        Ok(())
+    }
+
+    /// Selects every layer between the anchor and `target` in `visible_order`,
+    /// keeping the anchor so further Shift-clicks extend or shrink from it.
+    pub fn select_layer_range(
+        &mut self,
+        target: LayerId,
+        visible_order: &[LayerId],
+    ) -> Result<(), EditError> {
+        if self.document().layer(target).is_none() {
+            return Ok(());
+        }
+        if target != self.layer {
             self.settle()?;
+        }
+        let anchor = visible_order.iter().position(|id| *id == self.layer_anchor);
+        let end = visible_order.iter().position(|id| *id == target);
+        if let (Some(anchor), Some(end)) = (anchor, end) {
+            let (from, to) = (anchor.min(end), anchor.max(end));
+            let picked: Vec<LayerId> = visible_order[from..=to]
+                .iter()
+                .copied()
+                .filter(|id| self.document().layer(*id).is_some())
+                .collect();
+            if !picked.is_empty() {
+                self.selected_layers = picked;
+                self.layer = target;
+                return Ok(());
+            }
+        }
+        self.set_single_layer(target);
+        Ok(())
+    }
+
+    /// Adds `id` to the selected layers or removes it, always keeping at
+    /// least one layer selected.
+    pub fn toggle_layer_selected(&mut self, id: LayerId) -> Result<(), EditError> {
+        if self.document().layer(id).is_none() {
+            return Ok(());
+        }
+        if let Some(at) = self.selected_layers.iter().position(|each| *each == id) {
+            if self.selected_layers.len() == 1 {
+                return Ok(());
+            }
+            if id == self.layer {
+                self.settle()?;
+            }
+            self.selected_layers.remove(at);
+            if self.layer == id {
+                self.layer = *self.selected_layers.last().expect("at least one");
+            }
+            self.layer_anchor = self.layer;
+        } else {
+            self.settle()?;
+            self.selected_layers.push(id);
             self.layer = id;
+            self.layer_anchor = id;
         }
         Ok(())
     }
@@ -468,7 +572,7 @@ impl Session {
     pub fn set_frame(&mut self, frame: i64) -> Result<(), EditError> {
         if frame != self.frame {
             self.settle()?;
-            self.posing = None;
+            self.posing.clear();
         }
         self.frame = frame;
         self.follow_cel();
@@ -772,7 +876,7 @@ impl Session {
         self.live = None;
         self.on_cel = None;
         self.lasso = None;
-        self.posing = None;
+        self.posing.clear();
         if self.cancel_transform() || self.cancel_text() {
             return Ok(true);
         }
@@ -788,7 +892,7 @@ impl Session {
     pub fn redo(&mut self) -> Result<bool, EditError> {
         self.drop_live();
         self.lasso = None;
-        self.posing = None;
+        self.posing.clear();
         if self.cancel_transform() || self.cancel_text() {
             return Ok(true);
         }
@@ -814,7 +918,7 @@ impl Session {
             changes
         })?;
         if let (Outcome::Committed(_), Some(id)) = (&outcome, added) {
-            self.layer = id;
+            self.set_single_layer(id);
         }
         Ok(outcome)
     }
@@ -844,7 +948,7 @@ impl Session {
             changes
         })?;
         if let (Outcome::Committed(_), Some(id)) = (&outcome, added) {
-            self.layer = id;
+            self.set_single_layer(id);
         }
         Ok(outcome)
     }
@@ -865,18 +969,30 @@ impl Session {
     }
 
     pub fn can_remove_layer(&self) -> bool {
-        paint_outside(&self.document().layers, self.layer)
+        paint_outside_all(&self.document().layers, &self.selected_layers)
     }
 
-    /// Removes the current layer, with what it holds, unless no paint layer
-    /// would be left.
+    /// Removes the selected layers, with what they hold, unless no paint
+    /// layer would be left.
     pub fn remove_layer(&mut self) -> Result<Outcome, EditError> {
-        let id = self.layer;
         if !self.can_remove_layer() {
             return Ok(Outcome::NoChange);
         }
-        let outcome = self.history_mut()?.edit("Delete layer", |document| {
-            command::remove_layer(document, id)
+        let targets = self.top_selected_layers();
+        if targets.len() <= 1 {
+            let id = targets.first().copied().unwrap_or(self.layer);
+            let outcome = self.history_mut()?.edit("Delete layer", |document| {
+                command::remove_layer(document, id)
+            })?;
+            self.keep_layer_valid();
+            return Ok(outcome);
+        }
+        self.settle()?;
+        let outcome = self.history_mut()?.group("Delete layers", |group| {
+            for id in targets {
+                group.apply(|document| command::remove_layer(document, id))?;
+            }
+            Ok(())
         })?;
         self.keep_layer_valid();
         Ok(outcome)
@@ -912,27 +1028,89 @@ impl Session {
         let (copy, changes) = command::duplicate_layer(self.document(), source, name)?;
         let outcome = self.history_mut()?.edit("Duplicate layer", |_| changes)?;
         if let Outcome::Committed(_) = outcome {
-            self.layer = copy;
+            self.set_single_layer(copy);
         }
         Ok(outcome)
     }
 
-    /// Moves the current layer up (`1`) or down (`-1`) among its siblings.
+    /// Whether the selected layers can move `by` (`1` up, `-1` down) among
+    /// their siblings. Multi-selection requires all top selected layers to
+    /// share the same parent.
+    pub fn can_move_layer(&self, by: isize) -> bool {
+        let targets = self.top_selected_layers();
+        let Some(&first) = targets.first() else {
+            return false;
+        };
+        let document = self.document();
+        let Some((parent, _)) = document.position(first) else {
+            return false;
+        };
+        let mut indices = Vec::with_capacity(targets.len());
+        for id in targets {
+            let Some((each_parent, index)) = document.position(id) else {
+                return false;
+            };
+            if each_parent != parent {
+                return false;
+            }
+            indices.push(index);
+        }
+        let count = command::siblings(document, parent).map_or(0, <[Layer]>::len);
+        if by > 0 {
+            indices.last().is_some_and(|&top| top + 1 < count)
+        } else if by < 0 {
+            indices.first().is_some_and(|&bottom| bottom > 0)
+        } else {
+            false
+        }
+    }
+
+    /// Moves the selected layer(s) up (`1`) or down (`-1`) among their
+    /// siblings as one undo step.
     pub fn move_layer(&mut self, by: isize) -> Result<Outcome, EditError> {
         self.settle()?;
-        let id = self.layer;
-        let Some((parent, index)) = self.document().position(id) else {
-            return Ok(Outcome::NoChange);
-        };
-        let Some(to) = index.checked_add_signed(by) else {
-            return Ok(Outcome::NoChange);
-        };
-        let count = command::siblings(self.document(), parent).map_or(0, <[Layer]>::len);
-        if to >= count {
+        let targets = self.top_selected_layers();
+        if targets.len() <= 1 {
+            let id = targets.first().copied().unwrap_or(self.layer);
+            let Some((parent, index)) = self.document().position(id) else {
+                return Ok(Outcome::NoChange);
+            };
+            let Some(to) = index.checked_add_signed(by) else {
+                return Ok(Outcome::NoChange);
+            };
+            let count = command::siblings(self.document(), parent).map_or(0, <[Layer]>::len);
+            if to >= count {
+                return Ok(Outcome::NoChange);
+            }
+            let changes = command::move_layer(self.document(), id, parent, to)?;
+            return self.history_mut()?.edit("Move layer", |_| changes);
+        }
+        if !self.can_move_layer(by) {
             return Ok(Outcome::NoChange);
         }
-        let changes = command::move_layer(self.document(), id, parent, to)?;
-        self.history_mut()?.edit("Move layer", |_| changes)
+        let Some((parent, _)) = self.document().position(targets[0]) else {
+            return Ok(Outcome::NoChange);
+        };
+        let ordered: Vec<LayerId> = if by > 0 {
+            targets.into_iter().rev().collect()
+        } else {
+            targets
+        };
+        self.history_mut()?.group("Move layers", |group| {
+            for id in ordered {
+                let changes = match group.document().position(id) {
+                    Some((_, index)) => match index.checked_add_signed(by) {
+                        Some(to) => command::move_layer(group.document(), id, parent, to)?,
+                        None => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
+                if !changes.is_empty() {
+                    group.apply(|_| changes)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Moves `id` to `index` in `parent` (`None` for the top level),
@@ -948,12 +1126,63 @@ impl Session {
         self.history_mut()?.edit("Move layer", |_| changes)
     }
 
-    /// Puts the current layer in a new group in its place.
+    /// Moves `ids` (bottom first, none inside another) to `index` in `parent`,
+    /// counted after all of them are taken out, as one undo step.
+    pub fn move_layers_to(
+        &mut self,
+        ids: &[LayerId],
+        parent: Option<LayerId>,
+        index: usize,
+    ) -> Result<Outcome, EditError> {
+        if ids.is_empty() {
+            return Ok(Outcome::NoChange);
+        }
+        if ids.len() == 1 {
+            return self.move_layer_to(ids[0], parent, index);
+        }
+        if let Some(target_parent) = parent {
+            if ids.contains(&target_parent) {
+                return Ok(Outcome::NoChange);
+            }
+            if let Some(ancestors) = self.document().ancestors(target_parent)
+                && ancestors.iter().any(|group| ids.contains(&group.id))
+            {
+                return Ok(Outcome::NoChange);
+            }
+        }
+        self.settle()?;
+        let changes = command::move_layers(self.document(), ids, parent, index)?;
+        self.history_mut()?.edit("Move layers", |_| changes)
+    }
+
+    /// Whether the selected layer(s) can be wrapped in a new group.
+    pub fn can_add_group(&self) -> bool {
+        let targets = self.top_selected_layers();
+        !targets.is_empty()
+            && targets.iter().any(|id| {
+                !matches!(
+                    self.document().layer(*id).map(|layer| &layer.kind),
+                    Some(LayerKind::Filter(_))
+                )
+            })
+    }
+
+    /// Puts the selected layer(s) in a new group.
     pub fn add_group(&mut self) -> Result<Outcome, EditError> {
         self.settle()?;
+        let targets = self.top_selected_layers();
         let name = self.first_free_name(Named::Group);
-        let (_, changes) = command::wrap_in_group(self.document(), self.layer, name)?;
-        self.history_mut()?.edit("Add layer group", |_| changes)
+        if targets.len() <= 1 {
+            let id = targets.first().copied().unwrap_or(self.layer);
+            let (_, changes) = command::wrap_in_group(self.document(), id, name)?;
+            return self.history_mut()?.edit("Add layer group", |_| changes);
+        }
+        let (group_id, changes) = command::wrap_layers_in_group(self.document(), &targets, name)?;
+        let outcome = self.history_mut()?.edit("Add layer group", |_| changes)?;
+        if let Outcome::Committed(_) = outcome {
+            self.set_single_layer(group_id);
+        }
+        Ok(outcome)
     }
 
     /// Puts the children of the current group in its place; the top one
@@ -969,7 +1198,7 @@ impl Session {
         let changes = command::ungroup(self.document(), group)?;
         let outcome = self.history_mut()?.edit("Ungroup", |_| changes)?;
         if let (Outcome::Committed(_), Some(top)) = (&outcome, top) {
-            self.layer = top;
+            self.set_single_layer(top);
         }
         self.keep_layer_valid();
         Ok(outcome)
@@ -1008,6 +1237,41 @@ impl Session {
         self.history_mut()?.edit(label, |_| changes)
     }
 
+    /// Changes one property on each of `ids` as a single undo step.
+    pub fn update_layers(
+        &mut self,
+        ids: &[LayerId],
+        label: &str,
+        mut update: impl FnMut(&mut Layer),
+    ) -> Result<Outcome, EditError> {
+        if ids.is_empty() {
+            return Ok(Outcome::NoChange);
+        }
+        if ids.len() == 1 {
+            return self.update_layer(ids[0], label, update);
+        }
+        self.settle()?;
+        let mut any = false;
+        let mut changes = Vec::new();
+        for &id in ids {
+            let one = command::update_layer(self.document(), id, &mut update)?;
+            let unchanged = one.iter().all(|change| match change {
+                ugu_core::edit::Change::ReplaceLayer(layer) => {
+                    self.document().layer(layer.id) == Some(layer)
+                }
+                _ => false,
+            });
+            if !unchanged {
+                any = true;
+                changes.extend(one);
+            }
+        }
+        if !any {
+            return Ok(Outcome::NoChange);
+        }
+        self.history_mut()?.edit(label, |_| changes)
+    }
+
     /// Merges the current layer into the one below, which becomes current.
     pub fn merge_down(&mut self) -> Result<Outcome, EditError> {
         self.settle()?;
@@ -1019,7 +1283,7 @@ impl Session {
         let changes = command::merge_down(self.document(), above)?;
         let outcome = self.history_mut()?.edit("Merge down", |_| changes)?;
         if let Some(below) = below {
-            self.layer = below;
+            self.set_single_layer(below);
         }
         Ok(outcome)
     }
@@ -1131,10 +1395,24 @@ impl Session {
         Ok(outcome)
     }
 
-    /// After undo, redo or removal the current layer may be gone.
+    /// After undo, redo or removal selected layers may be gone.
     fn keep_layer_valid(&mut self) {
-        if self.document().layer(self.layer).is_none() {
-            self.layer = top_paint_layer(&self.document().layers).unwrap_or(LayerId(0));
+        let document = self.history.document();
+        self.selected_layers
+            .retain(|id| document.layer(*id).is_some());
+        if document.layer(self.layer).is_none() {
+            self.layer = self
+                .selected_layers
+                .first()
+                .copied()
+                .or_else(|| top_paint_layer(&document.layers))
+                .unwrap_or(LayerId(0));
+        }
+        if document.layer(self.layer).is_some() && !self.selected_layers.contains(&self.layer) {
+            self.selected_layers.push(self.layer);
+        }
+        if document.layer(self.layer_anchor).is_none() {
+            self.layer_anchor = self.layer;
         }
     }
 }
@@ -1148,13 +1426,14 @@ fn shown(layers: &[Layer], id: LayerId) -> bool {
     })
 }
 
-/// Whether a paint layer is left when `id` and what it holds are taken out.
-fn paint_outside(layers: &[Layer], id: LayerId) -> bool {
+/// Whether a paint layer is left when all `ids` and what they hold are taken
+/// out.
+fn paint_outside_all(layers: &[Layer], ids: &[LayerId]) -> bool {
     layers.iter().any(|layer| {
-        layer.id != id
+        !ids.contains(&layer.id)
             && match &layer.kind {
                 LayerKind::Paint(_) => true,
-                LayerKind::Group(group) => paint_outside(&group.children, id),
+                LayerKind::Group(group) => paint_outside_all(&group.children, ids),
                 LayerKind::Filter(_) => false,
             }
     })

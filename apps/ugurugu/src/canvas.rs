@@ -148,13 +148,8 @@ enum Interaction {
         start: [f64; 2],
         base: [f64; 2],
     },
-    /// Dragging the current layer's pose with the move tool from `start`
-    /// (document pixels), where it had `base`.
-    Posing {
-        grip: Grip,
-        start: [f64; 2],
-        base: ugu_core::keys::Pose,
-    },
+    /// Dragging one or more layers' poses with the move tool.
+    Posing(Box<posing::PoseDrag>),
     /// Placing the symmetry ruler with its tool from `start` (client
     /// physical pixels), where it was `base`.
     Ruling {
@@ -359,6 +354,8 @@ pub struct Canvas {
     interaction: Interaction,
     /// Shift and Alt.
     modifiers: (bool, bool),
+    /// Ctrl (Cmd on macOS).
+    command_modifier: bool,
     /// What the last stroke drew into, for the next stroke.
     spare_coverage: Vec<Spare>,
     /// Canvas area in client physical pixels: left, top, right, bottom.
@@ -438,6 +435,7 @@ impl Canvas {
             helpers: Vec::new(),
             interaction: Interaction::Idle,
             modifiers: (false, false),
+            command_modifier: false,
             spare_coverage: Vec::new(),
             area: None,
             pixels_per_point: 1.0,
@@ -1452,7 +1450,7 @@ impl Canvas {
                         self.tab.session.extend_selection(point);
                     }
                     Interaction::Transforming { .. } => self.drag_transform(sample.position),
-                    Interaction::Posing { .. } => self.drag_pose(sample.position),
+                    Interaction::Posing(_) => self.drag_pose(sample.position),
                     Interaction::Ruling { .. } => self.drag_ruler(sample.position),
                     Interaction::Sizing { .. } => self.drag_sizing(sample.position),
                     Interaction::BrushSizing { .. } => self.drag_brush_size(sample.position),
@@ -1496,7 +1494,7 @@ impl Canvas {
                         }
                     }
                     Interaction::Transforming { .. } => self.drag_transform(sample.position),
-                    posing @ Interaction::Posing { .. } => {
+                    posing @ Interaction::Posing(_) => {
                         self.interaction = posing;
                         self.end_pose_drag(sample.position);
                     }
@@ -1577,7 +1575,7 @@ impl Canvas {
                 self.tab.session.set_transform(base);
                 self.refresh_preview();
             }
-            Interaction::Posing { .. } => {
+            Interaction::Posing(_) => {
                 self.tab.session.cancel_pose();
             }
             Interaction::Sizing { base, .. } => self.undrag_sizing(base),
@@ -1625,6 +1623,12 @@ impl Canvas {
     /// The modifier keys held, which decide how a dragged shape selects.
     pub fn set_modifiers(&mut self, shift: bool, alt: bool) {
         self.modifiers = (shift, alt);
+    }
+
+    /// Whether Ctrl (Cmd on macOS) is held, which temporarily flips move-tool
+    /// auto-select.
+    pub fn set_command(&mut self, command: bool) {
+        self.command_modifier = command;
     }
 
     /// Whether a stroke pressed now starts with a straight line from where
@@ -5174,9 +5178,9 @@ mod tests {
         };
         // A pose being dragged with the move tool.
         canvas.set_tool(Tool::Move).unwrap();
-        let begin = at(&canvas, 60.0, 45.0);
+        let begin = at(&canvas, 45.0, 40.0);
         canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
-        canvas.apply(CanvasInput::Extend(at(&canvas, 70.0, 50.0)));
+        canvas.apply(CanvasInput::Extend(at(&canvas, 55.0, 45.0)));
         assert!(canvas.session().posing().is_some());
         canvas.edit(Session::add_layer).unwrap();
         assert!(canvas.session().posing().is_none(), "the pose dragged");
@@ -5205,9 +5209,9 @@ mod tests {
             let [x, y] = canvas.to_client([x, y]);
             press(x, y)
         };
-        let begin = at(&canvas, 60.0, 45.0);
+        let begin = at(&canvas, 45.0, 40.0);
         canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
-        let moved = at(&canvas, 70.0, 50.0);
+        let moved = at(&canvas, 55.0, 45.0);
         canvas.apply(CanvasInput::Extend(moved));
         assert_eq!(canvas.session().revision(), revision);
         settle(&mut canvas, &renders);
@@ -5233,9 +5237,9 @@ mod tests {
             Some("Move layer on this frame")
         );
         // Esc during a drag puts the layer back.
-        let begin = at(&canvas, 70.0, 50.0);
+        let begin = at(&canvas, 55.0, 45.0);
         canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
-        let away = at(&canvas, 90.0, 50.0);
+        let away = at(&canvas, 75.0, 45.0);
         canvas.apply(CanvasInput::Extend(away));
         canvas.escape();
         assert!(canvas.session().posing().is_none());
@@ -5254,12 +5258,12 @@ mod tests {
             let [x, y] = canvas.to_client([x, y]);
             press(x, y)
         };
-        let begin = at(&canvas, 60.0, 45.0);
+        let begin = at(&canvas, 45.0, 40.0);
         canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, begin));
         canvas.tick(Instant::now());
         assert!(canvas.posing_on_canvas());
         assert!(!canvas.is_playing());
-        let moved = at(&canvas, 70.0, 50.0);
+        let moved = at(&canvas, 55.0, 45.0);
         canvas.apply(CanvasInput::Extend(moved));
         canvas.apply(CanvasInput::End(moved));
         assert_eq!(
@@ -5350,5 +5354,213 @@ mod tests {
 
         let full = full_render(&canvas);
         assert_eq!(canvas.display().data_as_u8_slice(), full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn the_move_box_fits_the_drawn_pixels_and_auto_select_picks_layers_by_pixel() {
+        let (mut canvas, renders) = animated_canvas();
+        // Layer 1: a stroke near the top-left (x ~20..40, y ~20).
+        let l1 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[20.0, 20.0], [40.0, 20.0]]);
+        // Layer 2: a stroke near the bottom-right (x ~75..100, y ~65).
+        canvas.edit(Session::add_layer).unwrap();
+        let l2 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[75.0, 65.0], [100.0, 65.0]]);
+        settle(&mut canvas, &renders);
+
+        canvas.set_tool(Tool::Move).unwrap();
+        // 1) Bounding box fits Layer 2's painted pixels, not the whole 120x90 canvas.
+        let corners = canvas.pose_box().expect("move box shown");
+        let xs = corners.iter().map(|p| p[0]);
+        let ys = corners.iter().map(|p| p[1]);
+        let min_x = xs.clone().fold(f64::INFINITY, f64::min);
+        let max_x = xs.fold(f64::NEG_INFINITY, f64::max);
+        let min_y = ys.clone().fold(f64::INFINITY, f64::min);
+        let max_y = ys.fold(f64::NEG_INFINITY, f64::max);
+        assert!(min_x >= 65.0 && max_x <= 110.0, "x bounds {min_x}..{max_x}");
+        assert!(min_y >= 55.0 && max_y <= 75.0, "y bounds {min_y}..{max_y}");
+
+        let at = |canvas: &super::Canvas, x: f64, y: f64| {
+            let [x, y] = canvas.to_client([x, y]);
+            press(x, y)
+        };
+
+        // 2) Hovering over Layer 1's pixels shows its hover outline; hovering
+        //    over already-selected Layer 2 does not.
+        assert!(
+            canvas
+                .pose_hover_box(canvas.to_client([30.0, 20.0]))
+                .is_some()
+        );
+        assert!(
+            canvas
+                .pose_hover_box(canvas.to_client([85.0, 65.0]))
+                .is_none()
+        );
+
+        // 3) Plain clicking Layer 1's pixel selects Layer 1 without creating a key.
+        let rev_before = canvas.session().revision();
+        let click_l1 = at(&canvas, 30.0, 20.0);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            click_l1,
+        ));
+        canvas.apply(CanvasInput::End(click_l1));
+        assert_eq!(canvas.session().current_layer(), l1);
+        assert_eq!(canvas.session().revision(), rev_before);
+        assert!(canvas.session().key_here(l1).is_none());
+
+        // 4) Turning auto-select off keeps Layer 1 selected when clicking Layer 2.
+        canvas.tools_mut().move_auto_select = false;
+        let click_l2 = at(&canvas, 85.0, 65.0);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            click_l2,
+        ));
+        canvas.apply(CanvasInput::End(click_l2));
+        assert_eq!(canvas.session().current_layer(), l1);
+        canvas.tools_mut().move_auto_select = true;
+
+        // 5) Locking Layer 2 makes auto-select skip it.
+        canvas
+            .edit(|session| session.update_layer(l2, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        settle(&mut canvas, &renders);
+        assert_eq!(canvas.layer_at_document_point([85.0, 65.0], true), None);
+        canvas
+            .edit(|session| session.update_layer(l2, "Lock layer", |layer| layer.locked = false))
+            .unwrap();
+        settle(&mut canvas, &renders);
+
+        // 6) Shift+clicking Layer 2 on the canvas selects both [l1, l2], and
+        //    dragging moves both together in a single undo step.
+        canvas.set_modifiers(true, false);
+        let shift_l2 = at(&canvas, 85.0, 65.0);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            shift_l2,
+        ));
+        canvas.apply(CanvasInput::End(shift_l2));
+        canvas.set_modifiers(false, false);
+        assert_eq!(canvas.session().selected_layers(), &[l1, l2]);
+        assert_eq!(canvas.pose_selected_boxes().len(), 2);
+
+        let drag_start = at(&canvas, 85.0, 65.0);
+        let drag_end = at(&canvas, 95.0, 70.0);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            drag_start,
+        ));
+        canvas.apply(CanvasInput::Extend(drag_end));
+        canvas.apply(CanvasInput::End(drag_end));
+        assert_eq!(
+            canvas.session().undo_label(),
+            Some("Move layers on this frame")
+        );
+        for id in [l1, l2] {
+            let offset = canvas.session().key_here(id).unwrap().pose.offset;
+            assert!(
+                (offset[0] - 10.0).abs() < 1e-6 && (offset[1] - 5.0).abs() < 1e-6,
+                "layer {id:?} offset {offset:?}"
+            );
+        }
+        // Single undo reverts both layers at once.
+        canvas.edit(Session::undo).unwrap();
+        assert!(canvas.session().key_here(l1).is_none());
+        assert!(canvas.session().key_here(l2).is_none());
+
+        // Plain clicking Layer 1 inside a multi-selection without dragging
+        // narrows selection back to Layer 1 alone.
+        settle(&mut canvas, &renders);
+        let narrow = at(&canvas, 30.0, 20.0);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            narrow,
+        ));
+        canvas.apply(CanvasInput::End(narrow));
+        assert_eq!(canvas.session().selected_layers(), &[l1]);
+    }
+
+    #[test]
+    fn clipped_hit_test_and_multi_layer_rotate_and_scale_are_exact() {
+        let (mut canvas, renders) = animated_canvas();
+        // Base layer 1: stroke on left side (x 20..40, y 45).
+        let base = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[20.0, 45.0], [40.0, 45.0]]);
+        // Clipped layer 2: stroke spanning x 20..90, y 45, clipped to base.
+        canvas.edit(Session::add_layer).unwrap();
+        let clipped = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[20.0, 45.0], [90.0, 45.0]]);
+        canvas
+            .edit(|session| {
+                session.update_layer(clipped, "Clip", |layer| {
+                    if let LayerKind::Paint(paint) = &mut layer.kind {
+                        paint.clip_to_below = true;
+                    }
+                })
+            })
+            .unwrap();
+        settle(&mut canvas, &renders);
+
+        // Over base (x=30), clipped layer is visible and hits; outside base
+        // (x=80), clipped pixels are masked out so hit-test returns None.
+        assert_eq!(
+            canvas.layer_at_document_point([30.0, 45.0], true),
+            Some(clipped)
+        );
+        assert_eq!(canvas.layer_at_document_point([80.0, 45.0], true), None);
+
+        // Unclip layer 2 so we can test multi-layer scale and rotate on [base, clipped].
+        canvas
+            .edit(|session| {
+                session.update_layer(clipped, "Unclip", |layer| {
+                    if let LayerKind::Paint(paint) = &mut layer.kind {
+                        paint.clip_to_below = false;
+                    }
+                })
+            })
+            .unwrap();
+        settle(&mut canvas, &renders);
+        canvas.set_tool(Tool::Move).unwrap();
+        canvas.edit_settled(|session| session.select_layer(base));
+        canvas.edit_settled(|session| session.toggle_layer_selected(clipped));
+        assert_eq!(canvas.session().selected_layers(), &[base, clipped]);
+
+        let corners = canvas.pose_box().expect("combined box");
+        let handle = corners[1]; // top-right corner
+        let centre = [
+            (corners[0][0] + corners[2][0]) / 2.0,
+            (corners[0][1] + corners[2][1]) / 2.0,
+        ];
+        // Scale by 2x around the combined box centre.
+        let doubled = [
+            centre[0] + (handle[0] - centre[0]) * 2.0,
+            centre[1] + (handle[1] - centre[1]) * 2.0,
+        ];
+        let at = |canvas: &super::Canvas, pt: [f64; 2]| {
+            let [x, y] = canvas.to_client(pt);
+            press(x, y)
+        };
+        let p0 = at(&canvas, handle);
+        let p1 = at(&canvas, doubled);
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, p0));
+        canvas.apply(CanvasInput::Extend(p1));
+        canvas.apply(CanvasInput::End(p1));
+        for id in [base, clipped] {
+            let scale = canvas.session().key_here(id).unwrap().pose.scale;
+            assert!((scale - 2.0).abs() < 1e-3, "layer {id:?} scale {scale}");
+        }
+        canvas.edit(Session::undo).unwrap();
+
+        // Filter layer shows no pose box.
+        canvas
+            .edit(|session| session.add_filter_layer(ugu_core::filter::Effect::new_screentone()))
+            .unwrap();
+        assert!(canvas.pose_box().is_none());
     }
 }

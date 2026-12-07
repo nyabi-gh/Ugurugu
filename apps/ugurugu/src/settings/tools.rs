@@ -370,6 +370,9 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
         }
         boolean(text, "filled", &mut tools.text.filled);
     }
+    if let Some(moving) = object(value, "move") {
+        boolean(moving, "autoSelect", &mut tools.move_auto_select);
+    }
     if let Some(before) = object(value, "beforePixel") {
         read_before_pixel(before, &mut tools);
     }
@@ -563,6 +566,7 @@ pub(super) fn to_json(tools: &Tools) -> Value {
         },
         "gradient": gradient_to_json(&tools.gradient),
         "text": text,
+        "move": { "autoSelect": tools.move_auto_select },
     });
     let object = value.as_object_mut().expect("an object");
     if let Some(pattern) = tools.pattern {
@@ -729,6 +733,7 @@ mod tests {
             size: 120.0,
             filled: true,
         };
+        tools.move_auto_select = false;
         tools
     }
 

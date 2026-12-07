@@ -27,6 +27,9 @@ use crate::Session;
 pub struct Posing {
     pub layer: LayerId,
     pub pose: Pose,
+    /// Pivot to set when `layer` has no keys yet, so the drag preview matches
+    /// the key committed on release.
+    pub pivot: Option<[f64; 2]>,
 }
 
 impl Session {
@@ -77,7 +80,7 @@ impl Session {
     /// The pose of `id` on this frame: its keys', or the rest pose without
     /// any. A pose being dragged out counts.
     pub fn pose(&self, id: LayerId) -> Pose {
-        if let Some(posing) = self.posing.filter(|posing| posing.layer == id) {
+        if let Some(posing) = self.posing.iter().find(|posing| posing.layer == id) {
             return posing.pose;
         }
         self.document()
@@ -103,7 +106,7 @@ impl Session {
         pose: Pose,
         pivot: [f64; 2],
     ) -> Result<Outcome, EditError> {
-        self.posing = None;
+        self.posing.clear();
         self.unlocked(id)?;
         let cycle = self.cycle();
         self.update_layer(id, "Move layer on this frame", |layer| {
@@ -132,7 +135,7 @@ impl Session {
         key: Key,
         pivot: [f64; 2],
     ) -> Result<Outcome, EditError> {
-        self.posing = None;
+        self.posing.clear();
         self.unlocked(id)?;
         let cycle = self.cycle();
         self.update_layer(id, "Paste key", |layer| {
@@ -226,38 +229,108 @@ impl Session {
     /// Shows `pose` for `id` until `end_pose` keys it or `cancel_pose`
     /// drops it.
     pub fn drag_pose(&mut self, id: LayerId, pose: Pose) {
-        self.posing = Some(Posing { layer: id, pose });
+        self.posing = vec![Posing {
+            layer: id,
+            pose,
+            pivot: None,
+        }];
+    }
+
+    /// Shows `poses` for one or more layers until `end_poses` keys them or
+    /// `cancel_pose` drops them.
+    pub fn drag_poses(&mut self, poses: Vec<Posing>) {
+        self.posing = poses;
     }
 
     pub fn posing(&self) -> Option<Posing> {
-        self.posing
+        self.posing.first().copied()
+    }
+
+    pub fn posings(&self) -> &[Posing] {
+        &self.posing
     }
 
     /// Keys the pose being dragged out as one step.
     pub fn end_pose(&mut self, pivot: [f64; 2]) -> Result<Outcome, EditError> {
-        let Some(posing) = self.posing.take() else {
+        if self.posing.len() <= 1 {
+            let Some(posing) = self.posing.pop() else {
+                return Ok(Outcome::NoChange);
+            };
+            return self.set_pose(posing.layer, posing.pose, posing.pivot.unwrap_or(pivot));
+        }
+        self.end_poses(pivot)
+    }
+
+    /// Keys all poses being dragged out as a single undo step, using each
+    /// posing's `pivot` (or `fallback` when none was recorded) for layers
+    /// without keys yet.
+    pub fn end_poses(&mut self, fallback: [f64; 2]) -> Result<Outcome, EditError> {
+        let poses = std::mem::take(&mut self.posing);
+        if poses.is_empty() {
             return Ok(Outcome::NoChange);
+        }
+        for posing in &poses {
+            self.unlocked(posing.layer)?;
+        }
+        let cycle = self.cycle();
+        let label = if poses.len() == 1 {
+            "Move layer on this frame"
+        } else {
+            "Move layers on this frame"
         };
-        self.set_pose(posing.layer, posing.pose, pivot)
+        self.settle()?;
+        self.history_mut()?.group(label, |group| {
+            for posing in &poses {
+                let pivot = posing.pivot.unwrap_or(fallback);
+                let pose = posing.pose;
+                let changes = command::update_layer(group.document(), posing.layer, |layer| {
+                    let keys = layer.keys_mut();
+                    if keys.is_empty() {
+                        keys.pivot = pivot;
+                    }
+                    let ease = keys
+                        .key(cycle)
+                        .or_else(|| keys.keys.iter().rev().find(|key| key.frame < cycle))
+                        .map_or(Ease::Linear, |key| key.ease);
+                    keys.set(Key {
+                        frame: cycle,
+                        pose,
+                        ease,
+                    });
+                })?;
+                group.apply(|_| changes)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn cancel_pose(&mut self) -> bool {
-        self.posing.take().is_some()
+        let had = !self.posing.is_empty();
+        self.posing.clear();
+        had
     }
 
-    /// The document as it is shown: with the pose being dragged out.
+    /// The document as it is shown: with the poses being dragged out.
     pub fn shown_document(&self) -> std::borrow::Cow<'_, Document> {
-        let Some(posing) = self.posing else {
+        if self.posing.is_empty() {
             return std::borrow::Cow::Borrowed(self.document());
-        };
+        }
         let mut document = self.document().clone();
         let cycle = self.cycle();
-        if let Some(layer) = find_mut(&mut document.layers, posing.layer) {
-            layer.keys_mut().set(Key {
-                frame: cycle,
-                pose: posing.pose,
-                ease: Ease::Linear,
-            });
+        for posing in &self.posing {
+            if let Some(layer) = find_mut(&mut document.layers, posing.layer) {
+                let keys = layer.keys_mut();
+                if keys.is_empty()
+                    && let Some(pivot) = posing.pivot
+                {
+                    keys.pivot = pivot;
+                }
+                keys.set(Key {
+                    frame: cycle,
+                    pose: posing.pose,
+                    ease: Ease::Linear,
+                });
+            }
         }
         std::borrow::Cow::Owned(document)
     }
@@ -312,7 +385,8 @@ impl Session {
         let Some(folder) = self.folder().filter(|folder| *folder != self.layer) else {
             return;
         };
-        self.layer = self.exposed(folder).unwrap_or(folder);
+        let next = self.exposed(folder).unwrap_or(folder);
+        self.set_single_layer(next);
     }
 
     /// Puts the current layer in a new animation folder that shows it
@@ -337,7 +411,7 @@ impl Session {
         let (id, changes) = command::new_cel(self.document(), folder, self.cycle(), name)?;
         let outcome = self.history_mut()?.edit("New cel", |_| changes)?;
         if let Outcome::Committed(_) = outcome {
-            self.layer = id;
+            self.set_single_layer(id);
         }
         Ok(outcome)
     }
@@ -357,7 +431,7 @@ impl Session {
                 keys::expose(cels, cycle, cel);
             }
         })?;
-        self.layer = cel.unwrap_or(folder);
+        self.set_single_layer(cel.unwrap_or(folder));
         Ok(outcome)
     }
 
@@ -369,7 +443,7 @@ impl Session {
         };
         match self.exposed(folder) {
             Some(cel) => {
-                self.layer = cel;
+                self.set_single_layer(cel);
                 self.on_cel = Some(OnCel {
                     folder,
                     cel,
@@ -422,7 +496,7 @@ impl Session {
         // it would fail the same way.
         let taken_back = on_cel.made.is_none() || matches!(self.history.retract(), Ok(true));
         if taken_back && self.layer == on_cel.cel {
-            self.layer = on_cel.folder;
+            self.set_single_layer(on_cel.folder);
         }
     }
 

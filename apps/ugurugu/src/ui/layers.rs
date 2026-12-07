@@ -283,11 +283,12 @@ pub enum LayerAction {
     Delete,
 }
 
-/// Whether `action` can be done to the current layer now.
+/// Whether `action` can be done to the selected layer(s) now.
 pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
     let session = canvas.session();
     let document = session.document();
     let current = session.current_layer();
+    let single = session.selected_layers().len() <= 1;
     let Some(layer) = document.layer(current) else {
         return matches!(
             action,
@@ -297,27 +298,23 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
                 | LayerAction::AddScreentone
         );
     };
-    let (count, index) = document
-        .position(current)
-        .and_then(|(parent, index)| Some((command::siblings(document, parent)?.len(), index)))
-        .unwrap_or((0, 0));
     match action {
-        LayerAction::AddGroup => !matches!(layer.kind, LayerKind::Filter(_)),
+        LayerAction::AddGroup => session.can_add_group(),
         LayerAction::Add
         | LayerAction::AddGradientMap
         | LayerAction::AddScreentone
         | LayerAction::ShowOrHide
         | LayerAction::Lock => true,
-        LayerAction::Ungroup => matches!(layer.kind, LayerKind::Group(_)),
-        LayerAction::Duplicate => session.can_duplicate_layer(),
-        LayerAction::MergeDown => merge_refusal(document, current).is_none(),
-        LayerAction::Up => index + 1 < count,
-        LayerAction::Down => index > 0,
+        LayerAction::Ungroup => single && matches!(layer.kind, LayerKind::Group(_)),
+        LayerAction::Duplicate => single && session.can_duplicate_layer(),
+        LayerAction::MergeDown => single && merge_refusal(document, current).is_none(),
+        LayerAction::Up => session.can_move_layer(1),
+        LayerAction::Down => session.can_move_layer(-1),
         LayerAction::Delete => session.can_remove_layer(),
     }
 }
 
-/// Does `action` to the current layer as one step, or says why not.
+/// Does `action` to the selected layer(s) as one step, or says why not.
 pub fn run(action: LayerAction, canvas: &mut Canvas) {
     let result = match action {
         LayerAction::Add => {
@@ -338,6 +335,7 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
         LayerAction::Down => canvas.edit(|session| session.move_layer(-1)),
         LayerAction::ShowOrHide => {
             let id = canvas.session().current_layer();
+            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
             let Some(shown) = canvas
                 .session()
                 .document()
@@ -347,11 +345,12 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
                 return;
             };
             canvas.edit(|session| {
-                session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
+                session.update_layers(&ids, "Show or hide layer", |layer| layer.visible = shown)
             })
         }
         LayerAction::Lock => {
             let id = canvas.session().current_layer();
+            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
             let Some(locked) = canvas
                 .session()
                 .document()
@@ -361,7 +360,7 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
                 return;
             };
             canvas.edit(|session| {
-                session.update_layer(id, "Lock layer", |layer| layer.locked = locked)
+                session.update_layers(&ids, "Lock layer", |layer| layer.locked = locked)
             })
         }
         LayerAction::Delete => canvas.edit(Session::remove_layer),
@@ -503,6 +502,7 @@ impl LayerDock {
             (
                 canvas.session().revision(),
                 canvas.session().current_layer(),
+                canvas.session().selected_layers().len(),
                 dock.folded.len(),
                 dock.renaming.as_ref().map(|(id, _)| *id),
             )
@@ -520,6 +520,16 @@ impl LayerDock {
         let mut rows = Vec::new();
         let document = canvas.session().document();
         flatten(document, &document.layers, 0, &self.folded, &mut rows);
+        let visible_order: Vec<LayerId> = rows.iter().map(|row| row.id).collect();
+        let dragged_ids: Vec<LayerId> = self.dragging.map_or_else(Vec::new, |dragged| {
+            if canvas.session().is_layer_selected(dragged)
+                && canvas.session().selected_layers().len() > 1
+            {
+                canvas.session().top_selected_layers()
+            } else {
+                vec![dragged]
+            }
+        });
 
         let list_height = (ui.available_height() - self.below).max(ROW * 2.0);
         let mut drop = None;
@@ -531,7 +541,17 @@ impl LayerDock {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for row in &rows {
-                    if let Some(target) = self.row(ui, canvas, row, row.id == current) {
+                    let selected = canvas.session().is_layer_selected(row.id);
+                    let active = row.id == current;
+                    if let Some(target) = self.row(
+                        ui,
+                        canvas,
+                        row,
+                        selected,
+                        active,
+                        &visible_order,
+                        &dragged_ids,
+                    ) {
                         drop = Some(target);
                     }
                 }
@@ -539,7 +559,14 @@ impl LayerDock {
         if let Some(target) = drop
             && let Some(dragged) = self.dragging.take()
         {
-            let result = canvas.edit(|session| move_by_drop(session, dragged, target));
+            let ids = if canvas.session().is_layer_selected(dragged)
+                && canvas.session().selected_layers().len() > 1
+            {
+                canvas.session().top_selected_layers()
+            } else {
+                vec![dragged]
+            };
+            let result = canvas.edit(|session| move_many_by_drop(session, &ids, target));
             canvas.report(result);
         }
         if ui.input(|input| input.pointer.any_released()) {
@@ -560,7 +587,17 @@ impl LayerDock {
 
     /// Draws one row and handles what is done to it; returns a drop target
     /// when a dragged layer is let go over it.
-    fn row(&mut self, ui: &mut Ui, canvas: &mut Canvas, row: &Row, selected: bool) -> Option<Drop> {
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &mut Canvas,
+        row: &Row,
+        selected: bool,
+        active: bool,
+        visible_order: &[LayerId],
+        dragged_ids: &[LayerId],
+    ) -> Option<Drop> {
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), ROW),
             Sense::click_and_drag(),
@@ -580,7 +617,12 @@ impl LayerDock {
                 egui::pos2(card.left() + 4.0 + 1.5, card.center().y),
                 egui::vec2(3.0, 20.0),
             );
-            painter.rect_filled(bar, CornerRadius::same(2), theme::accent());
+            let bar_color = if active {
+                theme::accent()
+            } else {
+                theme::accent().gamma_multiply(0.55)
+            };
+            painter.rect_filled(bar, CornerRadius::same(2), bar_color);
         } else if response.hovered() {
             painter.rect_filled(
                 card,
@@ -885,12 +927,18 @@ impl LayerDock {
             canvas.select_drawn(row.id, combine);
         } else if response.clicked() && !toggles_hit {
             let id = row.id;
-            canvas.edit_settled(|session| session.select_layer(id));
+            if modifiers.shift {
+                canvas.edit_settled(|session| session.select_layer_range(id, visible_order));
+            } else if modifiers.command {
+                canvas.edit_settled(|session| session.toggle_layer_selected(id));
+            } else {
+                canvas.edit_settled(|session| session.select_layer(id));
+            }
             // egui focuses only text fields on click; F2 and Space need the row.
             response.request_focus();
         }
         if response.double_clicked()
-            || (selected
+            || (active
                 && response.has_focus()
                 && ui.input(|input| input.key_pressed(egui::Key::F2)))
         {
@@ -906,9 +954,10 @@ impl LayerDock {
             && !over_canvas
             && ui.input(|input| input.key_pressed(egui::Key::Space))
         {
-            let (id, shown) = (row.id, !row.visible);
+            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
+            let shown = !row.visible;
             let result = canvas.edit(|session| {
-                session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
+                session.update_layers(&ids, "Show or hide layer", |layer| layer.visible = shown)
             });
             canvas.report(result);
         }
@@ -917,8 +966,18 @@ impl LayerDock {
         if response.drag_started() {
             self.dragging = Some(row.id);
         }
-        let dragged = self.dragging?;
-        if dragged == row.id {
+        let _dragged = self.dragging?;
+        if dragged_ids.contains(&row.id)
+            || canvas
+                .session()
+                .document()
+                .ancestors(row.id)
+                .is_some_and(|ancestors| {
+                    ancestors
+                        .iter()
+                        .any(|group| dragged_ids.contains(&group.id))
+                })
+        {
             return None;
         }
         let pointer = ui.input(|input| input.pointer.interact_pos())?;
@@ -1059,6 +1118,37 @@ impl LayerDock {
     }
 
     fn properties(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
+        let selected_count = canvas.session().selected_layers().len();
+        if selected_count > 1 {
+            let summary = tr_with(
+                "layers-selected",
+                &super::args([("count", selected_count.to_string())]),
+            );
+            ui.label(
+                egui::RichText::new(summary)
+                    .size(theme::SMALL)
+                    .color(theme::muted()),
+            );
+            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
+            let all_locked = ids.iter().all(|id| {
+                canvas
+                    .session()
+                    .document()
+                    .layer(*id)
+                    .is_some_and(|layer| layer.locked)
+            });
+            let mut lock = all_locked;
+            if widgets::checkbox(ui, &mut lock, tr("layer-lock"))
+                .on_hover_text(tr("layer-lock-tip"))
+                .changed()
+            {
+                let result = canvas.edit(|session| {
+                    session.update_layers(&ids, "Lock layer", |layer| layer.locked = lock)
+                });
+                canvas.report(result);
+            }
+            return;
+        }
         let document = canvas.session().document();
         let Some(layer) = document.layer(current) else {
             return;
@@ -1382,13 +1472,24 @@ fn text_button(
     response.on_hover_text(name)
 }
 
-/// Moves `id` to where it was dropped, as one undo step.
-fn move_by_drop(session: &mut Session, id: LayerId, target: Drop) -> Result<Outcome, EditError> {
+/// Moves `ids` (bottom first) to where they were dropped, as one undo step.
+fn move_many_by_drop(
+    session: &mut Session,
+    ids: &[LayerId],
+    target: Drop,
+) -> Result<Outcome, EditError> {
+    if ids.is_empty() {
+        return Ok(Outcome::NoChange);
+    }
     let document = session.document();
     let (parent, index) = match target {
         Drop::Into(group) => {
             let count = command::siblings(document, Some(group)).map_or(0, <[Layer]>::len);
-            (Some(group), count)
+            let already_in = ids
+                .iter()
+                .filter(|&&id| matches!(document.position(id), Some((p, _)) if p == Some(group)))
+                .count();
+            (Some(group), count - already_in)
         }
         Drop::Above(next) | Drop::Below(next) => {
             let (parent, index) = document
@@ -1400,15 +1501,23 @@ fn move_by_drop(session: &mut Session, id: LayerId, target: Drop) -> Result<Outc
             } else {
                 index
             };
-            // Taking `id` out first shifts later siblings down by one.
-            let shift = matches!(document.position(id), Some((from_parent, from)) if from_parent == parent && from < at);
-            (parent, at - usize::from(shift))
+            // Taking `ids` out first shifts later siblings in `parent` down.
+            let before = ids
+                .iter()
+                .filter(|&&id| {
+                    matches!(
+                        document.position(id),
+                        Some((from_parent, from)) if from_parent == parent && from < at
+                    )
+                })
+                .count();
+            (parent, at - before)
         }
     };
-    if document.position(id) == Some((parent, index)) {
+    if ids.len() == 1 && document.position(ids[0]) == Some((parent, index)) {
         return Ok(Outcome::NoChange);
     }
-    session.move_layer_to(id, parent, index)
+    session.move_layers_to(ids, parent, index)
 }
 
 /// The modifiers held when the primary button was let go this frame, as its

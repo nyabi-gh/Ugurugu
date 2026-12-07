@@ -4171,3 +4171,116 @@ fn the_pen_and_fills_paint_through_the_pattern_and_the_eraser_and_shapes_do_not(
     session.fill_selection(&tools).unwrap();
     assert_eq!(patterns(&session)[5..], [Some(checker), Some(checker)]);
 }
+
+#[test]
+fn multi_layer_selection_range_toggle_and_batch_edits_work_in_one_step() {
+    let mut session = session();
+    let l1 = session.current_layer();
+    session.add_layer().unwrap();
+    let l2 = session.current_layer();
+    session.add_layer().unwrap();
+    let l3 = session.current_layer();
+    // Top-to-bottom list order as the layer dock shows it.
+    let visible = [l3, l2, l1];
+
+    // Shift-select range from l3 down to l1 selects all three.
+    session.select_layer_range(l1, &visible).unwrap();
+    assert_eq!(session.selected_layers(), &[l3, l2, l1]);
+    assert_eq!(session.current_layer(), l1);
+    // Cannot delete all paint layers at once.
+    assert!(!session.can_remove_layer());
+
+    // Ctrl-toggle removes l2, leaving non-contiguous [l3, l1].
+    session.toggle_layer_selected(l2).unwrap();
+    assert_eq!(session.selected_layers(), &[l3, l1]);
+    assert!(session.can_remove_layer());
+
+    // Batch hide and lock are each one undo step.
+    let ids = session.selected_layers().to_vec();
+    session
+        .update_layers(&ids, "Show or hide layer", |layer| layer.visible = false)
+        .unwrap();
+    assert!(!session.document().layer(l1).unwrap().visible);
+    assert!(session.document().layer(l2).unwrap().visible);
+    assert!(!session.document().layer(l3).unwrap().visible);
+    session.undo().unwrap();
+    assert!(session.document().layer(l1).unwrap().visible);
+    assert!(session.document().layer(l3).unwrap().visible);
+
+    // Batch group wraps [l1, l3] in one step and selects the new group.
+    session.add_group().unwrap();
+    let group_id = session.current_layer();
+    assert_eq!(session.selected_layers(), &[group_id]);
+    assert!(matches!(
+        session.document().layer(group_id).unwrap().kind,
+        LayerKind::Group(_)
+    ));
+    // Selecting both the group and its child reports only the group in top_selected_layers.
+    session.toggle_layer_selected(l1).unwrap();
+    assert_eq!(session.top_selected_layers(), vec![group_id]);
+    session.undo().unwrap();
+
+    // Select [l3, l2] and delete both in one undo step, leaving l1.
+    session.select_layer(l3).unwrap();
+    session.select_layer_range(l2, &visible).unwrap();
+    session.remove_layer().unwrap();
+    assert_eq!(session.document().layers.len(), 1);
+    assert_eq!(session.current_layer(), l1);
+    assert_eq!(session.selected_layers(), &[l1]);
+    session.undo().unwrap();
+    assert_eq!(session.document().layers.len(), 3);
+}
+
+#[test]
+fn multi_layer_end_poses_commits_one_step_and_refuses_locked() {
+    let mut session = session();
+    let l1 = session.current_layer();
+    session.add_layer().unwrap();
+    let l2 = session.current_layer();
+
+    let moved = ugu_core::keys::Pose {
+        offset: [12.0, -4.0],
+        ..ugu_core::keys::Pose::REST
+    };
+    session.drag_poses(vec![
+        crate::Posing {
+            layer: l1,
+            pose: moved,
+            pivot: Some([10.0, 10.0]),
+        },
+        crate::Posing {
+            layer: l2,
+            pose: moved,
+            pivot: Some([20.0, 20.0]),
+        },
+    ]);
+    session.end_poses([0.0, 0.0]).unwrap();
+    assert_eq!(session.undo_label(), Some("Move layers on this frame"));
+    assert_eq!(session.key_here(l1).unwrap().pose.offset, [12.0, -4.0]);
+    assert_eq!(session.key_here(l2).unwrap().pose.offset, [12.0, -4.0]);
+    session.undo().unwrap();
+    assert!(session.key_here(l1).is_none());
+    assert!(session.key_here(l2).is_none());
+
+    // Locking one layer refuses the whole batch.
+    session
+        .update_layer(l1, "Lock layer", |layer| layer.locked = true)
+        .unwrap();
+    session.drag_poses(vec![
+        crate::Posing {
+            layer: l1,
+            pose: moved,
+            pivot: Some([10.0, 10.0]),
+        },
+        crate::Posing {
+            layer: l2,
+            pose: moved,
+            pivot: Some([20.0, 20.0]),
+        },
+    ]);
+    assert!(matches!(
+        session.end_poses([0.0, 0.0]),
+        Err(EditError::Locked(_))
+    ));
+    assert!(session.key_here(l2).is_none());
+}

@@ -376,6 +376,65 @@ pub fn move_layer(
     Ok(changes)
 }
 
+/// Moves `ids` (bottom first, none inside another) to `index` in `parent`,
+/// counted after all of them are taken out, keeping their relative order.
+pub fn move_layers(
+    document: &Document,
+    ids: &[LayerId],
+    parent: Option<LayerId>,
+    index: usize,
+) -> Result<Vec<Change>, EditError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if ids.len() == 1 {
+        return move_layer(document, ids[0], parent, index);
+    }
+    let mut moved = Vec::with_capacity(ids.len());
+    for &id in ids {
+        moved.push(
+            document
+                .layer(id)
+                .ok_or(EditError::NoSuchLayer(id))?
+                .clone(),
+        );
+    }
+    let mut folders: std::collections::BTreeMap<LayerId, Layer> = std::collections::BTreeMap::new();
+    for &id in ids {
+        let Some((Some(from_parent), _)) = document.position(id) else {
+            continue;
+        };
+        if Some(from_parent) == parent {
+            continue;
+        }
+        let folder = folders
+            .entry(from_parent)
+            .or_insert_with(|| document.layer(from_parent).expect("parent exists").clone());
+        if let LayerKind::Group(Group {
+            cels: Some(cels), ..
+        }) = &mut folder.kind
+        {
+            cels.retain(|exposure| exposure.cel != Some(id));
+        }
+    }
+    let mut changes: Vec<Change> = folders
+        .into_iter()
+        .filter(|(folder_id, folder)| document.layer(*folder_id) != Some(folder))
+        .map(|(_, folder)| Change::ReplaceLayer(folder))
+        .collect();
+    for &id in ids {
+        changes.push(Change::RemoveLayer(id));
+    }
+    for (offset, layer) in moved.into_iter().enumerate() {
+        changes.push(Change::InsertLayer {
+            parent,
+            index: index + offset,
+            layer,
+        });
+    }
+    Ok(changes)
+}
+
 /// Puts `child` in a new, empty-styled group that takes its place. A
 /// clipped `child` would have no base inside it, so the group is clipped in
 /// its stead.
@@ -423,6 +482,106 @@ pub fn wrap_in_group(
             layer: group,
         },
     ]);
+    Ok((id, changes))
+}
+
+/// Puts `children` (bottom first, none inside another) in a new, empty-styled
+/// group at the topmost one's place. If the bottommost child was clipped, the
+/// group takes that clipping so it keeps a base.
+pub fn wrap_layers_in_group(
+    document: &Document,
+    children: &[LayerId],
+    name: String,
+) -> Result<(LayerId, Vec<Change>), EditError> {
+    let &[first, ..] = children else {
+        return Err(EditError::NoSuchLayer(LayerId(0)));
+    };
+    if children.len() == 1 {
+        return wrap_in_group(document, first, name);
+    }
+    let mut inside = Vec::with_capacity(children.len());
+    for &id in children {
+        let layer = document
+            .layer(id)
+            .ok_or(EditError::NoSuchLayer(id))?
+            .clone();
+        inside.push(layer);
+    }
+    if inside
+        .iter()
+        .all(|layer| matches!(layer.kind, LayerKind::Filter(_)))
+    {
+        return Err(EditError::FilterAlone(first));
+    }
+    let top = *children.last().expect("not empty");
+    let (target_parent, target_index) =
+        document.position(top).ok_or(EditError::NoSuchLayer(top))?;
+    let before_count = children
+        .iter()
+        .filter(|&&id| {
+            matches!(
+                document.position(id),
+                Some((parent, index)) if parent == target_parent && index < target_index
+            )
+        })
+        .count();
+    let clip_to_below = std::mem::take(match &mut inside[0].kind {
+        LayerKind::Paint(paint) => &mut paint.clip_to_below,
+        LayerKind::Group(group) => &mut group.clip_to_below,
+        LayerKind::Filter(filter) => &mut filter.clip_to_below,
+    });
+    let id = next_layer_id(document);
+    let group = Layer {
+        id,
+        name,
+        visible: true,
+        reference: false,
+        locked: false,
+        kind: LayerKind::Group(Group {
+            opacity: 1.0,
+            blend: Blend::Normal,
+            clip_to_below,
+            children: inside,
+            keys: Keys::default(),
+            cels: None,
+        }),
+    };
+    // Update every animation folder whose cels move into the new group once.
+    let mut folders: std::collections::BTreeMap<LayerId, Layer> = std::collections::BTreeMap::new();
+    for &child in children {
+        let Some((Some(parent), _)) = document.position(child) else {
+            continue;
+        };
+        let folder = folders
+            .entry(parent)
+            .or_insert_with(|| document.layer(parent).expect("parent exists").clone());
+        let LayerKind::Group(Group {
+            cels: Some(cels), ..
+        }) = &mut folder.kind
+        else {
+            continue;
+        };
+        if child == top && Some(parent) == target_parent {
+            for exposure in cels.iter_mut().filter(|each| each.cel == Some(child)) {
+                exposure.cel = Some(id);
+            }
+        } else {
+            cels.retain(|exposure| exposure.cel != Some(child));
+        }
+    }
+    let mut changes: Vec<Change> = folders
+        .into_iter()
+        .filter(|(folder_id, folder)| document.layer(*folder_id) != Some(folder))
+        .map(|(_, folder)| Change::ReplaceLayer(folder))
+        .collect();
+    for &child in children {
+        changes.push(Change::RemoveLayer(child));
+    }
+    changes.push(Change::InsertLayer {
+        parent: target_parent,
+        index: target_index - before_count,
+        layer: group,
+    });
     Ok((id, changes))
 }
 
@@ -1529,5 +1688,35 @@ mod tests {
         assert_eq!(keys.pivot, [20.0, 10.0]);
         assert_eq!(keys.keys[0].pose.offset, [8.0, 0.0]);
         assert_eq!(document.validate(), Ok(()));
+    }
+
+    #[test]
+    fn wrapping_and_moving_multiple_layers_keep_order_and_undo_cleanly() {
+        let mut document = three_layers();
+        let before = document.clone();
+        // Wrap Layer 1 and Layer 3 (skipping Layer 2) into one group at Layer 3's place.
+        let (group_id, changes) =
+            wrap_layers_in_group(&document, &[LayerId(1), LayerId(3)], "Bundle".to_owned())
+                .unwrap();
+        let outcome = commit(&mut document, changes).unwrap();
+        assert_eq!(document.validate(), Ok(()));
+        let top_ids: Vec<_> = document.layers.iter().map(|layer| layer.id).collect();
+        assert_eq!(top_ids, [LayerId(2), group_id]);
+        let LayerKind::Group(group) = &document.layer(group_id).unwrap().kind else {
+            panic!("expected group");
+        };
+        let child_ids: Vec<_> = group.children.iter().map(|layer| layer.id).collect();
+        assert_eq!(child_ids, [LayerId(1), LayerId(3)]);
+        undo(&mut document, outcome);
+        assert_eq!(document, before);
+
+        // Move Layer 1 and Layer 3 below Layer 2 (index 0 after removal -> [1, 3, 2]).
+        let changes = move_layers(&document, &[LayerId(1), LayerId(3)], None, 0).unwrap();
+        let outcome = commit(&mut document, changes).unwrap();
+        assert_eq!(document.validate(), Ok(()));
+        let order: Vec<_> = document.layers.iter().map(|layer| layer.id).collect();
+        assert_eq!(order, [LayerId(1), LayerId(3), LayerId(2)]);
+        undo(&mut document, outcome);
+        assert_eq!(document, before);
     }
 }

@@ -10,7 +10,7 @@
 //! normalised product), so a stroke added to a surface is within one level
 //! of what drawing that layer again gives.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ugu_core::document::{Document, LayerId, LayerKind};
 use ugu_core::history::LayerRevisions;
@@ -138,6 +138,9 @@ pub struct Split {
     pub redraw: bool,
     /// The edited layer as it is shown, when it has an outline.
     outline: Option<EditedOutline>,
+    /// Non-transparent bounds per source in its own pixels, worked out when
+    /// asked and cleared when the edited layer changes.
+    painted: Vec<OnceLock<Option<[u32; 4]>>>,
 }
 
 /// The edited layer over its outline, kept up to date by
@@ -186,14 +189,62 @@ impl Split {
                 }
             }
         };
-        crate::outline::redraw(
+        let changed = crate::outline::redraw(
             &read,
             &mut line.surface,
             dirty,
             &line.look,
             line.threads,
             &mut line.scratch,
-        )
+        );
+        self.clear_edited_painted();
+        changed
+    }
+
+    pub(crate) fn clear_edited_painted(&mut self) {
+        if let Some(edited) = self.edited {
+            self.painted[edited] = OnceLock::new();
+        }
+    }
+
+    fn source_index(&self, layer: LayerId) -> Option<usize> {
+        if self.layer == layer {
+            return self.edited;
+        }
+        self.layers.as_ref()?.iter().position(|each| *each == layer)
+    }
+
+    /// The surface holding `layer`'s shown pixels, with its outline when it
+    /// has one.
+    fn shown_tiles(&self, index: usize) -> Option<&TiledSurface> {
+        if Some(index) == self.edited
+            && let Some(line) = &self.outline
+        {
+            return Some(&line.surface);
+        }
+        match &self.sources[index] {
+            Held::Tiles(surface) => Some(surface),
+            Held::Whole(_) => None,
+        }
+    }
+
+    /// Non-transparent pixels of `layer` in its own pixels (left, top, right,
+    /// bottom), cached on this split. `None` when the split does not hold its
+    /// tiles or nothing is drawn on it.
+    pub fn painted(&self, layer: LayerId) -> Option<[u32; 4]> {
+        let index = self.source_index(layer)?;
+        *self.painted[index].get_or_init(|| self.shown_tiles(index).and_then(TiledSurface::painted))
+    }
+
+    /// Premultiplied alpha of paint layer `layer` at its own pixel `(x, y)`,
+    /// when this split holds its tiles.
+    pub fn layer_alpha(&self, layer: LayerId, x: u32, y: u32) -> Option<u8> {
+        let surface = self.shown_tiles(self.source_index(layer)?)?;
+        let [width, height] = surface.size();
+        if x >= width || y >= height {
+            return Some(0);
+        }
+        Some(surface.pixel(x, y)[3])
     }
 
     /// Bytes of the pixels it holds.
@@ -233,9 +284,13 @@ impl Split {
             unreachable!("a paint layer's pixels are tiles");
         };
         let surface = Arc::make_mut(surface);
-        stamp.apply_stroke(
+        let changed = stamp.apply_stroke(
             surface, stroke, erase, &pen, self.frame, clip, drawn, 1, assets,
-        )
+        );
+        if changed.is_some() {
+            self.clear_edited_painted();
+        }
+        changed
     }
 
     /// Takes note that a full render of the edited layer draws what lies in
@@ -440,6 +495,9 @@ impl Split {
                 helper.piece = coverage;
             }
         }
+        if changed.is_some() {
+            self.clear_edited_painted();
+        }
         changed
     }
 
@@ -548,6 +606,7 @@ impl Split {
                 }
             }
         }
+        self.clear_edited_painted();
         Some(rect)
     }
 
@@ -571,6 +630,7 @@ impl Split {
                 gradient.apply(rect[0] as usize + offset, y as usize, target);
             }
         }
+        self.clear_edited_painted();
         Some(rect)
     }
 
@@ -647,6 +707,9 @@ impl DocumentRenderer {
                 }
                 _ => None,
             };
+            let painted = (0..program.sources.len())
+                .map(|_| OnceLock::new())
+                .collect();
             let split = Split {
                 moved,
                 layer,
@@ -659,6 +722,7 @@ impl DocumentRenderer {
                 layers: None,
                 redraw: false,
                 outline,
+                painted,
             };
             let rect = [
                 0,
@@ -701,6 +765,7 @@ impl DocumentRenderer {
             let surface = Arc::try_unwrap(shown).unwrap_or_else(|shared| (*shared).clone());
             self.edited_outline(line, surface)
         });
+        let painted = (0..sources.len()).map(|_| OnceLock::new()).collect();
         Some(Split {
             moved,
             layer,
@@ -713,6 +778,7 @@ impl DocumentRenderer {
             layers: Some(plan.layers.iter().map(|(id, _)| *id).collect()),
             redraw: false,
             outline,
+            painted,
         })
     }
 }

@@ -229,6 +229,8 @@ pub struct Tools {
     /// What the pen and fills paint through, in `color`; the eraser and
     /// the shape tool do not use it.
     pub pattern: Option<ugu_core::pattern::Pattern>,
+    /// Whether pressing on a pixel with the move tool selects its layer.
+    pub move_auto_select: bool,
 }
 
 /// One of the user's own brushes: an airbrush whose tip is `tip`
@@ -262,6 +264,7 @@ impl Default for Tools {
             mine: Vec::new(),
             gradients: Vec::new(),
             pattern: None,
+            move_auto_select: true,
         }
     }
 }

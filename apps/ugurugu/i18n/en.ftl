@@ -719,6 +719,9 @@ file-job-failed = an unexpected error stopped it; the log folder in Settings > A
 # Animation: keys, animation folders and onion skin
 tool-move = Move layer
 tool-move-rail = Move layer
+move-auto-select = Auto-select layer
+move-auto-select-tip = Click a painted pixel on the canvas to select its layer (Shift adds or removes, Ctrl flips this setting)
+layers-selected = { $count } layers selected
 move-hint = Drag the box to move the layer on this frame, a handle to scale it, or outside to turn it (Shift snaps to 15°). Each change keys this frame; frames between keys follow.
 motion = Motion on this frame
 motion-keyed = This frame has a key.

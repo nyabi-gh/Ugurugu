@@ -1269,8 +1269,36 @@ pub fn ruler_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
     ui.ctx().set_cursor_icon(icon);
 }
 
-/// The move tool's box around the current layer as the frame shows it.
+/// The move tool's box around the selected layer(s) as the frame shows them,
+/// plus a hover outline for the auto-selectable layer under the pointer.
 pub fn pose_overlay(ui: &mut egui::Ui, canvas: &Canvas) {
+    let painter = ui.painter();
+    let ppp = ui.ctx().pixels_per_point();
+    if let Some(pointer) = ui
+        .input(|input| input.pointer.hover_pos())
+        .filter(|pointer| ui.max_rect().contains(*pointer))
+        && let Some(hover) =
+            canvas.pose_hover_box([f64::from(pointer.x * ppp), f64::from(pointer.y * ppp)])
+    {
+        let points: Vec<_> = hover
+            .into_iter()
+            .map(|corner| to_screen(ui, canvas, corner))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            points,
+            egui::Stroke::new(1.0, theme::accent_ink().gamma_multiply(0.6)),
+        ));
+    }
+    for each in canvas.pose_selected_boxes() {
+        let points: Vec<_> = each
+            .into_iter()
+            .map(|corner| to_screen(ui, canvas, corner))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            points,
+            egui::Stroke::new(1.0, theme::accent_ink().gamma_multiply(0.45)),
+        ));
+    }
     if let Some(corners) = canvas.pose_box() {
         transform_box(ui, canvas, &corners, |at| canvas.pose_grip_at(at));
     }

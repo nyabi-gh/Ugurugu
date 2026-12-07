@@ -699,6 +699,7 @@ impl RenderThread {
                     .input(|input| (input.modifiers, input.key_down(egui::Key::Space)));
                 let pan_held = space && !self.egui_ctx.text_edit_focused();
                 self.canvas.set_modifiers(modifiers.shift, modifiers.alt);
+                self.canvas.set_command(modifiers.command);
                 let canvas = &self.canvas;
                 let egui_ctx = &self.egui_ctx;
                 // Menus, popups and the selection bar float over the canvas
@@ -746,6 +747,12 @@ impl RenderThread {
                         // has not moved since.
                         self.canvas
                             .set_modifiers(self.modifiers.shift_key(), self.modifiers.alt_key());
+                        let command = if cfg!(target_os = "macos") {
+                            self.modifiers.super_key()
+                        } else {
+                            self.modifiers.control_key()
+                        };
+                        self.canvas.set_command(command);
                         self.needs_frame = true;
                     }
                     WindowEvent::DroppedFile(path) => {

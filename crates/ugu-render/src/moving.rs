@@ -348,6 +348,7 @@ impl Split {
                 });
             }
         });
+        self.clear_edited_painted();
         Some(rect)
     }
 
@@ -358,10 +359,12 @@ impl Split {
             if let Some(transform) = moving.transform {
                 self.reaches(moved_bounds(moving.bounds, transform));
             }
+            self.clear_edited_painted();
             return None;
         }
         let edited = self.edited?;
         self.sources[edited] = Held::Tiles(moving.original);
+        self.clear_edited_painted();
         moving.shown
     }
 }

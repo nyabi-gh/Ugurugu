@@ -7,7 +7,7 @@
 use ugu_core::keys::{Ease, limits};
 
 use crate::canvas::Canvas;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::icons::Glyph;
 use crate::shortcuts::{Action, Keymap};
 use crate::theme;
@@ -16,6 +16,36 @@ use crate::widgets;
 use super::actions::button_glyph;
 
 pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
+    widgets::panel_heading(ui, tr("motion"));
+    widgets::check_row(
+        ui,
+        tr("move-auto-select"),
+        tr("move-auto-select"),
+        &mut canvas.tools_mut().move_auto_select,
+    )
+    .on_hover_text(tr("move-auto-select-tip"));
+    ui.add_space(theme::space::XS);
+
+    let selected_count = canvas.session().selected_layers().len();
+    if selected_count > 1 {
+        let summary = tr_with(
+            "layers-selected",
+            &super::args([("count", selected_count.to_string())]),
+        );
+        ui.label(
+            egui::RichText::new(summary)
+                .size(theme::SMALL)
+                .color(theme::muted()),
+        );
+        ui.add_space(theme::space::XS);
+        ui.label(
+            egui::RichText::new(tr("move-hint"))
+                .size(theme::SMALL)
+                .color(theme::muted()),
+        );
+        return;
+    }
+
     let session = canvas.session();
     let layer = session.current_layer();
     let shown = session.pose(layer);
@@ -23,7 +53,6 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     // The session refuses these edits too; disabled, the panel says so
     // before a value is typed.
     let locked = session.document().locked(layer);
-    widgets::panel_heading(ui, tr("motion"));
     // As tall either way, so that what follows holds still while playing
     // through frames with and without keys.
     let width = ui.available_width();

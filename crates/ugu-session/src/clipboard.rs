@@ -96,7 +96,7 @@ impl Session {
             Ok(())
         })?;
         if let (Outcome::Committed(_), Some(id)) = (&outcome, added) {
-            self.layer = id;
+            self.set_single_layer(id);
             // Nothing to move when it lands outside the canvas.
             let _ = self.begin_transform();
         }

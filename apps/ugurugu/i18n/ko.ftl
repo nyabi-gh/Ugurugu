@@ -719,6 +719,9 @@ file-job-failed = 예기치 않은 오류로 멈췄습니다. 자세한 내용�
 # Animation: keys, animation folders and onion skin
 tool-move = 레이어 이동
 tool-move-rail = 레이어 이동
+move-auto-select = 레이어 자동 선택
+move-auto-select-tip = 캔버스에서 그려진 픽셀을 클릭하면 그 레이어를 선택합니다(Shift로 더하거나 빼기, Ctrl로 이 설정 일시 전환)
+layers-selected = 레이어 { $count }개 선택됨
 move-hint = 상자를 끌면 이 프레임에서 레이어를 옮기고, 손잡이를 끌면 크기를, 바깥을 끌면 회전을 바꿉니다(Shift는 15° 단위). 바꿀 때마다 이 프레임에 키가 생기고 키 사이 프레임은 따라 움직입니다.
 motion = 이 프레임의 움직임
 motion-keyed = 이 프레임에 키가 있습니다.

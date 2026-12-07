@@ -719,6 +719,9 @@ file-job-failed = 予期しないエラーで止まりました。詳細は設�
 # Animation: keys, animation folders and onion skin
 tool-move = レイヤー移動
 tool-move-rail = レイヤー移動
+move-auto-select = レイヤー自動選択
+move-auto-select-tip = キャンバス上の描かれたピクセルをクリックするとそのレイヤーを選択します（Shift で追加・解除、Ctrl で一時切替）
+layers-selected = { $count }個のレイヤーを選択中
 move-hint = ボックスをドラッグするとこのフレームでレイヤーを移動し、ハンドルで拡大縮小、外側で回転します（Shift で 15° 刻み）。変更するたびにこのフレームにキーができ、キーの間のフレームはそれに沿って動きます。
 motion = このフレームの動き
 motion-keyed = このフレームにキーがあります。

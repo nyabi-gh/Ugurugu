@@ -717,6 +717,9 @@ file-job-failed | an unexpected error stopped it; the log folder in Settings > A
 # Animation: keys, animation folders and onion skin
 tool-move | &Move layer | 레이어 이동(&M) | レイヤー移動(&M) | 移动图层(&M)
 tool-move-rail | Move layer | 레이어 이동 | レイヤー移動 | 移动图层
+move-auto-select | Auto-select layer | 레이어 자동 선택 | レイヤー自動選択 | 自动选择图层
+move-auto-select-tip | Click a painted pixel on the canvas to select its layer (Shift adds or removes, Ctrl flips this setting) | 캔버스에서 그려진 픽셀을 클릭하면 그 레이어를 선택합니다(Shift로 더하거나 빼기, Ctrl로 이 설정 일시 전환) | キャンバス上の描かれたピクセルをクリックするとそのレイヤーを選択します（Shift で追加・解除、Ctrl で一時切替） | 点击画布上已绘制的像素即可选中其图层（Shift 添加或取消，Ctrl 临时切换此设置）
+layers-selected | %1 layers selected | 레이어 %1개 선택됨 | %1個のレイヤーを選択中 | 已选择 %1 个图层 | args=count
 move-hint | Drag the box to move the layer on this frame, a handle to scale it, or outside to turn it (Shift snaps to 15°). Each change keys this frame; frames between keys follow. | 상자를 끌면 이 프레임에서 레이어를 옮기고, 손잡이를 끌면 크기를, 바깥을 끌면 회전을 바꿉니다(Shift는 15° 단위). 바꿀 때마다 이 프레임에 키가 생기고 키 사이 프레임은 따라 움직입니다. | ボックスをドラッグするとこのフレームでレイヤーを移動し、ハンドルで拡大縮小、外側で回転します（Shift で 15° 刻み）。変更するたびにこのフレームにキーができ、キーの間のフレームはそれに沿って動きます。 | 拖动框可在此帧移动图层，拖动手柄可缩放，在框外拖动可旋转（Shift 以 15° 为单位）。每次更改都会在此帧添加关键帧；关键帧之间的帧随之变化。
 motion | Motion on this frame | 이 프레임의 움직임 | このフレームの動き | 此帧的运动
 motion-keyed | This frame has a key. | 이 프레임에 키가 있습니다. | このフレームにキーがあります。 | 此帧有关键帧。

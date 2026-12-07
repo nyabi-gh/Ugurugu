@@ -719,6 +719,9 @@ file-job-failed = 因意外错误而停止；详情见“设置 > 关于”中�
 # Animation: keys, animation folders and onion skin
 tool-move = 移动图层
 tool-move-rail = 移动图层
+move-auto-select = 自动选择图层
+move-auto-select-tip = 点击画布上已绘制的像素即可选中其图层（Shift 添加或取消，Ctrl 临时切换此设置）
+layers-selected = 已选择 { $count } 个图层
 move-hint = 拖动框可在此帧移动图层，拖动手柄可缩放，在框外拖动可旋转（Shift 以 15° 为单位）。每次更改都会在此帧添加关键帧；关键帧之间的帧随之变化。
 motion = 此帧的运动
 motion-keyed = 此帧有关键帧。

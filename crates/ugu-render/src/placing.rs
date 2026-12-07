@@ -104,11 +104,13 @@ impl Split {
     pub fn end_place(&mut self, placing: Placing, applied: bool) -> Option<PixelRect> {
         if applied {
             (self.reached, self.redraw) = placing.with_text;
+            self.clear_edited_painted();
             return None;
         }
         let edited = self.edited?;
         self.sources[edited] = Held::Tiles(placing.original);
         (self.reached, self.redraw) = placing.reached;
+        self.clear_edited_painted();
         placing.shown
     }
 
@@ -130,5 +132,6 @@ impl Split {
                 line[from..from + part.len()].copy_from_slice(part);
             }
         }
+        self.clear_edited_painted();
     }
 }
