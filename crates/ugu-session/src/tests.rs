@@ -4284,3 +4284,46 @@ fn multi_layer_end_poses_commits_one_step_and_refuses_locked() {
     ));
     assert!(session.key_here(l2).is_none());
 }
+
+#[test]
+fn update_layers_keeps_child_changes_when_child_precedes_parent_group() {
+    let mut session = session();
+    let child = session.current_layer();
+    session.add_group().unwrap();
+    let group = session.document().layers[0].id;
+    assert_ne!(group, child);
+
+    // Child comes before its ancestor group in `ids`.
+    session
+        .update_layers(&[child, group], "Show or hide layer", |layer| {
+            layer.visible = false;
+        })
+        .unwrap();
+    assert!(!session.document().layer(group).unwrap().visible);
+    assert!(!session.document().layer(child).unwrap().visible);
+    session.undo().unwrap();
+    assert!(session.document().layer(group).unwrap().visible);
+    assert!(session.document().layer(child).unwrap().visible);
+}
+
+#[test]
+fn move_layers_to_same_slots_is_no_change_and_follow_cel_keeps_selection() {
+    let mut session = session();
+    let l1 = session.current_layer();
+    session.add_layer().unwrap();
+    let l2 = session.current_layer();
+    let rev = session.revision();
+    assert_eq!(
+        session.move_layers_to(&[l1, l2], None, 0),
+        Ok(Outcome::NoChange)
+    );
+    assert_eq!(session.revision(), rev);
+
+    // Put l2 in an animation folder exposed from frame 0, then multi-select [l2, l1].
+    session.make_animation_folder().unwrap();
+    session.select_layer(l2).unwrap();
+    session.toggle_layer_selected(l1).unwrap();
+    // Moving to frame 1 where l2 is still the exposed cel keeps the multi-selection.
+    session.set_frame(1).unwrap();
+    assert_eq!(session.selected_layers(), &[l2, l1]);
+}

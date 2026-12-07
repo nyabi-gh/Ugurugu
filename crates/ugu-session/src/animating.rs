@@ -386,7 +386,9 @@ impl Session {
             return;
         };
         let next = self.exposed(folder).unwrap_or(folder);
-        self.set_single_layer(next);
+        if next != self.layer {
+            self.set_single_layer(next);
+        }
     }
 
     /// Puts the current layer in a new animation folder that shows it

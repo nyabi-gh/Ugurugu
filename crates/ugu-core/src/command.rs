@@ -417,11 +417,7 @@ pub fn move_layers(
             cels.retain(|exposure| exposure.cel != Some(id));
         }
     }
-    let mut changes: Vec<Change> = folders
-        .into_iter()
-        .filter(|(folder_id, folder)| document.layer(*folder_id) != Some(folder))
-        .map(|(_, folder)| Change::ReplaceLayer(folder))
-        .collect();
+    let mut changes = folder_replacements(document, folders);
     for &id in ids {
         changes.push(Change::RemoveLayer(id));
     }
@@ -569,11 +565,7 @@ pub fn wrap_layers_in_group(
             cels.retain(|exposure| exposure.cel != Some(child));
         }
     }
-    let mut changes: Vec<Change> = folders
-        .into_iter()
-        .filter(|(folder_id, folder)| document.layer(*folder_id) != Some(folder))
-        .map(|(_, folder)| Change::ReplaceLayer(folder))
-        .collect();
+    let mut changes = folder_replacements(document, folders);
     for &child in children {
         changes.push(Change::RemoveLayer(child));
     }
@@ -583,6 +575,29 @@ pub fn wrap_layers_in_group(
         layer: group,
     });
     Ok((id, changes))
+}
+
+/// Emits folder `ReplaceLayer` changes outermost-first so an ancestor folder
+/// never overwrites an updated nested folder.
+fn folder_replacements(
+    document: &Document,
+    folders: std::collections::BTreeMap<LayerId, Layer>,
+) -> Vec<Change> {
+    let mut changed: Vec<(usize, Layer)> = folders
+        .into_iter()
+        .filter(|(folder_id, folder)| document.layer(*folder_id) != Some(folder))
+        .map(|(folder_id, folder)| {
+            let depth = document
+                .ancestors(folder_id)
+                .map_or(0, |ancestors| ancestors.len());
+            (depth, folder)
+        })
+        .collect();
+    changed.sort_by_key(|(depth, _)| *depth);
+    changed
+        .into_iter()
+        .map(|(_, folder)| Change::ReplaceLayer(folder))
+        .collect()
 }
 
 /// Puts `child` in a new animation folder that takes its place and shows
@@ -1716,6 +1731,34 @@ mod tests {
         assert_eq!(document.validate(), Ok(()));
         let order: Vec<_> = document.layers.iter().map(|layer| layer.id).collect();
         assert_eq!(order, [LayerId(1), LayerId(3), LayerId(2)]);
+        undo(&mut document, outcome);
+        assert_eq!(document, before);
+    }
+
+    #[test]
+    fn nested_animation_folders_with_higher_outer_id_move_and_wrap_cels_cleanly() {
+        let (mut document, inner) = with_folder();
+        let inner_cel = LayerId(2);
+        // Wrap `inner` in a newer animation folder so `outer.id > inner.id`.
+        let (outer, changes) = make_animation_folder(&document, inner, "Outer".to_owned()).unwrap();
+        commit(&mut document, changes).unwrap();
+        assert!(outer.0 > inner.0);
+        let (outer_cel, changes) = new_cel(&document, outer, 2, "Outer cel".to_owned()).unwrap();
+        commit(&mut document, changes).unwrap();
+        let before = document.clone();
+
+        // Moving cels out of both nested folders at once must keep both folders valid.
+        let changes = move_layers(&document, &[inner_cel, outer_cel], None, 0).unwrap();
+        let outcome = commit(&mut document, changes).unwrap();
+        assert_eq!(document.validate(), Ok(()));
+        undo(&mut document, outcome);
+        assert_eq!(document, before);
+
+        // Wrapping cels from both nested folders into a group must also validate.
+        let (_, changes) =
+            wrap_layers_in_group(&document, &[inner_cel, outer_cel], "Bundle".to_owned()).unwrap();
+        let outcome = commit(&mut document, changes).unwrap();
+        assert_eq!(document.validate(), Ok(()));
         undo(&mut document, outcome);
         assert_eq!(document, before);
     }

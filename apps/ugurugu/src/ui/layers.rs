@@ -966,8 +966,9 @@ impl LayerDock {
         if response.drag_started() {
             self.dragging = Some(row.id);
         }
-        let _dragged = self.dragging?;
-        if dragged_ids.contains(&row.id)
+        let dragged = self.dragging?;
+        if dragged == row.id
+            || dragged_ids.contains(&row.id)
             || canvas
                 .session()
                 .document()
@@ -975,7 +976,7 @@ impl LayerDock {
                 .is_some_and(|ancestors| {
                     ancestors
                         .iter()
-                        .any(|group| dragged_ids.contains(&group.id))
+                        .any(|group| group.id == dragged || dragged_ids.contains(&group.id))
                 })
         {
             return None;
@@ -1514,7 +1515,11 @@ fn move_many_by_drop(
             (parent, at - before)
         }
     };
-    if ids.len() == 1 && document.position(ids[0]) == Some((parent, index)) {
+    if ids
+        .iter()
+        .enumerate()
+        .all(|(offset, &id)| document.position(id) == Some((parent, index + offset)))
+    {
         return Ok(Outcome::NoChange);
     }
     session.move_layers_to(ids, parent, index)

@@ -98,12 +98,17 @@ impl Canvas {
         (!keys.is_empty()).then_some(keys.pivot)
     }
 
+    /// Whether the move tool's overlays and grips are active on the canvas.
+    fn move_overlay_active(&self) -> bool {
+        self.tools.tool == ugu_session::Tool::Move
+            && self.sizing.is_none()
+            && self.tab.session.pending().is_none()
+    }
+
     /// Where the current layer's pivot shows on this frame, for the move
     /// tool. Hidden while multiple layers are selected.
     pub fn pivot_shown(&self) -> Option<[f64; 2]> {
-        if self.tools.tool != ugu_session::Tool::Move
-            || self.tab.session.selected_layers().len() > 1
-        {
+        if !self.move_overlay_active() || self.tab.session.selected_layers().len() > 1 {
             return None;
         }
         let pivot = self.pivot()?;
@@ -148,7 +153,7 @@ impl Canvas {
     /// order of `HANDLES`, in document pixels. `None` unless the move tool is
     /// chosen and a movable layer is selected.
     pub fn pose_box(&self) -> Option<[[f64; 2]; 8]> {
-        if self.tools.tool != ugu_session::Tool::Move || self.sizing.is_some() {
+        if !self.move_overlay_active() {
             return None;
         }
         let targets = self.movable_targets();
@@ -182,7 +187,7 @@ impl Canvas {
     /// selected with the move tool, for drawing subtle per-layer outlines
     /// inside the combined box.
     pub fn pose_selected_boxes(&self) -> Vec<[[f64; 2]; 4]> {
-        if self.tools.tool != ugu_session::Tool::Move || self.sizing.is_some() {
+        if !self.move_overlay_active() {
             return Vec::new();
         }
         let targets = self.movable_targets();
@@ -206,11 +211,7 @@ impl Canvas {
     /// layer under `position` (client physical pixels) while hovering with
     /// the move tool, when that layer is not already selected.
     pub fn pose_hover_box(&self, position: [f64; 2]) -> Option<[[f64; 2]; 4]> {
-        if self.tools.tool != ugu_session::Tool::Move
-            || self.sizing.is_some()
-            || self.posing_on_canvas()
-            || !self.auto_select_active()
-        {
+        if !self.move_overlay_active() || self.posing_on_canvas() || !self.auto_select_active() {
             return None;
         }
         if matches!(self.pose_box_grip_at(position), Some(Grip::Scale(_))) {
@@ -261,7 +262,9 @@ impl Canvas {
         // not swallow the drawn pixels; handles stay grabbable on the exact
         // corner/edge and outside the box within `reach`.
         let handle_reach = if inside && (width < reach * 4.0 || height < reach * 4.0) {
-            0.5 * f64::from(self.pixels_per_point)
+            (0.5 * f64::from(self.pixels_per_point))
+                .min(width * 0.25)
+                .min(height * 0.25)
         } else {
             reach
         };
@@ -276,6 +279,9 @@ impl Canvas {
     /// What a drag from `position` (client physical pixels) with the move
     /// tool would change.
     pub fn pose_grip_at(&self, position: [f64; 2]) -> Option<Grip> {
+        if !self.move_overlay_active() {
+            return None;
+        }
         let box_grip = self.pose_box_grip_at(position);
         if matches!(box_grip, Some(Grip::Scale(_) | Grip::Move)) {
             return box_grip;
@@ -345,6 +351,9 @@ impl Canvas {
         }
         for &layer in &target_ids {
             if self.tab.session.document().locked(layer) {
+                if let Some(hit) = click_select {
+                    let _ = self.tab.session.select_layer(hit);
+                }
                 self.notice = Some(self.locked_layer().to_owned());
                 return;
             }
@@ -533,8 +542,13 @@ impl Canvas {
     /// Shows `pose` for the current layer without keying it yet.
     pub fn preview_pose(&mut self, pose: Pose) {
         let layer = self.tab.session.current_layer();
+        let pivot = self.default_pivot_of(layer);
         self.tab.posed += 1;
-        self.tab.session.drag_pose(layer, pose);
+        self.tab.session.drag_poses(vec![Posing {
+            layer,
+            pose,
+            pivot: Some(pivot),
+        }]);
     }
 
     /// How the current layer's key on this frame eases on to the next.

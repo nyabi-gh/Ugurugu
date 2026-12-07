@@ -5596,4 +5596,49 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn move_grips_respect_active_tool_pending_transform_1px_dots_and_locked_mix() {
+        let (mut canvas, renders) = animated_canvas();
+        // Pixel mode 1x1 dot so the painted box is 1x1.
+        canvas.edit(|session| session.set_pixel_mode(true)).unwrap();
+        let l1 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[40.0, 40.0]]);
+        settle(&mut canvas, &renders);
+
+        // Outside Tool::Move, pose_grip_at must return None even over a pixel.
+        assert_eq!(canvas.tool(), Tool::Pen);
+        assert_eq!(canvas.pose_grip_at(canvas.to_client([40.5, 40.5])), None);
+
+        canvas.set_tool(Tool::Move).unwrap();
+        // Center of a 1x1 pixel dot is draggable for Move, not Scale.
+        let centre = canvas.drawing_centre().expect("dot");
+        assert_eq!(
+            canvas.pose_grip_at(canvas.to_client(centre)),
+            Some(Grip::Move)
+        );
+
+        // During a pending transform, Move overlays and grips stay hidden.
+        canvas.edit(Session::select_all).unwrap();
+        canvas.begin_transform();
+        assert!(canvas.pose_box().is_none());
+        assert!(canvas.pose_grip_at(canvas.to_client(centre)).is_none());
+        assert!(canvas.pose_hover_box(canvas.to_client(centre)).is_none());
+        canvas.escape();
+
+        // Mixed [unlocked l1, locked l2] selection: clicking unlocked l1 narrows to l1.
+        canvas.edit(Session::add_layer).unwrap();
+        let l2 = canvas.session().current_layer();
+        canvas
+            .edit(|session| session.update_layer(l2, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        canvas.edit_settled(|session| session.select_layer(l1));
+        canvas.edit_settled(|session| session.toggle_layer_selected(l2));
+        settle(&mut canvas, &renders);
+        let [x, y] = canvas.to_client(centre);
+        let click = press(x, y);
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, click));
+        canvas.apply(CanvasInput::End(click));
+        assert_eq!(canvas.session().selected_layers(), &[l1]);
+    }
 }

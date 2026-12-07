@@ -1150,6 +1150,13 @@ impl Session {
                 return Ok(Outcome::NoChange);
             }
         }
+        if ids
+            .iter()
+            .enumerate()
+            .all(|(offset, &id)| self.document().position(id) == Some((parent, index + offset)))
+        {
+            return Ok(Outcome::NoChange);
+        }
         self.settle()?;
         let changes = command::move_layers(self.document(), ids, parent, index)?;
         self.history_mut()?.edit("Move layers", |_| changes)
@@ -1251,25 +1258,21 @@ impl Session {
             return self.update_layer(ids[0], label, update);
         }
         self.settle()?;
-        let mut any = false;
-        let mut changes = Vec::new();
-        for &id in ids {
-            let one = command::update_layer(self.document(), id, &mut update)?;
-            let unchanged = one.iter().all(|change| match change {
-                ugu_core::edit::Change::ReplaceLayer(layer) => {
-                    self.document().layer(layer.id) == Some(layer)
+        self.history_mut()?.group(label, |group| {
+            for &id in ids {
+                let one = command::update_layer(group.document(), id, &mut update)?;
+                let unchanged = one.iter().all(|change| match change {
+                    ugu_core::edit::Change::ReplaceLayer(layer) => {
+                        group.document().layer(layer.id) == Some(layer)
+                    }
+                    _ => false,
+                });
+                if !unchanged {
+                    group.apply(|_| one)?;
                 }
-                _ => false,
-            });
-            if !unchanged {
-                any = true;
-                changes.extend(one);
             }
-        }
-        if !any {
-            return Ok(Outcome::NoChange);
-        }
-        self.history_mut()?.edit(label, |_| changes)
+            Ok(())
+        })
     }
 
     /// Merges the current layer into the one below, which becomes current.
