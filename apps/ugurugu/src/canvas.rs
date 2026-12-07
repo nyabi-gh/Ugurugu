@@ -5563,4 +5563,37 @@ mod tests {
             .unwrap();
         assert!(canvas.pose_box().is_none());
     }
+
+    #[test]
+    fn a_thin_stroke_box_moves_from_its_interior_and_scales_from_its_handles() {
+        for _ in 0..20 {
+            let (mut canvas, renders) = animated_canvas();
+            stroke_through(&mut canvas, &[[30.0, 40.0], [60.0, 40.0]]);
+            settle(&mut canvas, &renders);
+            canvas.set_tool(Tool::Move).unwrap();
+            let centre = canvas.drawing_centre().expect("drawn");
+            assert_eq!(
+                canvas.pose_grip_at(canvas.to_client(centre)),
+                Some(Grip::Move),
+                "centre {centre:?} should move, not scale"
+            );
+            assert_eq!(
+                canvas.pose_grip_at(canvas.to_client([45.0, 40.0])),
+                Some(Grip::Move),
+                "stroke midpoint should move even with wobble"
+            );
+            let corners = canvas.pose_box().expect("box");
+            assert_eq!(
+                canvas.pose_grip_at(canvas.to_client(corners[1])),
+                Some(Grip::Scale(HANDLES[1])),
+                "exact corner should scale"
+            );
+            let outside_corner = [corners[1][0] + 3.0, corners[1][1] - 3.0];
+            assert_eq!(
+                canvas.pose_grip_at(canvas.to_client(outside_corner)),
+                Some(Grip::Scale(HANDLES[1])),
+                "just outside corner should scale"
+            );
+        }
+    }
 }

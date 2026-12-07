@@ -257,10 +257,11 @@ impl Canvas {
         let height = (screen[3][0] - screen[0][0]).hypot(screen[3][1] - screen[0][1]);
         let point = self.to_document(position);
         let inside = point_in_quad(point, [corners[0], corners[1], corners[2], corners[3]]);
-        // Inside a small box, shrink handle reach so the middle stays
-        // draggable for Move while exact corners and the outside keep Scale.
-        let handle_reach = if inside {
-            reach.min(width / 3.0).min(height / 3.0)
+        // Inside a thin or small box, keep the interior for Move so handles do
+        // not swallow the drawn pixels; handles stay grabbable on the exact
+        // corner/edge and outside the box within `reach`.
+        let handle_reach = if inside && (width < reach * 4.0 || height < reach * 4.0) {
+            0.5 * f64::from(self.pixels_per_point)
         } else {
             reach
         };
