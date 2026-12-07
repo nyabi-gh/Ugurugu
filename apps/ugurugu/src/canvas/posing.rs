@@ -8,8 +8,10 @@
 //! is keyed on the frame shown when the drag ends.
 
 use ugu_core::document::{Document, Group, Layer, LayerId, LayerKind};
+use ugu_core::edit::EditError;
 use ugu_core::keys::{self, Pose, limits};
 use ugu_core::ops::Affine;
+use ugu_platform::pointer::PointerKind;
 use ugu_render::compose::Split;
 use ugu_session::Posing;
 
@@ -19,6 +21,9 @@ use super::{Canvas, Grip, HANDLES, Interaction, transform::handle_point};
 const HANDLE_REACH: f64 = 7.0;
 /// Turns snap to this many degrees with Shift.
 const SNAP: f64 = 15.0;
+/// Logical pixels a pen or finger may wander from where it pressed and
+/// still click: a tap is never quite still.
+const CLICK_REACH: f64 = 3.0;
 
 #[derive(Clone, Debug)]
 struct PoseTarget {
@@ -42,9 +47,20 @@ pub(super) struct PoseDrag {
     /// True once the pointer has moved; a plain click without dragging does
     /// not key a frame.
     moved: bool,
+    /// Client physical pixels from `start_client` that still count as a
+    /// click; 0 for a mouse.
+    click_reach: f64,
     /// When clicking an already-selected layer inside a multi-selection,
     /// releasing without dragging narrows the selection to this layer alone.
     click_select: Option<LayerId>,
+}
+
+impl PoseDrag {
+    /// Whether the pointer at `position` has not left where it pressed.
+    fn still(&self, position: [f64; 2]) -> bool {
+        let [x, y] = self.start_client;
+        (position[0] - x).hypot(position[1] - y) <= self.click_reach
+    }
 }
 
 impl Canvas {
@@ -302,14 +318,11 @@ impl Canvas {
         matches!(self.interaction, Interaction::Posing(_))
     }
 
-    pub(super) fn begin_pose_drag(&mut self, position: [f64; 2]) {
+    pub(super) fn begin_pose_drag(&mut self, position: [f64; 2], kind: PointerKind) {
         self.notice = None;
         self.pause_playback();
         if let Err(error) = self.tab.session.settle() {
-            self.notice = Some(super::failed_because(
-                crate::i18n::tr("pose-failed"),
-                &error,
-            ));
+            self.pose_failed(&error);
             return;
         }
         let on_handle = matches!(self.pose_box_grip_at(position), Some(Grip::Scale(_)));
@@ -320,7 +333,10 @@ impl Canvas {
             if let Some(hit) = self.layer_at_document_point(doc_point, true) {
                 if self.modifiers.0 {
                     let was_selected = self.tab.session.is_layer_selected(hit);
-                    let _ = self.tab.session.toggle_layer_selected(hit);
+                    if let Err(error) = self.tab.session.toggle_layer_selected(hit) {
+                        self.pose_failed(&error);
+                        return;
+                    }
                     if was_selected && !self.tab.session.is_layer_selected(hit) {
                         return;
                     }
@@ -330,8 +346,9 @@ impl Canvas {
                         if self.tab.session.selected_layers().len() > 1 {
                             click_select = Some(hit);
                         }
-                    } else {
-                        let _ = self.tab.session.select_layer(hit);
+                    } else if let Err(error) = self.tab.session.select_layer(hit) {
+                        self.pose_failed(&error);
+                        return;
                     }
                     hit_move = true;
                 }
@@ -345,18 +362,24 @@ impl Canvas {
             };
             grip
         };
-        let target_ids = self.movable_targets();
+        let mut target_ids = self.movable_targets();
         if target_ids.is_empty() {
             return;
         }
-        for &layer in &target_ids {
-            if self.tab.session.document().locked(layer) {
-                if let Some(hit) = click_select {
-                    let _ = self.tab.session.select_layer(hit);
-                }
+        if target_ids
+            .iter()
+            .any(|layer| self.tab.session.document().locked(*layer))
+        {
+            // The layer pressed is unlocked, so it moves on its own.
+            let Some(hit) = click_select.take() else {
                 self.notice = Some(self.locked_layer().to_owned());
                 return;
+            };
+            if let Err(error) = self.tab.session.select_layer(hit) {
+                self.pose_failed(&error);
+                return;
             }
+            target_ids = self.movable_targets();
         }
         let centre = self
             .pose_box()
@@ -405,8 +428,18 @@ impl Canvas {
             centre,
             targets,
             moved: false,
+            click_reach: match kind {
+                PointerKind::Pen | PointerKind::Touch => {
+                    CLICK_REACH * f64::from(self.pixels_per_point)
+                }
+                PointerKind::Mouse | PointerKind::Touchpad => 0.0,
+            },
             click_select,
         }));
+    }
+
+    fn pose_failed(&mut self, error: &EditError) {
+        self.notice = Some(super::failed_because(crate::i18n::tr("pose-failed"), error));
     }
 
     pub(super) fn drag_pose(&mut self, position: [f64; 2]) {
@@ -416,7 +449,7 @@ impl Canvas {
         let Interaction::Posing(drag) = &mut self.interaction else {
             return;
         };
-        if !drag.moved && position == drag.start_client {
+        if !drag.moved && drag.still(position) {
             return;
         }
         drag.moved = true;
@@ -431,7 +464,7 @@ impl Canvas {
         else {
             return;
         };
-        if !drag.moved && position == drag.start_client {
+        if !drag.moved && drag.still(position) {
             if let Some(hit) = drag.click_select {
                 self.edit_settled(|session| session.select_layer(hit));
             }

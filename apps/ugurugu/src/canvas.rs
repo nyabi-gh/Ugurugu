@@ -1387,9 +1387,9 @@ impl Canvas {
                 self.sample_count += 1;
                 self.begin_transform_drag(sample.position);
             }
-            CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Move => {
+            CanvasInput::Begin(Gesture::Draw, kind, sample) if self.tools.tool == Tool::Move => {
                 self.sample_count += 1;
-                self.begin_pose_drag(sample.position);
+                self.begin_pose_drag(sample.position, kind);
             }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Symmetry => {
                 self.sample_count += 1;
@@ -5640,5 +5640,86 @@ mod tests {
         canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, click));
         canvas.apply(CanvasInput::End(click));
         assert_eq!(canvas.session().selected_layers(), &[l1]);
+    }
+
+    #[test]
+    fn a_pen_click_that_wobbles_keys_nothing_and_a_mouse_nudge_still_moves() {
+        let (mut canvas, renders) = animated_canvas();
+        let l1 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[20.0, 20.0], [40.0, 20.0]]);
+        canvas.edit(Session::add_layer).unwrap();
+        let l2 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[75.0, 65.0], [100.0, 65.0]]);
+        settle(&mut canvas, &renders);
+        canvas.set_tool(Tool::Move).unwrap();
+        canvas.edit_settled(|session| session.toggle_layer_selected(l1));
+        assert_eq!(canvas.session().selected_layers(), &[l2, l1]);
+        let revision = canvas.session().revision();
+
+        // A pen tap on Layer 1 that wobbles a pixel is a click: it narrows
+        // the selection and keys nothing.
+        let [x, y] = canvas.to_client([30.0, 20.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Pen,
+            press(x, y),
+        ));
+        canvas.apply(CanvasInput::Extend(press(x + 1.0, y)));
+        canvas.apply(CanvasInput::End(press(x + 1.0, y + 1.0)));
+        assert_eq!(canvas.session().revision(), revision);
+        assert_eq!(canvas.session().selected_layers(), &[l1]);
+
+        // A mouse nudge of one pixel moves the layer.
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        canvas.apply(CanvasInput::Extend(press(x + 1.0, y)));
+        canvas.apply(CanvasInput::End(press(x + 1.0, y)));
+        assert!(canvas.session().key_here(l1).is_some());
+        canvas.edit(Session::undo).unwrap();
+
+        // A pen drag past the wobble moves by all of it.
+        let far = canvas.to_client([40.0, 25.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Pen,
+            press(x, y),
+        ));
+        canvas.apply(CanvasInput::Extend(press(far[0], far[1])));
+        canvas.apply(CanvasInput::End(press(far[0], far[1])));
+        let offset = canvas.session().key_here(l1).unwrap().pose.offset;
+        assert!((offset[0] - 10.0).abs() < 1e-6 && (offset[1] - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn dragging_an_unlocked_layer_out_of_a_selection_with_a_locked_one_moves_it() {
+        let (mut canvas, renders) = animated_canvas();
+        let l1 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[20.0, 20.0], [40.0, 20.0]]);
+        canvas.edit(Session::add_layer).unwrap();
+        let l2 = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[75.0, 65.0], [100.0, 65.0]]);
+        canvas
+            .edit(|session| session.update_layer(l2, "Lock layer", |layer| layer.locked = true))
+            .unwrap();
+        settle(&mut canvas, &renders);
+        canvas.set_tool(Tool::Move).unwrap();
+        canvas.edit_settled(|session| session.select_layer(l1));
+        canvas.edit_settled(|session| session.toggle_layer_selected(l2));
+        let at = |canvas: &super::Canvas, x: f64, y: f64| {
+            let [x, y] = canvas.to_client([x, y]);
+            press(x, y)
+        };
+        let (from, to) = (at(&canvas, 30.0, 20.0), at(&canvas, 40.0, 25.0));
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, from));
+        canvas.apply(CanvasInput::Extend(to));
+        canvas.apply(CanvasInput::End(to));
+        assert_eq!(canvas.session().selected_layers(), &[l1]);
+        assert!(canvas.notice.is_none(), "{:?}", canvas.notice);
+        let offset = canvas.session().key_here(l1).unwrap().pose.offset;
+        assert!((offset[0] - 10.0).abs() < 1e-6 && (offset[1] - 5.0).abs() < 1e-6);
+        assert!(canvas.session().key_here(l2).is_none());
     }
 }
