@@ -22,6 +22,40 @@ pub(crate) struct Backing<'a> {
     pub edge: u32,
 }
 
+/// The pixels of a surface that are not transparent, one bit each over the
+/// tiles its pixels cover.
+#[derive(Clone, Debug)]
+pub struct Coverage {
+    /// Of what is covered: left, top, right, bottom.
+    bounds: [u32; 4],
+    /// The pixel the first bit is of.
+    origin: [u32; 2],
+    /// Per row.
+    words: usize,
+    bits: Vec<u64>,
+}
+
+impl Coverage {
+    /// Left, top, right, bottom.
+    pub fn bounds(&self) -> [u32; 4] {
+        self.bounds
+    }
+
+    pub fn covers(&self, x: u32, y: u32) -> bool {
+        let [left, top, right, bottom] = self.bounds;
+        if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+            return false;
+        }
+        let at = (x - self.origin[0]) as usize;
+        let row = (y - self.origin[1]) as usize;
+        self.bits[row * self.words + at / 64] & (1 << (at % 64)) != 0
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bits.len() * size_of::<u64>()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TiledSurface {
     size: [u32; 2],
@@ -101,6 +135,110 @@ impl TiledSurface {
                 b.min(self.size[1]),
             ]
         })
+    }
+
+    /// Which pixels are not transparent, kept as one bit each, worked out
+    /// on up to `threads` threads; `None` when all are. Only reached tiles
+    /// count, as in `painted`.
+    pub fn coverage(&self, threads: usize) -> Option<Coverage> {
+        let pixmap = self.pixmap.as_ref()?;
+        let origin = [self.span[0] * self.edge, self.span[1] * self.edge];
+        let width = usize::from(pixmap.width());
+        let height = usize::from(pixmap.height());
+        let words = width.div_ceil(64);
+        let mut bits = vec![0_u64; words * height];
+        // Thread start-up outweighs scanning about this many pixels.
+        let found = if threads <= 1 || width * height <= 65_536 {
+            self.cover_rows(0, pixmap.data(), &mut bits, width)
+        } else {
+            let per_thread = height.div_ceil(threads);
+            let parts = pixmap
+                .data()
+                .chunks(per_thread * width)
+                .zip(bits.chunks_mut(per_thread * words));
+            std::thread::scope(|scope| {
+                let bands: Vec<_> = parts
+                    .enumerate()
+                    .map(|(band, (pixels, lines))| {
+                        scope
+                            .spawn(move || self.cover_rows(band * per_thread, pixels, lines, width))
+                    })
+                    .collect();
+                bands
+                    .into_iter()
+                    .filter_map(|band| band.join().expect("a scan does not panic"))
+                    .reduce(|[l, t, r, b], [left, top, right, bottom]| {
+                        [l.min(left), t.min(top), r.max(right), b.max(bottom)]
+                    })
+            })
+        };
+        let [l, t, r, b] = found?;
+        Some(Coverage {
+            bounds: [
+                l.min(self.size[0]),
+                t.min(self.size[1]),
+                r.min(self.size[0]),
+                b.min(self.size[1]),
+            ],
+            origin,
+            words,
+            bits,
+        })
+    }
+
+    /// Sets the bits in `lines` of the pixmap rows from `first` held in
+    /// `pixels`, `width` wide; returns what they cover in surface pixels.
+    fn cover_rows(
+        &self,
+        first: usize,
+        pixels: &[vello_cpu::color::PremulRgba8],
+        lines: &mut [u64],
+        width: usize,
+    ) -> Option<[u32; 4]> {
+        let origin = [self.span[0] * self.edge, self.span[1] * self.edge];
+        let words = width.div_ceil(64);
+        let edge = self.edge as usize;
+        let mut found: Option<[u32; 4]> = None;
+        let rows = pixels
+            .chunks_exact(width)
+            .zip(lines.chunks_exact_mut(words));
+        for (y, (row, line)) in (first..).zip(rows) {
+            for (word, pixels) in line.iter_mut().zip(row.chunks(64)) {
+                *word = pixels
+                    .iter()
+                    .enumerate()
+                    .fold(0, |word, (at, pixel)| word | u64::from(pixel.a != 0) << at);
+            }
+            let tile_row = self.span[1] + (y / edge) as u32;
+            for column in self.span[0]..self.span[2] {
+                if !self.reached[(tile_row * self.grid[0] + column) as usize] {
+                    let from = (column - self.span[0]) as usize * edge;
+                    clear_bits(line, from, (from + edge).min(width));
+                }
+            }
+            let Some(first) = line.iter().position(|word| *word != 0) else {
+                continue;
+            };
+            let last = line.iter().rposition(|word| *word != 0).unwrap_or(first);
+            let left = first * 64 + line[first].trailing_zeros() as usize;
+            let right = last * 64 + 64 - line[last].leading_zeros() as usize;
+            let span = [
+                origin[0] + left as u32,
+                origin[1] + y as u32,
+                origin[0] + right as u32,
+                origin[1] + y as u32 + 1,
+            ];
+            found = Some(match found {
+                Some([l, t, r, b]) => [
+                    l.min(span[0]),
+                    t.min(span[1]),
+                    r.max(span[2]),
+                    b.max(span[3]),
+                ],
+                None => span,
+            });
+        }
+        found
     }
 
     pub fn edge(&self) -> u32 {
@@ -354,9 +492,77 @@ impl TiledSurface {
     }
 }
 
+/// Clears bits `from..to` of `line`.
+fn clear_bits(line: &mut [u64], from: usize, to: usize) {
+    let mut at = from;
+    while at < to {
+        let (word, bit) = (at / 64, at % 64);
+        let count = (64 - bit).min(to - at);
+        let mask = if count == 64 {
+            u64::MAX
+        } else {
+            ((1 << count) - 1) << bit
+        };
+        line[word] &= !mask;
+        at += count;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_is_what_the_reached_tiles_show_on_any_number_of_threads() {
+        // Tiles not a multiple of 64 wide, and enough pixels to share out.
+        let mut surface = TiledSurface::new([301, 260], 12);
+        let span = [1, 1, 25, 21];
+        let (_, extent) = surface.area(span);
+        let mut piece = Pixmap::new(extent[0], extent[1]);
+        for (index, pixel) in piece
+            .data_as_u8_slice_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let alpha = if index % 7 == 0 || index % 11 == 3 {
+                9
+            } else {
+                0
+            };
+            *pixel = [alpha; 4];
+        }
+        // Unreached tiles hold pixels too, which are not shown.
+        let [columns, rows] = surface.grid();
+        let reached: Vec<bool> = (0..columns * rows)
+            .map(|tile| {
+                let [column, row] = [tile % columns, tile / columns];
+                (span[0]..span[2]).contains(&column)
+                    && (span[1]..span[3]).contains(&row)
+                    && tile % 5 != 2
+            })
+            .collect();
+        surface.set(span, piece, reached);
+        for threads in [1, 2, 5, 8] {
+            let coverage = surface.coverage(threads).expect("something shows");
+            assert_eq!(
+                Some(coverage.bounds()),
+                surface.painted(),
+                "{threads} threads"
+            );
+            for y in 0..260 {
+                for x in 0..301 {
+                    assert_eq!(
+                        coverage.covers(x, y),
+                        surface.pixel(x, y)[3] != 0,
+                        "{x}, {y} on {threads} threads"
+                    );
+                }
+            }
+        }
+        assert!(TiledSurface::new([301, 260], 12).coverage(4).is_none());
+    }
 
     #[test]
     fn rows_come_from_the_reached_tiles() {

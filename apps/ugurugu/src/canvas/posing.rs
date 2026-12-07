@@ -842,9 +842,7 @@ fn paint_hit(
     if x < 0.0 || y < 0.0 {
         return false;
     }
-    split
-        .layer_alpha(id, x as u32, y as u32)
-        .is_some_and(|alpha| alpha > 0)
+    split.covers(id, x as u32, y as u32) == Some(true)
 }
 
 /// Whether `layer` has any non-transparent pixel at `doc_point` on `cycle`

@@ -10,6 +10,7 @@
 //! normalised product), so a stroke added to a surface is within one level
 //! of what drawing that layer again gives.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use ugu_core::document::{Document, LayerId, LayerKind};
@@ -38,7 +39,7 @@ use crate::plan::RenderPlan;
 use crate::raster::{PixelRect, document_level};
 use crate::stream::Held;
 use crate::stroke::{self, Pen, Resampler};
-use crate::tile::TiledSurface;
+use crate::tile::{Coverage, TiledSurface};
 use crate::transform::Moved;
 
 /// `a·b/255` as Vello's u8 pipeline rounds it.
@@ -141,6 +142,9 @@ pub struct Split {
     /// Non-transparent bounds per source in its own pixels, worked out when
     /// asked and cleared when the edited layer changes.
     painted: Vec<OnceLock<Option<[u32; 4]>>>,
+    /// What the paint layers not held on their own cover, when sources were
+    /// put together ahead of time.
+    coverage: HashMap<LayerId, Coverage>,
 }
 
 /// The edited layer over its outline, kept up to date by
@@ -232,22 +236,30 @@ impl Split {
     /// bottom), cached on this split. `None` when the split does not hold its
     /// tiles or nothing is drawn on it.
     pub fn painted(&self, layer: LayerId) -> Option<[u32; 4]> {
-        let index = self.source_index(layer)?;
+        let Some(index) = self.source_index(layer) else {
+            return self.coverage.get(&layer).map(Coverage::bounds);
+        };
         *self.painted[index].get_or_init(|| self.shown_tiles(index).and_then(TiledSurface::painted))
     }
 
-    /// Premultiplied alpha of paint layer `layer` at its own pixel `(x, y)`,
-    /// when this split holds its tiles.
-    pub fn layer_alpha(&self, layer: LayerId, x: u32, y: u32) -> Option<u8> {
-        let surface = self.shown_tiles(self.source_index(layer)?)?;
+    /// Whether paint layer `layer` shows anything at its own pixel `(x, y)`,
+    /// when this split knows its pixels.
+    pub fn covers(&self, layer: LayerId, x: u32, y: u32) -> Option<bool> {
+        let Some(index) = self.source_index(layer) else {
+            return self
+                .coverage
+                .get(&layer)
+                .map(|covered| covered.covers(x, y));
+        };
+        let surface = self.shown_tiles(index)?;
         let [width, height] = surface.size();
         if x >= width || y >= height {
-            return Some(0);
+            return Some(false);
         }
-        Some(surface.pixel(x, y)[3])
+        Some(surface.pixel(x, y)[3] != 0)
     }
 
-    /// Bytes of the pixels it holds.
+    /// Bytes of the pixels it holds, and of what its layers cover.
     pub fn held_bytes(&self) -> usize {
         self.sources
             .iter()
@@ -259,6 +271,7 @@ impl Split {
             })
             .sum::<usize>()
             + self.outline.as_ref().map_or(0, |line| line.surface.bytes())
+            + self.coverage.values().map(Coverage::bytes).sum::<usize>()
     }
 
     /// Adds a committed stroke to the edited layer as drawing it again would:
@@ -723,6 +736,7 @@ impl DocumentRenderer {
                 redraw: false,
                 outline,
                 painted,
+                coverage: program.coverage,
             };
             let rect = [
                 0,
@@ -779,6 +793,7 @@ impl DocumentRenderer {
             redraw: false,
             outline,
             painted,
+            coverage: HashMap::new(),
         })
     }
 }
@@ -2331,6 +2346,43 @@ mod tests {
     fn over_the_budget_the_split_keeps_every_layer_editable() {
         for history in histories().into_iter().chain(animated_histories()) {
             over_the_budget(history, 0);
+        }
+    }
+
+    #[test]
+    fn over_the_budget_the_split_knows_where_every_layer_is_drawn() {
+        for history in histories().into_iter().chain(animated_histories()) {
+            let document = history.document();
+            let shown: Vec<LayerId> = RenderPlan::new(document, Purpose::Display, 4)
+                .layers
+                .iter()
+                .map(|(id, _)| *id)
+                .collect();
+            let [width, height] = document.canvas;
+            for &edited in &shown {
+                let split = |budget| {
+                    let mut renderer = DocumentRenderer::new(4);
+                    renderer.set_surface_budget(budget);
+                    renderer
+                        .split(document, edited, 4, None, &mut canvas(document))
+                        .expect("nothing stops it")
+                };
+                let (full, reduced) = (split(usize::MAX), split(0));
+                assert!(reduced.layers.is_none(), "{edited:?}: not over the budget");
+                for &layer in &shown {
+                    assert!(full.painted(layer).is_some(), "{layer:?} draws nothing");
+                    assert_eq!(reduced.painted(layer), full.painted(layer), "{layer:?}");
+                    for y in 0..height {
+                        for x in 0..width {
+                            assert_eq!(
+                                reduced.covers(layer, x, y),
+                                full.covers(layer, x, y),
+                                "{layer:?} at {x}, {y} editing {edited:?}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 

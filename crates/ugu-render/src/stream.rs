@@ -8,6 +8,8 @@
 //! and what is above it is kept layer by layer, so the edit shows the bytes
 //! of a full render; the document's layers stay as they are.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ugu_core::document::{Document, LayerId, LayerKind};
@@ -17,7 +19,7 @@ use vello_cpu::Pixmap;
 use crate::composite::{Kept, Put, Stream};
 use crate::document::{DocumentRenderer, scaled_size};
 use crate::plan::{Composite, RenderPlan, Step};
-use crate::tile::{Pixel, TiledSurface};
+use crate::tile::{Coverage, Pixel, TiledSurface};
 
 /// A step's pixels kept by the editing split.
 #[derive(Clone)]
@@ -109,6 +111,9 @@ pub struct Program {
     pub puts: Vec<Put>,
     pub sources: Vec<Held>,
     pub edited: Option<usize>,
+    /// Where each paint layer drawn on the way shows anything, as its
+    /// surface is let go.
+    pub coverage: HashMap<LayerId, Coverage>,
 }
 
 /// What the renderer needs to run nodes one step at a time.
@@ -116,6 +121,8 @@ struct Run<'a> {
     document: &'a Document,
     frame: u32,
     shrink: u32,
+    /// Takes note of what each paint layer drawn covers.
+    coverage: Option<&'a RefCell<HashMap<LayerId, Coverage>>>,
 }
 
 impl DocumentRenderer {
@@ -132,6 +139,7 @@ impl DocumentRenderer {
             document,
             frame,
             shrink,
+            coverage: None,
         };
         let background = plan.background(document);
         match self.stream(&run, &tree(&plan.steps), Some(background)) {
@@ -152,10 +160,12 @@ impl DocumentRenderer {
         frame: u32,
         layer: LayerId,
     ) -> Option<Program> {
+        let coverage = RefCell::new(HashMap::new());
         let run = Run {
             document,
             frame,
             shrink: 1,
+            coverage: Some(&coverage),
         };
         let nodes = tree(&plan.steps);
         let background = plan.background(document);
@@ -163,6 +173,7 @@ impl DocumentRenderer {
             puts: Vec::new(),
             sources: Vec::new(),
             edited: None,
+            coverage: HashMap::new(),
         };
         match path_to(&nodes, layer) {
             Some(path) => {
@@ -175,6 +186,7 @@ impl DocumentRenderer {
                 program.sources.push(Held::Whole(Arc::new(whole)));
             }
         }
+        program.coverage = coverage.into_inner();
         Some(program)
     }
 
@@ -273,10 +285,16 @@ impl DocumentRenderer {
         let Some(LayerKind::Paint(paint)) = run.document.layer(id).map(|layer| &layer.kind) else {
             panic!("the plan was made from another document");
         };
-        Some(match &paint.outline {
+        let shown = match &paint.outline {
             Some(line) => self.outlined(&own, line, run.shrink),
             None => own,
-        })
+        };
+        if let Some(coverage) = run.coverage
+            && let Some(covered) = shown.coverage(self.thread_count())
+        {
+            coverage.borrow_mut().insert(id, covered);
+        }
+        Some(shown)
     }
 
     fn layer_own(&mut self, run: &Run<'_>, id: LayerId) -> Option<TiledSurface> {
