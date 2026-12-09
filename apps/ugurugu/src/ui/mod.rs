@@ -953,8 +953,13 @@ pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
 /// straight line the press would start with leads to it; while a drag
 /// sizes the brush, the size is written beside it.
 pub fn brush_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
-    let (pointer, space) =
-        ui.input(|input| (input.pointer.hover_pos(), input.key_down(egui::Key::Space)));
+    let (pointer, space) = ui.input(|input| {
+        let hand = canvas.hand_key().is_some_and(|key| input.key_down(key));
+        (
+            input.pointer.hover_pos(),
+            input.key_down(egui::Key::Space) || hand,
+        )
+    });
     let dragged = canvas.brush_size_dragged();
     // A size drag keeps its ring wherever the pointer goes.
     let over = pointer.filter(|pointer| {

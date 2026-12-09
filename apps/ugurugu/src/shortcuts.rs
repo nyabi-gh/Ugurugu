@@ -655,12 +655,10 @@ impl Shortcuts {
         self.set
     }
 
-    /// Starts from `set`'s keys, keeping each key the user chose; one that
-    /// is `set`'s own is no longer a change.
+    /// Starts from `set`'s keys, keeping each key the user chose, also one
+    /// that is `set`'s own: going back to the other set needs it.
     pub fn choose_set(&mut self, set: KeySet) {
         self.set = set;
-        self.changed
-            .retain(|&action, key| *key != action.default_key(set));
     }
 
     /// Gives `action` the key `key`, or nothing for `None`. Refuses a key
@@ -705,11 +703,11 @@ impl Shortcuts {
                 Some("") => {
                     shortcuts.changed.insert(action, None);
                 }
+                // Kept also when it is `set`'s own, as `choose_set` keeps it.
                 Some(text) => match Chord::parse(text).filter(|chord| chord.assignable()) {
-                    Some(chord) if Some(chord) != action.default_key(set) => {
+                    Some(chord) => {
                         shortcuts.changed.insert(action, Some(chord));
                     }
-                    Some(_) => {}
                     None => tracing::warn!(id, text, "a shortcut in the settings is not a key"),
                 },
                 None => tracing::warn!(id, %text, "a shortcut in the settings is not text"),
@@ -900,19 +898,30 @@ mod tests {
         shortcuts.choose_set(KeySet::ClipStudio);
         assert_eq!(shortcuts.set(), KeySet::ClipStudio);
         assert_eq!(shortcuts.key(Action::Fit), Some(plain(Key::F)));
-        // The Clip Studio keys of the selection tool, and none for the
-        // flipped view and showing a layer: no longer changes.
-        assert_eq!(
-            shortcuts.to_json().unwrap(),
-            serde_json::json!({"fit": "F", "brush": "H"})
-        );
         let keymap = Keymap::new(&shortcuts);
         assert_eq!(keymap.action(plain(Key::H)), Some(Action::Brush));
         assert_eq!(keymap.key(Action::Hand), None);
+        // Kept though they are Clip Studio's own keys, through the file too,
+        // so that going back to Ugurugu's keys finds them.
+        let json = shortcuts.to_json().unwrap();
         assert_eq!(
-            Shortcuts::parse(&shortcuts.to_json().unwrap(), KeySet::ClipStudio),
-            shortcuts
+            json,
+            serde_json::json!({
+                "fit": "F",
+                "mirrorCanvas": "",
+                "showLayer": "",
+                "lasso": "M",
+                "brush": "H",
+            })
         );
+        let mut read = Shortcuts::parse(&json, KeySet::ClipStudio);
+        assert_eq!(read, shortcuts);
+        read.choose_set(KeySet::Ugurugu);
+        let keymap = Keymap::new(&read);
+        assert_eq!(keymap.action(plain(Key::M)), Some(Action::Select));
+        assert_eq!(keymap.key(Action::Mirror), None);
+        assert_eq!(keymap.key(Action::ShowLayer), None);
+        assert_eq!(keymap.action(plain(Key::L)), None);
         // The set is restored with the keys.
         assert_eq!(shortcuts.restored(), Shortcuts::default());
     }
@@ -1061,7 +1070,7 @@ mod tests {
         assert_eq!(shortcuts.key(Action::Brush), Some(plain(Key::N)));
         assert_eq!(
             shortcuts.to_json().unwrap(),
-            serde_json::json!({"brush": "N", "morphCanvas": "Ctrl+M"})
+            serde_json::json!({"save": "Ctrl+S", "brush": "N", "morphCanvas": "Ctrl+M"})
         );
         assert_eq!(
             shortcuts.restored().to_json().unwrap(),

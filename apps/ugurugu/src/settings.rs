@@ -943,7 +943,7 @@ mod tests {
         let settings =
             Settings::parse(r#"{"shortcutSet": "clipStudioPaint", "shortcuts": {"lasso": "M"}}"#);
         assert_eq!(settings.shortcuts.set(), KeySet::ClipStudio);
-        assert_eq!(settings.shortcuts.to_json(), None);
+        assert_eq!(settings.shortcuts.key(Action::Select), Chord::parse("M"));
         assert_eq!(settings.shortcuts.key(Action::Hand), Chord::parse("H"));
         // A set this version does not know starts from Ugurugu's keys.
         let settings = Settings::parse(r#"{"shortcutSet": "paintOfTheFuture"}"#);

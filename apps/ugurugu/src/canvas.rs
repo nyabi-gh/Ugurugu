@@ -1634,6 +1634,11 @@ impl Canvas {
         self.hand_key = Some(key);
     }
 
+    /// The hand's key while it may still be held.
+    pub fn hand_key(&self) -> Option<egui::Key> {
+        self.hand_key
+    }
+
     /// Whether the hand's key is still down, as `down` says of a key; let
     /// go, it stops panning.
     pub fn hand_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> bool {
