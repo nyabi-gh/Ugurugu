@@ -356,6 +356,8 @@ pub struct Canvas {
     modifiers: (bool, bool),
     /// Ctrl (Cmd on macOS).
     command_modifier: bool,
+    /// The hand action's key, which pans as Space does while it is down.
+    hand_key: Option<egui::Key>,
     /// What the last stroke drew into, for the next stroke.
     spare_coverage: Vec<Spare>,
     /// Canvas area in client physical pixels: left, top, right, bottom.
@@ -436,6 +438,7 @@ impl Canvas {
             interaction: Interaction::Idle,
             modifiers: (false, false),
             command_modifier: false,
+            hand_key: None,
             spare_coverage: Vec::new(),
             area: None,
             pixels_per_point: 1.0,
@@ -1623,6 +1626,22 @@ impl Canvas {
     /// The modifier keys held, which decide how a dragged shape selects.
     pub fn set_modifiers(&mut self, shift: bool, alt: bool) {
         self.modifiers = (shift, alt);
+    }
+
+    /// The hand action's `key` was pressed: the canvas pans while it is
+    /// down, as with Space.
+    pub fn hold_hand(&mut self, key: egui::Key) {
+        self.hand_key = Some(key);
+    }
+
+    /// Whether the hand's key is still down, as `down` says of a key; let
+    /// go, it stops panning.
+    pub fn hand_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> bool {
+        let held = self.hand_key.is_some_and(down);
+        if !held {
+            self.hand_key = None;
+        }
+        held
     }
 
     /// Whether Ctrl (Cmd on macOS) is held, which temporarily flips move-tool

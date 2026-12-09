@@ -741,6 +741,8 @@ pub fn run(
         }
         A::CancelTransform => canvas.cancel_transform(),
         A::Escape => canvas.escape(),
+        // Held, not run: see `shortcuts`.
+        A::Hand => {}
         A::Settings => panels.settings = Some(settings::Dialog::default()),
         A::Help => panels.help = true,
         A::CheckUpdates => files.check_for_updates(),
@@ -835,6 +837,10 @@ pub fn shortcuts(
     for (chord, action) in take_pressed(ctx, &panels.keys, &panels.layout, typed, canvas) {
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
+        if action == A::Hand {
+            canvas.hold_hand(chord.key);
+            continue;
+        }
         if let Some(panel) = panel(action) {
             toggle_panel(&mut panels.layout, panel, true);
             continue;
@@ -1066,8 +1072,9 @@ mod tests {
             .iter()
             .filter(|action| !held.contains(action))
             .collect();
-        // Escape is the canvas's, as 2.2.13's escapeCanvasAction.
-        assert_eq!(missing, [&A::Escape]);
+        // Escape is the canvas's, as 2.2.13's escapeCanvasAction, and the
+        // hand works only while its key is held.
+        assert_eq!(missing, [&A::Escape, &A::Hand]);
     }
 
     /// One frame with `keys` pressed, a text field focused or not, and what

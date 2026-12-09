@@ -446,7 +446,7 @@ fn a_key_pressed_while_restoring_is_asked_about_is_no_shortcut() {
     window.key(NONE, Key::Q);
     assert_eq!(
         window.settings.get().shortcuts.key(Action::Fit),
-        Action::Fit.default_key()
+        Action::Fit.default_key(crate::shortcuts::KeySet::Ugurugu)
     );
 }
 
@@ -903,4 +903,46 @@ fn selection_launcher_buttons_follow_clip_studio_order() {
     window.frame(Vec::new());
     window.click_named(tr("edit-deselect"));
     assert!(window.canvas.session().selection().is_none());
+}
+
+#[test]
+fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
+    use crate::shortcuts::{KeySet, Keymap, Shortcuts};
+    use ugu_session::Tool;
+
+    let mut window = Window::new();
+    window.panels.keys = Keymap::new(&Shortcuts::in_set(KeySet::ClipStudio));
+    let layer = window.canvas.session().current_layer();
+    let visible = |window: &Window| {
+        window
+            .canvas
+            .session()
+            .document()
+            .layer(layer)
+            .unwrap()
+            .visible
+    };
+    let held = |window: &mut Window| {
+        let ctx = window.ctx.clone();
+        ctx.input(|input| window.canvas.hand_held(|key| input.key_down(key)))
+    };
+    let h = |pressed| Event::Key {
+        key: Key::H,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: NONE,
+    };
+
+    // H pans while held, as Space does, and no longer shows or hides.
+    window.frame(vec![h(true)]);
+    assert!(held(&mut window));
+    assert!(visible(&window));
+    window.frame(vec![h(false)]);
+    assert!(!held(&mut window));
+
+    window.key(NONE, Key::M);
+    assert_eq!(window.canvas.tool(), Tool::Select);
+    window.key(NONE, Key::P);
+    assert_eq!(window.canvas.tool(), Tool::Pen);
 }

@@ -637,6 +637,11 @@ settings-shortcut-taken = 이 단축키는 이미 { $action }에 할당되어 �
 settings-shortcut-press = 키를 누르세요… (Esc: 취소)
 settings-shortcut-none = 없음
 settings-shortcut-clear = 단축키 지우기
+settings-shortcut-set = 기본 단축키
+settings-shortcut-set-hint = 직접 고른 키는 그대로 남습니다.
+settings-shortcut-set-ugurugu = Ugurugu
+settings-shortcut-set-clip-studio = 클립 스튜디오 페인트 방식
+canvas-hand = 손 도구(누르는 동안)
 
 # Crash records
 crash-title = Ugurugu가 예기치 않게 종료됨

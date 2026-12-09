@@ -637,6 +637,11 @@ settings-shortcut-taken = This shortcut is already assigned to { $action }.
 settings-shortcut-press = Press a key… (Esc cancels)
 settings-shortcut-none = None
 settings-shortcut-clear = Clear shortcut
+settings-shortcut-set = Default shortcuts
+settings-shortcut-set-hint = Keys you chose yourself stay.
+settings-shortcut-set-ugurugu = Ugurugu
+settings-shortcut-set-clip-studio = Like Clip Studio Paint
+canvas-hand = Hand (while held)
 
 # Crash records
 crash-title = Ugurugu closed unexpectedly

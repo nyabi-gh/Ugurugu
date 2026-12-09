@@ -73,6 +73,13 @@ const fn alt(key: Key) -> Chord {
     }
 }
 
+const fn alt_shift(key: Key) -> Chord {
+    Chord {
+        shift: true,
+        ..alt(key)
+    }
+}
+
 const fn shift(key: Key) -> Chord {
     Chord {
         shift: true,
@@ -386,15 +393,13 @@ macro_rules! actions {
                 }
             }
 
-            pub fn default_key(self) -> Option<Chord> {
+            fn ugurugu_key(self) -> Option<Chord> {
                 match self {
                     $(Self::$action => None$(.or(Some($default)))?,)*
                 }
             }
 
-            /// Further keys it answers to while no other action's key is
-            /// the same.
-            pub fn aliases(self) -> &'static [Chord] {
+            fn ugurugu_aliases(self) -> &'static [Chord] {
                 match self {
                     $(Self::$action => {
                         const ALIASES: &[Chord] = &[$($alias),*];
@@ -493,6 +498,7 @@ actions! {
     LargerBrush "largerBrush" "brush-larger" [plain(Key::CloseBracket)] [];
     SwapColors "swapColors" "color-swap" [plain(Key::X)] [];
     TransparentColor "transparentColor" "color-transparent" [plain(Key::C)] [];
+    Hand "hand" "canvas-hand" [] [];
     ImportTools "importToolPreset" "tools-import" [] [];
     ExportTools "exportToolPreset" "tools-export" [] [];
     NextTab "nextTab" "window-next-tab" [ctrl(Key::Tab)] [ctrl(Key::PageDown)];
@@ -510,7 +516,106 @@ actions! {
     About "about" "help-about" [] [];
 }
 
+/// The keys every action starts with, before the user changes any.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeySet {
+    #[default]
+    Ugurugu,
+    ClipStudio,
+}
+
+impl KeySet {
+    pub const ALL: [Self; 2] = [Self::Ugurugu, Self::ClipStudio];
+
+    /// Its name in the settings file.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Ugurugu => "ugurugu",
+            Self::ClipStudio => "clipStudioPaint",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|set| set.code() == code)
+    }
+}
+
 impl Action {
+    pub fn default_key(self, set: KeySet) -> Option<Chord> {
+        match set {
+            KeySet::Ugurugu => self.ugurugu_key(),
+            KeySet::ClipStudio => self.clip_studio_key(),
+        }
+    }
+
+    /// Further keys it answers to while no other action's key is the same.
+    pub fn aliases(self, set: KeySet) -> &'static [Chord] {
+        match set {
+            KeySet::Ugurugu => self.ugurugu_aliases(),
+            KeySet::ClipStudio => self.clip_studio_aliases(),
+        }
+    }
+
+    /// Clip Studio Paint's default keys, from its user guide's tool, menu
+    /// and optional shortcut pages. Where Clip Studio gives an action's
+    /// Ugurugu key to something else, the action has none, so that no key
+    /// does what a Clip Studio user does not expect; where it gives the key
+    /// to nothing, the action keeps it (decisions.md section 9).
+    fn clip_studio_key(self) -> Option<Chord> {
+        use Action as A;
+        match self {
+            A::Select => Some(plain(Key::M)),
+            A::MoveLayer => Some(plain(Key::K)),
+            A::Hand => Some(plain(Key::H)),
+            A::Settings => Some(ctrl(Key::K)),
+            A::ActualPixels => Some(ctrl_alt(Key::Num0)),
+            // Brush density down and up.
+            A::InsertImage | A::PixelMode
+            // Merge visible layers.
+            | A::Export
+            // Free transform.
+            | A::AnimationBar
+            // Ink opacity down and up.
+            | A::LayerUp | A::LayerDown
+            // Erase, the hand, rotate, pen, object and selection tools,
+            // move layer and the multiple-reference toggle.
+            | A::DeleteLayer | A::ShowLayer | A::SymmetryRuler | A::Animate
+            | A::OnionSkin | A::Mirror | A::ToggleKey | A::ResetTurn
+            // The previous and next sub tool.
+            | A::PreviousFrame | A::NextFrame
+            // Cut, copy and paste's further keys.
+            | A::WobbleDock | A::ColorHistory => None,
+            _ => self.ugurugu_key(),
+        }
+    }
+
+    fn clip_studio_aliases(self) -> &'static [Chord] {
+        use Action as A;
+        match self {
+            A::SaveAs => const { &[alt_shift(Key::S), ctrl_alt(Key::S)] },
+            // Alt+Backspace fills.
+            A::Undo => &[],
+            A::Cut => const { &[plain(Key::F2)] },
+            A::Copy => const { &[plain(Key::F3), ctrl(Key::Insert)] },
+            A::Paste => const { &[plain(Key::F4), shift(Key::Insert)] },
+            A::DeleteSelected => {
+                const {
+                    &[
+                        plain(Key::Backspace),
+                        ctrl(Key::Delete),
+                        ctrl(Key::Backspace),
+                    ]
+                }
+            }
+            A::FillSelection => const { &[alt(Key::Backspace)] },
+            A::InvertSelection => const { &[shift(Key::F7)] },
+            A::ZoomIn => const { &[ctrl(Key::Equals), ctrl(Key::Semicolon)] },
+            // Its pen and pencil are the brush tool's pens here.
+            A::Brush => const { &[plain(Key::P)] },
+            _ => self.ugurugu_aliases(),
+        }
+    }
+
     fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|action| action.id() == id)
     }
@@ -523,6 +628,8 @@ impl Action {
 /// The keys the user changed, as kept in the settings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcuts {
+    /// What the keys not changed are.
+    set: KeySet,
     /// `None` for an action whose key was cleared.
     changed: BTreeMap<Action, Option<Chord>>,
     /// Actions this version does not have, written back as they were.
@@ -534,7 +641,26 @@ impl Shortcuts {
         self.changed
             .get(&action)
             .copied()
-            .unwrap_or_else(|| action.default_key())
+            .unwrap_or_else(|| action.default_key(self.set))
+    }
+
+    pub fn in_set(set: KeySet) -> Self {
+        Self {
+            set,
+            ..Self::default()
+        }
+    }
+
+    pub fn set(&self) -> KeySet {
+        self.set
+    }
+
+    /// Starts from `set`'s keys, keeping each key the user chose; one that
+    /// is `set`'s own is no longer a change.
+    pub fn choose_set(&mut self, set: KeySet) {
+        self.set = set;
+        self.changed
+            .retain(|&action, key| *key != action.default_key(set));
     }
 
     /// Gives `action` the key `key`, or nothing for `None`. Refuses a key
@@ -546,7 +672,7 @@ impl Shortcuts {
         {
             return Err(holder);
         }
-        if key == action.default_key() {
+        if key == action.default_key(self.set) {
             self.changed.remove(&action);
         } else {
             self.changed.insert(action, key);
@@ -558,13 +684,14 @@ impl Shortcuts {
     /// stay, as the rest of the settings' unknown keys do.
     pub fn restored(&self) -> Self {
         Self {
-            changed: BTreeMap::new(),
             unknown: self.unknown.clone(),
+            ..Self::default()
         }
     }
 
-    pub fn parse(value: &Value) -> Self {
-        let mut shortcuts = Self::default();
+    /// The keys kept in the settings, changed from `set`'s.
+    pub fn parse(value: &Value, set: KeySet) -> Self {
+        let mut shortcuts = Self::in_set(set);
         let Some(object) = value.as_object() else {
             tracing::warn!(%value, "the shortcuts in the settings are not an object");
             return shortcuts;
@@ -579,7 +706,7 @@ impl Shortcuts {
                     shortcuts.changed.insert(action, None);
                 }
                 Some(text) => match Chord::parse(text).filter(|chord| chord.assignable()) {
-                    Some(chord) if Some(chord) != action.default_key() => {
+                    Some(chord) if Some(chord) != action.default_key(set) => {
                         shortcuts.changed.insert(action, Some(chord));
                     }
                     Some(_) => {}
@@ -646,7 +773,7 @@ impl Keymap {
             actions.insert(key, action);
         }
         for &action in Action::ALL {
-            for &alias in action.aliases() {
+            for &alias in action.aliases(shortcuts.set) {
                 actions.entry(alias).or_insert(action);
             }
         }
@@ -705,16 +832,89 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), Action::ALL.len());
-        let keymap = Keymap::default();
-        for &action in Action::ALL {
-            assert_eq!(keymap.key(action), action.default_key(), "{action:?}");
-            assert_eq!(Action::from_id(action.id()), Some(action));
-            for &key in action.default_key().iter().chain(action.aliases()) {
-                assert!(key.assignable(), "{action:?} {}", key.text());
-                assert_eq!(Chord::parse(&key.text()), Some(key), "{action:?}");
-                assert_eq!(keymap.action(key), Some(action), "{}", key.text());
+        for set in KeySet::ALL {
+            let keymap = Keymap::new(&Shortcuts::in_set(set));
+            for &action in Action::ALL {
+                let default = action.default_key(set);
+                assert_eq!(keymap.key(action), default, "{set:?} {action:?}");
+                assert_eq!(Action::from_id(action.id()), Some(action));
+                for &key in default.iter().chain(action.aliases(set)) {
+                    assert!(key.assignable(), "{action:?} {}", key.text());
+                    assert_eq!(Chord::parse(&key.text()), Some(key), "{action:?}");
+                    assert_eq!(keymap.action(key), Some(action), "{set:?} {}", key.text());
+                }
             }
+            assert_eq!(KeySet::from_code(set.code()), Some(set));
         }
+    }
+
+    #[test]
+    fn the_clip_studio_set_has_its_keys_and_leaves_its_other_keys_unused() {
+        let keymap = Keymap::new(&Shortcuts::in_set(KeySet::ClipStudio));
+        for (key, action) in [
+            (plain(Key::M), Some(Action::Select)),
+            (plain(Key::K), Some(Action::MoveLayer)),
+            (plain(Key::H), Some(Action::Hand)),
+            (plain(Key::P), Some(Action::Brush)),
+            (plain(Key::B), Some(Action::Brush)),
+            (ctrl(Key::K), Some(Action::Settings)),
+            (ctrl_alt(Key::Num0), Some(Action::ActualPixels)),
+            (ctrl(Key::Num0), Some(Action::Fit)),
+            (ctrl(Key::E), Some(Action::MergeDown)),
+            (plain(Key::F3), Some(Action::Copy)),
+            (ctrl(Key::Delete), Some(Action::DeleteSelected)),
+            (alt(Key::Backspace), Some(Action::FillSelection)),
+            (shift(Key::F7), Some(Action::InvertSelection)),
+            (ctrl(Key::Semicolon), Some(Action::ZoomIn)),
+            (alt_shift(Key::S), Some(Action::SaveAs)),
+            (ctrl(Key::J), Some(Action::DuplicateLayer)),
+            (plain(Key::O), None),
+            (plain(Key::R), None),
+            (plain(Key::L), None),
+            (plain(Key::Num0), None),
+            (plain(Key::Comma), None),
+            (ctrl(Key::OpenBracket), None),
+            (ctrl(Key::Num1), None),
+            (ctrl_shift(Key::E), None),
+            (ctrl_shift(Key::T), None),
+            (shift(Key::Delete), None),
+        ] {
+            assert_eq!(keymap.action(key), action, "{}", key.text());
+        }
+        assert_eq!(keymap.key(Action::Animate), None);
+        assert_eq!(Keymap::default().key(Action::Hand), None);
+    }
+
+    #[test]
+    fn choosing_a_set_keeps_the_keys_chosen() {
+        let mut shortcuts = Shortcuts::default();
+        shortcuts.assign(Action::Fit, Some(plain(Key::F))).unwrap();
+        shortcuts.assign(Action::Mirror, None).unwrap();
+        shortcuts.assign(Action::ShowLayer, None).unwrap();
+        shortcuts
+            .assign(Action::Select, Some(plain(Key::M)))
+            .unwrap();
+        shortcuts
+            .assign(Action::Brush, Some(plain(Key::H)))
+            .unwrap();
+        shortcuts.choose_set(KeySet::ClipStudio);
+        assert_eq!(shortcuts.set(), KeySet::ClipStudio);
+        assert_eq!(shortcuts.key(Action::Fit), Some(plain(Key::F)));
+        // The Clip Studio keys of the selection tool, and none for the
+        // flipped view and showing a layer: no longer changes.
+        assert_eq!(
+            shortcuts.to_json().unwrap(),
+            serde_json::json!({"fit": "F", "brush": "H"})
+        );
+        let keymap = Keymap::new(&shortcuts);
+        assert_eq!(keymap.action(plain(Key::H)), Some(Action::Brush));
+        assert_eq!(keymap.key(Action::Hand), None);
+        assert_eq!(
+            Shortcuts::parse(&shortcuts.to_json().unwrap(), KeySet::ClipStudio),
+            shortcuts
+        );
+        // The set is restored with the keys.
+        assert_eq!(shortcuts.restored(), Shortcuts::default());
     }
 
     #[test]
@@ -806,7 +1006,10 @@ mod tests {
 
     #[test]
     fn an_action_s_key_wins_over_another_s_alias() {
-        let shortcuts = Shortcuts::parse(&serde_json::json!({"play": "Ctrl+Shift+Z"}));
+        let shortcuts = Shortcuts::parse(
+            &serde_json::json!({"play": "Ctrl+Shift+Z"}),
+            KeySet::Ugurugu,
+        );
         let keymap = Keymap::new(&shortcuts);
         assert_eq!(keymap.action(ctrl_shift(Key::Z)), Some(Action::Animate));
         assert_eq!(keymap.action(ctrl(Key::Y)), Some(Action::Redo));
@@ -828,7 +1031,7 @@ mod tests {
         shortcuts.assign(Action::Undo, Some(ctrl(Key::Z))).unwrap();
         let json = shortcuts.to_json().unwrap();
         assert_eq!(json, serde_json::json!({"fit": "F", "play": ""}));
-        assert_eq!(Shortcuts::parse(&json), shortcuts);
+        assert_eq!(Shortcuts::parse(&json, KeySet::Ugurugu), shortcuts);
         // Back to the default, it is left out again.
         shortcuts
             .assign(Action::Fit, Some(ctrl(Key::Num0)))
@@ -841,14 +1044,17 @@ mod tests {
 
     #[test]
     fn unreadable_keys_fall_back_alone_and_unknown_actions_stay() {
-        let shortcuts = Shortcuts::parse(&serde_json::json!({
+        let shortcuts = Shortcuts::parse(
+            &serde_json::json!({
             "fit": "Ctrl+Nothing",
             "zoomIn": 3,
             "play": "Space",
             "save": "Ctrl+S",
             "brush": "N",
             "morphCanvas": "Ctrl+M",
-        }));
+            }),
+            KeySet::Ugurugu,
+        );
         assert_eq!(shortcuts.key(Action::Fit), Some(ctrl(Key::Num0)));
         assert_eq!(shortcuts.key(Action::ZoomIn), Some(ctrl(Key::Plus)));
         assert_eq!(shortcuts.key(Action::Animate), Some(plain(Key::P)));
@@ -862,15 +1068,17 @@ mod tests {
             serde_json::json!({"morphCanvas": "Ctrl+M"})
         );
         assert_eq!(
-            Shortcuts::parse(&serde_json::json!([1])),
+            Shortcuts::parse(&serde_json::json!([1]), KeySet::Ugurugu),
             Shortcuts::default()
         );
     }
 
     #[test]
     fn a_key_given_twice_by_hand_stays_with_the_first_action() {
-        let shortcuts =
-            Shortcuts::parse(&serde_json::json!({"brush": "Ctrl+N", "eraser": "Ctrl+N"}));
+        let shortcuts = Shortcuts::parse(
+            &serde_json::json!({"brush": "Ctrl+N", "eraser": "Ctrl+N"}),
+            KeySet::Ugurugu,
+        );
         let keymap = Keymap::new(&shortcuts);
         assert_eq!(keymap.action(ctrl(Key::N)), Some(Action::Brush));
         assert_eq!(keymap.key(Action::Eraser), None);
@@ -881,7 +1089,10 @@ mod tests {
     #[test]
     fn a_key_chosen_before_a_new_default_takes_it_stays_chosen() {
         // U, given to the shape tool in 3.1.0, chosen for an action in 3.0.
-        let shortcuts = Shortcuts::parse(&serde_json::json!({"exportToolPreset": "U"}));
+        let shortcuts = Shortcuts::parse(
+            &serde_json::json!({"exportToolPreset": "U"}),
+            KeySet::Ugurugu,
+        );
         let keymap = Keymap::new(&shortcuts);
         assert_eq!(keymap.action(plain(Key::U)), Some(Action::ExportTools));
         assert_eq!(keymap.key(Action::Shape), None);

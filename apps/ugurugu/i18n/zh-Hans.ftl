@@ -637,6 +637,11 @@ settings-shortcut-taken = 此快捷键已分配给 { $action }。
 settings-shortcut-press = 请按键…（Esc 取消）
 settings-shortcut-none = 无
 settings-shortcut-clear = 清除快捷键
+settings-shortcut-set = 默认快捷键
+settings-shortcut-set-hint = 你自己设置的键保持不变。
+settings-shortcut-set-ugurugu = Ugurugu
+settings-shortcut-set-clip-studio = Clip Studio Paint 风格
+canvas-hand = 抓手（按住时）
 
 # Crash records
 crash-title = Ugurugu 意外关闭

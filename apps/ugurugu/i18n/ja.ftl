@@ -637,6 +637,11 @@ settings-shortcut-taken = このショートカットはすでに { $action } �
 settings-shortcut-press = キーを押してください…(Esc: 取り消し)
 settings-shortcut-none = なし
 settings-shortcut-clear = ショートカットを消去
+settings-shortcut-set = 基本のショートカット
+settings-shortcut-set-hint = 自分で設定したキーはそのまま残ります。
+settings-shortcut-set-ugurugu = Ugurugu
+settings-shortcut-set-clip-studio = CLIP STUDIO PAINT風
+canvas-hand = 手のひら(押している間)
 
 # Crash records
 crash-title = Ugurugu が予期せず終了しました

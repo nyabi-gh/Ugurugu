@@ -635,6 +635,11 @@ settings-shortcut-taken | This shortcut is already assigned to %1. | 이 단축�
 settings-shortcut-press | Press a key… (Esc cancels) | 키를 누르세요… (Esc: 취소) | キーを押してください…(Esc: 取り消し) | 请按键…（Esc 取消）
 settings-shortcut-none | None | 없음 | なし | 无
 settings-shortcut-clear | Clear shortcut | 단축키 지우기 | ショートカットを消去 | 清除快捷键
+settings-shortcut-set | Default shortcuts | 기본 단축키 | 基本のショートカット | 默认快捷键
+settings-shortcut-set-hint | Keys you chose yourself stay. | 직접 고른 키는 그대로 남습니다. | 自分で設定したキーはそのまま残ります。 | 你自己设置的键保持不变。
+settings-shortcut-set-ugurugu | Ugurugu | Ugurugu | Ugurugu | Ugurugu
+settings-shortcut-set-clip-studio | Like Clip Studio Paint | 클립 스튜디오 페인트 방식 | CLIP STUDIO PAINT風 | Clip Studio Paint 风格
+canvas-hand | Hand (while held) | 손 도구(누르는 동안) | 手のひら(押している間) | 抓手（按住时）
 
 # Crash records
 crash-title | Ugurugu closed unexpectedly | Ugurugu가 예기치 않게 종료됨 | Ugurugu が予期せず終了しました | Ugurugu 意外关闭

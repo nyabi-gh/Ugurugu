@@ -25,7 +25,7 @@ use ugu_core::document::limits;
 use ugu_session::Tools;
 
 use crate::layout::Layout;
-use crate::shortcuts::Shortcuts;
+use crate::shortcuts::{KeySet, Shortcuts};
 use ugu_platform::placement::Placement;
 
 mod mine;
@@ -261,9 +261,19 @@ impl Settings {
         if let Some(value) = object.remove("gradients") {
             settings.tools.gradients = tools::parse_gradients(&value);
         }
-        if let Some(value) = object.remove("shortcuts") {
-            settings.shortcuts = Shortcuts::parse(&value);
-        }
+        let set = take(&mut object, "shortcutSet", string)
+            .and_then(|code| {
+                let set = KeySet::from_code(&code);
+                if set.is_none() {
+                    tracing::warn!(code, "unknown shortcut set in the settings");
+                }
+                set
+            })
+            .unwrap_or_default();
+        settings.shortcuts = match object.remove("shortcuts") {
+            Some(value) => Shortcuts::parse(&value, set),
+            None => Shortcuts::in_set(set),
+        };
         if let Some(value) = object.remove("panels") {
             settings.layout = Layout::parse(&value);
         }
@@ -350,6 +360,9 @@ impl Settings {
                 "gradients".to_owned(),
                 tools::gradients_to_json(&self.tools.gradients),
             );
+        }
+        if self.shortcuts.set() != KeySet::default() {
+            object.insert("shortcutSet".to_owned(), self.shortcuts.set().code().into());
         }
         if let Some(shortcuts) = self.shortcuts.to_json() {
             object.insert("shortcuts".to_owned(), shortcuts);
@@ -860,7 +873,7 @@ mod tests {
                 tools
             },
             shortcuts: {
-                let mut shortcuts = Shortcuts::default();
+                let mut shortcuts = Shortcuts::in_set(KeySet::ClipStudio);
                 let fit = crate::shortcuts::Chord::parse("F").unwrap();
                 shortcuts
                     .assign(crate::shortcuts::Action::Fit, Some(fit))
@@ -918,6 +931,24 @@ mod tests {
         assert!(text.contains("\"format\": \"ugurugu.settings\""), "{text}");
         assert!(text.contains("\"accent\": \"#12abef\""), "{text}");
         assert!(text.contains("\"fit\": \"F\""), "{text}");
+        assert!(
+            text.contains("\"shortcutSet\": \"clipStudioPaint\""),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn keys_are_read_as_changes_from_the_set_kept_with_them() {
+        use crate::shortcuts::{Action, Chord};
+        let settings =
+            Settings::parse(r#"{"shortcutSet": "clipStudioPaint", "shortcuts": {"lasso": "M"}}"#);
+        assert_eq!(settings.shortcuts.set(), KeySet::ClipStudio);
+        assert_eq!(settings.shortcuts.to_json(), None);
+        assert_eq!(settings.shortcuts.key(Action::Hand), Chord::parse("H"));
+        // A set this version does not know starts from Ugurugu's keys.
+        let settings = Settings::parse(r#"{"shortcutSet": "paintOfTheFuture"}"#);
+        assert_eq!(settings.shortcuts, Shortcuts::default());
+        assert!(!settings.to_json().contains("shortcutSet"));
     }
 
     #[test]

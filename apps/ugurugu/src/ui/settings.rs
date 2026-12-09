@@ -12,7 +12,7 @@ use crate::files::Files;
 use crate::i18n::{tr, tr_with};
 use crate::icons::Glyph;
 use crate::settings::{Language, Settings, Store};
-use crate::shortcuts::{Action, Chord, Keymap};
+use crate::shortcuts::{Action, Chord, KeySet, Keymap};
 use crate::theme;
 use crate::widgets;
 
@@ -633,6 +633,8 @@ fn shortcuts_header(
                 });
         }
     }
+    key_set(ui, dialog, settings);
+    ui.add_space(theme::space::S);
     ui.add(
         egui::TextEdit::singleline(&mut dialog.search)
             .hint_text(tr("settings-shortcuts-search"))
@@ -659,6 +661,49 @@ fn shortcuts_header(
         ui.colored_label(theme::accent_ink(), refusal);
     }
     ui.add_space(theme::space::S);
+}
+
+fn key_set_name(set: KeySet) -> &'static str {
+    tr(match set {
+        KeySet::Ugurugu => "settings-shortcut-set-ugurugu",
+        KeySet::ClipStudio => "settings-shortcut-set-clip-studio",
+    })
+}
+
+/// Which keys the actions start with; the keys chosen stay.
+fn key_set(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
+    let mut set = settings.shortcuts.set();
+    widgets::card(ui, |ui| {
+        widgets::setting_row(
+            ui,
+            true,
+            tr("settings-shortcut-set"),
+            Some(tr("settings-shortcut-set-hint")),
+            |ui| {
+                egui::ComboBox::from_id_salt("settings shortcut set")
+                    .selected_text(key_set_name(set))
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for each in KeySet::ALL {
+                            widgets::choice(ui, &mut set, each, key_set_name(each));
+                        }
+                    })
+                    .response
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::ComboBox,
+                            true,
+                            tr("settings-shortcut-set"),
+                        )
+                    });
+            },
+        );
+    });
+    if set != settings.shortcuts.set() {
+        settings.shortcuts.choose_set(set);
+        dialog.capturing = None;
+        dialog.refusal = None;
+    }
 }
 
 /// Every action matching the search with its key, a field that waits for a
