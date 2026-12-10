@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability reports
+    url: https://github.com/nyabi-gh/Ugurugu/security/advisories/new
+    about: Report security vulnerabilities privately.

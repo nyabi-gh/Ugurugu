@@ -1262,7 +1262,7 @@ Step 'Fade narrows a stroke and ends it' {
     Set-Field $process $words['stroke-fade-name'] '300'
     Start-Sleep -Milliseconds 300
     # The Sandbox puts the pointer back where it was a move ago about twice
-    # a second (docs/rust/evidence.md section 142). A stroke that went back
+    # a second (docs/rust/evidence-log.md section 142). A stroke that went back
     # is longer than it looks, and its fade ends early, so the stroke is
     # read back as it was stored and drawn again until none got in. Drawn in
     # 13 moves, it takes less time than there is between two of them.
@@ -2428,7 +2428,7 @@ Step 'A wide brush keeps up with the pointer' {
         Remove-Item -Force (Join-Path $env:TEMP 'gui-settings.json') -ErrorAction SilentlyContinue
         # What the Sandbox was busy with while this step ran, and the app's
         # own frame and pen-up times: late in a full run the step is several
-        # times slower than alone (docs/rust/evidence.md section 143), and the
+        # times slower than alone (docs/rust/evidence-log.md section 143), and the
         # app keeps only its last few logs.
         $busyBefore = Get-ProcessSeconds
         $freeBefore = Get-FreeMegabytes
@@ -2455,7 +2455,7 @@ Step 'A wide brush keeps up with the pointer' {
         }
         # The window shows the new canvas once it has been drawn, which takes
         # longer the busier the Sandbox is: 1 s was not enough late in a full
-        # run (docs/rust/evidence.md section 143).
+        # run (docs/rust/evidence-log.md section 143).
         $clock = [Diagnostics.Stopwatch]::StartNew()
         do {
             Start-Sleep -Milliseconds 500

@@ -12,8 +12,8 @@ decisions.md 파일·형식·가져오기의 `.ugu` 가져오기 첫 단계다. 
 | `activeLayerId` | 세션의 현재 레이어 | 문서에는 넣지 않음 |
 | paint / erase 획 | `Store.strokes` + `Op::Paint` / `Op::Erase` | `points[[x,y,p]]`(p 기본 1), color, width, seed(10진 u64), brush 필드 1:1(범위는 `brush_in_range`가 2.2.13과 같음) |
 | `clipMaskId`(Gray8) ∩ `visibilityClip` | 1bit `Mask` | 128 이상을 켬으로(2.2.13 `materializedVisibilityMask`와 같은 계산). (마스크, 사각형) 쌍마다 하나 |
-| fill + `fillCoverageId` | `Op::Fill{coverage, color, antialias, clip}` | 비트 배치가 같아 그대로 복사. 칠 규칙은 ADR 2절에서 이미 같게 옮김 |
-| fill + `fillMaskId`(schema 5 얼린 채우기, Gray8) | `Op::Fill` | 128 이상을 비트로, antialias는 켬으로 고정(2.2.13은 이 경우 가장자리를 건너뛰지 않음) |
+| fill + `fillCoverageId` | `Op::Fill { coverage, color, antialias, clip, behind: false, pattern: None }` | 비트 배치가 같아 그대로 복사. 칠 규칙은 ADR 2절에서 이미 같게 옮김 |
+| fill + `fillMaskId`(schema 5 얼린 채우기, Gray8) | 같은 `Op::Fill`(`behind: false`, `pattern: None`) | 128 이상을 비트로, antialias는 켬으로 고정(2.2.13은 이 경우 가장자리를 건너뛰지 않음) |
 | image `{assetId, transform, sampling}` + `rasterAssets` | `Op::PlaceImage` + PNG 자산 | qCompress straight RGBA를 풀어 `import::from_rgba`로 PNG, id 다시 매김 |
 | `pixelSelection{clearSource, drawDestination}` | `TransformSelection{keep_source}` / `ClearSelection` | (참,참)→keep_source=false, (거짓,참)→true, (참,거짓)→ClearSelection |
 | QTransform 9개 | `Affine` 6개 | `[m11,m21,m31,m12,m22,m32]`. m13·m23≈0, m33≈1이 아니면 거절(2.2.13도 무효) |
@@ -40,7 +40,7 @@ decisions.md 파일·형식·가져오기의 `.ugu` 가져오기 첫 단계다. 
 
 - `tests/fixtures/ugu13`의 6개(`motion`·`fill`·`edit`·`depth`, 거절용 `procedural`·`reframe-in-section`, 각각 `.manifest.json` 포함)를 2.2.13 생성기(C++ 앱을 지운 `051a15e`의 부모에 있는 `tools/FixtureGenerator.cpp`, 실행 파일 `ugurugu_fixture_generator`)로 만들었다. 처음 생성기에 없던 fill, 자르기·리사이즈, 병합 경계, 레이어 모션, smooth·stepped·broken, reference, clip 마스크, ClearSelection·keep_source, legacy fillMask, procedural fill이 모두 들어 있다. procedural fill 예는 `.wagle`을 2.2.13에서 다시 저장하는 대신 생성기가 coverage 없는 fill을 직접 쓴다(2.2.13 serializer가 그대로 저장하고 연다).
 - `examples/kimcozo_service.ugu`(실제 schema 13 파일, 레이어 7, paint 185, erase 14, fill 52, 선택 이동 2)는 **저장소에 없다.** 이 PC에만 있고 `.git/info/exclude`로 빠져 있다. 자동 시험은 쓰지 않으며, evidence.md 25절의 수동 비교에만 썼다.
-- 프레임 비교: 생성기의 `frames` 명령이 2.2.13 정확 렌더로 모든 프레임을 PNG로 쓰고 `ugu-doc compare`가 3.0 가져오기 렌더와 비교한다. CI는 이 비교를 돌리지 않는다([backlog.md](backlog.md) B3-37). C++ 2.x는 더 유지하지 않으므로 fixture나 기준 프레임을 새로 만들려면 태그 `v2.2.13`의 소스로 생성기를 빌드한다.
+- 프레임 비교: 생성기의 `frames` 명령이 2.2.13 정확 렌더로 모든 프레임을 PNG로 쓰고 `ugu-doc compare`가 3.0 가져오기 렌더와 비교한다. CI는 이 비교를 돌리지 않는다([backlog.md](backlog.md) B3-37). C++ 2.x는 더 유지하지 않으므로 fixture나 기준 프레임을 새로 만들려면 `051a15e^`의 소스로 생성기를 빌드한다.
 
 ## 4. 구현과 결과 (2026-10-11)
 

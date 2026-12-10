@@ -77,10 +77,12 @@
 생겼는지 적어 주세요. **설정 → 정보**의 진단 정보와 로그를 함께 붙여 주시면
 빨리 고칠 수 있습니다.
 
+보안 문제는 [SECURITY.md](SECURITY.md)에 따라 비공개로 제보해 주세요.
+
 ## 크레딧과 라이선스
 
 - App icon artwork by seuppi
 
 Copyright (C) 2026 Nyabi (nyabi-gh). [GPL-3.0-or-later](LICENSE)로 배포합니다.
-소스 빌드는 [BUILDING.md](BUILDING.md)를 보세요. 사용한 글꼴과 라이브러리의
-고지는 앱과 함께 설치되는 `THIRD_PARTY_NOTICES.txt`에 있습니다.
+소스 빌드는 [BUILDING.md](BUILDING.md), 기여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)를 보세요.
+사용한 글꼴과 라이브러리의 고지는 앱과 함께 설치되는 `THIRD_PARTY_NOTICES.txt`에 있습니다.

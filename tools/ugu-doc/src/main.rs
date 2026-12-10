@@ -15,6 +15,8 @@
 //! - `ugu-doc bench <file.ugurugu> [rounds]`: times reading and saving it.
 //! - `ugu-doc render <file.ugurugu> [threads [tile]]`: times drawing every frame, by
 //!   stage, and editing splits, with the peak working set.
+//! - `ugu-doc wide <edge> <brush> <width> <strokes>`: times rendering one layer
+//!   of full-pressure strokes on a square canvas on 8 threads without saving.
 //! - `ugu-doc pen-only <in.ugurugu> <out.ugurugu>`: makes brushes pens, keeping
 //!   everything else, to tell what brushes cost from the rest.
 //! - `ugu-doc outline <in.ugurugu> <out.ugurugu> <one|all> <width>`: gives the
@@ -30,11 +32,15 @@
 //!   does each frame.
 //! - `ugu-doc outline-live <file.ugurugu> <line|air> <samples per frame>`: what
 //!   drawing on the layer with the most operations costs per frame.
+//! - `ugu-doc live <file.ugurugu|edge> <brush> <width> <samples per frame>`:
+//!   times drawing and finishing a full-pressure stroke on a file or blank square canvas.
 //! - `ugu-doc gaps <brush id>`: draws rings with an opening with that brush
 //!   and tells which close gaps setting keeps a fill in them
 //!   (docs/rust/evidence.md section 137).
 //! - `ugu-doc fade <in.ugurugu> <out.ugurugu> <length>`: gives every stroke
 //!   that can fade that fade length, to measure what the fade costs.
+//! - `ugu-doc pattern <in.ugurugu> <out.ugurugu>`: assigns built-in patterns to
+//!   strokes and fills, cycling through the presets, then saves the document.
 //! - `ugu-doc tip <in.ugurugu> <out.ugurugu> <angle> <follow>`: gives every
 //!   airbrush stroke a 128-pixel image tip turned by `angle` degrees, and by
 //!   the stroke's direction when `follow` is `true`, keeping its dabs, to
@@ -48,9 +54,11 @@
 //!   folder of `cels` copies, to measure what keys and cels cost to draw.
 //! - `ugu-doc cd-only <entries> <out.ugurugu>`: writes a ZIP that is only a
 //!   central directory of that many empty entries, to measure what reading
-//!   a directory costs before its entries are counted (evidence section 65).
+//!   a directory costs before its entries are counted (docs/rust/evidence.md section 65).
 //! - `ugu-doc readmem <file>`: reads a document as the app does and prints
 //!   how long it took, the outcome and the peak working set.
+//! - `ugu-doc insert <image>`: times decoding an image for insertion into a
+//!   1024×768 canvas and prints the decoded size and peak working set.
 //! - `ugu-doc onion <file.ugurugu> <threads>`: times the onion skin of the
 //!   first animation folder on every frame, the frame before and after each
 //!   drawn alone as the app draws them.
@@ -77,6 +85,8 @@
 //!   frame as the app does, drawing on that many threads (8 if not given)
 //!   while the frames before are shrunk and their colours taken, and prints
 //!   the time of each pass and the peak working set.
+//! - `ugu-doc webp <file.ugurugu> <out.webp> <percent> [threads]`: exports
+//!   animated WebP in parallel encoding runs and prints timings and peak memory.
 //! - `ugu-doc compare <file.ugu> <frames> [diffs]`: imports a 2.2.13 project
 //!   and compares every frame with `frame-NN.png` in `frames`, written by
 //!   `ugurugu_fixture_generator frames` (docs/rust/ugu-import.md); `diffs`

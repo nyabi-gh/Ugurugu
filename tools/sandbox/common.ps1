@@ -3,7 +3,7 @@
 
 <#
 .SYNOPSIS
-Helpers shared by the Windows Sandbox runs (accept.ps1, alongside.ps1).
+Helpers shared by the Windows Sandbox runs (accept.ps1, alongside.ps1, gui.ps1, pointer.ps1).
 
 .DESCRIPTION
 Dot-sourced after the caller sets $title, $out, $results, $installRoot and

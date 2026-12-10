@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a problem in Ugurugu (버그 제보 / 不具合報告).
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Ugurugu version
+      placeholder: e.g. 3.8.4
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: e.g. Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: input-device
+    attributes:
+      label: Input device
+      placeholder: Mouse, trackpad, or pen tablet (model if known)
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened and how can we reproduce it?
+      description: Tell us what you did, what you expected, and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic info and logs
+      description: If available, paste the diagnostic info and attach the logs from Settings → About (설정 → 정보 / 設定 → 情報).

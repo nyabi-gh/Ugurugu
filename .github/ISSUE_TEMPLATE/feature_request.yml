@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest an improvement to Ugurugu (기능 제안 / 機能の提案).
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do?
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: How would it help your workflow?
+    validations:
+      required: true

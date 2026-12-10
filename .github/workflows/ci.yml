@@ -64,8 +64,8 @@ jobs:
           else
             while IFS= read -r path; do
               case "$path" in
-                docs/*|release-notes/*|README*.md|CONTRIBUTING.md|SECURITY.md|BUILDING.md|AGENTS.md|CLAUDE.md|tools/sandbox/*|tools/check_docs.py) ;;
-                apps/*|crates/*|tools/latency-probe/*|tools/render-bench/*|tools/ugu-doc/*|tools/ime_probe.py|tools/baseline_probe.py|tools/display_scale.py|tools/uia_probe.ps1|tools/native_deps.py|tools/package_*.ps1|tools/third_party_notices.py|Cargo.toml|Cargo.lock|rust-toolchain.toml|deny.toml|about.toml|.cargo/*)
+                docs/*|release-notes/*|README*.md|CONTRIBUTING.md|SECURITY.md|BUILDING.md|AGENTS.md|CLAUDE.md|tools/sandbox/*|tools/check_docs.py|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|third_party/README.md|tools/strings_to_ftl.py) ;;
+                apps/*|crates/*|tools/latency-probe/*|tools/render-bench/*|tools/ugu-doc/*|tools/ime_probe.py|tools/baseline_probe.py|tools/display_scale.py|tools/uia_probe.ps1|tools/native_deps.py|tools/package_*.ps1|tools/third_party_notices.py|tools/package_unix.py|tools/package_smoke_unix.py|tools/macos_app.py|tools/linux_desktop.py|resources/*|tests/fixtures/ugu13/*|third_party/fearless_simd/*|LICENSE|Cargo.toml|Cargo.lock|rust-toolchain.toml|deny.toml|about.toml|.cargo/*)
                   rust=true ;;
                 # Everything else may reach the app or its checks.
                 *)

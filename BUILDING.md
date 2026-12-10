@@ -17,7 +17,7 @@ Ugurugu 3 is written in Rust.
   files, and the third-party notices the package includes
 - [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.18.9 for the
   dependency check: `cargo install cargo-deny --version 0.18.9 --locked`
-- To make the installer: the [.NET SDK](https://dotnet.microsoft.com/download),
+- To make the installer: the [.NET 10 SDK](https://dotnet.microsoft.com/download),
   which installs `vpk`, and cargo-about (see Package)
 - To change `.github/scripts/`: [Node.js](https://nodejs.org/), which runs
   the download badge test
@@ -45,8 +45,8 @@ badge test (`node --test
 .github/scripts/update-download-badge.test.js`), checks that the `.ftl` files
 are what `tools/strings_to_ftl.py` makes, and checks that the workspace
 version has release notes in `release-notes/<version>.en.md`. The others run
-only when something other than documents changed (the paths are listed in
-the "Detect changes" job), side by side: "Format and dependencies" on Ubuntu,
+only when "Detect changes" finds changes outside its static-only path list
+or has no comparison base. They run side by side: "Format and dependencies" on Ubuntu,
 "Rust Windows tests", "Rust Windows release tests" and "Windows package"
 on Windows, "Rust macOS tests" and "Rust Linux tests", which run the
 same clippy and debug tests there, and "macOS package" and "Linux
@@ -76,15 +76,15 @@ the whole `cargo deny --locked check`, and also:
 
 ```powershell
 python -X utf8 tools/check_docs.py
-python -X utf8 tools/strings_to_ftl.py; git diff --exit-code apps/ugurugu/i18n
+python -X utf8 tools/strings_to_ftl.py
+git status --porcelain -- apps/ugurugu/i18n
 ```
 
 `tools/native_deps.py` fails when a crate the app links on Windows, macOS
 or Linux builds or links native code that is not on that OS's approved
-list. `tools/check_docs.py` fails
-when a document links to a file that is not in the tree, or names a backlog
-ID that `docs/rust/backlog.md` has no row for. The last line fails when the
-`.ftl` files are not what `strings.txt` makes.
+list. `tools/check_docs.py` checks relative Markdown links and anchors,
+backlog IDs, and evidence section references. The `git status` command must
+print nothing after regeneration; it also shows any untracked `.ftl` files.
 
 On macOS, `cargo test` also runs `crates/ugu-platform/tests/dialog_owner.rs`
 on the main thread, without the test harness: it makes a window and briefly
@@ -171,7 +171,10 @@ Releases include a Linux version from 3.6.3. It builds on x86_64 Linux
 (releases target glibc 2.35 or later) with [rustup](https://rustup.rs/), a C compiler,
 `pkg-config`, the `fontconfig` development files (`libfontconfig-dev` on
 Debian and Ubuntu, `fontconfig-devel` on Fedora), and Python 3. The checks
-are the ones above, with `python3` for `python`.
+are the ones above, with `python3` for `python`. Running `cargo test` also
+needs a Vulkan driver (on Debian and Ubuntu, `mesa-vulkan-drivers` provides
+lavapipe if no hardware Vulkan GPU is available) and fallback fonts
+(`fonts-noto-core`, `fonts-noto-cjk`, and `fonts-dejavu-core` in CI).
 
 ```sh
 cargo build --package ugurugu --release --locked
@@ -197,8 +200,9 @@ carries the X11 and keyboard libraries that not every system has, copied
 from the build system (`LINUX_LIBRARIES` in `tools/package_unix.py`), so
 that system needs them installed (`libxcursor1`, `libxi6`,
 `libxkbcommon-x11-0`). `vpk` needs .NET 10 and `mksquashfs`
-(`squashfs-tools`); the smoke run needs an X server (`xvfb-run`) and checks
-that the run took those libraries from the package:
+(`squashfs-tools`). The smoke run needs `libxrandr2`, a Vulkan driver
+(`mesa-vulkan-drivers` in CI), and an X server (`xvfb-run`). It checks that
+the app loaded the bundled libraries from the package:
 
 ```sh
 python3 tools/package_unix.py linux target/release/ugurugu artifacts

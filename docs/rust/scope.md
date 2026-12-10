@@ -17,7 +17,7 @@
 
 두 모니터가 서로 다른 GPU에 연결돼 있어, 모니터를 옮길 때의 DPI 변경과 다른 어댑터로 넘어가는 경우를 이 PC에서 시험한다. 앱은 어댑터를 고를 수 없어 Intel iGPU로는 시험하지 못했다. 깨끗한 설치·합성 펜·터치 시험은 이 PC의 Windows Sandbox에서 한다.
 
-macOS는 Apple M4 Mac에서 개발·측정하고(evidence.md 97절부터), Linux는 기여자의 Ryzen 9 5900X·Radeon RX 7900 XTX·KDE Plasma Wayland에서 확인했다(evidence.md 125절).
+macOS는 Apple M4 Mac에서 개발·측정하고(첫 결과는 evidence-log.md 97절, fixture 비교는 evidence.md 101절), Linux는 기여자의 Ryzen 9 5900X·Radeon RX 7900 XTX·KDE Plasma Wayland에서 확인했다(evidence.md 125절).
 
 ## 2. 펜·터치 없이 진행하는 방식
 

@@ -20,7 +20,7 @@ Draw a line and it comes alive, wriggling like hand-drawn animation.
 Save your moving drawings as GIF or WebP and share them anywhere.
 
 > [!NOTE]
-> The macOS and Linux versions are new in 3.6.3 and have not been tried much with real pen tablets yet; please tell us if something looks wrong.
+> The macOS and Linux versions were introduced in 3.6.3 and have not been tried much with real pen tablets yet; please tell us if something looks wrong.
 > `.ugu` files saved in 2.1.0 or later open in Ugurugu 3. Save older ones again in [2.2.13](https://github.com/nyabi-gh/Ugurugu/releases/tag/v2.2.13) first.
 
 ## Download
@@ -77,10 +77,13 @@ Tell us what you were doing and what happened in a
 [GitHub issue](https://github.com/nyabi-gh/Ugurugu/issues). Attaching the
 diagnostic info and logs from **Settings → About** helps us fix it quickly.
 
+Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
 ## Credits and license
 
 - App icon artwork by seuppi
 
 Copyright (C) 2026 Nyabi (nyabi-gh). Released under [GPL-3.0-or-later](LICENSE).
-See [BUILDING.md](BUILDING.md) to build from source. The notices for the fonts
+See [BUILDING.md](BUILDING.md) to build from source and
+[CONTRIBUTING.md](CONTRIBUTING.md) to contribute. The notices for the fonts
 and libraries used are in `THIRD_PARTY_NOTICES.txt`, installed with the app.

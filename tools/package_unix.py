@@ -11,9 +11,10 @@ The package ID is Ugurugu3 on every OS; the channel is the runtime, so each
 OS and architecture has its own list in the one update feed. Velopack adds
 its updater to the macOS bundle and signs it all again, so the signature
 covers what ships; the bundle then goes into a disk image. Without
-`--sign-identity` both are signed ad hoc; with a Developer ID and
-`--notary-profile` (a `xcrun notarytool store-credentials` profile) Velopack
-notarizes the bundle and this script the disk image
+`--sign-identity` the bundle is signed ad hoc and the disk image is unsigned.
+With a Developer ID and `--notary-profile` (a `xcrun notarytool
+store-credentials` profile), Velopack notarizes the bundle and this script
+notarizes the disk image
 (docs/rust/decisions.md section 10).
 `--version` and `--release-notes` make a later version of the same build,
 for trying an update from a local feed (`UGURUGU_UPDATE_FEED`).

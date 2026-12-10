@@ -77,10 +77,13 @@
 起きたかを書いてください。**設定 → 情報** の診断情報とログを添えていただくと、
 早く直せます。
 
+セキュリティ上の問題は [SECURITY.md](SECURITY.md) に従って非公開で報告してください。
+
 ## クレジットとライセンス
 
 - App icon artwork by seuppi
 
 Copyright (C) 2026 Nyabi (nyabi-gh). [GPL-3.0-or-later](LICENSE) で配布しています。
-ソースからのビルドは [BUILDING.md](BUILDING.md) をご覧ください。使用しているフォントと
+ソースからのビルドは [BUILDING.md](BUILDING.md)、貢献の手順は
+[CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。使用しているフォントと
 ライブラリの通知は、アプリと一緒にインストールされる `THIRD_PARTY_NOTICES.txt` にあります。
