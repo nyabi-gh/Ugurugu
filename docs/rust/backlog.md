@@ -226,6 +226,7 @@
 
 | ID | 항목 | 왜·영향 | 어디 | 출처 |
 |---|---|---|---|---|
+| B3-251 | Linux 대칭자 미리보기 시험 실패 | `78d80d10`의 [Linux CI](https://github.com/nyabi-gh/Ugurugu/actions/runs/48980161510/job/150650916735)에서 펜을 떼기 전 (35, 65)가 빈 화면과 같은 흰색이었다. Windows 디버그 바이너리로 이 시험만 30회 실행했을 때는 모두 통과했다. Linux에서 복제 획의 좌표, 그린 범위와 화면 반영을 나눠 확인한다. 원인은 미확인이다. | `apps/ugurugu/src/canvas.rs` `the_symmetry_rulers_strokes_show_as_they_go_and_end_as_the_export_draws_them` | 2026-12-12 PR #278 |
 | B3-69 | WARP 지연의 원인을 나누지 못함 | WARP에서 입력이 60~75ms 늦게 보이고 단계 20~32%가 합쳐진다. 렌더 시간인지 합성 대기인지 나누지 않았다 | `crates/ugu-render/src/gpu.rs` | evidence.md 장치 손실·TDR·WARP |
 | B3-70 | ② 8 작업자에서 30fps 미달 | 8스레드 프레임 ② 42~49ms, ②p 35.4~35.6ms(evidence.md 13·14절). 사용자가 받아들였지만 목표는 열려 있다(decisions.md 1절). 다음 수단은 인코드·래스터 일 줄이기(가설) | `crates/ugu-render/src/document.rs` | evidence.md 작업자 수와 레이어 배분 |
 | B3-71 | CPU 제조사가 다를 때 픽셀 동일성 | Windows Intel(UCRT, 104절), macOS Apple M4(FMA를 뺀 NEON, macOS `libm`, 101·115절), Linux AMD Ryzen 9 5900X(Zen 3 SSE4.2, glibc 2.44 `libm`, 125절) 세 조합에서 fixture ①~⑤의 생성 바이트와 8스레드 렌더 digest가 모두 같았다. 남은 가설: `f64` `sin`·`cos`·`hypot`은 다른 `libm` 판이나 FMA3 분기에 따라 1ulp 달라질 수 있다(`dab.rs` 스프레이, `stroke.rs`, `ugu-core`의 `motion.rs`). 한 PC 안의 미리보기·최종 동일성과는 무관 | `crates/ugu-render`, `crates/ugu-core/src/motion.rs` | evidence.md 렌더러·101·104·115·125절 |
