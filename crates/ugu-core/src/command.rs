@@ -64,30 +64,40 @@ pub fn draw(
     ]
 }
 
-fn collect_sources(doc: &Document, layers: &[Layer], marked: bool, seeds: &mut Vec<u64>) {
-    fn ink(doc: &Document, ops: &[Op], seeds: &mut Vec<u64>) {
-        for op in ops {
-            match op {
-                Op::Paint { stroke, .. } => {
-                    if let Some(line) = doc.store.strokes.get(stroke)
-                        && line.brush.engine == crate::store::BrushEngine::Line
-                        && line.color.0[3] != 0
-                    {
-                        seeds.push(line.seed);
-                    }
-                }
-                Op::Isolated(section) => ink(doc, &section.ops, seeds),
-                _ => {}
-            }
-        }
-    }
+fn collect_sources(
+    doc: &Document,
+    layers: &[Layer],
+    owner: LayerId,
+    marked: bool,
+    out: &mut Vec<ops::InkRange>,
+) {
     for layer in layers
         .iter()
         .filter(|layer| layer.visible && layer.opacity() > 0.)
     {
         match &layer.kind {
-            LayerKind::Group(group) => collect_sources(doc, &group.children, marked, seeds),
-            LayerKind::Paint(paint) if !marked || layer.reference => ink(doc, &paint.ops, seeds),
+            LayerKind::Group(group) => collect_sources(doc, &group.children, owner, marked, out),
+            LayerKind::Paint(paint) if !marked || layer.reference => {
+                let mut count = 0;
+                let mut last = None;
+                ops::visit_ink(&paint.ops, &mut |id| {
+                    count += 1;
+                    if let Some(line) = doc.store.strokes.get(&id)
+                        && line.brush.engine == crate::store::BrushEngine::Line
+                        && line.color.0[3] != 0
+                    {
+                        last = Some((count, line.seed));
+                    }
+                });
+                if let Some((end, last_seed)) = last {
+                    out.push(ops::InkRange {
+                        layer: (layer.id != owner).then_some(layer.id),
+                        start: 0,
+                        end,
+                        last_seed,
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -129,13 +139,11 @@ pub fn fill_with_motion(
     let follow = match follow {
         Some(mode @ (FillMotion::Visible | FillMotion::Marked)) => {
             let marked = mode == FillMotion::Marked;
-            let mut seeds = Vec::new();
-            collect_sources(document, &document.layers, marked, &mut seeds);
-            seeds.sort_unstable();
-            seeds.dedup();
-            (!seeds.is_empty()).then(|| FillMotion::Sources {
+            let mut ink = Vec::new();
+            collect_sources(document, &document.layers, layer, marked, &mut ink);
+            (!ink.is_empty()).then(|| FillMotion::Ranges {
                 marked,
-                seeds: seeds.into(),
+                ink: ink.into(),
             })
         }
         other => other,
@@ -850,6 +858,59 @@ pub fn update_layer(
     Ok(vec![Change::ReplaceLayer(layer)])
 }
 
+struct MergeInk {
+    lower: LayerId,
+    upper: LayerId,
+    offset: u32,
+}
+
+impl MergeInk {
+    fn update(&self, ops: &mut [Op], owner: LayerId) -> bool {
+        let mut changed = false;
+        let local = owner == self.lower || owner == self.upper;
+        for op in ops {
+            match op {
+                Op::Isolated(section) => changed |= self.update(&mut section.ops, owner),
+                Op::Fill {
+                    follow: Some(ops::FillMotion::Ranges { ink, .. }),
+                    ..
+                } => {
+                    for range in std::sync::Arc::make_mut(ink) {
+                        let id = range.layer.unwrap_or(owner);
+                        if id == self.upper {
+                            range.start = range.start.saturating_add(self.offset);
+                            range.end = range.end.saturating_add(self.offset);
+                        } else if id != self.lower || !local {
+                            continue;
+                        }
+                        range.layer = (!local).then_some(self.lower);
+                        changed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+
+    fn dependents(&self, layers: &[Layer], changes: &mut Vec<Change>) {
+        for layer in layers {
+            match &layer.kind {
+                LayerKind::Group(group) => self.dependents(&group.children, changes),
+                LayerKind::Paint(_) if layer.id != self.upper && layer.id != self.lower => {
+                    let mut copy = layer.clone();
+                    if let LayerKind::Paint(p) = &mut copy.kind
+                        && self.update(&mut p.ops, layer.id)
+                    {
+                        changes.push(Change::ReplaceLayer(copy));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Merges `above` into the paint layer right below it in the same group,
 /// keeping every frame's appearance (ADR section 3). The merged layer keeps
 /// the lower layer's id and name.
@@ -909,8 +970,20 @@ pub fn merge_down(document: &Document, above: LayerId) -> Result<Vec<Change>, Ed
         around = document.position(group).and_then(|(parent, _)| parent);
     }
     let all = MaskId(free_mask_ids(&document.store).take());
-    let merged =
-        ops::merge_down(lower_paint, upper_paint, all, document.pixel).map_err(EditError::Merge)?;
+    // Paint order survives a merge, even when one side becomes a section.
+    // Rebase both local and external fill references in the same undo step.
+    let mut offset = 0;
+    ops::visit_ink(&lower_paint.ops, &mut |_| offset += 1);
+    let remap = MergeInk {
+        lower: lower.id,
+        upper: above,
+        offset,
+    };
+    let mut bottom = lower_paint.clone();
+    let mut top = upper_paint.clone();
+    remap.update(&mut bottom.ops, lower.id);
+    remap.update(&mut top.ops, above);
+    let merged = ops::merge_down(&bottom, &top, all, document.pixel).map_err(EditError::Merge)?;
     let mut merged_layer = lower.clone();
     merged_layer.kind = LayerKind::Paint(merged);
     let mut changes = Vec::new();
@@ -921,6 +994,7 @@ pub fn merge_down(document: &Document, above: LayerId) -> Result<Vec<Change>, Ed
             .clone();
         changes.push(Change::InsertMask(all, whole));
     }
+    remap.dependents(&document.layers, &mut changes);
     changes.extend([
         Change::ReplaceLayer(merged_layer),
         Change::RemoveLayer(above),

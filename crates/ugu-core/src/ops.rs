@@ -190,6 +190,26 @@ impl Wobble {
     }
 }
 
+/// Paint operations in drawing order, including those inside merged sections.
+/// A local reference follows the owning layer through duplicate and paste.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InkRange {
+    pub layer: Option<crate::document::LayerId>,
+    pub start: u32,
+    pub end: u32,
+    pub last_seed: u64,
+}
+
+pub fn visit_ink(ops: &[Op], visit: &mut impl FnMut(StrokeId)) {
+    for op in ops {
+        match op {
+            Op::Paint { stroke, .. } => visit(*stroke),
+            Op::Isolated(section) => visit_ink(&section.ops, visit),
+            _ => {}
+        }
+    }
+}
+
 /// The ink that moves a fill boundary during playback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FillMotion {
@@ -198,7 +218,11 @@ pub enum FillMotion {
     Current,
     Marked,
     Visible,
-    /// Motion seeds survive stroke id remapping on merge and paste.
+    Ranges {
+        marked: bool,
+        ink: std::sync::Arc<[InkRange]>,
+    },
+    /// Seed-only snapshots from earlier development builds.
     Sources {
         marked: bool,
         seeds: std::sync::Arc<[u64]>,

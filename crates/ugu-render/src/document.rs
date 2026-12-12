@@ -1614,11 +1614,13 @@ fn layer_steps<'a>(
 ) -> Vec<Step<'a>> {
     let mut steps = Vec::new();
     let mut size = paint.initial_size;
+    let cache = crate::follow::FrameCache::default();
     collect(
         &paint.ops,
         document,
         masks,
         frame.map(|frame| crate::follow::Ink {
+            cache: &cache,
             frame,
             detail,
             paint,
@@ -1809,6 +1811,7 @@ fn op_bounds(
                         ugu_core::ops::FillMotion::Marked
                             | ugu_core::ops::FillMotion::Visible
                             | ugu_core::ops::FillMotion::Sources { .. }
+                            | ugu_core::ops::FillMotion::Ranges { .. }
                     )
                 ) {
                     out.push([0., 0., f64::from(size[0]), f64::from(size[1])]);
@@ -3230,6 +3233,10 @@ mod tests {
     #[test]
     #[ignore = "manual playback benchmark"]
     fn bench_moving_fills() {
+        time_grid(fill_grid());
+    }
+
+    fn fill_grid() -> Document {
         use ugu_core::selection::{Selection, Shape};
         let mut doc = Document::new([768, 576]);
         doc.wobble = Wobble::classic(6.);
@@ -3273,6 +3280,71 @@ mod tests {
             });
         }
         paint_layer(&mut doc).ops.extend(fills);
+        doc
+    }
+
+    #[test]
+    #[ignore = "manual size and playback benchmark"]
+    fn bench_layered_fills() {
+        use std::io::Cursor;
+        use ugu_core::ops::{Affine, FillMotion, Sampling};
+        for edits in [false, true] {
+            let mut doc = fill_grid();
+            let ops = std::mem::take(&mut paint_layer(&mut doc).ops);
+            for (i, group) in ops[..192].chunks(32).enumerate() {
+                let mut layer = doc.layers[0].clone();
+                layer.id = LayerId(i as u32 + 2);
+                let LayerKind::Paint(p) = &mut layer.kind else {
+                    unreachable!()
+                };
+                p.ops = group.to_vec();
+                if edits {
+                    for j in 0..3 {
+                        let mask = MaskId((i * 8 + j + 1) as u32);
+                        p.ops.push(Op::Erase {
+                            stroke: StrokeId((i * 32 + j * 4 + 2) as u32),
+                            clip: None,
+                        });
+                        p.ops.push(Op::TransformSelection {
+                            mask,
+                            transform: Affine::translation(3., 0.),
+                            sampling: Sampling::Nearest,
+                            keep_source: true,
+                        });
+                    }
+                }
+                doc.layers.push(layer);
+            }
+            let mut history = ugu_core::history::History::new(doc, false);
+            for i in 1..=48 {
+                history
+                    .edit("Fill", |doc| {
+                        ugu_core::command::fill_with_motion(
+                            doc,
+                            LayerId(1),
+                            MaskId(i),
+                            Rgba8(BLUE),
+                            false,
+                            None,
+                            false,
+                            None,
+                            Some(FillMotion::Visible),
+                        )
+                    })
+                    .unwrap();
+            }
+            let doc = history.document();
+            let bytes = ugu_io::write::write(doc, [1; 16], Cursor::new(Vec::new()))
+                .unwrap()
+                .into_inner();
+            println!("edits={edits} bytes={}", bytes.len());
+            let saved = ugu_io::read::read(Cursor::new(bytes)).unwrap().0;
+            assert_eq!(&saved, doc);
+            time_grid(saved);
+        }
+    }
+
+    fn time_grid(doc: Document) {
         let mut renderer = DocumentRenderer::new(8);
         let mut out = Pixmap::new(768, 576);
         let mut times = Vec::new();
@@ -3383,6 +3455,178 @@ mod tests {
             (0..6)
                 .any(|frame| max_difference(&render(doc, frame, 0), &render(&fixed, frame, 0)) > 0)
         );
+    }
+
+    fn fill_changes(doc: &Document) -> bool {
+        let fixed = with_static_fill(doc);
+        (0..6).any(|frame| max_difference(&render(doc, frame, 0), &render(&fixed, frame, 0)) > 0)
+    }
+
+    #[test]
+    fn moving_fill_distinguishes_a_later_duplicate_of_its_source() {
+        let mut history = visible_fill_with_ink();
+        fill_box(&mut history, [20., 15.], [80., 65.]);
+        history
+            .edit("Copy", |doc| {
+                ugu_core::command::duplicate_layer(doc, LayerId(2), "Copy".into())
+                    .unwrap()
+                    .1
+            })
+            .unwrap();
+        history
+            .edit("Hide original", |doc| {
+                ugu_core::command::update_layer(doc, LayerId(2), |l| l.visible = false).unwrap()
+            })
+            .unwrap();
+        assert_fill_stays_fixed(history.document());
+        let mut saved = ugu_io::write::write(
+            history.document(),
+            [1; 16],
+            std::io::Cursor::new(Vec::new()),
+        )
+        .unwrap();
+        saved.set_position(0);
+        assert_fill_stays_fixed(&ugu_io::read::read(saved).unwrap().0);
+        history.undo().unwrap();
+        assert!(fill_changes(history.document()));
+    }
+
+    #[test]
+    fn moving_fill_tracks_external_ink_after_merge_and_undo() {
+        use ugu_core::command;
+        let mut history = visible_fill_with_ink();
+        let (_, changes) = command::add_paint_layer(history.document(), None, 1, "Under".into());
+        history.edit("Add", |_| changes).unwrap();
+        history
+            .edit("Other ink", |doc| {
+                let mut ink = doc.store.strokes.get(&StrokeId(1)).unwrap().clone();
+                ink.seed = 45;
+                ink.points = ink
+                    .points
+                    .iter()
+                    .map(|p| Point { x: p.x + 11., ..*p })
+                    .collect();
+                command::draw(doc, LayerId(3), ink, false, None)
+            })
+            .unwrap();
+        fill_box(&mut history, [20., 15.], [80., 65.]);
+        let before = history.document().clone();
+        assert!(fill_changes(&before));
+        history
+            .edit("Merge sources", |doc| {
+                command::merge_down(doc, LayerId(2)).unwrap()
+            })
+            .unwrap();
+        for frame in 0..6 {
+            assert_eq!(
+                max_difference(
+                    &render(&before, frame, 0),
+                    &render(history.document(), frame, 0)
+                ),
+                0
+            );
+        }
+        history.undo().unwrap();
+        assert_eq!(&before, history.document());
+        history.redo().unwrap();
+        assert!(fill_changes(history.document()));
+    }
+
+    #[test]
+    fn moving_fill_follows_repeated_overlapping_copies() {
+        use ugu_core::ops::{Affine, Sampling};
+        let mut history = visible_fill_with_ink();
+        for i in 0..24 {
+            history
+                .edit("Copy", |doc| {
+                    let mask = MaskId(2);
+                    let mut changes = Vec::new();
+                    if i == 0 {
+                        changes.push(ugu_core::edit::Change::InsertMask(
+                            mask,
+                            ugu_core::selection::Selection::all(doc.canvas)
+                                .unwrap()
+                                .mask()
+                                .clone(),
+                        ));
+                    }
+                    changes.extend(ugu_core::command::transform_selection(
+                        doc,
+                        LayerId(2),
+                        mask,
+                        Affine::translation(1., 0.),
+                        Sampling::Nearest,
+                        true,
+                    ));
+                    changes
+                })
+                .unwrap();
+        }
+        fill_box(&mut history, [44., 30.], [55., 50.]);
+        assert!(fill_changes(history.document()));
+    }
+
+    #[test]
+    fn moving_fill_tracks_only_the_selected_strip_of_a_wide_line() {
+        use ugu_core::ops::{Affine, Sampling};
+        use ugu_core::selection::{Selection, Shape};
+        let mut doc = visible_fill_with_ink().document().clone();
+        doc.store.strokes.get_mut(&StrokeId(1)).unwrap().width = 12.;
+        let mut history = ugu_core::history::History::new(doc, false);
+        history
+            .edit("Move edge", |doc| {
+                let mask = MaskId(2);
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([15., 22.], [19., 58.]), doc.canvas)
+                        .unwrap();
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::transform_selection(
+                    doc,
+                    LayerId(2),
+                    mask,
+                    Affine::translation(24., 0.),
+                    Sampling::Nearest,
+                    false,
+                ));
+                changes
+            })
+            .unwrap();
+        for (x, moves) in [(16., false), (41., true), (22., true), (31., false)] {
+            let mut trial = ugu_core::history::History::new(history.document().clone(), false);
+            fill_box(&mut trial, [x, 30.], [x + 1., 50.]);
+            assert_eq!(fill_changes(trial.document()), moves, "strip x={x}");
+        }
+    }
+
+    #[test]
+    fn moving_fill_obeys_accumulated_translucent_erasing() {
+        for passes in [1, 8] {
+            let mut history = visible_fill_with_ink();
+            for _ in 0..passes {
+                history
+                    .edit("Fade", |doc| {
+                        let mut eraser = doc.store.strokes.get(&StrokeId(1)).unwrap().clone();
+                        eraser.width = 24.;
+                        eraser.color.0[3] = 192;
+                        ugu_core::command::draw(doc, LayerId(2), eraser, true, None)
+                    })
+                    .unwrap();
+            }
+            let mut ink = history.document().clone();
+            ink.background = Rgba8([0; 4]);
+            ink.wobble = Wobble::classic(0.);
+            let alpha = at(&render(&ink, 0, 0), 20, 40)[3];
+            assert_eq!(alpha, if passes == 1 { 63 } else { 1 });
+            fill_box(&mut history, [20., 15.], [80., 65.]);
+            assert_eq!(
+                fill_changes(history.document()),
+                alpha != 0,
+                "passes={passes}"
+            );
+        }
     }
 
     #[test]

@@ -652,6 +652,13 @@ fn op(op: &Op) -> OpDto {
             follow,
         } => OpDto::Fill {
             follow: follow.as_ref().map(|kind| match kind {
+                ugu_core::ops::FillMotion::Ranges { marked, ink } => FillMotionDto::Ranges {
+                    marked: *marked,
+                    ink: ink
+                        .iter()
+                        .map(|r| (r.layer.map(|id| id.0), r.start, r.end, r.last_seed))
+                        .collect(),
+                },
                 ugu_core::ops::FillMotion::Sources { marked, seeds } => FillMotionDto::Sources {
                     marked: *marked,
                     seeds: seeds.to_vec(),

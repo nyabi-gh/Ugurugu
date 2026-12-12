@@ -827,6 +827,18 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
             follow,
         } => Op::Fill {
             follow: follow.as_ref().map(|kind| match kind {
+                FillMotionDto::Ranges { marked, ink } => ugu_core::ops::FillMotion::Ranges {
+                    marked: *marked,
+                    ink: ink
+                        .iter()
+                        .map(|&(id, start, end, last_seed)| ugu_core::ops::InkRange {
+                            layer: id.map(ugu_core::document::LayerId),
+                            start,
+                            end,
+                            last_seed,
+                        })
+                        .collect(),
+                },
                 FillMotionDto::Sources { marked, seeds } => {
                     let mut sorted = seeds.clone();
                     sorted.sort_unstable();

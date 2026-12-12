@@ -362,7 +362,14 @@ pub enum FillMotionDto {
     Current,
     Marked,
     Visible,
-    Sources { marked: bool, seeds: Vec<u64> },
+    Sources {
+        marked: bool,
+        seeds: Vec<u64>,
+    },
+    Ranges {
+        marked: bool,
+        ink: Vec<(Option<u32>, u32, u32, u64)>,
+    },
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

@@ -1498,7 +1498,11 @@ impl Canvas {
                             self.after_fill(before, ended);
                         }
                     }
-                    Interaction::Transforming { .. } => self.drag_transform(sample.position),
+                    dragging @ Interaction::Transforming { .. } => {
+                        self.interaction = dragging;
+                        self.drag_transform(sample.position);
+                        self.interaction = Interaction::Idle;
+                    }
                     posing @ Interaction::Posing(_) => {
                         self.interaction = posing;
                         self.end_pose_drag(sample.position);
@@ -3795,6 +3799,77 @@ mod tests {
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap()
+    }
+
+    #[test]
+    fn applying_an_unrefreshed_transform_matches_the_document() {
+        let (send, renders) = std::sync::mpsc::channel();
+        let mut canvas = super::Canvas::new(Document::new([320, 200]), move |frame| {
+            let _ = send.send(frame);
+        });
+        canvas.set_area([0, 0, 320, 200]);
+        stroke_through(&mut canvas, &[[40., 40.], [90., 80.]]);
+        canvas.edit(|s| s.select_all()).unwrap();
+        settle(&mut canvas, &renders);
+        canvas.begin_transform();
+        assert!(canvas.tab.preview.is_some());
+        canvas
+            .edit(|s| {
+                s.set_transform(ugu_core::ops::Affine::translation(60., 0.));
+                s.apply_transform()
+            })
+            .unwrap();
+        settle(&mut canvas, &renders);
+        assert_eq!(max_difference(canvas.display(), &full_render(&canvas)), 0);
+    }
+
+    #[test]
+    fn applying_a_large_drag_matches_the_document_and_preserves_outlines() {
+        for outline in [false, true] {
+            let (send, renders) = std::sync::mpsc::channel();
+            let mut canvas = super::Canvas::new(Document::new([1100, 1024]), move |frame| {
+                let _ = send.send(frame);
+            });
+            canvas.set_area([0, 0, 400, 320]);
+            let layer = canvas.session().current_layer();
+            if outline {
+                canvas
+                    .edit(|s| {
+                        s.update_layer(layer, "Outline", |l| {
+                            if let LayerKind::Paint(p) = &mut l.kind {
+                                p.outline = Some(ugu_core::ops::Outline {
+                                    width: 4.,
+                                    color: ugu_core::ops::Rgba8([255, 0, 0, 255]),
+                                });
+                            }
+                        })
+                    })
+                    .unwrap();
+            }
+            stroke_through(&mut canvas, &[[500., 500.], [580., 540.]]);
+            canvas.edit(|s| s.select_all()).unwrap();
+            settle(&mut canvas, &renders);
+            canvas.begin_transform();
+            canvas.begin_transform_drag(canvas.to_client([550., 512.]));
+            canvas.drag_transform(canvas.to_client([610., 512.]));
+            canvas.sync();
+            assert_eq!(
+                canvas.tab.preview.as_ref().unwrap().glance().is_some(),
+                !outline
+            );
+            let [x, y] = canvas.to_client([630., 512.]);
+            canvas.apply(CanvasInput::End(press(x, y)));
+            let applied = canvas
+                .session()
+                .pending()
+                .unwrap()
+                .transform
+                .apply([550., 512.]);
+            assert!((applied[0] - 630.).abs() < 1e-6, "released at {applied:?}");
+            canvas.apply_transform();
+            settle(&mut canvas, &renders);
+            assert_eq!(max_difference(canvas.display(), &full_render(&canvas)), 0);
+        }
     }
 
     #[test]

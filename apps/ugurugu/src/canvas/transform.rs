@@ -282,7 +282,22 @@ impl Canvas {
         match self.tab.session.take_ended() {
             Some(Ended::Applied { revision }) => {
                 let after = self.key();
-                let moving = self.tab.preview.take().map(|preview| preview.moving);
+                let preview = self.tab.preview.take();
+                let matches_commit = preview.as_ref().is_none_or(|preview| {
+                    let ops = super::layer_ops(self.tab.session.document(), before.layer);
+                    let Some(ugu_core::ops::Op::TransformSelection {
+                        transform,
+                        sampling,
+                        keep_source,
+                        ..
+                    }) = ops.last()
+                    else {
+                        return false;
+                    };
+                    preview.glance.is_none()
+                        && preview.shown == Some((*transform, *sampling, *keep_source))
+                });
+                let moving = preview.map(|preview| preview.moving);
                 let placing = self.tab.text_preview.take().map(|preview| preview.placing);
                 if let Some((key, split)) = &mut self.tab.split
                     && (moving.is_some() || placing.is_some())
@@ -293,7 +308,8 @@ impl Canvas {
                     if let Some(placing) = placing {
                         split.end_place(placing, true);
                     }
-                    let unchanged = *key == before
+                    let unchanged = matches_commit
+                        && *key == before
                         && after.version.revision == revision
                         && after.layer == key.layer
                         && after.frame == key.frame;
@@ -369,7 +385,7 @@ impl Canvas {
         else {
             return;
         };
-        let view = view.filter(|_| split.moved.is_none());
+        let view = view.filter(|_| split.moved.is_none() && !split.has_outline());
         let threads =
             std::thread::available_parallelism().map_or(1, |count| count.get().min(8)) as u16;
         if self.tab.preview.is_none() {

@@ -1055,6 +1055,16 @@ fn moving_fills_keep_their_reference_mode_and_old_fills_stay_fixed() {
         Some(Current),
         Some(Visible),
         Some(Marked),
+        Some(Ranges {
+            marked: false,
+            ink: [ugu_core::ops::InkRange {
+                layer: None,
+                start: 0,
+                end: 1,
+                last_seed: u64::MAX,
+            }]
+            .into(),
+        }),
         Some(Sources {
             marked: true,
             seeds: [1, u64::MAX].into(),

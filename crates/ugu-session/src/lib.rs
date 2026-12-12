@@ -897,8 +897,7 @@ impl Session {
     /// Cancels a pending transform or placed text, else undoes the last
     /// change.
     pub fn undo(&mut self) -> Result<bool, EditError> {
-        self.live = None;
-        self.on_cel = None;
+        self.drop_live();
         self.lasso = None;
         self.posing.clear();
         if self.cancel_transform() || self.cancel_text() {

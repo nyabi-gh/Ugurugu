@@ -3583,6 +3583,33 @@ fn cels_follow_the_frame_and_an_empty_frame_gets_a_new_cel_to_draw_on() {
 }
 
 #[test]
+fn undo_during_automatic_cel_drawing_keeps_the_previous_redo() {
+    let mut session = session();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    session.set_frame(6).unwrap();
+    session.expose(None).unwrap();
+    let empty = session.document().clone();
+    session.select_all().unwrap();
+    session.deselect().unwrap();
+    session.undo().unwrap();
+    assert_eq!(session.redo_label(), Some("Deselect"));
+    session
+        .begin_stroke(&Tools::default(), at(10., 50., 0.))
+        .unwrap();
+    assert_ne!(session.current_layer(), folder);
+    session.undo().unwrap();
+    assert_eq!(session.current_layer(), folder);
+    assert_eq!(session.document(), &empty);
+    assert!(session.selection().is_none());
+    assert!(session.redo().unwrap());
+    assert!(session.selection().is_some());
+    assert_eq!(session.redo_label(), Some("Deselect"));
+    assert!(session.redo().unwrap());
+    assert_eq!(session.document(), &empty);
+}
+
+#[test]
 fn a_cel_taken_back_after_a_refused_fill_leaves_redo_as_it_was() {
     let mut session = session();
     let tools = Tools::default();

@@ -392,7 +392,8 @@ fn moves(ops: &[Op], store: &Store, document: Wobble, wobble: Wobble) -> bool {
                 Some(
                     ugu_core::ops::FillMotion::Marked
                     | ugu_core::ops::FillMotion::Visible
-                    | ugu_core::ops::FillMotion::Sources { .. },
+                    | ugu_core::ops::FillMotion::Sources { .. }
+                    | ugu_core::ops::FillMotion::Ranges { .. },
                 ),
             ..
         } => true,

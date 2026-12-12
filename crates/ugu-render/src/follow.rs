@@ -4,7 +4,9 @@
 //! Move the saved boundary with nearby ink. No flood runs on a playback
 //! frame, so a gap opening in a line cannot flood the rest of the canvas.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use ugu_core::document::{Document, LayerKind};
 use ugu_core::ops::{Affine, FillMotion, Op, PaintLayer, Wobble};
 use ugu_core::selection::{Selection, Shape};
@@ -14,9 +16,28 @@ use crate::document::FULL_DETAIL;
 use crate::plan::{Reference, RenderPlan, Step};
 use crate::stroke::{self, Pen, Resampler};
 
+/// Lives for one immutable layer render. The same stroke may be shared by
+/// several layers with different wobble, hence the reach in the key.
+#[derive(Default)]
+pub(super) struct FrameCache {
+    bounds: RefCell<HashMap<(usize, u64), [f64; 4]>>,
+}
+
+impl FrameCache {
+    fn bounds(&self, stroke: &Stroke, pen: &Pen) -> [f64; 4] {
+        let key = (std::ptr::from_ref(stroke) as usize, pen.reach().to_bits());
+        *self
+            .bounds
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| stroke::bounds(&stroke.points, pen))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Ink<'a> {
     pub paint: &'a PaintLayer,
+    pub cache: &'a FrameCache,
     pub wobble: Wobble,
     pub frame: u32,
     pub detail: u32,
@@ -25,7 +46,13 @@ pub(super) struct Ink<'a> {
 pub(super) fn reads_other_layers(ops: &[Op]) -> bool {
     ops.iter().any(|op| match op {
         Op::Fill {
-            follow: Some(FillMotion::Marked | FillMotion::Visible | FillMotion::Sources { .. }),
+            follow:
+                Some(
+                    FillMotion::Marked
+                    | FillMotion::Visible
+                    | FillMotion::Sources { .. }
+                    | FillMotion::Ranges { .. },
+                ),
             ..
         } => true,
         Op::Isolated(section) => reads_other_layers(&section.ops),
@@ -101,14 +128,7 @@ impl Ink<'_> {
             );
             self.lines(doc, &trace, Affine::IDENTITY, &mut field);
         } else {
-            let sources = match kind {
-                FillMotion::Sources { seeds, .. } => Some(seeds.as_ref()),
-                _ => None,
-            };
-            let mut own = Trace {
-                sources,
-                ..Trace::default()
-            };
+            let mut own = Trace::for_layer(doc, kind, None, &self.paint.ops);
             own.collect(
                 doc,
                 &self.paint.ops,
@@ -131,18 +151,21 @@ impl Ink<'_> {
                 Some((
                     paint,
                     layer.reference,
+                    *id,
                     composite.moved.map_or(Affine::IDENTITY, |m| m.forward),
                 ))
             });
             let to_local = layers
                 .clone()
                 .find(|(paint, ..)| std::ptr::eq(*paint, self.paint))?
-                .2
+                .3
                 .inverse()?;
-            for (paint, marked, transform) in layers.by_ref() {
+            for (paint, marked, id, transform) in layers.by_ref() {
                 if matches!(
                     kind,
-                    FillMotion::Marked | FillMotion::Sources { marked: true, .. }
+                    FillMotion::Marked
+                        | FillMotion::Sources { marked: true, .. }
+                        | FillMotion::Ranges { marked: true, .. }
                 ) && !marked
                 {
                     continue;
@@ -150,10 +173,10 @@ impl Ink<'_> {
                 if std::ptr::eq(paint, self.paint) {
                     self.lines(doc, &own, final_to_fill, &mut field);
                 } else {
-                    let mut other = Trace {
-                        sources,
-                        ..Trace::default()
-                    };
+                    let mut other = Trace::for_layer(doc, kind, Some(id), &paint.ops);
+                    if other.allowed.as_ref().is_some_and(Vec::is_empty) {
+                        continue;
+                    }
                     other.collect(
                         doc,
                         &paint.ops,
@@ -182,7 +205,7 @@ impl Ink<'_> {
                 let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
                 for t in 0..dx.abs() + dy.abs() {
                     let p = [a[0] + dx.signum() * t, a[1] + dy.signum() * t].map(f64::from);
-                    let moved = field.move_point(p);
+                    let moved = field.move_point(doc, p);
                     changed |= p != moved;
                     points.push(moved);
                 }
@@ -192,7 +215,7 @@ impl Ink<'_> {
         changed.then(|| Selection::of_contours(&contours, size))
     }
 
-    fn lines(&self, doc: &Document, trace: &Trace, base: Affine, field: &mut Field) {
+    fn lines<'a>(&self, doc: &'a Document, trace: &Trace<'a>, base: Affine, field: &mut Field<'a>) {
         let Some(to_layer) = base.inverse() else {
             return;
         };
@@ -207,22 +230,55 @@ impl Ink<'_> {
         // Visit ink in paint order to keep the same tie break at crossings.
         for &(stroke, clip, wobble, space) in trace.lines.iter().rev() {
             let pen = Pen::new(stroke, wobble, doc.frames);
+            let bounds = self.cache.bounds(stroke, &pen);
             let transform = space.map.then(base);
-            if !space.may_move && !field.near(stroke::bounds(&stroke.points, &pen), transform) {
+            if !space.may_move && !field.near(bounds, transform) {
                 continue;
             }
+            let mut parts = vec![Piece {
+                map: space.map,
+                region: None,
+            }];
+            let mut rules = Vec::new();
+            let mut edit = space.edit;
+            while let Some(id) = edit {
+                let action = &trace.edits[id];
+                let mut copies = Vec::new();
+                for part in &mut parts {
+                    let local = part.map.then(action.local);
+                    if !overlaps(bounds, local, action.bounds) {
+                        continue;
+                    }
+                    if let Action::Move(_, change, keep) = action.action {
+                        copies.push(Piece {
+                            map: part.map.then(change),
+                            region: Some(rules.len()),
+                        });
+                        rules.push(Rule::Limit(part.region, local, action.clone(), true));
+                        if keep {
+                            continue;
+                        }
+                    }
+                    rules.push(Rule::Limit(part.region, local, action.clone(), false));
+                    part.region = Some(rules.len() - 1);
+                }
+                if !copies.is_empty() {
+                    merge_copies(&mut parts, copies, &mut rules);
+                }
+                edit = action.next;
+            }
+            if space.may_move {
+                parts.retain(|part| field.near(bounds, part.map.then(base)));
+                if parts.is_empty() {
+                    continue;
+                }
+            }
+            let rules = Rc::new(rules);
             let samples = self.samples(stroke, &pen);
             let moved = stroke::displaced(&samples, &pen, self.frame);
             let shown = stroke::shown(&samples, &pen, self.frame);
             let radius = f64::from(stroke.width) * 0.5;
-            let mut parts = vec![(space.map, 0..samples.len())];
-            let mut edit = space.edit;
-            while let Some(id) = edit {
-                let action = &trace.edits[id];
-                parts = action.apply(doc, &samples, parts);
-                edit = action.next;
-            }
-            for (map, range) in parts {
+            for Piece { map, region } in parts {
                 let transform = map.then(base);
                 let Some(inverse) = transform.inverse() else {
                     continue;
@@ -231,12 +287,14 @@ impl Ink<'_> {
                 let reach = [a.hypot(b), d.hypot(e)].map(|scale| radius * scale + 1.);
                 let brush = field.brushes.len();
                 field.brushes.push(BrushSpace {
+                    region,
+                    rules: rules.clone(),
                     inverse,
                     radius,
                     cut: space.cut.map(|i| first + i),
                 });
                 let mut previous = None;
-                for i in range {
+                for i in 0..samples.len() {
                     let position = samples[i].position;
                     if clip.is_some_and(|cut| !contains(cut, position)) {
                         previous = None;
@@ -269,7 +327,46 @@ fn contains(mask: &Mask, [x, y]: Point) -> bool {
     mask.contains(x.floor() as i32, y.floor() as i32)
 }
 
-type Part = (Affine, std::ops::Range<usize>);
+// Evaluate selection masks at the fill edge, not the stroke center. A
+// selection may pick up just one side of a broad pen stroke.
+struct Piece {
+    map: Affine,
+    region: Option<usize>,
+}
+
+enum Rule<'a> {
+    Limit(Option<usize>, Affine, Rc<Edit<'a>>, bool),
+    Union(usize, usize),
+}
+
+// Distinct sequences of copies can arrive at the same location. Keep one
+// transformed path there and take the union of its surviving regions.
+fn merge_copies(parts: &mut Vec<Piece>, copies: Vec<Piece>, rules: &mut Vec<Rule<'_>>) {
+    let mut locations: HashMap<_, _> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.map.0.map(f64::to_bits), i))
+        .collect();
+    for copy in copies {
+        let i = *locations
+            .entry(copy.map.0.map(f64::to_bits))
+            .or_insert(parts.len());
+        if i == parts.len() {
+            parts.push(copy);
+        } else if let (Some(a), Some(b)) = (parts[i].region, copy.region) {
+            rules.push(Rule::Union(a, b));
+            parts[i].region = Some(rules.len() - 1);
+        }
+    }
+}
+
+fn overlaps([x, y, u, v]: [f64; 4], map: Affine, [left, top, right, bottom]: [f64; 4]) -> bool {
+    let corners = [[x, y], [x, v], [u, y], [u, v]].map(|p| map.apply(p));
+    !(corners.iter().all(|p| p[0] < left)
+        || corners.iter().all(|p| p[0] > right)
+        || corners.iter().all(|p| p[1] < top)
+        || corners.iter().all(|p| p[1] > bottom))
+}
 
 enum Action<'a> {
     Clear(&'a Mask),
@@ -282,6 +379,7 @@ enum Action<'a> {
 }
 
 struct Edit<'a> {
+    bounds: [f64; 4],
     action: Action<'a>,
     local: Affine,
     size: [u32; 2],
@@ -289,73 +387,37 @@ struct Edit<'a> {
 }
 
 impl Edit<'_> {
-    // Split at selection edges so a moved fragment never draws a virtual
-    // segment back to the part left behind. Keep original sample indices
-    // for motion, even when an earlier edit has removed the start.
-    fn apply(&self, doc: &Document, samples: &[stroke::Sample], parts: Vec<Part>) -> Vec<Part> {
-        let mut out = Vec::new();
-        for (map, range) in parts {
-            let local = map.then(self.local);
-            let selected = |i: usize| {
-                let p = local.apply(samples[i].position);
-                match &self.action {
-                    Action::Clear(mask) | Action::Move(mask, ..) => contains(mask, p),
-                    Action::Erase(stroke, clip, cache) => {
-                        let [x, y] = p;
-                        let [w, h] = self.size;
-                        if x < 0. || y < 0. || x >= f64::from(w) || y >= f64::from(h) {
-                            return false;
-                        }
-                        let pixels = cache.get_or_init(|| {
-                            let mut surface = crate::tile::TiledSurface::new(self.size, 128);
-                            let mut eraser = (*stroke).clone();
-                            eraser.pattern = None;
-                            let pen = Pen::new(&eraser, Wobble::classic(0.), doc.frames);
-                            crate::compose::Stamp::default().apply_stroke(
-                                &mut surface,
-                                &eraser,
-                                false,
-                                false,
-                                &pen,
-                                0,
-                                *clip,
-                                [0, 0, w, h],
-                                1,
-                                &doc.store.assets,
-                            );
-                            surface
-                        });
-                        pixels.pixel(x as u32, y as u32)[3] == 255
-                    }
+    fn covers(&self, doc: &Document, p: Point) -> bool {
+        match &self.action {
+            Action::Clear(mask) | Action::Move(mask, ..) => contains(mask, p),
+            Action::Erase(stroke, clip, cache) => {
+                let [x, y] = p;
+                let [w, h] = self.size;
+                if x < 0. || y < 0. || x >= f64::from(w) || y >= f64::from(h) {
+                    return false;
                 }
-            };
-            let copy = matches!(self.action, Action::Move(_, _, true));
-            if copy {
-                out.push((map, range.clone()));
-            }
-            let mut start = range.start;
-            while start < range.end {
-                let inside = selected(start);
-                let mut end = start + 1;
-                while end < range.end && selected(end) == inside {
-                    end += 1;
-                }
-                if inside {
-                    if let Action::Move(_, change, _) = self.action {
-                        out.push((map.then(change), start..end));
-                    }
-                } else if !copy {
-                    out.push((map, start..end));
-                }
-                start = end;
+                let pixels = cache.get_or_init(|| {
+                    let mut surface = crate::tile::TiledSurface::new(self.size, 128);
+                    let mut eraser = (*stroke).clone();
+                    eraser.pattern = None;
+                    let pen = Pen::new(&eraser, Wobble::classic(0.), doc.frames);
+                    crate::compose::Stamp::default().apply_stroke(
+                        &mut surface,
+                        &eraser,
+                        false,
+                        false,
+                        &pen,
+                        0,
+                        *clip,
+                        [0, 0, w, h],
+                        1,
+                        &doc.store.assets,
+                    );
+                    surface
+                });
+                pixels.pixel(x as u32, y as u32)[3] == 255
             }
         }
-        if matches!(self.action, Action::Move(_, _, true)) {
-            // Repeated copy commands can place the same fragment on top of itself.
-            let mut seen = std::collections::HashSet::new();
-            out.retain(|(map, range)| seen.insert((map.0.map(f64::to_bits), range.clone())));
-        }
-        out
     }
 }
 
@@ -388,14 +450,48 @@ struct Cut {
 
 #[derive(Default)]
 struct Trace<'a> {
-    edits: Vec<Edit<'a>>,
+    edits: Vec<Rc<Edit<'a>>>,
     sources: Option<&'a [u64]>,
+    ordinal: u32,
+    allowed: Option<Vec<std::ops::Range<u32>>>,
     lines: Vec<(&'a Stroke, Option<&'a Mask>, Wobble, Space)>,
     cuts: Vec<Cut>,
     target: Option<Affine>,
 }
 
 impl<'a> Trace<'a> {
+    fn for_layer(
+        doc: &Document,
+        kind: &'a FillMotion,
+        id: Option<ugu_core::document::LayerId>,
+        ops: &[Op],
+    ) -> Self {
+        let mut trace = Self::default();
+        match kind {
+            FillMotion::Sources { seeds, .. } => trace.sources = Some(seeds),
+            FillMotion::Ranges { ink, .. } => {
+                let mut strokes = Vec::new();
+                ugu_core::ops::visit_ink(ops, &mut |stroke| strokes.push(stroke));
+                trace.ordinal = strokes.len() as u32;
+                trace.allowed = Some(
+                    ink.iter()
+                        .filter(|r| {
+                            r.layer == id
+                                && r.start < r.end
+                                && strokes
+                                    .get((r.end - 1) as usize)
+                                    .and_then(|s| doc.store.strokes.get(s))
+                                    .is_some_and(|line| line.seed == r.last_seed)
+                        })
+                        .map(|r| r.start..r.end)
+                        .collect(),
+                );
+            }
+            _ => {}
+        }
+        trace
+    }
+
     fn collect(
         &mut self,
         doc: &'a Document,
@@ -461,12 +557,15 @@ impl<'a> Trace<'a> {
                         } else {
                             Action::Clear(mask)
                         };
-                        self.edits.push(Edit {
+                        let [x, y, w, h] = mask.bounds.map(f64::from);
+                        let bounds = [x, y, x + w, y + h];
+                        self.edits.push(Rc::new(Edit {
+                            bounds,
                             action,
                             local,
                             size,
                             next: space.edit,
-                        });
+                        }));
                         space.edit = Some(self.edits.len() - 1);
                     }
                 }
@@ -479,12 +578,17 @@ impl<'a> Trace<'a> {
                             clip.and_then(|id| doc.store.masks.get(&id)),
                             Default::default(),
                         );
-                        self.edits.push(Edit {
+                        let bounds = stroke::bounds(
+                            &stroke.points,
+                            &Pen::new(stroke, Wobble::classic(0.), doc.frames),
+                        );
+                        self.edits.push(Rc::new(Edit {
+                            bounds,
                             action,
                             local,
                             size,
                             next: space.edit,
-                        });
+                        }));
                         space.edit = Some(self.edits.len() - 1);
                     }
                 }
@@ -499,7 +603,15 @@ impl<'a> Trace<'a> {
                     );
                 }
                 Op::Fill { .. } if position == Some(i) => self.target = Some(space.map),
-                Op::Paint { stroke, clip } if position.is_none_or(|at| i < at) => {
+                Op::Paint { stroke, clip } => {
+                    if let Some(allowed) = &self.allowed {
+                        self.ordinal -= 1;
+                        if !allowed.iter().any(|r| r.contains(&self.ordinal)) {
+                            continue;
+                        }
+                    } else if position.is_some_and(|at| i >= at) {
+                        continue;
+                    }
                     if let Some(line) = doc.store.strokes.get(stroke)
                         && line.brush.engine == BrushEngine::Line
                         && stroke::line_alpha(line) != 0
@@ -552,7 +664,9 @@ fn covers_canvas(mask: &Mask, [width, height]: [u32; 2]) -> bool {
         })
 }
 
-struct BrushSpace {
+struct BrushSpace<'a> {
+    region: Option<usize>,
+    rules: Rc<Vec<Rule<'a>>>,
     inverse: Affine,
     radius: f64,
     cut: Option<usize>,
@@ -567,11 +681,12 @@ struct Segment {
 }
 
 #[derive(Default)]
-struct Field {
+struct Field<'a> {
+    hits: Vec<bool>,
     bounds: [f64; 4],
     cells: HashMap<[i32; 2], Vec<usize>>,
     lines: Vec<Segment>,
-    brushes: Vec<BrushSpace>,
+    brushes: Vec<BrushSpace<'a>>,
     cuts: Vec<Cut>,
     moving: bool,
 }
@@ -580,15 +695,10 @@ fn cell(p: Point) -> [i32; 2] {
     p.map(|v| (v / 16.0).floor() as i32)
 }
 
-impl Field {
-    fn near(&self, [x, y, u, v]: [f64; 4], map: Affine) -> bool {
-        let [left, top, width, height] = self.bounds;
-        let [right, bottom] = [left + width, top + height];
-        let corners = [[x, y], [x, v], [u, y], [u, v]].map(|p| map.apply(p));
-        !(corners.iter().all(|p| p[0] < left - 1.)
-            || corners.iter().all(|p| p[0] > right + 1.)
-            || corners.iter().all(|p| p[1] < top - 1.)
-            || corners.iter().all(|p| p[1] > bottom + 1.))
+impl Field<'_> {
+    fn near(&self, bounds: [f64; 4], map: Affine) -> bool {
+        let [x, y, w, h] = self.bounds;
+        overlaps(bounds, map, [x - 1., y - 1., x + w + 1., y + h + 1.])
     }
 
     fn add(&mut self, line: Segment, reach: Point) {
@@ -626,7 +736,7 @@ impl Field {
         self.lines.push(line);
     }
 
-    fn move_point(&self, p: Point) -> Point {
+    fn move_point(&mut self, doc: &Document, p: Point) -> Point {
         let mut best = f64::INFINITY;
         let mut result = p;
         let Some(lines) = self.cells.get(&cell(p)) else {
@@ -667,6 +777,24 @@ impl Field {
                 || distance <= 1.
                 || local_squared * (1. - 1. / distance.sqrt()).powi(2) <= radius_squared
             {
+                if let Some(last) = brush.region {
+                    let source = brush.inverse.apply(p);
+                    let hits = &mut self.hits;
+                    hits.clear();
+                    for rule in &brush.rules[..=last] {
+                        let hit = match rule {
+                            Rule::Limit(prev, map, edit, inside) => {
+                                prev.is_none_or(|i| hits[i])
+                                    && edit.covers(doc, map.apply(source)) == *inside
+                            }
+                            Rule::Union(a, b) => hits[*a] || hits[*b],
+                        };
+                        hits.push(hit);
+                    }
+                    if !hits[last] {
+                        continue;
+                    }
+                }
                 best = distance;
                 result = std::array::from_fn(|i| {
                     p[i] + (line.shifted[i] + t * (line.to[i] - line.shifted[i]) - at[i])
