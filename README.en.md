@@ -42,10 +42,11 @@ All three tell you by themselves when a new version is out.
 ## Getting started
 
 1. Pick a brush and draw.
-2. Choose a motion in the **Wobble** panel and press `P` to play it.
-3. Export a GIF or WebP from the **File** menu.
+2. Choose a motion in the **Wobble** panel and click Play.
+3. Save the editable `.ugurugu` project.
+4. Export a GIF or WebP from the **File** menu.
 
-Press `F1` any time for help.
+Search Help (F1 by default) for topics, commands and your current shortcuts.
 
 ## What you can do
 
@@ -55,11 +56,11 @@ Press `F1` any time for help.
 - **Pixel art** — draw crisp pixel art in pixel mode and export it enlarged.
 - **Filters and tones** — recolor and tone what lies below with gradient map and screentone filter layers, and shade in a pixel-art way with dithering and one-bit patterns.
 - **Tabs** — work on several drawings in one window.
-- **Make it yours** — arrange the panels, pick a light or dark theme and change any shortcut. If the app closes unexpectedly, your work comes back.
+- **Make it yours** — arrange the panels, pick a light or dark theme and customize shortcuts. If recovery data is available, you can restore work on the next launch.
 
 Settings are under **Edit → Settings** (`Ctrl+,`); on macOS they are in the app menu (`⌘,`).
 
-## Handy shortcuts
+## Handy shortcuts (Ugurugu defaults)
 
 | Key | Action |
 | --- | --- |
@@ -69,7 +70,7 @@ Settings are under **Edit → Settings** (`Ctrl+,`); on macOS they are in the ap
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | `I` or `Alt` + click | Pick a color |
 
-You can change every shortcut in **Settings → Shortcuts**.
+Choose a preset or customize keys in **Settings → Shortcuts**. Space is reserved for panning. In the Clip Studio Paint preset, P selects the brush. Use the play button or assign a playback key.
 
 ## If something goes wrong
 

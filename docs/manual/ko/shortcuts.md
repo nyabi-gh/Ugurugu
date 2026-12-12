@@ -1,0 +1,44 @@
+# 클립 스튜디오 페인트 방식 단축키 대조
+
+2026-12-12 · Ugurugu 3.8.4 · [사용 설명서로](README.md)
+
+**클립 스튜디오 페인트 방식은 일부 조작을 맞춘 프리셋입니다.** 설정 → 단축키 → 기본 단축키에서 선택합니다. 직접 변경한 키는 보존되므로 현재 배정은 설정 → 단축키에서 확인하세요.
+
+## 비교 기준
+
+CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_shortcuts/도구_단축키.htm), [메뉴 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_shortcuts/메뉴_단축키.htm), [옵션](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Optional_Shortcuts.htm), [조작 중 수식키](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Shortcuts_usable_during_operation.htm)를 [기본 키와 별칭](../../../apps/ugurugu/src/shortcuts.rs), [명령 처리](../../../apps/ugurugu/src/ui/actions.rs)와 대조했다. 개인 설정이 없는 Windows 기준이다. macOS의 탭 전환은 양쪽 모두 Control을 쓰며 일반 명령은 ⌘와 ⌥를 사용한다. 실제 CLIP STUDIO PAINT 설치본과 각 키보드 배열에서의 입력은 시험하지 않았다.
+
+## 먼저 알아둘 차이
+
+| 조작 | CLIP STUDIO PAINT | Ugurugu에서의 결과 |
+| --- | --- | --- |
+| Ctrl+2 | 특수 자에 스냅(PRO/EX) | 대칭자를 켜거나 끈다. 다른 기능에 같은 키가 배정돼 있다. |
+| G | 채우기와 그라데이션 공유 | 채우기만 선택한다. 그라데이션은 Shift+G다. |
+| P / B | 펜·연필과 브러시 계열을 구분 | 둘 다 같은 브러시 도구를 선택한다. P는 B의 보조 키다. |
+| H | 손 도구 선택, 길게 누른 동안 임시 전환 가능 | 누르고 있는 동안만 캔버스를 옮긴다. |
+| K | 레이어 이동 | 애니메이션 도구가 표시될 때 쓸 수 있으며 드래그해 바꾸면 키가 생긴다. |
+| U / T | 각각 여러 도구가 공유 | 도형 / 문자만 고른다. |
+| 오른쪽 회전 | 공식 표의 ^ | = 키로 배정했다. 키보드 배열별 실물 확인이 필요하다. |
+| 브러시 크기 드래그 | Ctrl+Alt+드래그 | Alt+오른쪽 드래그다. 키 세트를 바꿔도 마우스 조작은 유지된다. |
+| 대괄호 | 프리셋 크기 이동 | 크기를 줄이거나 늘린다. 수치 단계까지 같다고 보장하지 않는다. |
+
+## 같은 명령에 쓸 수 있는 키
+
+| 범위 | 공통 조작 |
+| --- | --- |
+| 그리기 | M 선택, W 자동 선택, I 스포이드, E 지우개, X 두 색 교환, C 투명색, Space+드래그 화면 이동 |
+| 파일 | Ctrl+N 새로 만들기, Ctrl+O 열기, Ctrl+W 닫기, Ctrl+S 저장, Ctrl+Shift+S·Alt+Shift+S·Ctrl+Alt+S 다른 이름으로 저장, Ctrl+Q 종료 |
+| 편집 | Ctrl+Z 취소, Ctrl+Y·Ctrl+Shift+Z 다시 실행, Ctrl+X·C·V 및 F2·F3·F4 잘라내기·복사·붙여넣기 |
+| 선택 | Ctrl+A 전체, Ctrl+D 해제, Ctrl+Shift+I·Shift+F7 반전, Ctrl+T 크기와 회전 |
+| 지우기·채우기 | Delete·Backspace에 Ctrl을 붙이거나 단독으로 지우기, Alt+Delete·Alt+Backspace 채우기 |
+| 레이어 | Ctrl+Shift+N 새 레이어, Ctrl+G 그룹, Ctrl+Shift+G 그룹 해제, Ctrl+E 아래와 합치기 |
+| 보기 | Ctrl+0 화면 맞춤, Ctrl+Alt+0 실제 크기, Ctrl+세미콜론 확대, Ctrl+빼기 축소, 빼기 왼쪽 회전 |
+| 환경 | Ctrl+K 설정, Ctrl+Tab 다음 탭, Ctrl+Shift+Tab 이전 탭, F1 도움말 |
+
+## 비워 둔 키와 추가 키
+
+- O(오브젝트), R(회전), L(타임라인 등), 쉼표·마침표(도구 전환), 0(복수 참조), Ctrl+대괄호(불투명도)는 대응하는 CLIP STUDIO PAINT 명령을 실행하지 않는다. 기존 Ugurugu 동작의 배정을 해제해 둔다.
+- Ctrl+Shift+O·P(브러시 농도), Ctrl+Shift+E(표시 레이어 결합), Ctrl+Shift+T(자유 변형)도 같은 방식이다. 파일 메뉴의 이미지 삽입과 현재 프레임 내보내기 등은 메뉴에서 계속 쓸 수 있다.
+- 반대로 Ctrl+J(복제), Ctrl+Shift+A(애니메이션 도구), F5~F8(패널) 등은 위 공식 표에서 같은 기본 배정을 확인할 수 없어 Ugurugu 추가 키로 분류했다. 공식 표에 없는 키를 다른 제품에서도 비어 있다고 단정할 수 없다.
+
+재현하려면 Ugurugu의 기존 개인 설정을 바꾸지 않고 저장소에서 `cargo test -p ugurugu --release --locked -- shortcuts:: ui::help`로 두 기본 키 세트와 도움말 표시를 검사할 수 있다. 이 테스트는 CELSYS의 문서 변경을 자동 추적하지 않는다.

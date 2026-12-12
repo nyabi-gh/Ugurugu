@@ -732,6 +732,7 @@ impl Shortcuts {
 
 /// Which action each key runs.
 pub struct Keymap {
+    set: KeySet,
     primary: Vec<Option<Chord>>,
     actions: HashMap<Chord, Action>,
 }
@@ -775,7 +776,11 @@ impl Keymap {
                 actions.entry(alias).or_insert(action);
             }
         }
-        Self { primary, actions }
+        Self {
+            primary,
+            actions,
+            set: shortcuts.set,
+        }
     }
 
     pub fn key(&self, action: Action) -> Option<Chord> {
@@ -785,6 +790,23 @@ impl Keymap {
     /// The key as menus show it, or nothing.
     pub fn text(&self, action: Action) -> String {
         self.key(action).map(Chord::shown).unwrap_or_default()
+    }
+
+    /// Include only aliases that survived the user's overrides.
+    pub fn bindings(&self, action: Action) -> String {
+        let primary = self.key(action);
+        primary
+            .into_iter()
+            .chain(
+                action
+                    .aliases(self.set)
+                    .iter()
+                    .copied()
+                    .filter(|&key| Some(key) != primary && self.action(key) == Some(action)),
+            )
+            .map(Chord::shown)
+            .collect::<Vec<_>>()
+            .join(" / ")
     }
 
     pub fn action(&self, key: Chord) -> Option<Action> {
@@ -851,6 +873,15 @@ mod tests {
         let keymap = Keymap::new(&Shortcuts::in_set(KeySet::ClipStudio));
         for (key, action) in [
             (plain(Key::M), Some(Action::Select)),
+            (plain(Key::G), Some(Action::Fill)),
+            (shift(Key::G), Some(Action::Gradient)),
+            (plain(Key::W), Some(Action::Wand)),
+            (plain(Key::I), Some(Action::Eyedropper)),
+            (plain(Key::E), Some(Action::Eraser)),
+            (plain(Key::F2), Some(Action::Cut)),
+            (plain(Key::F4), Some(Action::Paste)),
+            (ctrl(Key::Tab), Some(Action::NextTab)),
+            (ctrl_shift(Key::Tab), Some(Action::PreviousTab)),
             (plain(Key::K), Some(Action::MoveLayer)),
             (plain(Key::H), Some(Action::Hand)),
             (plain(Key::P), Some(Action::Brush)),
@@ -1021,6 +1052,7 @@ mod tests {
         );
         let keymap = Keymap::new(&shortcuts);
         assert_eq!(keymap.action(ctrl_shift(Key::Z)), Some(Action::Animate));
+        assert_eq!(keymap.bindings(Action::Redo), ctrl(Key::Y).shown());
         assert_eq!(keymap.action(ctrl(Key::Y)), Some(Action::Redo));
         // A cleared key leaves the aliases, as in 2.2.13.
         let mut shortcuts = Shortcuts::default();

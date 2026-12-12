@@ -297,6 +297,24 @@ fn a_dialog_from_a_menu_closes_on_escape_and_gives_the_focus_back() {
 }
 
 #[test]
+fn help_opens_beside_the_canvas_and_topics_are_reachable() {
+    let mut window = Window::new();
+    window.size = vec2(680.0, 600.0);
+    window.key(NONE, Key::F1);
+    window.frame(Vec::new());
+    assert!(window.panels.help.open);
+    assert!(!window.dialog());
+    window.click_named(tr("help-next"));
+    window.click_named(tr("help-prev"));
+    window.click_named(tr("help-output"));
+    let shown = window
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::new("help window")))
+        .unwrap();
+    assert!(shown.width() <= window.size.x, "{shown:?}");
+}
+
+#[test]
 fn the_settings_fit_a_narrow_window() {
     let mut window = Window::new();
     window.size = vec2(640.0, 700.0);

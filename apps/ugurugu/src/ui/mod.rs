@@ -81,8 +81,7 @@ pub struct Panels {
     background: Option<background::Dialog>,
     /// The settings dialog, while open.
     settings: Option<settings::Dialog>,
-    /// Whether the help window is open.
-    help: bool,
+    help: help::Guide,
     /// Which action each key runs.
     pub keys: Keymap,
     focus: focus::Return,
@@ -272,7 +271,7 @@ pub fn dialogs(
     restyle::show(ctx, canvas, panels);
     background::show(ctx, canvas, panels);
     settings::show(ctx, canvas, files, store, panels, typed);
-    help::show(ctx, &mut panels.help);
+    panels.help.show(ctx, &panels.keys);
 }
 
 /// Puts the settings read at start into effect.
@@ -1917,7 +1916,14 @@ fn animation_controls(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panel
         play.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Button, true, playing, tr("play"))
         });
-        if play.on_hover_text(tr("play-tip")).clicked() {
+        if play
+            .on_hover_text(widgets::with_key(
+                tr("play-tip"),
+                &panels.keys.bindings(Action::Animate),
+            ))
+            .on_disabled_hover_text(tr("help-disabled"))
+            .clicked()
+        {
             canvas.toggle_playback();
         }
 

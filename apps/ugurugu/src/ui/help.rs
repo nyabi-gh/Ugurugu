@@ -1,45 +1,130 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
-//! The help window (F1), as 2.2.13's `ui/HelpDialog.cpp`: it stays open
-//! beside the canvas. 3.0 adds installing, updates and reporting a problem.
+//! Offline help stays open beside the canvas.
 
 use crate::i18n::tr;
-use crate::theme;
+use crate::shortcuts::{Action as A, Keymap};
+use crate::widgets;
 
-/// Each section's heading and paragraphs.
-const SECTIONS: [(&str, &[&str]); 5] = [
-    (
+struct Topic {
+    title: &'static str,
+    paragraphs: &'static [&'static str],
+    actions: &'static [A],
+}
+
+const fn topic(
+    title: &'static str,
+    paragraphs: &'static [&'static str],
+    actions: &'static [A],
+) -> Topic {
+    Topic {
+        title,
+        paragraphs,
+        actions,
+    }
+}
+
+const TOPICS: &[Topic] = &[
+    topic(
         "help-start",
+        &["help-start-draw", "help-files-format", "help-start-export"],
+        &[A::Brush, A::WobbleDock, A::Animate, A::Save, A::Help],
+    ),
+    topic(
+        "help-draw",
         &[
-            "help-start-draw",
+            "help-brush",
             "help-start-line",
             "help-start-size",
             "help-start-fade",
-            "help-start-outline",
-            "help-start-pixel",
-            "help-start-export",
+            "help-shapes",
+        ],
+        &[
+            A::ToolSettings,
+            A::Brush,
+            A::Eraser,
+            A::Shape,
+            A::Eyedropper,
+            A::TransparentColor,
         ],
     ),
-    (
+    topic(
+        "help-selection",
+        &["help-select", "help-fill"],
+        &[
+            A::Select,
+            A::Wand,
+            A::Fill,
+            A::Transform,
+            A::ApplyTransform,
+            A::Deselect,
+        ],
+    ),
+    topic(
+        "help-stack",
+        &["help-multi", "help-clip", "help-start-outline"],
+        &[A::Layers, A::AddLayer, A::AddGroup, A::DuplicateLayer],
+    ),
+    topic(
+        "help-wobble",
+        &["help-flower", "help-style", "wobble-follow-tip"],
+        &[A::WobbleDock, A::Animate],
+    ),
+    topic(
+        "help-move",
+        &["help-animate-tools", "help-move-box", "help-animate-keys"],
+        &[A::AnimationTools, A::MoveLayer, A::ToggleKey, A::NextKey],
+    ),
+    topic(
         "help-animate",
         &[
             "help-animate-tools",
-            "help-animate-keys",
             "help-animate-cels",
             "help-animate-onion",
+            "onion-skin-tip",
+        ],
+        &[
+            A::AnimationTools,
+            A::AnimationFolder,
+            A::NewCel,
+            A::OnionSkin,
+            A::PreviousFrame,
+            A::NextFrame,
         ],
     ),
-    (
+    topic(
+        "help-effects",
+        &["help-filter", "help-start-pixel", "pattern-tip"],
+        &[A::Gradient, A::PixelMode, A::ColorDock],
+    ),
+    topic(
+        "help-media",
+        &["text-hint", "help-insert"],
+        &[A::Text, A::InsertImage],
+    ),
+    topic(
         "help-files",
         &[
             "help-files-format",
             "help-files-tabs",
             "help-files-import",
             "help-files-older",
+            "help-recover",
         ],
+        &[A::Open, A::Save, A::SaveAs, A::NextTab, A::CloseTab],
     ),
-    (
+    topic(
+        "help-output",
+        &["help-start-export", "help-alpha", "help-disabled"],
+        &[A::Background, A::Export, A::ExportGif, A::ExportWebP],
+    ),
+    topic(
+        "settings-shortcuts",
+        &["help-again", "help-keysets"],
+        A::ALL,
+    ),
+    topic(
         "help-install",
         &[
             "help-install-beside",
@@ -47,50 +132,185 @@ const SECTIONS: [(&str, &[&str]); 5] = [
             "help-install-smartscreen",
             "help-install-updates",
         ],
+        &[A::CheckUpdates],
     ),
-    ("help-problems", &["help-problems-logs"]),
+    topic(
+        "help-problems",
+        &["help-disabled", "help-recover", "help-problems-logs"],
+        &[A::Settings, A::About],
+    ),
 ];
 
-pub fn show(ctx: &egui::Context, open: &mut bool) {
-    // Opens over the middle of the window, as 2.2.13's dialog did, rather
-    // than over the menus.
-    egui::Window::new(tr("help-title"))
-        .open(open)
-        .collapsible(false)
-        .default_size([520.0, 440.0])
-        .default_pos(ctx.content_rect().center())
-        .pivot(egui::Align2::CENTER_CENTER)
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for (heading, paragraphs) in SECTIONS {
-                    ui.label(
-                        egui::RichText::new(tr(heading))
-                            .size(theme::HEADING)
-                            .strong(),
-                    );
-                    for paragraph in paragraphs {
-                        ui.label(tr(paragraph));
-                        ui.add_space(theme::space::XS);
+#[derive(Default)]
+pub struct Guide {
+    pub open: bool,
+    query: String,
+    page: usize,
+}
+
+fn shortcut(keys: &Keymap, action: A) -> String {
+    let bindings = keys.bindings(action);
+    let shown = if bindings.is_empty() {
+        tr("settings-shortcut-none")
+    } else {
+        &bindings
+    };
+    format!("{}   {shown}", tr(action.label()))
+}
+
+impl Topic {
+    fn text_matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || tr(self.title).to_lowercase().contains(query)
+            || self
+                .paragraphs
+                .iter()
+                .any(|id| tr(id).to_lowercase().contains(query))
+    }
+
+    fn matches(&self, query: &str, keys: &Keymap) -> bool {
+        self.text_matches(query)
+            || self
+                .actions
+                .iter()
+                .any(|&action| shortcut(keys, action).to_lowercase().contains(query))
+    }
+}
+
+impl Guide {
+    pub fn show(&mut self, ctx: &egui::Context, keys: &Keymap) {
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(tr("help-title"))
+            .id(egui::Id::new("help window"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([620.0, 460.0])
+            .max_width(ctx.content_rect().width() - 24.0)
+            .default_pos(ctx.content_rect().center())
+            .pivot(egui::Align2::CENTER_CENTER)
+            .show(ctx, |ui| self.contents(ui, keys));
+        self.open = open;
+    }
+
+    fn contents(&mut self, ui: &mut egui::Ui, keys: &Keymap) {
+        ui.horizontal(|ui| {
+            let label = ui.label(tr("help-search"));
+            ui.text_edit_singleline(&mut self.query)
+                .labelled_by(label.id);
+            if !self.query.is_empty() && ui.button("×").clicked() {
+                self.query.clear();
+            }
+        });
+        let query = self.query.trim().to_lowercase();
+        let results: Vec<_> = TOPICS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, topic)| topic.matches(&query, keys).then_some(i))
+            .collect();
+        if results.is_empty() {
+            ui.label(tr("help-empty"));
+            return;
+        }
+        if !results.contains(&self.page) {
+            self.page = results[0];
+        }
+        ui.separator();
+        ui.horizontal_top(|ui| {
+            let width = ui.available_width();
+            ui.vertical(|ui| {
+                ui.set_width((width * 0.32).min(195.0));
+                egui::ScrollArea::vertical()
+                    .id_salt("help-index")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for &i in &results {
+                            ui.selectable_value(&mut self.page, i, tr(TOPICS[i].title));
+                        }
+                    });
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                let pos = results.iter().position(|&i| i == self.page).unwrap();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(pos > 0, egui::Button::new(tr("help-prev")))
+                        .clicked()
+                    {
+                        self.page = results[pos - 1];
                     }
-                    ui.add_space(theme::space::M);
-                }
-                ui.label(egui::RichText::new(tr("help-again")).color(theme::muted()));
+                    ui.label(format!("{} / {}", pos + 1, results.len()));
+                    if ui
+                        .add_enabled(pos + 1 < results.len(), egui::Button::new(tr("help-next")))
+                        .clicked()
+                    {
+                        self.page = results[pos + 1];
+                    }
+                });
+                let topic = &TOPICS[self.page];
+                egui::ScrollArea::vertical()
+                    .id_salt(("help-page", self.page))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        widgets::panel_heading(ui, tr(topic.title));
+                        for paragraph in topic.paragraphs {
+                            ui.label(tr(paragraph));
+                            ui.add_space(crate::theme::space::M);
+                        }
+                        ui.separator();
+                        let filter =
+                            topic.title == "settings-shortcuts" && !topic.text_matches(&query);
+                        for &action in topic.actions {
+                            let row = shortcut(keys, action);
+                            if !filter || row.to_lowercase().contains(&query) {
+                                ui.label(row);
+                            }
+                        }
+                    });
             });
         });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::{KeySet, Shortcuts};
 
     #[test]
-    fn every_heading_and_paragraph_has_a_text() {
-        let keys = SECTIONS
-            .iter()
-            .flat_map(|(heading, paragraphs)| std::iter::once(heading).chain(paragraphs.iter()))
-            .chain([&"help-title", &"help-again", &"help-install-smartscreen"]);
-        for key in keys {
-            assert_ne!(tr(key), *key);
+    fn headings_paragraphs_and_commands_resolve() {
+        for topic in TOPICS {
+            for id in std::iter::once(topic.title)
+                .chain(topic.paragraphs.iter().copied())
+                .chain(topic.actions.iter().map(|action| action.label()))
+            {
+                assert_ne!(tr(id), id);
+            }
         }
+    }
+
+    #[test]
+    fn search_finds_body_and_live_keys() {
+        let mut settings = Shortcuts::in_set(KeySet::ClipStudio);
+        let keys = Keymap::new(&settings);
+        assert!(
+            TOPICS
+                .iter()
+                .any(|topic| topic.matches("webp", &keys) && topic.title == "help-output")
+        );
+        assert_eq!(keys.bindings(A::Brush), "B / P");
+        assert!(keys.bindings(A::Animate).is_empty());
+        assert!(shortcut(&keys, A::Animate).ends_with(tr("settings-shortcut-none")));
+        settings
+            .assign(A::Animate, A::Animate.default_key(KeySet::Ugurugu))
+            .unwrap_err();
+        settings
+            .assign(A::Animate, A::OnionSkin.default_key(KeySet::Ugurugu))
+            .unwrap();
+        let changed = Keymap::new(&settings);
+        assert_eq!(changed.bindings(A::Animate), "O");
+        assert!(TOPICS[0].matches(&shortcut(&changed, A::Animate).to_lowercase(), &changed));
     }
 }

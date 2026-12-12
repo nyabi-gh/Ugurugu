@@ -455,7 +455,7 @@ group-fold | Fold group | 그룹 접기 | グループを折りたたむ | 折�
 group-unfold | Unfold group | 그룹 펼치기 | グループを展開 | 展开组
 
 # Animation bar
-play-tip | Play preview (P) | 미리보기 재생 (P) | プレビューを再生 (P) | 播放预览 (P)
+play-tip | Play preview | 미리보기 재생 | プレビューを再生 | 播放预览
 play | Play preview | 미리보기 재생 | プレビューを再生 | 播放预览
 frame-current | Current frame | 현재 프레임 | 現在のフレーム | 当前帧
 frame-count | Animation frames | 애니메이션 프레임 수 | アニメーションのフレーム数 | 动画帧数
@@ -544,7 +544,7 @@ text-size | Size | 크기 | サイズ | 大小
 text-filled | Fill the letters | 글자 채우기 | 文字を塗りつぶす | 填充文字
 text-place | Place text | 텍스트 배치 | テキストを配置 | 放置文字
 text-cancel | Cancel | 취소 | キャンセル | 取消
-text-hint | Click the canvas to place the text, then drag it into position. The letters use the brush color and width, and wobble like drawn lines. | 캔버스를 클릭해 텍스트를 놓고 드래그로 위치를 잡으세요. 글자는 브러시 색과 굵기를 사용하며, 그린 선처럼 우글거립니다. | キャンバスをクリックしてテキストを置き、ドラッグで位置を調整します。文字はブラシの色と太さを使い、描いた線のようにうごうごします。 | 点击画布放置文字，再拖动调整位置。文字使用画笔的颜色和粗细，并像画出的线条一样抖动。
+text-hint | Click to place text and drag to move it. Applying turns the letters into outlines. You can no longer edit the wording. | 클릭해 문자를 놓고 끌어 옮기세요. 적용하면 글자가 윤곽선으로 바뀌어 문구를 다시 편집할 수 없습니다. | クリックして文字を置き、ドラッグで移動します。適用すると文字が輪郭になり、文章を編集できなくなります。 | 点击放置文字并拖动定位。应用后文字将转为轮廓，无法再编辑文本。
 text-type-hint | Type in the Text panel to see it here. | 텍스트 패널에 입력하면 여기에 표시됩니다. | テキストパネルに入力すると、ここに表示されます。 | 在文字面板中输入后会显示在这里。
 text-drag-hint | Drag to move · Enter applies · Esc cancels | 드래그로 이동 · Enter 적용 · Esc 취소 | ドラッグで移動 · Enter で適用 · Esc でキャンセル | 拖动以移动 · Enter 应用 · Esc 取消
 text-empty | Type some text to place it. | 배치할 텍스트를 먼저 입력하세요. | 配置するテキストを先に入力してください。 | 请先输入要放置的文字。
@@ -652,8 +652,35 @@ help-check-updates | Check for &updates… | 업데이트 확인(&U)… | アッ
 help-about | &About Ugurugu | Ugurugu 정보(&A) | Uguruguについて(&A) | 关于 Ugurugu(&A)
 help-contents | Ugurugu &Help | Ugurugu 도움말(&H) | Ugurugu ヘルプ(&H) | Ugurugu 帮助(&H)
 help-title | Ugurugu Help | Ugurugu 도움말 | Ugurugu ヘルプ | Ugurugu 帮助
+help-keysets | With Like Clip Studio Paint, P selects the brush. Use the play button or assign a key. Hold H to pan. Your custom keys take priority. | 클립 스튜디오 페인트 방식에서는 P가 브러시입니다. 재생 버튼을 누르거나 키를 지정하세요. H를 누른 채 끌면 화면을 옮깁니다. 직접 지정한 키가 우선합니다. | CLIP STUDIO PAINT風では P はブラシです。再生ボタンを使うかキーを割り当てます。H を押しながらドラッグすると画面が移動します。個別の設定が優先されます。 | 使用 Clip Studio Paint 风格时，P 选择画笔。请使用播放按钮或指定快捷键。按住 H 拖动可平移。自定义按键优先。
+help-search | Search topics and shortcuts | 본문과 단축키 검색 | 本文とショートカットを検索 | 搜索正文和快捷键
+help-empty | No matches. Try a shorter word. | 검색 결과가 없습니다. 더 짧은 단어로 검색해 보세요. | 一致する項目がありません。短い単語で検索してください。 | 没有匹配项，请尝试更短的关键词。
+help-prev | Previous | 이전 | 前へ | 上一节
+help-next | Next | 다음 | 次へ | 下一节
+help-draw | Brushes and shapes | 브러시와 도형 | ブラシと図形 | 画笔和形状
+help-brush | Adjust stabilization in Tool settings. To make a brush, draw on a transparent paint layer, turn off Pixel mode and choose Edit → Register as brush tip. | 도구 설정에서 손떨림 보정을 조절하세요. 투명한 페인트 레이어에 모양을 그리고 픽셀 모드를 끈 뒤 편집 → 브러시 팁으로 등록을 선택하면 내 브러시로 쓸 수 있습니다. | ツール設定で手ブレ補正を調整します。透明なペイントレイヤーに絵を描き、ピクセルモードを切って編集 → ブラシ先端として登録を選びます。 | 在工具设置中调整防抖。在透明绘画图层上绘制形状，关闭像素模式，再选择编辑 → 注册为笔刷笔尖。
+help-shapes | Drag to draw a shape. For a closed shape choose an outline, a fill or both. Use the eyedropper to reuse a colour. | 도형을 고르고 끌어 그립니다. 닫힌 도형은 외곽선과 채우기를 따로 또는 함께 쓸 수 있습니다. 그림의 색을 다시 쓰려면 스포이드로 찍으세요. | ドラッグして図形を描きます。閉じた図形には輪郭、塗り、または両方を選べます。色を再利用するにはスポイトで拾います。 | 拖动绘制形状。闭合形状可选择描边、填充或两者。用吸管拾取已有颜色。
+help-selection | Selection and fill | 선택과 채우기 | 選択と塗りつぶし | 选区和填充
+help-fill | Mark the line art as a reference. On the colour layer set the bucket to read reference layers. If paint leaks, undo and increase Close gaps a little. | 선화 레이어를 참조로 표시하고 밑색 레이어에서 페인트통의 참조를 참조 레이어로 바꾸세요. 색이 새면 실행 취소 후 틈 닫기를 조금 올려 보세요. | 線画を参照レイヤーに指定し、色のレイヤーでバケツの参照先を参照レイヤーにします。色が漏れたら取り消して隙間閉じを少し強くします。 | 将线稿设为参考图层，在上色图层将油漆桶的参考范围设为参考图层。若颜色溢出，撤销后稍微增大闭合间隙的值。
+help-select | Select a rectangle, ellipse or freehand area, or use the wand. Transform the selection, apply, then deselect to draw anywhere again. | 사각형·타원·자유 선택 또는 자동 선택으로 범위를 잡으세요. 선택 영역을 변형하고 적용한 뒤 선택을 해제하면 다시 어디든 그릴 수 있습니다. | 長方形、楕円、フリーハンド、自動選択で範囲を指定します。変形を適用して選択を解除すると、また全体に描けます。 | 使用矩形、椭圆、自由或自动选择。变换选区并应用，然后取消选择即可在任意位置绘制。
+help-stack | Layers and clipping | 레이어와 클리핑 | レイヤーとクリッピング | 图层和剪贴
+help-multi | Ctrl (⌘ on Mac) + click a thumbnail to select its painted area, or a name to toggle a layer. Shift+click a name to select a range. | Ctrl(macOS는 ⌘)을 누르고 썸네일을 클릭하면 그려진 부분을 선택합니다. 이름을 클릭하면 레이어를 선택 목록에 넣거나 뺍니다. Shift+클릭은 연속된 레이어를 선택합니다. | Ctrl（Mac は⌘）を押しながらサムネイルを押すと描画部分を選択し、名前を押すとレイヤーの選択を切り替えます。Shift+クリックで範囲を選択します。 | 按住 Ctrl（Mac 上为 ⌘）点击缩略图可选中绘制区域，点击名称可切换图层选择。按住 Shift 点击可连续选择。
+help-clip | Add a layer above the base colour and turn on clipping to shade inside the base. A locked group locks its children too. | 밑색 위에 새 레이어를 만들고 클리핑을 켜면 밑색 안쪽에만 그림자를 넣을 수 있습니다. 그룹을 잠그면 안쪽 레이어도 잠깁니다. | 下塗りの上に新規レイヤーを置き、クリッピングを有効にして下塗りの内側に影を描きます。グループのロックは中のレイヤーにも適用されます。 | 在底色上方新建图层并启用剪贴，即可在底色范围内画阴影。锁定组也会锁定其中的图层。
+help-wobble | Wobble by layer | 레이어별 우글거림 | レイヤーごとのゆらぎ | 分层抖动
+help-flower | Draw a pot and a flower on separate layers. Turn off wobble on the pot’s row and play. Only the flower shakes. Turning the pot back on restores the whole drawing’s settings. | 화분과 꽃을 다른 레이어에 그립니다. 화분 레이어 행의 우글거림을 끄고 재생하면 꽃만 흔들립니다. 다시 켜면 화분은 전체 그림 설정을 따릅니다. | 鉢と花を別々のレイヤーに描きます。鉢の行でゆらぎを切って再生すると花だけが揺れます。再び有効にすると鉢は絵全体の設定に戻ります。 | 在不同图层上画花盆和花。关闭花盆图层的抖动再播放，只有花会动。重新开启后花盆会跟随整幅画的设置。
+help-style | In Wobble choose the active paint layer. Classic varies the line each frame. Smooth blends poses. Stepped holds each pose. Try fewer poses than frames. | 우글거림에서 활성 페인트 레이어를 대상으로 고르세요. 클래식은 매 프레임 선이 달라지고, 부드럽게는 포즈를 이어 주며, 단계별은 한 포즈를 유지하다 바뀝니다. 포즈 수를 프레임 수보다 적게 해 보세요. | ゆらぎで現在のペイントレイヤーを選びます。クラシックは毎フレーム線が変化し、滑らかはポーズを補間し、段階的は各ポーズを保持します。ポーズをフレームより少なくしてみましょう。 | 在抖动面板中选择当前绘画图层。经典模式每帧改变线条，平滑模式在姿势间过渡，分步模式保持每个姿势。试试让姿势数少于帧数。
+help-move | Moving and keyframes | 이동과 키프레임 | 移動とキーフレーム | 移动和关键帧
+help-move-box | With Auto-select, click a painted pixel to select its layer without setting a key. Drag inside the box to move, a handle to scale or outside to rotate. Unlock all selected layers first. | 자동 선택을 켜고 그림을 클릭하면 키를 만들지 않고 레이어를 고릅니다. 상자 안을 끌면 이동하고 손잡이는 크기, 바깥은 회전을 바꿉니다. 선택한 레이어의 잠금을 먼저 푸세요. | 自動選択で絵をクリックするとキーを作らずレイヤーを選べます。枠内で移動、ハンドルで拡縮、枠外で回転します。先に選んだレイヤーのロックを解除します。 | 自动选择时点击图画只选图层，不会添加关键帧。拖动框内可移动，拖动手柄可缩放，拖动框外可旋转。请先解锁所选图层。
+help-effects | Gradients and filters | 그라데이션과 필터 | グラデーションとフィルター | 渐变和滤镜
+help-filter | Drag the Gradient tool to paint the selection. Add a gradient map above a drawing to recolour it by lightness, or a screentone for dots. Filters affect layers below in the same group. | 그라데이션 도구를 끌면 선택 안에 직접 칠합니다. 그림 위에 그라데이션 맵을 추가하면 밝기별로 색이 바뀌고 스크린톤을 추가하면 망점을 넣을 수 있습니다. 필터는 같은 그룹의 아래 레이어에 적용됩니다. | グラデーションをドラッグすると選択範囲に描画します。絵の上にグラデーションマップを加えると明度で色が変わり、スクリーントーンなら網点を付けられます。同じグループの下のレイヤーに作用します。 | 拖动渐变工具直接在选区内绘制。在图画上方添加渐变映射可按亮度重新着色，添加网点可生成点阵。滤镜作用于同组下方图层。
+help-media | Text and images | 문자와 이미지 | 文字と画像 | 文字和图像
+help-insert | Insert image adds only the first frame of a GIF or WebP. Large images may be scaled down to fit the canvas. | 이미지 삽입은 GIF·WebP의 첫 프레임만 가져옵니다. 큰 이미지는 캔버스에 맞춰 줄어들 수 있습니다. | 画像の挿入では GIF・WebP の最初のフレームだけを読み込みます。大きな画像はキャンバスに合わせて縮小されることがあります。 | 插入图像仅导入 GIF 或 WebP 的第一帧。大图可能会缩小以适应画布。
+help-output | Export and transparency | 내보내기와 투명도 | 書き出しと透明度 | 导出和透明度
+help-alpha | Set a transparent canvas background in Edit. Use PNG for stills or WebP for animation with soft edges. GIF loses partial transparency and JPEG replaces transparency with white. | 편집에서 캔버스 배경을 투명하게 하세요. 부드러운 가장자리는 정지 그림은 PNG, 애니메이션은 WebP로 보존합니다. GIF는 반투명을 잃고 JPEG는 투명한 부분을 흰색으로 바꿉니다. | 編集でキャンバス背景を透明にします。半透明の縁を保つには静止画は PNG、アニメは WebP を選びます。GIF は半透明を失い、JPEG は透明部分が白になります。 | 在编辑中将画布背景设为透明。要保留半透明边缘，静态图选 PNG，动画选 WebP。GIF 不保留半透明，JPEG 将透明区域变为白色。
+help-disabled | To enable playback and GIF or WebP export, turn on Wobble animation in Settings → Drawing. | 재생과 GIF·WebP 내보내기를 사용하려면 설정 → 그리기 → 우글거림 애니메이션을 켜세요. | 再生と GIF・WebP 書き出しを使うには、設定 → 描画でゆらぎアニメーションを有効にします。 | 要启用播放和 GIF、WebP 导出，请在设置 → 绘图中开启抖动动画。
+help-recover | If recovery data is found at startup, recover the project and save it. Save manually if automatic recovery fails. | 시작할 때 복구 자료가 발견되면 복구한 뒤 저장하세요. 자동 복구 저장이 실패하면 직접 저장하세요. | 起動時に復元データが見つかったら復元して保存します。自動復元用の保存に失敗したら手動で保存してください。 | 启动时如发现恢复数据，请恢复并保存项目。自动恢复保存失败时请手动保存。
 help-start | Getting started | 시작하기 | はじめに | 入门
-help-start-draw | Draw a stroke, choose a motion in the Wobble panel and press P to play it. | 선을 그리고 우글거림 패널에서 움직임을 고른 뒤 P를 눌러 재생하세요. | 線を描き、ゆらぎパネルで動きを選んで P キーで再生します。 | 画一条线，在抖动面板中选择一种运动，然后按 P 播放。
+help-start-draw | Draw with the brush, choose a motion in Wobble and play. Save the project before exporting. | 브러시로 선을 그리고 우글거림에서 움직임을 골라 재생하세요. 내보내기 전에 프로젝트를 저장하세요. | ブラシで線を描き、ゆらぎで動きを選んで再生します。書き出す前にプロジェクトを保存しましょう。 | 用画笔画线，在抖动面板选择运动并播放。导出前请保存项目。
 help-start-line | With the brush or the eraser, Shift+click draws a straight line from where the last stroke ended. | 브러시나 지우개로 Shift+클릭하면 마지막 획이 끝난 곳부터 직선을 긋습니다. | ブラシや消しゴムで Shift+クリックすると、最後のストロークの終わりから直線を引きます。 | 使用画笔或橡皮擦时，按 Shift+点击会从上一笔的终点画一条直线。
 help-start-size | Alt+right-drag on the canvas changes the size of the brush or the eraser. | 캔버스에서 Alt+오른쪽 버튼으로 끌면 브러시나 지우개의 크기가 바뀝니다. | キャンバス上で Alt+右ドラッグすると、ブラシや消しゴムのサイズが変わります。 | 在画布上按住 Alt 用右键拖动可改变画笔或橡皮擦的大小。
 help-start-fade | Fade in the brush settings narrows each stroke from where it starts until it ends, for hair or long tapered shapes. | 브러시 설정의 페이드는 획을 시작점부터 끝날 때까지 가늘게 줄입니다. 머리카락이나 길게 가늘어지는 모양에 씁니다. | ブラシ設定のフェードは、ストロークを始点から終わりまで細くしていきます。髪の毛や細長く先細る形に使えます。 | 画笔设置中的“渐隐”会让每一笔从起点开始逐渐变细直到结束，适合画头发或细长的尖形。
@@ -662,7 +689,7 @@ help-start-pixel | For pixel art, turn on Pixel mode in the Edit menu, or when m
 help-start-export | Export the animation as GIF or WebP, or the current frame as PNG or JPEG, from the File menu. | 파일 메뉴에서 애니메이션을 GIF·WebP로, 현재 프레임을 PNG·JPEG로 내보낼 수 있습니다. | ファイルメニューから、アニメーションを GIF・WebP に、現在のフレームを PNG・JPEG に書き出せます。 | 在文件菜单中可以将动画导出为 GIF 或 WebP，或将当前帧导出为 PNG 或 JPEG。
 help-files | Projects | 프로젝트 | 作業ファイル | 项目
 help-files-format | Ugurugu 3 saves projects as .ugurugu files. | Ugurugu 3은 프로젝트를 .ugurugu 파일로 저장합니다. | Ugurugu 3 は作業を .ugurugu ファイルに保存します。 | Ugurugu 3 将项目保存为 .ugurugu 文件。
-help-files-tabs | Each project opens in a tab above the canvas, and a project opened from your file manager opens as a tab of the window already open. Ctrl+Tab moves to the next tab and Ctrl+W closes one. | 프로젝트마다 캔버스 위의 탭으로 열리고, 파일 관리자에서 연 프로젝트도 이미 열린 창의 탭으로 열립니다. Ctrl+Tab으로 다음 탭으로 가고 Ctrl+W로 탭을 닫습니다. | 作業はキャンバスの上のタブで開き、ファイルマネージャーから開いた作業もすでに開いているウィンドウのタブで開きます。Ctrl+Tab で次のタブへ移り、Ctrl+W でタブを閉じます。 | 每个项目在画布上方的标签页中打开，从文件管理器打开的项目也会作为已打开窗口的标签页打开。Ctrl+Tab 切换到下一个标签页，Ctrl+W 关闭标签页。
+help-files-tabs | Each project opens in a tab above the canvas, and a project opened from your file manager opens as a tab of the window already open. | 프로젝트마다 캔버스 위의 탭으로 열리고, 파일 관리자에서 연 프로젝트도 이미 열린 창의 탭으로 열립니다. | 作業はキャンバスの上のタブで開き、ファイルマネージャーから開いた作業もすでに開いているウィンドウのタブで開きます。 | 每个项目在画布上方的标签页中打开，从文件管理器打开的项目也会作为已打开窗口的标签页打开。
 help-files-import | Projects saved as .ugu by Ugurugu 2.1.0 or later open as new projects and are saved as .ugurugu. The .ugu file is not changed. | Ugurugu 2.1.0 이후에 저장한 .ugu 파일은 새 프로젝트로 열리고 .ugurugu로 저장됩니다. 원래 .ugu 파일은 바뀌지 않습니다. | Ugurugu 2.1.0 以降で保存した .ugu ファイルは新しい作業として開き、.ugurugu に保存されます。元の .ugu ファイルは変更されません。 | Ugurugu 2.1.0 及以后版本保存的 .ugu 项目会作为新项目打开，并保存为 .ugurugu。原 .ugu 文件不会改变。
 help-files-older | Older .ugu files and .wagle, .wobble and .wawa files open in Ugurugu 2.2.13. Save older .ugu files there again to open them here. | 그보다 오래된 .ugu와 .wagle·.wobble·.wawa 파일은 Ugurugu 2.2.13에서 열 수 있습니다. 오래된 .ugu는 2.2.13에서 다시 저장하면 여기서 열립니다. | それより古い .ugu と .wagle・.wobble・.wawa ファイルは Ugurugu 2.2.13 で開けます。古い .ugu は 2.2.13 で保存し直すとここで開けます。 | 更早的 .ugu 文件以及 .wagle、.wobble、.wawa 文件可在 Ugurugu 2.2.13 中打开。在那里重新保存较旧的 .ugu 文件后即可在这里打开。
 help-install | Installing and updates | 설치와 업데이트 | インストールとアップデート | 安装与更新
@@ -671,7 +698,7 @@ help-install-smartscreen | The installer is not code-signed, so Windows may say 
 help-install-updates | Ugurugu checks for updates every time it starts and every six hours while it stays open; turn this off in Settings > General. Help > Check for updates… checks now. An update installs once the window closes, after asking to save your changes. | Ugurugu는 시작할 때마다, 켜 둔 동안에는 6시간마다 업데이트를 확인합니다. 설정 > 일반에서 끌 수 있고, 도움말 > 업데이트 확인…으로 바로 확인할 수 있습니다. 업데이트는 저장할지 물은 뒤 창이 닫히면 설치됩니다. | Ugurugu は起動するたびに、また起動中は6時間ごとにアップデートを確認します。設定 > 一般でオフにでき、ヘルプ > アップデートを確認… ですぐに確認できます。アップデートは変更を保存するか確認した後、ウィンドウを閉じるとインストールされます。 | Ugurugu 每次启动时都会检查更新，保持打开时每六小时检查一次；可在“设置 > 常规”中关闭。“帮助 > 检查更新…”会立即检查。更新会在询问是否保存更改后、窗口关闭时安装。
 help-problems | Reporting a problem | 문제 알리기 | 問題の報告 | 报告问题
 help-problems-logs | Ugurugu keeps log files of its recent runs and tells you on the next start if it closed unexpectedly. Settings > About opens the log folder and copies diagnostic info to attach to a GitHub issue. Nothing is sent automatically. | Ugurugu는 최근 실행의 로그 파일을 남기고, 예기치 않게 종료되면 다음 시작 때 알려 줍니다. 설정 > 정보에서 로그 폴더를 열거나 진단 정보를 복사해 GitHub 이슈에 첨부할 수 있습니다. 자동으로 보내는 것은 없습니다. | Ugurugu は最近の実行のログファイルを残し、予期せず終了した場合は次の起動時にお知らせします。設定 > 情報からログフォルダーを開いたり診断情報をコピーしたりして、GitHub の Issue に添付できます。自動的に送信されるものはありません。 | Ugurugu 会保留最近运行的日志文件，如果意外关闭，会在下次启动时告诉你。在“设置 > 关于”中可以打开日志文件夹并复制诊断信息，附在 GitHub Issue 中。不会自动发送任何内容。
-help-again | Press F1 to open this help again. | F1을 누르면 이 도움말을 다시 열 수 있습니다. | F1 キーでこのヘルプをもう一度開けます。 | 按 F1 可再次打开此帮助。
+help-again | Change shortcuts in Settings → Shortcuts. Space is reserved for panning. | 설정 → 단축키에서 키를 바꿀 수 있습니다. Space는 캔버스 이동 전용입니다. | 設定 → ショートカットで変更できます。スペースはキャンバス移動専用です。 | 在设置 → 快捷键中更改按键。空格键保留用于平移画布。
 update-available-title | Update available | 업데이트가 있습니다 | アップデートがあります | 有可用更新
 update-available | Ugurugu %1 is available. | Ugurugu %1 버전을 사용할 수 있습니다. | Ugurugu %1を利用できます。 | Ugurugu %1 已可用。 | args=version
 update-ask | Download and install it now? | 지금 다운로드하고 설치할까요? | 今すぐダウンロードしてインストールしますか？ | 现在下载并安装吗？
@@ -772,9 +799,9 @@ timeline-no-key | Right-click a key to change it. | 키를 오른쪽 클릭해 �
 timeline-cels-name | Cels of %1, %2 on this frame | %1의 셀, 이 프레임은 %2 | %1のセル、このフレームは%2 | %1 的单元格，此帧为 %2 | args=folder,cel
 help-animate | Moving drawings | 움직이게 하기 | 動かす | 让画动起来
 help-animate-tools | Keys, animation folders and the onion skin are off at first: turn them on with Animation → Animation tools. A drawing that has them shows them by itself. | 키, 애니메이션 폴더, 어니언 스킨은 처음에 꺼져 있습니다. 애니메이션 → 애니메이션 도구로 켜세요. 이미 그것을 쓴 그림에서는 저절로 보입니다. | キー、アニメーションフォルダー、オニオンスキンは最初はオフです。アニメーション → アニメーションツールでオンにしてください。それらを使った絵では自動で表示されます。 | 关键帧、动画文件夹和洋葱皮默认关闭：请在“动画 → 动画工具”中打开。使用了它们的画作会自动显示它们。
-help-animate-keys | To move a drawing back and forth, choose Move layer (V) and drag the layer on frame 1, go to a later frame and drag it again: each drag keys that frame, and the frames between follow, looping back to the first key. | 그림을 오가게 하려면 레이어 이동(V)을 고르고 1프레임에서 레이어를 끈 뒤, 뒤의 프레임으로 가서 다시 끄세요. 끌 때마다 그 프레임에 키가 생기고 사이 프레임은 따라 움직이며 끝에서 첫 키로 돌아옵니다. | 絵を行き来させるには、レイヤー移動（V）を選んで1フレーム目でレイヤーをドラッグし、後のフレームに移ってもう一度ドラッグします。ドラッグするたびにそのフレームにキーができ、間のフレームはそれに沿って動き、最後は最初のキーに戻ります。 | 要让画来回移动，请选择“移动图层”(V)，在第 1 帧拖动图层，再转到后面的帧再次拖动：每次拖动都会在该帧添加关键帧，中间的帧随之变化，最后回到第一个关键帧。
+help-animate-keys | To move a drawing back and forth, choose Move layer and drag the layer on frame 1, go to a later frame and drag it again: each drag keys that frame, and the frames between follow, looping back to the first key. | 그림을 오가게 하려면 레이어 이동을 고르고 1프레임에서 레이어를 끈 뒤, 뒤의 프레임으로 가서 다시 끄세요. 끌 때마다 그 프레임에 키가 생기고 사이 프레임은 따라 움직이며 끝에서 첫 키로 돌아옵니다. | 絵を行き来させるには、レイヤー移動を選んで1フレーム目でレイヤーをドラッグし、後のフレームに移ってもう一度ドラッグします。ドラッグするたびにそのフレームにキーができ、間のフレームはそれに沿って動き、最後は最初のキーに戻ります。 | 要让画来回移动，请选择“移动图层”，在第 1 帧拖动图层，再转到后面的帧再次拖动：每次拖动都会在该帧添加关键帧，中间的帧随之变化，最后回到第一个关键帧。
 help-animate-cels | To draw each frame anew, make an animation folder from the layer (Animation menu). Drawing on a frame without a cel adds one; the timeline under the animation bar shows which cel each frame shows. | 프레임마다 새로 그리려면 레이어로 애니메이션 폴더를 만드세요(애니메이션 메뉴). 셀이 없는 프레임에 그리면 셀이 생기고, 애니메이션 바 아래 타임라인에 프레임마다 보이는 셀이 나옵니다. | フレームごとに描き直すには、レイヤーからアニメーションフォルダーを作ります（アニメーションメニュー）。セルのないフレームに描くとセルができ、アニメーションバーの下のタイムラインに各フレームのセルが表示されます。 | 要逐帧重画，请从图层创建动画文件夹（动画菜单）。在没有单元格的帧上绘画会添加单元格；动画栏下方的时间轴会显示每一帧显示的单元格。
-help-animate-onion | Onion skin (O) shows the frames before and after faintly, red before and blue after, to draw the next pose against. | 어니언 스킨(O)은 앞뒤 프레임을 흐리게, 앞은 붉게 뒤는 푸르게 보여 줍니다. 다음 동작을 그릴 때 참고하세요. | オニオンスキン（O）は前後のフレームを薄く、前を赤く後ろを青く表示します。次のポーズを描くときの目安にします。 | 洋葱皮 (O) 会淡淡地显示前后的帧，之前为红色，之后为蓝色，方便对照着画下一个姿态。
+help-animate-onion | Onion skin shows the frames before and after faintly, red before and blue after, to draw the next pose against. | 어니언 스킨은 앞뒤 프레임을 흐리게, 앞은 붉게 뒤는 푸르게 보여 줍니다. 다음 동작을 그릴 때 참고하세요. | オニオンスキンは前後のフレームを薄く、前を赤く後ろを青く表示します。次のポーズを描くときの目安にします。 | 洋葱皮 会淡淡地显示前后的帧，之前为红色，之后为蓝色，方便对照着画下一个姿态。
 layer-keyed | Moved by keys | 키로 움직임 | キーで動く | 由关键帧移动
 layer-animation-folder | Animation folder | 애니메이션 폴더 | アニメーションフォルダー | 动画文件夹
 

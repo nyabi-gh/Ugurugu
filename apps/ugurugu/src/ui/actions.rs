@@ -630,7 +630,11 @@ pub fn items(
             checked(action, canvas, &panels.layout),
             enabled(action, canvas, &panels.layout),
         );
-        if let Some(tip) = tip(action) {
+        if matches!(action, A::Animate | A::ExportGif | A::ExportWebP)
+            && !canvas.animation_allowed()
+        {
+            response = response.on_hover_text(tr("help-disabled"));
+        } else if let Some(tip) = tip(action) {
             response = response.on_hover_text(tip);
         }
         if response.clicked() {
@@ -744,7 +748,7 @@ pub fn run(
         // Held, not run: see `shortcuts`.
         A::Hand => {}
         A::Settings => panels.settings = Some(settings::Dialog::default()),
-        A::Help => panels.help = true,
+        A::Help => panels.help.open = true,
         A::CheckUpdates => files.check_for_updates(),
         A::About => panels.settings = Some(settings::Dialog::about()),
         A::ZoomIn => canvas.zoom_in_place(1.0),

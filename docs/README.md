@@ -1,5 +1,7 @@
 # 문서 안내
 
+[한국어 사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 단축키 대조](manual/ko/shortcuts.md) · [사용자 안내 검토 보고서](manual-review.md)
+
 ## 지금 상태
 
 - Ugurugu 3(Rust, `apps/`, `crates/`)은 3.0.0(2026-10-13)부터 Windows판을 냈고, 3.6.3(2026-11-17)부터 macOS(Apple Silicon)·Linux(x64)판도 함께 낸다. 판마다 바뀐 것은 `release-notes/`와 GitHub 릴리스에 있다. 열린 일은 [backlog.md](rust/backlog.md)에 있고, macOS·Linux의 남은 일은 그 3절에 있다.
