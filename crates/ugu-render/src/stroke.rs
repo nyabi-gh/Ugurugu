@@ -592,16 +592,7 @@ fn run(path: &mut BezPath, centers: &[[f64; 2]], radii: &[f64], halves: &[[Optio
         };
         let [a0, a1, b0, b1] = chords[index];
         let inside = |([x, y], offset): Half, [px, py]: [f64; 2]| x * px + y * py >= offset;
-        // Where the second edge crosses the first chord, from the chord ends
-        // the tests below put on either side of it. Samples in a line make
-        // the edges parallel but for rounding, so they have no crossing of
-        // their own to solve for.
-        let corner = || {
-            let ([x, y], offset) = second;
-            let [from, to] = [a0, a1].map(|[px, py]| x * px + y * py - offset);
-            let t = from / (from - to);
-            [a0[0] + (a1[0] - a0[0]) * t, a0[1] + (a1[1] - a0[1]) * t]
-        };
+        let corner = || chord_crossing(a0, a1, second);
         let both_b = inside(first, b0) && inside(first, b1);
         match (inside(second, a0), inside(second, a1)) {
             (true, true) if both_b => Joint::Both,
@@ -893,6 +884,15 @@ fn square_pieces(
 /// A half plane `normal · (p − center) ≥ offset` around a circle's center.
 type Half = ([f64; 2], f64);
 
+/// Called when the chord ends lie on opposite sides of the other edge.
+/// Interpolate their signed distances: on straight runs the normals can be
+/// exactly parallel even when the rounded endpoints straddle the edge.
+fn chord_crossing(a: [f64; 2], b: [f64; 2], ([x, y], offset): Half) -> [f64; 2] {
+    let [from, to] = [a, b].map(|[px, py]| x * px + y * py - offset);
+    let t = from / (from - to);
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
 /// The part of the circle at `a` that the band to the circle at `b` does
 /// not cover: the side of the chord between the band's corners away from
 /// `b`. The circle and band together are the hull of the two circles, so
@@ -941,12 +941,7 @@ fn cap(path: &mut BezPath, center: [f64; 2], radius: f64, keep: [Option<Half>; 2
             let [b0, b1] = ends(second);
             let (a0_in, a1_in) = (inside(second, a0), inside(second, a1));
             let (b0_in, b1_in) = (inside(first, b0), inside(first, b1));
-            // Where the two edges cross, if they cross inside the circle.
-            let corner = || {
-                let (([ax, ay], ad), ([bx, by], bd)) = (first, second);
-                let det = ax * by - ay * bx;
-                [(ad * by - bd * ay) / det, (ax * bd - bx * ad) / det]
-            };
+            let corner = || chord_crossing(a0, a1, second);
             match (a0_in, a1_in) {
                 (true, true) if b0_in && b1_in => {
                     // A band across the circle between the two edges.
@@ -1058,6 +1053,21 @@ mod tests {
     use ugu_core::store::BrushEngine;
     use vello_cpu::kurbo::{Cap, Join, Stroke};
     use vello_cpu::{Pixmap, RasterizerSettings, RenderContext, RenderSettings, Resources};
+
+    #[test]
+    fn parallel_chords_keep_the_live_stroke_finite() {
+        // The two normals are opposites, but rounding puts the chord ends
+        // on different sides of the second edge at this radius.
+        let [x, y] = [0.9950371902099892, 0.09950371902099892];
+        let mut path = BezPath::new();
+        cap(
+            &mut path,
+            [35., 65.],
+            3.,
+            [Some(([x, y], 0.)), Some(([-x, -y], 0.))],
+        );
+        assert!(path.elements().iter().all(|element| element.is_finite()));
+    }
 
     fn pen(size_dynamics: f32, wobble: f64) -> Pen {
         Pen {

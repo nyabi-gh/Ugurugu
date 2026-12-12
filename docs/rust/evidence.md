@@ -2440,3 +2440,9 @@ Windows x64에서 `77288a8a`의 작업 트리로 `cargo test --workspace --locke
 | 파일 | 저장 후 다시 열어 잠금 이력과 채우기 참조 범위가 유지되고 기존 채우기에 새 기능 표시가 붙지 않음을 확인했다. | `alpha_lock_survives_unlock_and_round_trip`, `moving_fills_keep_their_reference_mode_and_old_fills_stay_fixed` |
 
 실제 창에서의 조작과 복잡한 선화의 재생 비용은 이 시험으로 확인하지 않았다. 채색 추적의 남은 검증 범위는 [backlog.md](backlog.md) B3-250에 있다.
+
+### 대칭 획 미리보기 회귀 시험
+
+[Linux CI](https://github.com/nyabi-gh/Ugurugu/actions/runs/48980161510/job/150650916735)의 `the_symmetry_rulers_strokes_show_as_they_go_and_end_as_the_export_draws_them` 실패를 Ubuntu에서 재현했다. 대칭 획의 좌표는 맞았지만 (35, 65)가 흰색이었다. 아래쪽 두 획은 미리보기의 확정된 구간에 유한하지 않은 경로 좌표가 생겨 끝부분만 보였다.
+
+직선 위에서 원을 자르는 두 경계가 평행해도 반올림 때문에 한쪽 현의 양 끝이 다른 경계의 반대편에 놓일 수 있다. 이때 두 직선의 교점을 구하면 분모가 0이 된다. `stroke::chord_crossing`으로 미리보기와 확정 획 모두 현의 양 끝에서 경계까지의 부호 있는 거리를 보간한다. Windows에서 수정 전 `parallel_chords_keep_the_live_stroke_finite`가 실패했고, 수정 뒤 Ubuntu에서 이 시험과 기존 대칭자 시험이 모두 통과했다.
