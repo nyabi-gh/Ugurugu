@@ -9,13 +9,14 @@ C++ 2.2.13은 획·지우개·채우기·이미지·선택 이동·캔버스 변
 
 ## 2. 결정: 레이어는 순서 있는 연산 목록이다
 
-Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 연산을 순서대로 적용한 결과다. 각 연산은 앞선 연산의 결과에만 작용하고, 뒤에 오는 연산에는 작용하지 않는다. 모션은 획마다 프레임별로 평가하므로 S(f)는 프레임마다 다르다.
+Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 연산을 순서대로 적용한 결과다. 각 연산은 앞선 연산의 결과에만 작용하고, 뒤에 오는 연산에는 작용하지 않는다. 재생과 GIF·애니메이션 WebP 내보내기는 프레임별로 획의 움직임을 평가한다. 정지 화면과 PNG·JPEG는 `RenderPlan::without_wobble`로 현재 프레임의 셀과 키 변환을 유지하고 획과 채색의 흔들림을 끈다.
 
 | 연산 | 의미 | C++와의 관계 |
 |---|---|---|
-| `Paint { stroke, clip }` | 획을 프레임의 모션만큼 움직여 그린다. `clip`은 그릴 때 있던 선택 마스크 | `Paint` + `clipMask` |
+| `AlphaLock(bool)` | 이후에 칠할 때 기존 화소의 투명도를 보존할지 정한다. 아래 투명 픽셀 잠금 절 참조 | 없음 |
+| `Paint { stroke, clip }` | 렌더 계획에 따라 원래 획 또는 움직인 획을 그린다. `clip`은 그릴 때 있던 선택 마스크 | `Paint` + `clipMask` |
 | `Erase { stroke, clip }` | 지금까지의 결과에서 획 아래를 지운다. 뒤에 그린 획은 지우지 않는다 | `Erase`(DestinationOut) |
-| `Fill { coverage, color, antialias, clip, behind, pattern }` | 만들 때 확정한 coverage 마스크를 칠한다. 모션으로 움직이지 않고, 프레임마다 다시 flood fill하지 않는다 | 2.2.13의 `fillCoverage`(새 채우기는 이미 이 방식). 구형 procedural fill은 옮기지 않는다 |
+| `Fill { coverage, color, antialias, clip, behind, pattern, follow }` | 저장한 마스크를 기준으로 칠한다. `follow`가 있으면 재생할 때 경계를 옮긴다. 프레임마다 영역을 다시 탐색하지 않는다 | 2.2.13의 `fillCoverage`(새 채우기는 이미 이 방식). 구형 procedural fill은 옮기지 않는다 |
 | `PlaceImage { asset, transform, sampling }` | 자산을 변환해 지금까지의 결과 위에 그린다 | `Image` |
 | `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
 | `TransformSelection { mask, transform, sampling, keep_source }` | 이 프레임의 지금까지 결과에서 마스크 부분을 잘라 변환해 위에 그린다 | `PixelSelection`(clearSource·drawDestination) |
@@ -42,6 +43,8 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 ### 채우기의 가장자리
 
 `fill.follow`가 없으면 저장한 영역이 고정된다. `outline`은 바로 다음 도형 윤곽 획으로 재생 프레임의 내부를 구한다. 페인트통의 `current`·`marked`·`visible`은 각각 현재 레이어의 앞선 획, 참조 표시가 있는 보이는 레이어, 보이는 레이어 전체에서 가까운 선 획의 변위로 저장한 영역의 경계를 옮긴다. 정지 화면에서는 모두 저장한 영역을 쓴다.
+
+투명 픽셀 잠금 중에는 기존 그림 위에 색을 입히므로 다음의 대체·뒤에 깔기 규칙은 잠금이 꺼져 있을 때 적용한다.
 
 3.3.0부터 `behind`가 켜진 채우기(선에서 멈추는 페인트통)는 coverage ∩ clip도 대체하지 않고 가장자리와 함께 `기존 + 색 × (1 − 기존 alpha)`로 뒤에 깐다. coverage는 만들 때 선 밑으로 가운데까지 넓힌다(decisions.md 4절). 파일은 `fill` 연산의 `behind: true`(켜졌을 때만 씀)와 manifest `required`의 `"fill-behind"`다.
 

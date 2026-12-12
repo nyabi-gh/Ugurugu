@@ -2426,3 +2426,17 @@ Sandbox의 앱은 RTX 5080(Dx12)을 골랐다. 단계를 맞추느라 고치기 
 같은 방법으로 앞선 두 구현도 쟀다: 범위를 한 번 구하고 화소마다 비트를 세우면 split p50이 106~110ms, 한 번 훑으며 64화소씩 묶고 한 스레드로 하면 79~82ms였다. 예산 안의 split은 범위를 남기지 않아 바뀌지 않는다(코드로 확인, 재지 않음).
 
 **결론:** 예산을 넘은 split은 레이어 범위·화소 표를 쥐는 데 약 6 MiB, 만드는 데 약 6ms(약 9%)가 더 든다. 대신 이동 도구의 상자·자동 선택·첫 키 피벗이 예산과 상관없이 같다. ② 밖의 문서와 Windows·Linux는 재지 않았다.
+
+## 159. 개발판의 재생과 채색 (2026-12-12)
+
+Windows x64에서 `77288a8a`의 작업 트리로 `cargo test --workspace --locked`와 `cargo test --workspace --release --locked`를 실행했다. 두 실행 모두 통과했다. 아래는 자동 시험으로 확인한 범위다.
+
+| 대상 | 확인한 동작 | 회귀 시험 |
+|---|---|---|
+| 정지 화면 | 병합된 획도 흔들림을 끄고 이전 재생 결과를 재사용하지 않는다. | `still_plans_ignore_merged_motion_and_never_reuse_moving_ink` |
+| 채색 경계 | 사각형 내부와 페인트통을 비교했다. 색 비교와 별도 레이어의 참조·보이는 레이어 모드를 포함한다. | `animated_ink_keeps_the_interior_attached` |
+| 반투명 가장자리 | 잠금을 풀어도 앞서 칠한 획의 투명도가 프레임마다 보존된다. 미리보기와 확정, 병합 후에도 투명도가 같다. | `alpha_lock_preserves_every_edge_on_every_frame_even_after_unlock`, `alpha_lock_keeps_live_and_stamped_edges_through_a_merge` |
+| 채우기·그라데이션 | 잠근 레이어의 전체 화면과 메모리 예산을 제한한 내보내기 결과를 비교했다. | `alpha_lock_recolors_with_fill_and_gradient_on_both_render_paths` |
+| 파일 | 저장 후 다시 열어 잠금 이력과 채우기 참조 범위가 유지되고 기존 채우기에 새 기능 표시가 붙지 않음을 확인했다. | `alpha_lock_survives_unlock_and_round_trip`, `moving_fills_keep_their_reference_mode_and_old_fills_stay_fixed` |
+
+실제 창에서의 조작과 복잡한 선화의 재생 비용은 이 시험으로 확인하지 않았다. 채색 추적의 남은 검증 범위는 [backlog.md](backlog.md) B3-250에 있다.
