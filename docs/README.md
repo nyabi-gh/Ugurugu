@@ -1,6 +1,6 @@
 # 문서 안내
 
-[한국어 사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 단축키 대조](manual/ko/shortcuts.md) · [사용자 안내 검토 보고서](manual-review.md)
+[한국어 사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 단축키 대조](manual/ko/shortcuts.md) · [사용자 안내 검토 보고서](manual-review.md) · [기능 요청·결함 6건 분석 보고서](analysis-2026-12-12.md)
 
 ## 지금 상태
 
