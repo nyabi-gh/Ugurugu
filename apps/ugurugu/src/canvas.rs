@@ -1803,15 +1803,21 @@ impl Canvas {
         );
     }
 
-    /// Fills the selection on the current layer.
     pub fn fill_selection(&mut self) {
+        self.paint_selection(None);
+    }
+
+    pub fn paint_selection(&mut self, border: Option<ugu_core::selection::Border>) {
         self.notice = None;
         if !self.apply_pending() {
             return;
         }
         self.edit(|_| ());
         let before = self.key();
-        let filled = self.tab.session.fill_selection(&self.tools);
+        let filled = match border {
+            Some(border) => self.tab.session.outline_selection(&self.tools, border),
+            None => self.tab.session.fill_selection(&self.tools),
+        };
         self.record_colors();
         self.after_fill(before, filled.map(committed));
     }

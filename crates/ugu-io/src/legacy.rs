@@ -1025,6 +1025,7 @@ fn motion(dto: &MotionDto) -> Result<Motion, LegacyError> {
     Ok(Motion {
         style,
         poses: dto.pose_count,
+        classic_poses: None,
         detail: dto.detail,
         linked: dto.linked as f32,
         randomness: dto.randomness as f32,

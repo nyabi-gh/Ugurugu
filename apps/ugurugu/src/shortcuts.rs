@@ -440,6 +440,7 @@ actions! {
     SelectAll "selectAll" "edit-select-all" [ctrl(Key::A)] [];
     InvertSelection "invertSelection" "edit-invert-selection" [ctrl_shift(Key::I)] [];
     Deselect "deselectSelection" "edit-deselect" [ctrl(Key::D)] [];
+    OutlineSelection "outlineSelection" "edit-outline-selection" [] [];
     FillSelection "fillSelection" "edit-fill-selection" [alt(Key::Delete)] [];
     Restyle "editStrokeProperties" "restyle-selected" [ctrl_shift(Key::R)] [];
     DeleteSelected "deleteSelection" "delete-selected" [plain(Key::Delete)] [];

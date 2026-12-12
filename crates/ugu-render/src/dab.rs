@@ -175,7 +175,13 @@ pub fn dabs_of(
         BrushEngine::Spray => {
             let count = ((f64::from(brush.density) * 6.0).round() as usize).clamp(1, 24);
             let still = if brush.scatters_each_frame() {
-                frame
+                if pen.motion.motion().style == ugu_core::ops::MotionStyle::Classic
+                    && pen.motion.motion().classic_poses.is_some()
+                {
+                    pen.motion.visibility_pose(frame)
+                } else {
+                    frame
+                }
             } else {
                 0
             };
@@ -989,6 +995,22 @@ mod tests {
                 [x0, y0, x1, y1]
             );
         }
+    }
+
+    #[test]
+    fn animated_spray_holds_each_classic_shape() {
+        let mut spray = pen("rough-spray", 1.6);
+        spray.brush.animated_jitter = true;
+        spray.brush.wobble_scale = 1.0;
+        spray.motion = Mover::new(
+            Motion {
+                classic_poses: Some(4),
+                ..Motion::DEFAULT
+            },
+            12,
+        );
+        assert_eq!(dabs(&spray, 0), dabs(&spray, 2));
+        assert_ne!(dabs(&spray, 2), dabs(&spray, 3));
     }
 
     #[test]

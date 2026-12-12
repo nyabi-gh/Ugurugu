@@ -10,6 +10,10 @@ use super::{Canvas, Interaction};
 use crate::i18n::tr;
 
 impl Canvas {
+    pub fn tool_alt(&self, ctrl: bool, alt: bool) -> bool {
+        alt && !(self.has_brush_size() && crate::input::sizes_with_primary(ctrl, alt))
+    }
+
     /// Whether a press picks a colour, with Alt held or not: the eyedropper,
     /// or Alt with a tool that paints, as in 2.2.13. The selection tools take
     /// Alt to subtract.

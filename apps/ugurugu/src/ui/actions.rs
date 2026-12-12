@@ -49,6 +49,7 @@ pub const EDIT: &[Entry] = &[
     Do(A::Copy),
     Do(A::Paste),
     Gap,
+    Do(A::OutlineSelection),
     Do(A::RegisterBrushTip),
     Gap,
     Do(A::ImageSize),
@@ -421,6 +422,7 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         | A::Copy
         | A::InvertSelection
         | A::Deselect
+        | A::OutlineSelection
         | A::FillSelection
         | A::DeleteSelected
         | A::FlipHorizontal
@@ -527,6 +529,7 @@ fn tip(action: Action) -> Option<&'static str> {
     Some(tr(match action {
         A::Copy => "edit-copy-tip",
         A::Paste => "edit-paste-tip",
+        A::OutlineSelection => "selection-border-tip",
         A::FillSelection => "edit-fill-selection-tip",
         A::Restyle => "restyle-selected-tip",
         A::TurnLeft => "view-turn-left-tip",
@@ -729,6 +732,13 @@ pub fn run(
         }
         A::Deselect => {
             canvas.edit_settled(Session::deselect);
+        }
+        A::OutlineSelection => {
+            panels.border = Some(ugu_core::selection::Border {
+                position: ugu_core::selection::BorderPosition::Inside,
+                width: 1,
+                round: true,
+            })
         }
         A::FillSelection => canvas.fill_selection(),
         A::Restyle => restyle::open(canvas, panels),

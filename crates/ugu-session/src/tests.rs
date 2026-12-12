@@ -1723,6 +1723,42 @@ fn the_ruler_closes_the_gaps_of_the_mirrored_area_too() {
 }
 
 #[test]
+fn an_outside_border_is_one_fill_and_preserves_the_selection() {
+    use ugu_core::selection::{Border, BorderPosition};
+    let mut session = session();
+    let tools = Tools::default();
+    let layer = session.current_layer();
+    let border = Border {
+        position: BorderPosition::Outside,
+        width: 3,
+        round: true,
+    };
+    assert_eq!(
+        session.outline_selection(&tools, border),
+        Err(FillError::NoSelection)
+    );
+    drag(
+        &mut session,
+        ShapeKind::Rectangle,
+        [20.0, 20.0],
+        [80.0, 70.0],
+        Combine::Replace,
+    );
+    let before = session.selection().cloned();
+    session.outline_selection(&tools, border).unwrap();
+    let [(coverage, _, _, None)] = fills(&session, layer)[..] else {
+        panic!("one unclipped fill")
+    };
+    let mask = &session.document().store.masks[&coverage];
+    assert!(mask.contains(17, 30));
+    assert!(!mask.contains(20, 30));
+    assert_eq!(session.selection(), before.as_ref());
+    assert!(session.undo().unwrap());
+    assert!(fills(&session, layer).is_empty());
+    assert_eq!(session.selection(), before.as_ref());
+}
+
+#[test]
 fn filling_the_selection_or_a_painted_shape_is_one_fill_cut_to_the_selection() {
     let mut session = session();
     let mut tools = Tools::default();

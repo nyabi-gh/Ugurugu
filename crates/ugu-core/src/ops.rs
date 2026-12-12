@@ -143,6 +143,8 @@ pub struct Motion {
     /// Poses in a loop, for Smooth and Stepped. A loop has at most one pose
     /// per frame, so only that many are used.
     pub poses: u32,
+    /// None follows the loop length, as in older Classic documents.
+    pub classic_poses: Option<u32>,
     /// From 1, long bends, to 24, short ones; for Smooth and Stepped.
     pub detail: u32,
     /// From 0, every stroke moving its own way, to 1, all moving alike.
@@ -162,6 +164,7 @@ impl Motion {
     pub const DEFAULT: Self = Self {
         style: MotionStyle::Classic,
         poses: 8,
+        classic_poses: None,
         detail: 12,
         linked: 1.0,
         randomness: 0.0,

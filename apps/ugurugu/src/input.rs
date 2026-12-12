@@ -115,10 +115,8 @@ impl Routed {
     }
 }
 
-/// Photoshop for Mac sizes the brush with Control, Option and a drag; a
-/// trackpad has no easy secondary drag.
-fn sizes_with_primary(modifiers: egui::Modifiers) -> bool {
-    cfg!(target_os = "macos") && modifiers.ctrl && modifiers.alt
+pub fn sizes_with_primary(ctrl: bool, alt: bool) -> bool {
+    ctrl && alt
 }
 
 impl InputRouter {
@@ -219,7 +217,13 @@ impl InputRouter {
                             Some((
                                 Buttons::PRIMARY,
                                 match (pan_held, shortcuts::primary(modifiers), modifiers.shift) {
-                                    (false, ..) if brush_sized && sizes_with_primary(modifiers) => {
+                                    (false, ..)
+                                        if brush_sized
+                                            && sizes_with_primary(
+                                                modifiers.ctrl,
+                                                modifiers.alt,
+                                            ) =>
+                                    {
                                         Gesture::BrushSize
                                     }
                                     (false, ..) => Gesture::Draw,
@@ -610,10 +614,10 @@ mod tests {
         // Alt and a primary press stay the eyedropper's, or a selection's.
         assert_eq!(press(Buttons::PRIMARY, alt, true), Some(Gesture::Draw));
         let control_option = egui::Modifiers::CTRL | alt;
-        let on_a_mac = cfg!(target_os = "macos").then_some(Gesture::BrushSize);
+
         assert_eq!(
             press(Buttons::PRIMARY, control_option, true),
-            on_a_mac.or(Some(Gesture::Draw))
+            Some(Gesture::BrushSize)
         );
         assert_eq!(
             press(Buttons::PRIMARY, control_option, false),

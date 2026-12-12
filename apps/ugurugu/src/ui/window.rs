@@ -407,12 +407,8 @@ mod tests {
         let output = shown.frames([1600.0, 900.0]);
         let motion = shown.canvas.session().document().wobble.motion;
         assert_eq!((motion.style, motion.broken), (MotionStyle::Classic, false));
-        let only_smooth_and_stepped = [
-            "motion-poses",
-            "motion-detail",
-            "motion-linked",
-            "motion-randomness",
-        ];
+        assert!(bounds(&output, tr("motion-poses")).is_some());
+        let only_smooth_and_stepped = ["motion-detail", "motion-linked", "motion-randomness"];
         let only_broken = ["motion-break-amount", "motion-break-range"];
         assert!(bounds(&output, tr("motion-style")).is_some());
         for key in only_smooth_and_stepped.iter().chain(&only_broken) {

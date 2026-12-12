@@ -703,7 +703,10 @@ impl RenderThread {
                     )
                 });
                 let pan_held = (space || hand) && !self.egui_ctx.text_edit_focused();
-                self.canvas.set_modifiers(modifiers.shift, modifiers.alt);
+                self.canvas.set_modifiers(
+                    modifiers.shift,
+                    self.canvas.tool_alt(modifiers.ctrl, modifiers.alt),
+                );
                 self.canvas.set_command(modifiers.command);
                 let canvas = &self.canvas;
                 let egui_ctx = &self.egui_ctx;
@@ -750,8 +753,11 @@ impl RenderThread {
                         self.modifiers = modifiers.state();
                         // Shift shows the joining guide under a pointer that
                         // has not moved since.
-                        self.canvas
-                            .set_modifiers(self.modifiers.shift_key(), self.modifiers.alt_key());
+                        self.canvas.set_modifiers(
+                            self.modifiers.shift_key(),
+                            self.canvas
+                                .tool_alt(self.modifiers.control_key(), self.modifiers.alt_key()),
+                        );
                         let command = if cfg!(target_os = "macos") {
                             self.modifiers.super_key()
                         } else {

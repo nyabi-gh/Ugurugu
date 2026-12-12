@@ -134,6 +134,7 @@ pub(crate) fn sample() -> Document {
                 motion: Motion {
                     style: MotionStyle::Stepped,
                     poses: 5,
+                    classic_poses: None,
                     detail: 3,
                     linked: 0.25,
                     randomness: 0.75,
@@ -250,6 +251,36 @@ fn pixel_mode_reads_back_and_is_left_out_when_off() {
         .1;
     assert!(!String::from_utf8(document).unwrap().contains("pixel"));
     assert!(!read_bytes(written(&off)).unwrap().0.pixel);
+}
+
+#[test]
+fn classic_speed_is_optional_and_round_trips() {
+    let mut doc = sample_as_saved();
+    assert!(manifest_of(&written(&doc)).ends_with(r#""required":[]}"#));
+    doc.wobble.motion.classic_poses = Some(3);
+    let bytes = written(&doc);
+    assert!(manifest_of(&bytes).ends_with(r#""required":["classic-poses"]}"#));
+    assert_eq!(read_bytes(bytes).unwrap().0, doc);
+}
+
+#[test]
+fn a_merged_layer_keeps_its_classic_speed() {
+    let mut doc = sample_as_saved();
+    let LayerKind::Paint(base) = &mut doc.layers[0].kind else {
+        unreachable!()
+    };
+    let section = base
+        .ops
+        .iter_mut()
+        .find_map(|op| match op {
+            Op::Isolated(section) => Some(section),
+            _ => None,
+        })
+        .unwrap();
+    section.wobble.as_mut().unwrap().motion.classic_poses = Some(2);
+    let bytes = written(&doc);
+    assert!(manifest_of(&bytes).ends_with(r#""required":["classic-poses"]}"#));
+    assert_eq!(read_bytes(bytes).unwrap().0, doc);
 }
 
 #[test]

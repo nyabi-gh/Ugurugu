@@ -129,6 +129,12 @@ gradient-shape | Shape | 모양 | 形 | 形状
 gradient-linear | Linear | 선형 | 線形 | 线性
 gradient-radial | Radial | 방사형 | 円形 | 径向
 gradient-hint | Drag on the canvas from where the gradient starts to where it ends. Shift turns the line in 15° steps; Esc cancels. With a selection, only the selection is painted. | 캔버스에서 그라데이션이 시작할 곳부터 끝날 곳까지 끕니다. Shift를 누르면 선이 15°씩 돌고, Esc는 취소합니다. 선택 영역이 있으면 그 안에만 칠합니다. | キャンバスでグラデーションの始点から終点までドラッグします。Shift で線が 15° ずつ回り、Esc でキャンセルします。選択範囲があればその中だけを塗ります。 | 在画布上从渐变起点拖到终点。按住 Shift 时线条以 15° 为单位旋转，Esc 取消。有选区时只在选区内绘制。
+edit-outline-selection | Outline selection… | 선택 영역 테두리 그리기… | 選択範囲をフチ取り… | 选区描边…
+selection-border-tip | Draw a border using the current color and fill settings. | 현재 색과 채우기 설정으로 선택 영역을 따라 테두리를 그립니다. | 現在の色と塗りつぶし設定で選択範囲をフチ取ります。 | 使用当前颜色和填充设置为选区描边。
+selection-border-inside | Inside | 안쪽 | 内側 | 内侧
+selection-border-center | Center | 경계 중앙 | 境界線上 | 居中
+selection-border-outside | Outside | 바깥쪽 | 外側 | 外侧
+selection-border-round | Round corners | 모서리 둥글게 | 角を丸くする | 圆角
 edit-fill-selection | Fill selection | 선택 영역 채우기 | 選択範囲を塗りつぶす | 填充选区
 edit-fill-selection-tip | Fill the selected area with the brush color | 브러시 색상으로 선택 영역 채우기 | ブラシの色で選択範囲を塗りつぶす | 用画笔颜色填充选区
 lasso-mode | Mode | 모드 | モード | 模式
@@ -291,17 +297,21 @@ wobble | Wobble | 우글거림 | ウォブル | 抖动
 wobble-scope | Wobble applies to | 우글거림 적용 대상 | ゆらぎの適用先 | 抖动应用于
 wobble-preview | Wobble preview | 우글거림 미리보기 | ウォブルプレビュー | 抖动预览
 wobble-preview-tip | Live preview of the wobble strength | 현재 우글거림 강도를 실시간으로 보여줍니다 | 現在のウォブルの強さをリアルタイムで表示します | 实时预览抖动强度
-motion-style | Motion style | 모션 스타일 | モーションスタイル | 运动风格
+motion-style | Line motion | 선 움직임 | 線の動き | 线条动态
 motion-classic | Classic | 클래식 | クラシック | 经典
 motion-smooth | Smooth | 부드럽게 | 滑らか | 平滑
 motion-stepped | Stepped | 단계별 | ステップ | 阶梯
-motion-poses | Pose count | 포즈 수 | ポーズ数 | 姿态数
-motion-detail | Detail | 디테일 | ディテール | 细节
-motion-linked | Linked | 연결 | 連動 | 联动
-motion-randomness | Randomness | 무작위성 | ランダム性 | 随机性
+motion-poses | Line shapes | 선 모양 수 | 線の形の数 | 线形数量
+motion-poses-tip | How many shapes the line takes in one loop. With 12 frames and 4 shapes, Classic holds each shape for 3 frames. Set it to 1 to keep the line still. | 한 번 반복할 때 쓸 선 모양의 개수입니다. 클래식에서 12프레임에 4로 맞추면 3프레임마다 모양이 바뀝니다. 1로 맞추면 선이 멈춥니다. | 1周で使う線の形の数です。クラシックで12フレームに対して4にすると、3フレームごとに形が変わります。1にすると線が止まります。 | 每轮循环使用的线条形状数量。经典模式下，12 帧设为 4 时，每 3 帧换一次形状。设为 1 时线条静止。
+motion-detail | Bend density | 굴곡 촘촘함 | うねりの密度 | 弯曲密度
+motion-detail-tip | Lower values make long, gentle curves. Higher values put small bends closer together. | 낮추면 선이 길고 완만하게 휘고, 높이면 작은 굴곡이 촘촘해집니다. | 下げると大きく緩やかに曲がり、上げると細かく波打ちます。 | 调低时线条弯曲平缓，调高时小弯曲更密集。
+motion-linked | Move together | 함께 흔들기 | 一緒に揺らす | 一起抖动
+motion-linked-tip | Raise this to make nearby lines move together. Lower it to let each stroke move independently. | 높이면 주변 선들이 함께 흔들리고, 낮추면 각자 따로 움직입니다. | 上げると近くの線が一緒に揺れ、下げると別々に動きます。 | 调高时相邻的线条一起抖动，调低时各自移动。
+motion-randomness | Roughness | 선 거칠기 | 線の粗さ | 线条粗糙度
+motion-randomness-tip | Raise this to make the line more jagged. Lower it for a smoother line. | 높이면 선이 들쭉날쭉해지고, 낮추면 매끈해집니다. | 上げると線がギザギザになり、下げると滑らかになります。 | 调高时线条更参差，调低时更平滑。
 motion-broken | Broken line | 끊어진 선 | 途切れ線 | 断线
-motion-break-amount | Break amount | 끊김 정도 | 途切れ量 | 断开量
-motion-break-range | Break range | 끊김 범위 | 途切れ範囲 | 断开范围
+motion-break-amount | Break amount | 빈 부분 비율 | 途切れ量 | 断开量
+motion-break-range | Break range | 조각 길이 | 途切れ範囲 | 断开范围
 
 # Colour
 color-dock | Color | 색상 | 色 | 颜色
@@ -668,7 +678,7 @@ help-multi | Ctrl (⌘ on Mac) + click a thumbnail to select its painted area, o
 help-clip | Add a layer above the base colour and turn on clipping to shade inside the base. A locked group locks its children too. | 밑색 위에 새 레이어를 만들고 클리핑을 켜면 밑색 안쪽에만 그림자를 넣을 수 있습니다. 그룹을 잠그면 안쪽 레이어도 잠깁니다. | 下塗りの上に新規レイヤーを置き、クリッピングを有効にして下塗りの内側に影を描きます。グループのロックは中のレイヤーにも適用されます。 | 在底色上方新建图层并启用剪贴，即可在底色范围内画阴影。锁定组也会锁定其中的图层。
 help-wobble | Wobble by layer | 레이어별 우글거림 | レイヤーごとのゆらぎ | 分层抖动
 help-flower | Draw a pot and a flower on separate layers. Turn off wobble on the pot’s row and play. Only the flower shakes. Turning the pot back on restores the whole drawing’s settings. | 화분과 꽃을 다른 레이어에 그립니다. 화분 레이어 행의 우글거림을 끄고 재생하면 꽃만 흔들립니다. 다시 켜면 화분은 전체 그림 설정을 따릅니다. | 鉢と花を別々のレイヤーに描きます。鉢の行でゆらぎを切って再生すると花だけが揺れます。再び有効にすると鉢は絵全体の設定に戻ります。 | 在不同图层上画花盆和花。关闭花盆图层的抖动再播放，只有花会动。重新开启后花盆会跟随整幅画的设置。
-help-style | In Wobble choose the active paint layer. Classic varies the line each frame. Smooth blends poses. Stepped holds each pose. Try fewer poses than frames. | 우글거림에서 활성 페인트 레이어를 대상으로 고르세요. 클래식은 매 프레임 선이 달라지고, 부드럽게는 포즈를 이어 주며, 단계별은 한 포즈를 유지하다 바뀝니다. 포즈 수를 프레임 수보다 적게 해 보세요. | ゆらぎで現在のペイントレイヤーを選びます。クラシックは毎フレーム線が変化し、滑らかはポーズを補間し、段階的は各ポーズを保持します。ポーズをフレームより少なくしてみましょう。 | 在抖动面板中选择当前绘画图层。经典模式每帧改变线条，平滑模式在姿势间过渡，分步模式保持每个姿势。试试让姿势数少于帧数。
+help-style | In Wobble, select the active paint layer. Reduce Line shapes to slow the changes. Classic and Stepped hold each shape. Smooth blends the shapes. Increase Bend density for more closely spaced bends. | 우글거림에서 활성 레이어를 고르세요. 선 모양 수를 줄이면 선이 천천히 바뀝니다. 클래식과 단계별은 같은 모양을 유지하다 바뀌고, 부드럽게는 모양을 자연스럽게 이어 줍니다. 굴곡 촘촘함을 높이면 작은 굴곡이 더 자주 생깁니다. | ゆらぎで編集中のレイヤーを選びます。線の形の数を減らすと変化が遅くなります。クラシックとステップは各形を保ち、滑らかは形の間をつなぎます。うねりの密度を上げると細かく波打ちます。 | 在抖动面板选择当前图层。减少线形数量可使变化变慢。经典和阶梯模式会保持每个形状，平滑模式会在形状间过渡。提高弯曲密度可使小弯曲更密集。
 help-move | Moving and keyframes | 이동과 키프레임 | 移動とキーフレーム | 移动和关键帧
 help-move-box | With Auto-select, click a painted pixel to select its layer without setting a key. Drag inside the box to move, a handle to scale or outside to rotate. Unlock all selected layers first. | 자동 선택을 켜고 그림을 클릭하면 키를 만들지 않고 레이어를 고릅니다. 상자 안을 끌면 이동하고 손잡이는 크기, 바깥은 회전을 바꿉니다. 선택한 레이어의 잠금을 먼저 푸세요. | 自動選択で絵をクリックするとキーを作らずレイヤーを選べます。枠内で移動、ハンドルで拡縮、枠外で回転します。先に選んだレイヤーのロックを解除します。 | 自动选择时点击图画只选图层，不会添加关键帧。拖动框内可移动，拖动手柄可缩放，拖动框外可旋转。请先解锁所选图层。
 help-effects | Gradients and filters | 그라데이션과 필터 | グラデーションとフィルター | 渐变和滤镜
@@ -682,7 +692,7 @@ help-recover | If recovery data is found at startup, recover the project and sav
 help-start | Getting started | 시작하기 | はじめに | 入门
 help-start-draw | Draw with the brush, choose a motion in Wobble and play. Save the project before exporting. | 브러시로 선을 그리고 우글거림에서 움직임을 골라 재생하세요. 내보내기 전에 프로젝트를 저장하세요. | ブラシで線を描き、ゆらぎで動きを選んで再生します。書き出す前にプロジェクトを保存しましょう。 | 用画笔画线，在抖动面板选择运动并播放。导出前请保存项目。
 help-start-line | With the brush or the eraser, Shift+click draws a straight line from where the last stroke ended. | 브러시나 지우개로 Shift+클릭하면 마지막 획이 끝난 곳부터 직선을 긋습니다. | ブラシや消しゴムで Shift+クリックすると、最後のストロークの終わりから直線を引きます。 | 使用画笔或橡皮擦时，按 Shift+点击会从上一笔的终点画一条直线。
-help-start-size | Alt+right-drag on the canvas changes the size of the brush or the eraser. | 캔버스에서 Alt+오른쪽 버튼으로 끌면 브러시나 지우개의 크기가 바뀝니다. | キャンバス上で Alt+右ドラッグすると、ブラシや消しゴムのサイズが変わります。 | 在画布上按住 Alt 用右键拖动可改变画笔或橡皮擦的大小。
+help-start-size | Ctrl+Alt+drag or Alt+right-drag on the canvas to resize the brush, eraser or shape outline. | 캔버스에서 Ctrl+Alt를 누르고 끌거나 Alt를 누르고 오른쪽 버튼으로 끌면 브러시, 지우개, 도형 외곽선의 굵기가 바뀝니다. | キャンバスで Ctrl+Alt+ドラッグまたは Alt+右ドラッグすると、ブラシ、消しゴム、図形の線の太さが変わります。 | 在画布上按 Ctrl+Alt 拖动或按 Alt 用右键拖动，可调整画笔、橡皮擦或图形轮廓的粗细。
 help-start-fade | Fade in the brush settings narrows each stroke from where it starts until it ends, for hair or long tapered shapes. | 브러시 설정의 페이드는 획을 시작점부터 끝날 때까지 가늘게 줄입니다. 머리카락이나 길게 가늘어지는 모양에 씁니다. | ブラシ設定のフェードは、ストロークを始点から終わりまで細くしていきます。髪の毛や細長く先細る形に使えます。 | 画笔设置中的“渐隐”会让每一笔从起点开始逐渐变细直到结束，适合画头发或细长的尖形。
 help-start-outline | Outline under a paint layer's properties draws a line around everything the layer shows. | 페인트 레이어 속성의 외곽선은 레이어에 보이는 모든 것의 둘레에 선을 그립니다. | ペイントレイヤーのプロパティの輪郭線は、レイヤーに見えているものすべての周りに線を描きます。 | 绘画图层属性中的描边会在图层显示的所有内容周围绘制线条。
 help-start-pixel | For pixel art, turn on Pixel mode in the Edit menu, or when making a new project. | 픽셀 그림을 그리려면 편집 메뉴에서, 또는 새 프로젝트를 만들 때 픽셀 모드를 켜세요. | ピクセルアートを描くときは、編集メニューで、または新しい作業を作るときにピクセルモードをオンにします。 | 要画像素画，请在编辑菜单中或新建项目时打开像素模式。

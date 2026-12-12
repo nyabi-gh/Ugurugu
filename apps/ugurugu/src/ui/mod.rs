@@ -77,6 +77,7 @@ pub struct Panels {
     resize: Option<resize::ImageSize>,
     /// The stroke properties dialog, while open.
     restyle: Option<restyle::Dialog>,
+    border: Option<ugu_core::selection::Border>,
     /// The canvas background dialog, while open.
     background: Option<background::Dialog>,
     /// The settings dialog, while open.
@@ -119,6 +120,7 @@ impl Panels {
         self.layers.switch_document(self.document, shown);
         self.layers.keep_documents(&canvas.tab_generations());
         self.document = shown;
+        self.border = None;
         self.animation = None;
         self.wobble = None;
     }
@@ -269,9 +271,70 @@ pub fn dialogs(
 ) {
     resize::show(ctx, canvas, panels);
     restyle::show(ctx, canvas, panels);
+    selection_border(ctx, canvas, panels);
     background::show(ctx, canvas, panels);
     settings::show(ctx, canvas, files, store, panels, typed);
     panels.help.show(ctx, &panels.keys);
+}
+
+fn selection_border(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
+    use ugu_core::selection::BorderPosition;
+    let Some(border) = panels.border.as_mut() else {
+        return;
+    };
+    let mut apply = false;
+    let mut cancel = false;
+    let modal = widgets::dialog(
+        ctx,
+        "selection border",
+        380.0,
+        tr("edit-outline-selection"),
+        Some(tr("selection-border-tip")),
+        |ui| {
+            widgets::card(ui, |ui| {
+                widgets::segmented(
+                    ui,
+                    &mut border.position,
+                    &[
+                        (BorderPosition::Inside, tr("selection-border-inside")),
+                        (BorderPosition::Center, tr("selection-border-center")),
+                        (BorderPosition::Outside, tr("selection-border-outside")),
+                    ],
+                    3,
+                );
+                widgets::form_row(ui, tr("layer-outline-width"), |ui| {
+                    let mut width = f32::from(border.width);
+                    let response = widgets::number(
+                        ui,
+                        &mut width,
+                        1.0..=512.0,
+                        " px",
+                        0,
+                        80.0,
+                        tr("layer-outline-width"),
+                    );
+                    if response.changed() {
+                        border.width = width.round() as u16;
+                    }
+                });
+                widgets::checkbox(ui, &mut border.round, tr("selection-border-round"));
+            });
+            widgets::dialog_buttons(ui, |ui| {
+                cancel =
+                    widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
+                        .clicked();
+                apply = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true)
+                    .clicked()
+                    || ui.input(|input| input.key_pressed(egui::Key::Enter));
+            });
+        },
+    );
+    if apply {
+        canvas.paint_selection(Some(*border));
+    }
+    if apply || cancel || modal.should_close() {
+        panels.border = None;
+    }
 }
 
 /// Puts the settings read at start into effect.
@@ -934,7 +997,12 @@ pub fn selection_overlay(
 
 /// A crosshair over the canvas while a press would pick a colour.
 pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
-    let (alt, pointer) = ui.input(|input| (input.modifiers.alt, input.pointer.hover_pos()));
+    let (alt, pointer) = ui.input(|input| {
+        (
+            canvas.tool_alt(input.modifiers.ctrl, input.modifiers.alt),
+            input.pointer.hover_pos(),
+        )
+    });
     let over = pointer.is_some_and(|pointer| {
         ui.max_rect().contains(pointer)
             && ui
@@ -1713,41 +1781,54 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
             });
     });
     let restyled = motion.style != before;
-    // Poses, detail, linking and randomness move Smooth and Stepped only, so
-    // Classic leaves them out, as a whole line leaves out the break's rows.
-    if motion.style != MotionStyle::Classic {
-        let mut poses = motion.poses.min(frames) as f32;
-        let response = widgets::form_row(ui, tr("motion-poses"), |ui| {
+    let classic = motion.style == MotionStyle::Classic;
+    let (count, maximum) = if classic {
+        (motion.classic_poses.unwrap_or(frames), frames)
+    } else {
+        (motion.poses, frames.min(*limits::MOTION_POSES.end()))
+    };
+    let mut poses = count.min(maximum) as f32;
+    let response =
+        widgets::form_row_with_tip(ui, tr("motion-poses"), tr("motion-poses-tip"), |ui| {
             widgets::number(
                 ui,
                 &mut poses,
-                1.0..=frames as f32,
+                1.0..=maximum as f32,
                 "",
                 0,
                 64.0,
                 tr("motion-poses"),
             )
         });
-        if track(response) {
-            changed = true;
-            motion.poses = poses.round() as u32;
+    if track(response.on_hover_text(tr("motion-poses-tip"))) {
+        changed = true;
+        let count = poses.round() as u32;
+        if classic {
+            motion.classic_poses = (count < frames).then_some(count);
+        } else {
+            motion.poses = count;
         }
+    }
+    if !classic {
         let range = limits::MOTION_DETAIL;
         let mut detail = motion.detail as f32;
-        let response = widgets::form_row(ui, tr("motion-detail"), |ui| {
-            let range = *range.start() as f32..=*range.end() as f32;
-            widgets::number(ui, &mut detail, range, "", 0, 64.0, tr("motion-detail"))
-        });
-        if track(response) {
+        let response =
+            widgets::form_row_with_tip(ui, tr("motion-detail"), tr("motion-detail-tip"), |ui| {
+                let range = *range.start() as f32..=*range.end() as f32;
+                widgets::number(ui, &mut detail, range, "", 0, 64.0, tr("motion-detail"))
+            });
+        if track(response.on_hover_text(tr("motion-detail-tip"))) {
             changed = true;
             motion.detail = detail.round() as u32;
         }
-        changed |= track(percent_row(ui, tr("motion-linked"), &mut motion.linked));
-        changed |= track(percent_row(
-            ui,
-            tr("motion-randomness"),
-            &mut motion.randomness,
-        ));
+        changed |= track(
+            percent_row(ui, tr("motion-linked"), &mut motion.linked)
+                .on_hover_text(tr("motion-linked-tip")),
+        );
+        changed |= track(
+            percent_row(ui, tr("motion-randomness"), &mut motion.randomness)
+                .on_hover_text(tr("motion-randomness-tip")),
+        );
     }
     if track(widgets::checkbox(
         ui,

@@ -19,6 +19,20 @@ pub struct Selection {
     mask: Mask,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderPosition {
+    Inside,
+    Center,
+    Outside,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Border {
+    pub position: BorderPosition,
+    pub width: u16,
+    pub round: bool,
+}
+
 /// A shape dragged on the canvas, in document pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -655,7 +669,9 @@ impl Selection {
         let inside = Canvas::of(self);
         let line = |x: usize, y: usize| pixels[y * width + x][3] >= 128;
         let [left, top, mask_width, mask_height] = self.mask.bounds;
-        let reach_px = i32::from(reach);
+        // A candidate up to reach steps inside a line can tie a seed
+        // another reach - 1 steps away on the opposite edge.
+        let reach_px = 2 * i32::from(reach) - 1;
         let [x0, y0] = [left - reach_px, top - reach_px].map(|at| at.max(0) as usize);
         let x1 = ((left + mask_width + reach_px) as usize).min(width);
         let y1 = ((top + mask_height + reach_px) as usize).min(height);
@@ -727,6 +743,66 @@ impl Selection {
             }
         }
         grown.selection().unwrap_or_else(|| self.clone())
+    }
+
+    /// A band on either side of the selection, including holes. An odd
+    /// centred width puts the extra pixel inside.
+    pub fn border(&self, border: Border) -> Option<Self> {
+        let inside = match border.position {
+            BorderPosition::Inside => border.width,
+            BorderPosition::Center => border.width.div_ceil(2),
+            BorderPosition::Outside => 0,
+        };
+        let source = Canvas::of(self);
+        let [w, h] = source.size;
+        let mut result = Canvas::empty(self.canvas);
+        // Scan from both ends. The nearest source in each column gives
+        // the widest horizontal span from that column on the current row.
+        for (inner, radius) in [(true, inside), (false, border.width - inside)] {
+            if radius == 0 {
+                continue;
+            }
+            let r = usize::from(radius);
+            let spans: Vec<_> = (0..=r)
+                .map(|dy| {
+                    if border.round {
+                        (r * r - dy * dy).isqrt()
+                    } else {
+                        r
+                    }
+                })
+                .collect();
+            let mut distances = vec![0; w];
+            let mut events = vec![0i32; w + 1];
+            for reverse in [false, true] {
+                distances.fill(if inner { 0 } else { r + 1 });
+                for row in 0..h {
+                    let y = if reverse { h - 1 - row } else { row };
+                    events.fill(0);
+                    for (x, dy) in distances.iter_mut().enumerate() {
+                        *dy = if source.get(x, y) == inner {
+                            *dy + 1
+                        } else {
+                            0
+                        };
+                        if *dy <= r {
+                            let dx = spans[*dy];
+                            events[x.saturating_sub(dx)] += 1;
+                            events[(x + dx + 1).min(w)] -= 1;
+                        }
+                    }
+                    let mut active = 0;
+                    for (x, event) in events[..w].iter().enumerate() {
+                        active += event;
+                        let edge = inner && (x < r || w - x <= r);
+                        if (active > 0 || edge) && source.get(x, y) == inner {
+                            result.fill(y, x, x + 1);
+                        }
+                    }
+                }
+            }
+        }
+        result.selection()
     }
 
     /// Where the selected pixels land when `transform` moves them: every
@@ -1081,6 +1157,33 @@ mod tests {
     }
 
     #[test]
+    fn borders_follow_holes_canvas_edges_and_corner_style() {
+        let square = rectangle([3.0, 3.0], [7.0, 7.0]).unwrap();
+        let mut border = Border {
+            position: BorderPosition::Inside,
+            width: 2,
+            round: false,
+        };
+        assert_eq!(square.border(border), Some(square.clone()));
+        border.position = BorderPosition::Center;
+        let band = square.border(border).unwrap();
+        assert!(band.mask.contains(2, 2) && band.mask.contains(3, 3));
+        assert!(!band.mask.contains(4, 4));
+        border.position = BorderPosition::Outside;
+        let outer = square.border(border).unwrap();
+        assert!(outer.mask.contains(1, 1) && !outer.mask.contains(3, 3));
+        border.round = true;
+        let rounded = square.border(border).unwrap();
+        assert!(!rounded.mask.contains(1, 1) && rounded.mask.contains(1, 3));
+        let all = Selection::all(CANVAS).unwrap();
+        assert_eq!(all.border(border), None);
+        border.position = BorderPosition::Inside;
+        let ring = square.invert().unwrap().border(border).unwrap();
+        assert!(ring.mask.contains(0, 0) && ring.mask.contains(2, 4));
+        assert!(!ring.mask.contains(4, 4));
+    }
+
+    #[test]
     fn a_rectangle_takes_the_pixels_whose_centres_are_inside() {
         let selection = rectangle([2.4, 3.6], [5.6, 4.8]).unwrap();
         assert_eq!(pixels(Some(&selection)), [[2, 4], [3, 4], [4, 4], [5, 4]]);
@@ -1429,6 +1532,38 @@ mod tests {
             }
         }
         (pixels, size)
+    }
+
+    #[test]
+    fn under_lines_counts_from_both_edges_of_wide_translucent_lines() {
+        for width in 17..=32 {
+            let pixels: Vec<_> = (0..48)
+                .map(|x| {
+                    if (8..8 + width).contains(&x) {
+                        [0, 0, 0, 160]
+                    } else {
+                        [0; 4]
+                    }
+                })
+                .collect();
+            for seed in [0, 47] {
+                let area =
+                    Selection::flood(&pixels, [48, 1], [seed, 0], Compare::AlphaBoundary).unwrap();
+                let grown = area.under_lines(&pixels, 16);
+                for x in 0..48 {
+                    let expected = if seed == 0 {
+                        x < 8 + width / 2
+                    } else {
+                        x >= 8 + width - width / 2
+                    };
+                    assert_eq!(
+                        grown.mask.contains(x, 0),
+                        expected,
+                        "width {width}, seed {seed}, x {x}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

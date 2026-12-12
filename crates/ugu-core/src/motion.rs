@@ -206,26 +206,21 @@ impl Mover {
         &self.motion
     }
 
-    /// The poses `frame` shows; Classic frames are their own poses.
+    /// The poses `frame` shows; Classic defaults to one pose per frame.
     pub fn pose(&self, frame: u32) -> Pose {
         let frame = frame_in_cycle(i64::from(frame), self.frames);
-        let (frames, poses) = (self.frames, self.motion.poses);
-        let pose = match self.motion.style {
-            MotionStyle::Classic => None,
-            MotionStyle::Smooth => smooth_pose(f64::from(frame), frames, poses),
-            MotionStyle::Stepped => {
-                stepped_pose(i64::from(frame), frames, poses).map(|pose| Pose {
-                    first: pose,
-                    second: pose,
-                    blend: 0.0,
-                })
-            }
-        };
-        pose.unwrap_or(Pose {
-            first: frame,
-            second: frame,
+        let held = |first| Pose {
+            first,
+            second: first,
             blend: 0.0,
-        })
+        };
+        let stepped = |count| stepped_pose(i64::from(frame), self.frames, count).map(held);
+        match self.motion.style {
+            MotionStyle::Classic => self.motion.classic_poses.and_then(stepped),
+            MotionStyle::Smooth => smooth_pose(f64::from(frame), self.frames, self.motion.poses),
+            MotionStyle::Stepped => stepped(self.motion.poses),
+        }
+        .unwrap_or_else(|| held(frame))
     }
 
     /// The pose that decides which pieces of a broken line show on `frame`.
@@ -251,9 +246,8 @@ impl Mover {
     /// The width of a stroke drawn `width` wide on `frame`, which varies by
     /// up to 2.5%.
     pub fn width(&self, width: f64, seed: u64, frame: u32, wobble: f64) -> f64 {
-        let frame = frame_in_cycle(i64::from(frame), self.frames);
         if self.motion.style == MotionStyle::Classic {
-            return classic::width(width, seed, frame, wobble);
+            return classic::width(width, seed, self.visibility_pose(frame), wobble);
         }
         let pose = self.pose(frame);
         let noise = self.random(seed, pose, 0, posed::WIDTH_CHANNEL);
@@ -281,9 +275,8 @@ impl Mover {
 
     /// Moves the samples of a stroke of `seed` on `frame` by `amplitude`.
     pub fn displacer(&self, seed: u64, frame: u32, amplitude: f64) -> Displacer {
-        let frame = frame_in_cycle(i64::from(frame), self.frames);
         if self.motion.style == MotionStyle::Classic {
-            return Displacer::classic(seed, frame, amplitude);
+            return Displacer::classic(seed, self.visibility_pose(frame), amplitude);
         }
         let pose = self.pose(frame);
         let channels = [
@@ -730,6 +723,25 @@ mod tests {
             linked: row.get(3).map_or(1.0, |field| number(field)),
             randomness: row.get(4).map_or(0.0, |field| number(field)),
             ..Motion::DEFAULT
+        }
+    }
+
+    #[test]
+    fn classic_holds_positions_widths_and_breaks_together() {
+        let old = Mover::new(Motion::DEFAULT, 11);
+        let slow = Mover::new(
+            Motion {
+                classic_poses: Some(3),
+                ..Motion::DEFAULT
+            },
+            11,
+        );
+        for frame in 0..22 {
+            let pose = frame % 11 * 3 / 11;
+            assert_eq!(slow.visibility_pose(frame), pose);
+            assert_eq!(slow.width(5.0, 7, frame, 1.6), old.width(5.0, 7, pose, 1.6));
+            let point = |m: &Mover, f| m.displace([1.0, 2.0], 1.0, [1.0, 0.0], 2.0, 3, 1.6, 7, f);
+            assert_eq!(point(&slow, frame), point(&old, pose));
         }
     }
 

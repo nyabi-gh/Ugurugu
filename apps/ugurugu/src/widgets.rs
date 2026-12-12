@@ -306,6 +306,15 @@ pub fn panel_heading(ui: &mut Ui, text: &str) -> Response {
 /// whole name on hover if it does not fit; `control` fills the rest from
 /// the right.
 pub fn form_row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    form_row_with_tip(ui, label, "", control)
+}
+
+pub fn form_row_with_tip<R>(
+    ui: &mut Ui,
+    label: &str,
+    tip: &str,
+    control: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let width = (ui.available_width() * 0.36).clamp(56.0, 112.0);
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
@@ -313,7 +322,7 @@ pub fn form_row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui) -> R)
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(width);
-                ui.add(
+                let response = ui.add(
                     egui::Label::new(
                         egui::RichText::new(label)
                             .size(theme::SMALL)
@@ -321,6 +330,9 @@ pub fn form_row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui) -> R)
                     )
                     .truncate(),
                 );
+                if !tip.is_empty() {
+                    response.on_hover_text(tip);
+                }
             },
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)

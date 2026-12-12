@@ -24,6 +24,7 @@ pub mod limits {
     pub const OUTLINE_WIDTH: std::ops::RangeInclusive<f32> = 1.0..=250.0;
     /// Poses in a motion loop; a loop uses at most one per frame.
     pub const MOTION_POSES: std::ops::RangeInclusive<u32> = 1..=FRAMES_BEFORE_3_3;
+    pub const CLASSIC_POSES: std::ops::RangeInclusive<u32> = 1..=*FRAMES.end();
     pub const MOTION_DETAIL: std::ops::RangeInclusive<u32> = 1..=24;
     pub const BREAK_RANGE: std::ops::RangeInclusive<f32> = 2.0..=256.0;
     pub const LAYERS: usize = 256;
@@ -272,6 +273,9 @@ fn check_wobble(wobble: Wobble) -> Result<(), DocumentError> {
     let motion = wobble.motion;
     let share = 0.0..=1.0;
     if limits::MOTION_POSES.contains(&motion.poses)
+        && motion
+            .classic_poses
+            .is_none_or(|count| limits::CLASSIC_POSES.contains(&count))
         && limits::MOTION_DETAIL.contains(&motion.detail)
         && share.contains(&motion.linked)
         && share.contains(&motion.randomness)
@@ -521,9 +525,11 @@ mod tests {
         };
         assert_eq!(at(|motion| motion.poses = 60), Ok(()));
         assert_eq!(at(|motion| motion.break_range = 2.0), Ok(()));
-        let outside: [fn(&mut Motion); 7] = [
+        let outside: [fn(&mut Motion); 9] = [
             |motion| motion.poses = 0,
             |motion| motion.poses = 61,
+            |motion| motion.classic_poses = Some(0),
+            |motion| motion.classic_poses = Some(241),
             |motion| motion.detail = 25,
             |motion| motion.linked = 1.5,
             |motion| motion.randomness = f32::NAN,

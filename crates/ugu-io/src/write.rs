@@ -58,6 +58,10 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
     let (keyed, folders) = document.is_animated();
     let long = document.frames > ugu_core::document::limits::FRAMES_BEFORE_3_3;
     [
+        (
+            document.wobble.motion.classic_poses.is_some() || classic_poses(&document.layers),
+            CLASSIC_POSES_FEATURE,
+        ),
         (keyed, KEYS_FEATURE),
         (folders, CELS_FEATURE),
         (long, FRAMES_FEATURE),
@@ -91,6 +95,20 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
     .filter(|(used, _)| *used)
     .map(|(_, name)| name.to_owned())
     .collect()
+}
+
+fn classic_poses(layers: &[ugu_core::document::Layer]) -> bool {
+    fn custom(wobble: Wobble) -> bool {
+        wobble.motion.classic_poses.is_some()
+    }
+    fn nested(ops: &[Op]) -> bool {
+        ops.iter().any(|op| matches!(op, Op::Isolated(section) if section.wobble.is_some_and(custom) || nested(&section.ops)))
+    }
+    layers.iter().any(|layer| match &layer.kind {
+        LayerKind::Paint(paint) => paint.wobble.is_some_and(custom) || nested(&paint.ops),
+        LayerKind::Group(group) => classic_poses(&group.children),
+        LayerKind::Filter(_) => false,
+    })
 }
 
 /// Whether a layer in `layers`, inside groups too, is locked.
@@ -430,6 +448,7 @@ fn wobble(wobble: Wobble) -> WobbleDto {
             MotionStyle::Stepped => MotionStyleDto::Stepped,
         },
         poses: motion.poses,
+        classic_poses: motion.classic_poses,
         detail: motion.detail,
         linked: motion.linked,
         randomness: motion.randomness,

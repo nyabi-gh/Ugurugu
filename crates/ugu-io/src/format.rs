@@ -37,7 +37,9 @@ pub const GRADIENT_OP_FEATURE: &str = "gradient-op";
 /// A stroke or fill painting through a pattern, which 3.7 would take for a
 /// damaged file.
 pub const PATTERN_FEATURE: &str = "pattern";
-pub const FEATURES: [&str; 12] = [
+pub const CLASSIC_POSES_FEATURE: &str = "classic-poses";
+pub const FEATURES: [&str; 13] = [
+    CLASSIC_POSES_FEATURE,
     KEYS_FEATURE,
     CELS_FEATURE,
     FRAMES_FEATURE,
@@ -109,6 +111,8 @@ pub struct WobbleDto {
     pub amount: f32,
     pub style: MotionStyleDto,
     pub poses: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classic_poses: Option<u32>,
     pub detail: u32,
     pub linked: f32,
     pub randomness: f32,

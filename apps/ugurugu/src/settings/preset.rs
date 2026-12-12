@@ -75,6 +75,7 @@ pub fn write(tools: &Tools, wobble: Wobble) -> Vec<u8> {
             "amount": wobble.amount,
             "style": style,
             "poses": motion.poses,
+            "classicPoses": motion.classic_poses,
             "detail": motion.detail,
             "linked": motion.linked,
             "randomness": motion.randomness,
@@ -156,6 +157,18 @@ fn read_wobble(object: &Map<String, Value>, mut wobble: Wobble) -> Wobble {
             None => tracing::warn!(%style, "unknown motion style in the preset"),
         }
     }
+    match object.get("classicPoses") {
+        Some(Value::Null) => motion.classic_poses = None,
+        None if object.get("style").and_then(Value::as_str) == Some("classic") => {
+            motion.classic_poses = None
+        }
+        Some(_) => {
+            if let Some(count) = whole("classicPoses", limits::CLASSIC_POSES) {
+                motion.classic_poses = Some(count);
+            }
+        }
+        None => {}
+    }
     if let Some(poses) = whole("poses", limits::MOTION_POSES) {
         motion.poses = poses;
     }
@@ -213,6 +226,7 @@ mod tests {
             motion: Motion {
                 style: MotionStyle::Smooth,
                 poses: 6,
+                classic_poses: Some(4),
                 detail: 18,
                 linked: 0.25,
                 randomness: 0.5,
@@ -231,6 +245,14 @@ mod tests {
             read(&bytes, Tools::default(), Wobble::classic(1.0)),
             Ok((tools, wobble))
         );
+    }
+
+    #[test]
+    fn old_classic_presets_restore_per_frame_motion() {
+        let preset = json!({"style": "classic", "poses": 8});
+        let restored = read_wobble(preset.as_object().unwrap(), wobble());
+        assert_eq!(restored.motion.classic_poses, None);
+        assert_eq!(restored.motion.poses, 8);
     }
 
     #[test]

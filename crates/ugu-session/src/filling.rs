@@ -294,6 +294,29 @@ impl Session {
         }
     }
 
+    pub fn outline_selection(
+        &mut self,
+        tools: &Tools,
+        border: ugu_core::selection::Border,
+    ) -> Result<Outcome, FillError> {
+        self.settle()?;
+        let Some(band) = self
+            .selection()
+            .ok_or(FillError::NoSelection)?
+            .border(border)
+        else {
+            return Ok(Outcome::NoChange);
+        };
+        self.draw_on_cel()?;
+        self.with_cel(|session| {
+            session.paintable()?;
+            let coverage = session
+                .in_layer(&Arc::new(band))
+                .ok_or(FillError::OutsideSelection)?;
+            session.commit_fill(tools, &coverage, None, false)
+        })
+    }
+
     /// Fills the selection on the current layer with the brush colour.
     pub fn fill_selection(&mut self, tools: &Tools) -> Result<Outcome, FillError> {
         self.settle()?;

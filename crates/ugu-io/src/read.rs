@@ -589,6 +589,7 @@ fn wobble(dto: &WobbleDto) -> Wobble {
                 MotionStyleDto::Stepped => MotionStyle::Stepped,
             },
             poses: dto.poses,
+            classic_poses: dto.classic_poses,
             detail: dto.detail,
             linked: dto.linked,
             randomness: dto.randomness,
