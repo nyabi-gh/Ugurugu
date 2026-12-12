@@ -61,7 +61,7 @@ pub enum Glyph {
     MirrorView = 44,
     /// Changing the strokes in the selection, not the brush tool.
     Restyle = 45,
-    /// Inverting the selection area: filled around a hollow inner selection.
+    /// Inverting the selection area: a half-filled marquee.
     InvertSelection = 46,
     /// Filling the selected area, distinct from the paint bucket tool.
     FillSelection = 47,
@@ -70,6 +70,15 @@ pub enum Glyph {
     /// The gradient tool: bars thinning from one side to the other, as a
     /// dithered gradient.
     Gradient = 49,
+    Crop,
+    Expand,
+    Shrink,
+    ClearInside,
+    ClearOutside,
+    CutPaste,
+    CopyPaste,
+    Tone,
+    LauncherSettings,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -159,10 +168,154 @@ fn turned_page(shapes: &mut Shapes, left: bool) {
     arrow_head(shapes, tip, if left { 245.0 } else { 295.0 }, 4.0);
 }
 
+fn marquee(lines: &mut Vec<Points>, lo: f64, hi: f64) {
+    let step = (hi - lo) / 4.0;
+    for edge in [lo, hi] {
+        for i in 0..4 {
+            let a = lo + i as f64 * step;
+            let b = a + step * 0.52;
+            lines.push(vec![[a, edge], [b, edge]]);
+            lines.push(vec![[edge, a], [edge, b]]);
+        }
+    }
+}
+
+fn square(x: f64, y: f64, r: f64) -> Points {
+    vec![
+        [x - r, y - r],
+        [x + r, y - r],
+        [x + r, y + r],
+        [x - r, y + r],
+        [x - r, y - r],
+    ]
+}
+
 fn shapes(glyph: Glyph) -> Shapes {
     let mut shapes = Shapes::default();
     let lines = &mut shapes.lines;
     match glyph {
+        Glyph::Deselect | Glyph::InvertSelection => {
+            marquee(lines, 3., 21.);
+            if glyph == Glyph::Deselect {
+                lines.push(vec![[2., 2.], [22., 22.]]);
+            } else {
+                shapes.fills.push(vec![[5., 21.], [21., 5.], [21., 21.]]);
+            }
+        }
+        Glyph::Crop => {
+            lines.push(vec![[6., 2.], [6., 18.], [22., 18.]]);
+            lines.push(vec![[2., 6.], [18., 6.], [18., 22.]]);
+        }
+        Glyph::Expand | Glyph::Shrink => {
+            let expand = glyph == Glyph::Expand;
+            if expand {
+                marquee(lines, 6., 18.);
+            } else {
+                marquee(lines, 3., 21.);
+            }
+            for side in [-1., 1.] {
+                let point = |r: f64| [12. + r * side, 12. - r * side];
+                let (a, b) = if expand { (3., 10.) } else { (8., 2.) };
+                lines.push(vec![point(a), point(b)]);
+                let [x, y] = point(b);
+                let d = if expand { 4. * side } else { -4. * side };
+                lines.push(vec![[x - d, y], [x, y], [x, y + d]]);
+            }
+        }
+        Glyph::ClearInside | Glyph::ClearOutside => {
+            let inside = glyph == Glyph::ClearInside;
+            if inside {
+                marquee(lines, 2., 22.);
+            } else {
+                lines.push(square(12., 12., 5.));
+            }
+            let (a, b) = if inside { (3., 6.) } else { (8., 10.5) };
+            for i in 0..12 {
+                let [x, y] = direction(i as f64 * 30.);
+                lines.push(vec![[12. + a * x, 12. + a * y], [12. + b * x, 12. + b * y]]);
+            }
+        }
+        Glyph::CutPaste => {
+            for x in [5., 13.] {
+                lines.push(circle([x, 15.], 2.6, 18));
+            }
+            lines.push(vec![[6.5, 13.], [15., 2.]]);
+            lines.push(vec![[11.5, 13.], [3., 2.]]);
+            lines.push(vec![
+                [17., 10.],
+                [21., 10.],
+                [21., 22.],
+                [12., 22.],
+                [12., 20.],
+            ]);
+        }
+        Glyph::CopyPaste => {
+            lines.push(vec![[7., 16.], [3., 16.], [3., 3.], [14., 3.], [14., 6.]]);
+            lines.push(vec![
+                [10., 9.],
+                [21., 9.],
+                [21., 21.],
+                [10., 21.],
+                [10., 9.],
+            ]);
+            for y in [13., 17.] {
+                lines.push(vec![[13., y], [18., y]]);
+            }
+        }
+        Glyph::Scale => {
+            lines.push(square(12., 12., 8.));
+            for x in [4., 12., 20.] {
+                for y in [4., 12., 20.] {
+                    if x != 12. || y != 12. {
+                        shapes.fills.push(square(x, y, 1.6));
+                    }
+                }
+            }
+        }
+        Glyph::FillSelection => {
+            lines.push(vec![
+                [2., 12.],
+                [11., 3.],
+                [20., 12.],
+                [11., 21.],
+                [2., 12.],
+            ]);
+            lines.push(vec![[5., 2.], [11., 8.]]);
+            shapes.fills.push(vec![[2., 12.], [20., 12.], [11., 21.]]);
+            shapes.fills.push(vec![
+                [20., 15.],
+                [22., 19.],
+                [21., 21.],
+                [19., 21.],
+                [18., 19.],
+            ]);
+        }
+        Glyph::Tone => {
+            for y in 0..4 {
+                for x in 0..4 {
+                    if x < 2 || y < 2 {
+                        shapes.fills.push(circle(
+                            [3. + 6. * x as f64, 3. + 6. * y as f64],
+                            1.35,
+                            12,
+                        ));
+                    }
+                }
+            }
+            lines.push(vec![[13., 17.], [22., 17.]]);
+            lines.push(vec![[17.5, 12.5], [17.5, 21.5]]);
+        }
+        Glyph::LauncherSettings => {
+            lines.push(circle([12., 12.], 3., 20));
+            lines.push(circle([12., 12.], 7.5, 28));
+            for i in 0..8 {
+                let [x, y] = direction(i as f64 * 45.);
+                lines.push(vec![
+                    [12. + 7.5 * x, 12. + 7.5 * y],
+                    [12. + 10. * x, 12. + 10. * y],
+                ]);
+            }
+        }
         Glyph::Brush => {
             lines.push(vec![[18.6, 3.6], [11.4, 10.8]]);
             shapes.fills.push(vec![
@@ -239,10 +392,25 @@ fn shapes(glyph: Glyph) -> Shapes {
             lines.push(vec![[19.4, 14.8], [19.4, 19.4], [14.8, 19.4]]);
             lines.push(vec![[9.2, 19.4], [4.6, 19.4], [4.6, 14.8]]);
         }
-        Glyph::MirrorHorizontal => {
-            lines.push(vec![[12.0, 3.8], [12.0, 20.2]]);
-            lines.push(vec![[10.0, 6.0], [4.2, 12.0], [10.0, 18.0], [10.0, 6.0]]);
-            lines.push(vec![[14.0, 6.0], [19.8, 12.0], [14.0, 18.0], [14.0, 6.0]]);
+        Glyph::MirrorHorizontal | Glyph::MirrorVertical => {
+            let orient = |[x, y]: [f64; 2]| {
+                if glyph == Glyph::MirrorHorizontal {
+                    [x, y]
+                } else {
+                    [y, x]
+                }
+            };
+            for top in [2., 8., 14., 20.] {
+                lines.push(vec![orient([12., top]), orient([12., top + 2.])]);
+            }
+            lines.push(
+                [[2., 19.], [8.5, 5.], [8.5, 19.], [2., 19.]]
+                    .map(orient)
+                    .to_vec(),
+            );
+            shapes
+                .fills
+                .push([[22., 19.], [15.5, 5.], [15.5, 19.]].map(orient).to_vec());
         }
         Glyph::Lasso => {
             lines.push(
@@ -317,15 +485,6 @@ fn shapes(glyph: Glyph) -> Shapes {
             lines.push(vec![[13.2, 4.8], [13.2, 19.2]]);
             lines.push(vec![[13.2, 12.0], [19.6, 12.0]]);
         }
-        Glyph::Scale => {
-            lines.push(vec![[6.0, 18.0], [18.0, 6.0]]);
-            arrow_head(&mut shapes, [18.0, 6.0], 45.0, 4.0);
-            arrow_head(&mut shapes, [6.0, 18.0], 225.0, 4.0);
-            shapes.lines.push(vec![[4.2, 9.0], [4.2, 4.2], [9.0, 4.2]]);
-            shapes
-                .lines
-                .push(vec![[15.0, 19.8], [19.8, 19.8], [19.8, 15.0]]);
-        }
         Glyph::Rotate => {
             let arc: Points = (0..=24)
                 .map(|step| {
@@ -337,25 +496,12 @@ fn shapes(glyph: Glyph) -> Shapes {
             lines.push(arc);
             arrow_head(&mut shapes, tip, -60.0, 4.0);
         }
-        Glyph::MirrorVertical => {
-            lines.push(vec![[3.8, 12.0], [20.2, 12.0]]);
-            lines.push(vec![[6.0, 10.0], [12.0, 4.2], [18.0, 10.0], [6.0, 10.0]]);
-            lines.push(vec![[6.0, 14.0], [12.0, 19.8], [18.0, 14.0], [6.0, 14.0]]);
-        }
         Glyph::Delete => {
             lines.push(vec![[5.0, 7.2], [19.0, 7.2]]);
             lines.push(vec![[9.0, 4.6], [15.0, 4.6]]);
             lines.push(vec![[7.2, 8.8], [8.2, 19.6], [15.8, 19.6], [16.8, 8.8]]);
             lines.push(vec![[10.4, 10.2], [10.8, 17.4]]);
             lines.push(vec![[13.6, 10.2], [13.2, 17.4]]);
-        }
-        Glyph::Deselect => {
-            lines.push(vec![[4.2, 9.0], [4.2, 4.2], [9.0, 4.2]]);
-            lines.push(vec![[15.0, 4.2], [19.8, 4.2], [19.8, 9.0]]);
-            lines.push(vec![[4.2, 15.0], [4.2, 19.8], [9.0, 19.8]]);
-            lines.push(vec![[15.0, 19.8], [19.8, 19.8], [19.8, 15.0]]);
-            lines.push(vec![[8.4, 8.4], [15.6, 15.6]]);
-            lines.push(vec![[15.6, 8.4], [8.4, 15.6]]);
         }
         Glyph::Confirm => lines.push(vec![[4.8, 12.4], [9.6, 17.2], [19.4, 6.8]]),
         Glyph::Cancel => {
@@ -460,33 +606,6 @@ fn shapes(glyph: Glyph) -> Shapes {
                 lines.push(vec![[4.4, y], [19.6, y]]);
                 shapes.fills.push(circle([knob, y], 2.2, 12));
             }
-        }
-        Glyph::InvertSelection => {
-            // Filled outer area around an empty inner square, as Clip Studio
-            // Paint shows inverting a selection. Each strip starts on a short
-            // edge so `wobbled()` keeps the triangle fan convex.
-            shapes
-                .fills
-                .push(vec![[4.6, 8.0], [4.6, 4.6], [19.4, 4.6], [19.4, 8.0]]);
-            shapes
-                .fills
-                .push(vec![[4.6, 19.4], [4.6, 16.0], [19.4, 16.0], [19.4, 19.4]]);
-            shapes
-                .fills
-                .push(vec![[4.6, 8.0], [8.0, 8.0], [8.0, 16.0], [4.6, 16.0]]);
-            shapes
-                .fills
-                .push(vec![[16.0, 8.0], [19.4, 8.0], [19.4, 16.0], [16.0, 16.0]]);
-        }
-        Glyph::FillSelection => {
-            // Selection corners around a filled square inside them.
-            lines.push(vec![[4.2, 8.0], [4.2, 4.2], [8.0, 4.2]]);
-            lines.push(vec![[16.0, 4.2], [19.8, 4.2], [19.8, 8.0]]);
-            lines.push(vec![[4.2, 16.0], [4.2, 19.8], [8.0, 19.8]]);
-            lines.push(vec![[16.0, 19.8], [19.8, 19.8], [19.8, 16.0]]);
-            shapes
-                .fills
-                .push(vec![[8.6, 8.6], [15.4, 8.6], [15.4, 15.4], [8.6, 15.4]]);
         }
         Glyph::Lock => {
             let mut shackle = vec![[8.4, 11.0]];
@@ -608,6 +727,37 @@ pub fn paint(painter: &egui::Painter, rect: Rect, glyph: Glyph, color: Color32, 
     };
     let seed = (glyph as u64).wrapping_mul(0x51ED_2701).wrapping_add(7);
     let shapes = shapes(glyph);
+    // Marquee dashes and transform handles have to stay aligned even at toolbar size.
+    if matches!(
+        glyph,
+        Glyph::Deselect
+            | Glyph::InvertSelection
+            | Glyph::Crop
+            | Glyph::Expand
+            | Glyph::Shrink
+            | Glyph::ClearInside
+            | Glyph::ClearOutside
+            | Glyph::CopyPaste
+            | Glyph::CutPaste
+            | Glyph::Scale
+            | Glyph::FillSelection
+            | Glyph::Tone
+            | Glyph::LauncherSettings
+            | Glyph::MirrorHorizontal
+            | Glyph::MirrorVertical
+            | Glyph::Confirm
+    ) {
+        for line in shapes.lines {
+            painter.add(Shape::line(
+                to_screen(line),
+                Stroke::new(1.65 * scale, color),
+            ));
+        }
+        for fill in shapes.fills {
+            painter.add(Shape::convex_polygon(to_screen(fill), color, Stroke::NONE));
+        }
+        return;
+    }
     for (index, line) in shapes.lines.iter().enumerate() {
         let points = to_screen(wobbled(line, seed + index as u64 * 131, 0.5, phase));
         // Round caps, as the 2.2.13 pen draws them.

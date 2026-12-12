@@ -472,7 +472,7 @@ impl ColorDock {
 }
 
 /// A pattern's name in the interface.
-fn pattern_name(pattern: Option<Pattern>) -> &'static str {
+pub(super) fn pattern_name(pattern: Option<Pattern>) -> &'static str {
     let Some(pattern) = pattern else {
         return tr("pattern-none");
     };

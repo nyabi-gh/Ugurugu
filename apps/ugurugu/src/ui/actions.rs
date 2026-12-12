@@ -58,6 +58,7 @@ pub const EDIT: &[Entry] = &[
     Do(A::PixelMode),
     Gap,
     Do(A::Settings),
+    Do(A::ShortcutSettings),
 ];
 
 /// 2.2.13's Edit > Selection submenu, as a menu of its own.
@@ -69,6 +70,7 @@ pub const SELECT: &[Entry] = &[
     Do(A::FillSelection),
     Do(A::Restyle),
     Do(A::DeleteSelected),
+    Do(A::ClearOutside),
     Gap,
     Do(A::Transform),
     Do(A::FlipHorizontal),
@@ -88,6 +90,9 @@ pub const LAYER: &[Entry] = &[
     Do(A::DuplicateLayer),
     Do(A::MergeDown),
     Gap,
+    Do(A::SelectAbove),
+    Do(A::SelectBelow),
+    Do(A::ClipBelow),
     Do(A::LayerUp),
     Do(A::LayerDown),
     Gap,
@@ -139,6 +144,11 @@ pub const TOOLS: &[Entry] = &[
     Gap,
     Do(A::SmallerBrush),
     Do(A::LargerBrush),
+    Do(A::LessOpacity),
+    Do(A::MoreOpacity),
+    Do(A::MultipleReference),
+    Do(A::PreviousTool),
+    Do(A::NextTool),
     Do(A::SwapColors),
     Do(A::TransparentColor),
     Gap,
@@ -416,6 +426,13 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
     let pending = session.pending().is_some();
     match action {
         A::SmallerBrush | A::LargerBrush => canvas.has_brush_size(),
+        A::LessOpacity | A::MoreOpacity => {
+            matches!(canvas.tool(), Tool::Pen | Tool::Eraser | Tool::Shape)
+                && canvas.brushes().get(canvas.tool()).preset.brush.engine
+                    != ugu_core::store::BrushEngine::Pixel
+        }
+        A::MultipleReference => matches!(canvas.tool(), Tool::Fill | Tool::Wand),
+        A::ClipBelow | A::SelectAbove | A::SelectBelow => has_layer(canvas),
         A::Undo => session.undo_label().is_some(),
         A::Redo => session.redo_label().is_some(),
         A::Cut
@@ -425,12 +442,12 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         | A::OutlineSelection
         | A::FillSelection
         | A::DeleteSelected
-        | A::FlipHorizontal
-        | A::FlipVertical => selected,
+        | A::ClearOutside => selected,
+        A::FlipHorizontal | A::FlipVertical => selected || pending,
         A::Restyle => restyle::available(canvas),
         // Pixel mode draws with its pixel brushes alone.
         A::RegisterBrushTip => canvas.tip_source().is_some() && !session.pixel_mode(),
-        A::Transform => selected && !pending,
+        A::Transform => !pending && session.can_change_alpha().is_ok(),
         // Enter also places text, as it did before shortcuts could change.
         A::ApplyTransform => {
             pending || session.placed_text().is_some() || canvas.sizing().is_some()
@@ -513,6 +530,12 @@ fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
         A::Symmetry => Some(canvas.symmetry().on),
         A::PixelMode => Some(canvas.session().pixel_mode()),
         A::TransparentColor => Some(canvas.tools().transparent),
+        A::ClipBelow => canvas
+            .session()
+            .document()
+            .layer(canvas.session().current_layer())
+            .map(|layer| layer.clip_to_below()),
+        A::MultipleReference => Some(canvas.tools().fill.reads != ugu_session::Reads::Current),
         _ => None,
     }
 }
@@ -561,7 +584,8 @@ pub fn glyph(action: Action) -> Option<Glyph> {
         A::ApplyTransform => Glyph::Confirm,
         A::CancelTransform => Glyph::Cancel,
         A::Restyle => Glyph::Restyle,
-        A::DeleteSelected => Glyph::Delete,
+        A::DeleteSelected => Glyph::ClearInside,
+        A::ClearOutside => Glyph::ClearOutside,
         A::Deselect => Glyph::Deselect,
         A::InvertSelection => Glyph::InvertSelection,
         A::FillSelection => Glyph::FillSelection,
@@ -743,6 +767,7 @@ pub fn run(
         A::FillSelection => canvas.fill_selection(),
         A::Restyle => restyle::open(canvas, panels),
         A::DeleteSelected => canvas.delete_selected(),
+        A::ClearOutside => canvas.selection_edit(ugu_session::Session::clear_outside),
         A::Transform => canvas.begin_transform(),
         A::FlipHorizontal => canvas.flip(true),
         A::FlipVertical => canvas.flip(false),
@@ -756,7 +781,43 @@ pub fn run(
         A::CancelTransform => canvas.cancel_transform(),
         A::Escape => canvas.escape(),
         // Held, not run: see `shortcuts`.
-        A::Hand => {}
+        A::Hand | A::RotateView | A::ZoomView => {}
+        A::ShortcutSettings => panels.settings = Some(settings::Dialog::shortcuts()),
+        A::SelectAbove | A::SelectBelow => panels
+            .layers
+            .select_neighbor(canvas, action == A::SelectAbove),
+        A::ClipBelow => layers::toggle_clip(canvas),
+        A::LessOpacity | A::MoreOpacity => {
+            let tool = canvas.tool();
+            let settings = canvas.brushes_mut().get_mut(tool);
+            let delta = if action == A::MoreOpacity { 10. } else { -10. };
+            settings.opacity = ((settings.opacity * 100.).round() + delta).clamp(1., 100.) / 100.;
+        }
+        A::MultipleReference => {
+            use ugu_session::Reads;
+            let fill = &mut canvas.tools_mut().fill;
+            fill.reads = if fill.reads == Reads::Current {
+                panels.last_reference.unwrap_or(Reads::Visible)
+            } else {
+                panels.last_reference = Some(fill.reads);
+                Reads::Current
+            };
+        }
+        A::PreviousTool | A::NextTool => {
+            let tools: Vec<_> = super::TOOL_RAIL
+                .iter()
+                .map(|&(tool, ..)| tool)
+                .filter(|&tool| tool != Tool::Move || panels.layout.animation_tools)
+                .collect();
+            if let Some(i) = tools.iter().position(|&t| t == canvas.tool()) {
+                let step = if action == A::NextTool {
+                    1
+                } else {
+                    tools.len() - 1
+                };
+                canvas.choose_tool(tools[(i + step) % tools.len()]);
+            }
+        }
         A::Settings => panels.settings = Some(settings::Dialog::default()),
         A::Help => panels.help.open = true,
         A::CheckUpdates => files.check_for_updates(),
@@ -851,10 +912,22 @@ pub fn shortcuts(
     for (chord, action) in take_pressed(ctx, &panels.keys, &panels.layout, typed, canvas) {
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
-        if action == A::Hand {
-            canvas.hold_hand(chord.key);
+        use crate::input::Gesture;
+        let held = match action {
+            A::Hand => Some(Gesture::Pan),
+            A::RotateView => Some(Gesture::Turn),
+            A::ZoomView => Some(Gesture::Zoom),
+            _ => None,
+        };
+        if let Some(gesture) = held {
+            canvas.hold_view(chord.key, gesture);
             continue;
         }
+        let action = if panels.keys.cycles_fill(chord) && canvas.tool() == Tool::Fill {
+            A::Gradient
+        } else {
+            action
+        };
         if let Some(panel) = panel(action) {
             toggle_panel(&mut panels.layout, panel, true);
             continue;
@@ -914,7 +987,11 @@ fn take_pressed(
             let Some(action) = (if ends_drag {
                 Some(A::Escape)
             } else {
-                keys.action(chord)
+                keys.action(chord).filter(|&action| {
+                    !matches!(event, egui::Event::Key { repeat: true, .. })
+                        || !(keys.cycles_fill(chord)
+                            || matches!(action, A::ClipBelow | A::MultipleReference))
+                })
             })
             .filter(|&action| enabled(action, canvas, layout))
             .filter(|&action| !presses_focused(focused, action, canvas)) else {
@@ -1088,7 +1165,10 @@ mod tests {
             .collect();
         // Escape is the canvas's, as 2.2.13's escapeCanvasAction, and the
         // hand works only while its key is held.
-        assert_eq!(missing, [&A::Escape, &A::Hand]);
+        assert_eq!(
+            missing,
+            [&A::Escape, &A::RotateView, &A::ZoomView, &A::Hand]
+        );
     }
 
     /// One frame with `keys` pressed, a text field focused or not, and what

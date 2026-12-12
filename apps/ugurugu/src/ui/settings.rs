@@ -112,6 +112,13 @@ impl Dialog {
         }
     }
 
+    pub(super) fn shortcuts() -> Self {
+        Self {
+            tab: Tab::Shortcuts,
+            ..Self::default()
+        }
+    }
+
     /// On the shortcuts tab, waiting for `action`'s new key.
     #[cfg(test)]
     pub(super) fn capturing(action: Action) -> Self {
@@ -719,9 +726,7 @@ fn shortcuts(ui: &mut egui::Ui, dialog: &mut Dialog, canvas: &Canvas, settings: 
                 || actions::label(action, canvas)
                     .to_lowercase()
                     .contains(&query)
-                || keys
-                    .key(action)
-                    .is_some_and(|key| key.shown().to_lowercase().contains(&query))
+                || keys.bindings(action).to_lowercase().contains(&query)
         })
         .collect();
     if shown.is_empty() {

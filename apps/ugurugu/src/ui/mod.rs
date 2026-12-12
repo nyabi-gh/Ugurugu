@@ -56,6 +56,8 @@ use crate::widgets;
 /// progress that are committed as one undo step when they end.
 #[derive(Default)]
 pub struct Panels {
+    launcher: Launcher,
+    last_reference: Option<ugu_session::Reads>,
     pub layers: layers::LayerDock,
     pub color: color::ColorDock,
     pub navigator: navigator::Navigator,
@@ -394,6 +396,20 @@ fn undo_and_redo(ui: &mut egui::Ui, canvas: &mut Canvas, glyph: f32) {
     }
 }
 
+const TOOL_RAIL: &[(Tool, Action, &str)] = &[
+    (Tool::Pen, Action::Brush, "tool-brush"),
+    (Tool::Eraser, Action::Eraser, "tool-eraser"),
+    (Tool::Select, Action::Select, "tool-select"),
+    (Tool::Wand, Action::Wand, "tool-wand"),
+    (Tool::Fill, Action::Fill, "tool-fill"),
+    (Tool::Gradient, Action::Gradient, "tool-gradient-rail"),
+    (Tool::Text, Action::Text, "tool-text-rail"),
+    (Tool::Shape, Action::Shape, "tool-shape-rail"),
+    (Tool::Symmetry, Action::SymmetryRuler, "tool-symmetry-rail"),
+    (Tool::Move, Action::MoveLayer, "tool-move-rail"),
+    (Tool::Eyedropper, Action::Eyedropper, "tool-eyedropper-rail"),
+];
+
 /// The tool rail; the move layer tool only with the animation tools. With
 /// no menu bar in the window, undo and redo sit at its foot.
 pub fn rail(
@@ -405,19 +421,7 @@ pub fn rail(
 ) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let tool = canvas.tool();
-    for (each, action, key) in [
-        (Tool::Pen, Action::Brush, "tool-brush"),
-        (Tool::Eraser, Action::Eraser, "tool-eraser"),
-        (Tool::Select, Action::Select, "tool-select"),
-        (Tool::Wand, Action::Wand, "tool-wand"),
-        (Tool::Fill, Action::Fill, "tool-fill"),
-        (Tool::Gradient, Action::Gradient, "tool-gradient-rail"),
-        (Tool::Text, Action::Text, "tool-text-rail"),
-        (Tool::Shape, Action::Shape, "tool-shape-rail"),
-        (Tool::Symmetry, Action::SymmetryRuler, "tool-symmetry-rail"),
-        (Tool::Move, Action::MoveLayer, "tool-move-rail"),
-        (Tool::Eyedropper, Action::Eyedropper, "tool-eyedropper-rail"),
-    ] {
+    for &(each, action, key) in TOOL_RAIL {
         if each == Tool::Move && !animation_tools {
             continue;
         }
@@ -979,7 +983,7 @@ pub fn selection_overlay(
     // A shape that will replace the selection hides it while dragged.
     let replacing = lasso.is_some_and(|lasso| lasso.combine == Combine::Replace);
     let selection = session.selection().filter(|_| !replacing);
-    if selection.is_none() && lasso.is_none() {
+    if selection.is_none() && lasso.is_none() && session.pending().is_none() {
         return None;
     }
     let phase = ants_phase(ui);
@@ -1021,7 +1025,7 @@ pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
 /// sizes the brush, the size is written beside it.
 pub fn brush_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
     let (pointer, space) = ui.input(|input| {
-        let hand = canvas.hand_key().is_some_and(|key| input.key_down(key));
+        let hand = canvas.view_key().is_some_and(|key| input.key_down(key));
         (
             input.pointer.hover_pos(),
             input.key_down(egui::Key::Space) || hand,
@@ -1456,7 +1460,10 @@ pub fn selection_actions(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Pa
     const MARGIN: f32 = theme::space::M;
     const GAP: f32 = theme::space::S;
     let session = canvas.session();
-    if session.selection().is_none() || session.lasso().is_some() || canvas.is_dragging() {
+    if (session.selection().is_none() && session.pending().is_none())
+        || session.lasso().is_some()
+        || canvas.is_dragging()
+    {
         return;
     }
     let pending = session.pending().map(|pending| pending.keep_source);
@@ -1498,9 +1505,141 @@ pub fn selection_actions(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Pa
                 .corner_radius(egui::CornerRadius::same(theme::radius::SURFACE))
                 .inner_margin(egui::Margin::same(theme::space::XS as i8))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| action_buttons(ui, canvas, panels, pending, can_restyle));
+                    ui.set_max_width((area.width() - 2. * MARGIN - 12.).max(28.));
+                    ui.horizontal_wrapped(|ui| {
+                        action_buttons(ui, canvas, panels, pending, can_restyle)
+                    });
                 });
         });
+}
+
+struct Launcher {
+    width: u16,
+    tone: usize,
+}
+
+impl Default for Launcher {
+    fn default() -> Self {
+        Self { width: 1, tone: 2 }
+    }
+}
+
+fn selection_launcher(
+    ui: &mut egui::Ui,
+    canvas: &mut Canvas,
+    panels: &mut Panels,
+    can_restyle: bool,
+) {
+    use ugu_core::pattern::PATTERNS;
+    let keys = &panels.keys;
+    let prefs = &mut panels.launcher;
+    let button = |ui: &mut egui::Ui, glyph, label, action: Option<Action>| {
+        let key = action.map(|a| keys.text(a)).unwrap_or_default();
+        let name = tr(label);
+        let tip = match glyph {
+            Glyph::Expand | Glyph::Shrink => format!("{name} ({} px)", prefs.width),
+            Glyph::Tone => format!(
+                "{name} ({})",
+                color::pattern_name(Some(PATTERNS[prefs.tone].pattern))
+            ),
+            _ => widgets::with_key(name, &key),
+        };
+        widgets::icon_button_tip(ui, glyph, 20., name, &tip, true)
+    };
+    let keyed = |ui: &mut egui::Ui, action, label| {
+        button(ui, actions::button_glyph(action), label, Some(action)).clicked()
+    };
+    let plain = |ui: &mut egui::Ui, glyph, label| button(ui, glyph, label, None).clicked();
+    if keyed(ui, Action::Deselect, "edit-deselect") {
+        canvas.edit_settled(Session::deselect);
+    }
+    if plain(ui, Glyph::Crop, "selection-crop") {
+        canvas.selection_edit(|s| Ok(s.crop_selection()?));
+    }
+    if keyed(ui, Action::InvertSelection, "edit-invert-selection") {
+        canvas.edit_settled(Session::invert_selection);
+    }
+    for (expand, glyph, label) in [
+        (true, Glyph::Expand, "selection-expand"),
+        (false, Glyph::Shrink, "selection-shrink"),
+    ] {
+        if plain(ui, glyph, label) {
+            canvas.edit_settled(|s| s.resize_selection(expand, prefs.width));
+        }
+    }
+    ui.separator();
+    if keyed(ui, Action::DeleteSelected, "delete-selected") {
+        canvas.delete_selected();
+    }
+    if keyed(ui, Action::ClearOutside, "selection-clear-outside") {
+        canvas.selection_edit(Session::clear_outside);
+    }
+    ui.separator();
+    for (cut, glyph, label) in [
+        (true, Glyph::CutPaste, "selection-cut-paste"),
+        (false, Glyph::CopyPaste, "selection-copy-paste"),
+    ] {
+        if plain(ui, glyph, label) {
+            canvas.selection_edit(|s| s.extract_selection(cut));
+        }
+    }
+    if keyed(ui, Action::Transform, "transform-selection") {
+        canvas.begin_transform();
+    }
+    if keyed(ui, Action::FillSelection, "edit-fill-selection") {
+        canvas.fill_selection();
+    }
+    if plain(ui, Glyph::Tone, "selection-tone") {
+        canvas.selection_edit(|s| s.add_tone(PATTERNS[prefs.tone].pattern));
+    }
+    ui.separator();
+    let settings = button(ui, Glyph::LauncherSettings, "selection-settings", None);
+    let mut restyle = false;
+    egui::Popup::menu(&settings).show(|ui| {
+        ui.vertical(|ui| {
+            ui.label(tr("selection-width"));
+            ui.add(
+                egui::DragValue::new(&mut prefs.width)
+                    .range(1..=100)
+                    .suffix(" px"),
+            );
+            ui.label(tr("selection-tone"));
+            for (index, preset) in PATTERNS[..5].iter().enumerate() {
+                ui.selectable_value(
+                    &mut prefs.tone,
+                    index,
+                    color::pattern_name(Some(preset.pattern)),
+                );
+            }
+            ui.separator();
+            for (action, name, horizontal) in [
+                (Action::FlipHorizontal, "flip-horizontal", true),
+                (Action::FlipVertical, "flip-vertical", false),
+            ] {
+                if ui
+                    .button(widgets::with_key(tr(name), &keys.text(action)))
+                    .clicked()
+                {
+                    canvas.flip(horizontal);
+                    ui.close();
+                }
+            }
+            if can_restyle
+                && ui
+                    .button(widgets::with_key(
+                        tr("restyle-selected"),
+                        &keys.text(Action::Restyle),
+                    ))
+                    .clicked()
+            {
+                restyle = true;
+                ui.close();
+            }
+        });
+    });
+    if restyle {
+        restyle::open(canvas, panels);
+    }
 }
 
 /// `pending`: whether a transform is pending, and whether it duplicates.
@@ -1513,39 +1652,44 @@ fn action_buttons(
     can_restyle: bool,
 ) {
     ui.spacing_mut().item_spacing.x = 2.0;
+    let Some(duplicate) = pending else {
+        return selection_launcher(ui, canvas, panels, can_restyle);
+    };
+    let selected = canvas.session().selection().is_some();
     let keys = &panels.keys;
     // `key` is the action whose key the tip names.
     let keyed = |ui: &mut egui::Ui, action, name, tip, key| {
         let tip = widgets::with_key(tr(tip), &keys.text(key));
         let glyph = actions::button_glyph(action);
-        widgets::icon_button_tip(ui, glyph, 18.0, tr(name), &tip, true).clicked()
+        widgets::icon_button_tip(ui, glyph, 20.0, tr(name), &tip, true).clicked()
     };
     let button = |ui: &mut egui::Ui, action, name, tip| keyed(ui, action, name, tip, action);
-    if button(ui, Action::Deselect, "edit-deselect", "edit-deselect") {
-        canvas.edit_settled(Session::deselect);
+    if selected {
+        if button(ui, Action::Deselect, "edit-deselect", "edit-deselect") {
+            canvas.edit_settled(Session::deselect);
+        }
+        if button(
+            ui,
+            Action::InvertSelection,
+            "edit-invert-selection",
+            "edit-invert-selection",
+        ) {
+            canvas.edit_settled(Session::invert_selection);
+        }
+        ui.separator();
+        if button(
+            ui,
+            Action::DeleteSelected,
+            "delete-selected",
+            "delete-selected",
+        ) {
+            canvas.delete_selected();
+        }
     }
-    if button(
-        ui,
-        Action::InvertSelection,
-        "edit-invert-selection",
-        "edit-invert-selection",
-    ) {
-        canvas.edit_settled(Session::invert_selection);
-    }
-    ui.separator();
-    if button(
-        ui,
-        Action::DeleteSelected,
-        "delete-selected",
-        "delete-selected",
-    ) {
-        canvas.delete_selected();
-    }
-    let duplicate = pending == Some(true);
     let toggled = widgets::icon_toggle(
         ui,
-        Glyph::Duplicate,
-        18.0,
+        Glyph::CopyPaste,
+        20.0,
         tr("transform-duplicate"),
         tr("transform-duplicate-tip"),
         duplicate,
@@ -1554,16 +1698,6 @@ fn action_buttons(
         canvas.set_duplicate(!duplicate);
     }
     ui.separator();
-    if pending.is_none()
-        && button(
-            ui,
-            Action::Transform,
-            "transform-selection",
-            "transform-selection-tip",
-        )
-    {
-        canvas.begin_transform();
-    }
     if button(
         ui,
         Action::FlipHorizontal,
@@ -1575,48 +1709,39 @@ fn action_buttons(
     if button(ui, Action::FlipVertical, "flip-vertical", "flip-vertical") {
         canvas.flip(false);
     }
-    if pending.is_some() {
-        if button(
-            ui,
-            Action::ApplyTransform,
-            "transform-apply",
-            "transform-apply-tip",
-        ) {
-            canvas.apply_transform();
-        }
-        if keyed(
-            ui,
-            Action::CancelTransform,
-            "transform-cancel",
-            "transform-cancel-tip",
-            // Escape cancels it when it has no key of its own.
-            if keys.key(Action::CancelTransform).is_some() {
-                Action::CancelTransform
-            } else {
-                Action::Escape
-            },
-        ) {
-            canvas.cancel_transform();
-        }
-    }
     ui.separator();
     if button(
         ui,
-        Action::FillSelection,
-        "edit-fill-selection",
-        "edit-fill-selection-tip",
+        Action::ApplyTransform,
+        "transform-apply",
+        "transform-apply-tip",
     ) {
-        canvas.fill_selection();
+        canvas.apply_transform();
     }
-    let restyle = can_restyle
-        && button(
+    if keyed(
+        ui,
+        Action::CancelTransform,
+        "transform-cancel",
+        "transform-cancel-tip",
+        // Escape cancels it when it has no key of its own.
+        if keys.key(Action::CancelTransform).is_some() {
+            Action::CancelTransform
+        } else {
+            Action::Escape
+        },
+    ) {
+        canvas.cancel_transform();
+    }
+    if selected {
+        ui.separator();
+        if button(
             ui,
-            Action::Restyle,
-            "restyle-selected",
-            "restyle-selected-tip",
-        );
-    if restyle {
-        restyle::open(canvas, panels);
+            Action::FillSelection,
+            "edit-fill-selection",
+            "edit-fill-selection-tip",
+        ) {
+            canvas.fill_selection();
+        }
     }
 }
 

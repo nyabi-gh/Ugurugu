@@ -357,7 +357,7 @@ pub struct Canvas {
     /// Ctrl (Cmd on macOS).
     command_modifier: bool,
     /// The hand action's key, which pans as Space does while it is down.
-    hand_key: Option<egui::Key>,
+    view_key: Option<(egui::Key, Gesture)>,
     /// What the last stroke drew into, for the next stroke.
     spare_coverage: Vec<Spare>,
     /// Canvas area in client physical pixels: left, top, right, bottom.
@@ -438,7 +438,7 @@ impl Canvas {
             interaction: Interaction::Idle,
             modifiers: (false, false),
             command_modifier: false,
-            hand_key: None,
+            view_key: None,
             spare_coverage: Vec::new(),
             area: None,
             pixels_per_point: 1.0,
@@ -1368,6 +1368,16 @@ impl Canvas {
             self.drawn_at = Some(sample.position);
         }
         match input {
+            CanvasInput::Begin(Gesture::Pan, _, sample)
+                if self.view_key.is_some_and(|(_, g)| g == Gesture::Turn) =>
+            {
+                self.begin_turn_drag(sample.position)
+            }
+            CanvasInput::Begin(Gesture::Pan, _, sample)
+                if self.view_key.is_some_and(|(_, g)| g == Gesture::Zoom) =>
+            {
+                self.begin_zoom_drag(sample.position)
+            }
             CanvasInput::Begin(Gesture::Pan, _, sample) => {
                 self.interaction = Interaction::Panning {
                     last: sample.position,
@@ -1634,25 +1644,19 @@ impl Canvas {
         self.modifiers = (shift, alt);
     }
 
-    /// The hand action's `key` was pressed: the canvas pans while it is
-    /// down, as with Space.
-    pub fn hold_hand(&mut self, key: egui::Key) {
-        self.hand_key = Some(key);
+    pub fn hold_view(&mut self, key: egui::Key, gesture: Gesture) {
+        self.view_key = Some((key, gesture));
     }
 
-    /// The hand's key while it may still be held.
-    pub fn hand_key(&self) -> Option<egui::Key> {
-        self.hand_key
+    pub fn view_key(&self) -> Option<egui::Key> {
+        self.view_key.map(|(key, _)| key)
     }
 
-    /// Whether the hand's key is still down, as `down` says of a key; let
-    /// go, it stops panning.
-    pub fn hand_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> bool {
-        let held = self.hand_key.is_some_and(down);
-        if !held {
-            self.hand_key = None;
+    pub fn view_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> bool {
+        if !self.view_key().is_some_and(down) {
+            self.view_key = None;
         }
-        held
+        self.view_key.is_some()
     }
 
     /// Whether Ctrl (Cmd on macOS) is held, which temporarily flips move-tool
@@ -5473,6 +5477,27 @@ mod tests {
         assert!(full_render(&canvas).data_as_u8_slice() == full.data_as_u8_slice());
         canvas.set_onion_skin(false);
         assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn layer_transform_uses_ink_handles_and_one_undo_without_a_selection() {
+        let (mut canvas, renders) = animated_canvas();
+        stroke_through(&mut canvas, &[[60., 40.], [90., 60.]]);
+        settle(&mut canvas, &renders);
+        let before = canvas.session().document().clone();
+        canvas.begin_transform();
+        let [l, t, r, b] = canvas.selection_bounds().unwrap();
+        assert!(l > 0. && l <= 60. && t > 0. && t <= 40. && r >= 90. && b >= 60.);
+        canvas.edit(|s| assert!(s.set_transform(ugu_core::ops::Affine::translation(-20., -10.))));
+        assert!(canvas.apply_transform());
+        settle(&mut canvas, &renders);
+        assert!(canvas.session().selection().is_none());
+        assert_eq!(
+            canvas.display().data_as_u8_slice(),
+            full_render(&canvas).data_as_u8_slice()
+        );
+        assert!(canvas.edit(Session::undo).unwrap());
+        assert_eq!(canvas.session().document(), &before);
     }
 
     #[test]

@@ -145,8 +145,17 @@ sampling-smooth | Smooth | 부드럽게 | 滑らか | 平滑
 sampling-smooth-tip | Interpolate neighboring pixels during selection transforms | 선택 영역을 변형할 때 인접한 픽셀을 보간합니다 | 選択範囲の変形時に隣接するピクセルを補間します | 变换选区时插值相邻像素
 sampling-pixels | Pixel-based | 픽셀 단위 | ピクセル単位 | 按像素
 sampling-pixels-tip | Skip interpolation without removing existing transparency; edges may look stepped | 기존 투명도를 유지한 채 보간을 생략합니다. 가장자리가 계단처럼 보일 수 있습니다 | 既存の透明度を維持したまま補間を省略します。縁が階段状に見えることがあります | 不插值，也不改变已有的透明度；边缘可能呈阶梯状
-transform-selection | Transform selection | 선택 영역 변형 | 選択範囲の変形 | 变换选区
-transform-selection-tip | Move, scale and turn the selection with handles | 핸들로 선택 영역을 이동·크기 조절·회전합니다 | ハンドルで選択範囲を移動・拡大縮小・回転します | 用手柄移动、缩放和旋转选区
+selection-crop | Crop canvas to selection | 선택 영역에 맞춰 캔버스 자르기 | 選択範囲でキャンバスを切り抜く | 将画布裁剪到选区
+selection-expand | Expand selection | 선택 범위 확대 | 選択範囲を拡張 | 扩大选区
+selection-shrink | Shrink selection | 선택 범위 축소 | 選択範囲を縮小 | 收缩选区
+selection-clear-outside | Clear outside selection | 선택 범위 밖 지우기 | 選択範囲外を消去 | 清除选区外部
+selection-cut-paste | Cut and paste to a new layer | 잘라내어 새 레이어에 붙여넣기 | 切り取って新規レイヤーに貼り付け | 剪切并粘贴到新图层
+selection-copy-paste | Copy and paste to a new layer | 복사하여 새 레이어에 붙여넣기 | コピーして新規レイヤーに貼り付け | 复制并粘贴到新图层
+selection-tone | New dot tone layer | 새 망점 레이어 | 新規網点レイヤー | 新建网点图层
+selection-settings | Selection launcher settings and more actions | 선택 범위 런처 설정 및 추가 작업 | 選択範囲ランチャーの設定とその他の操作 | 选区启动器设置和更多操作
+selection-width | Expand or shrink by | 선택 범위 확대·축소 폭 | 拡張・縮小幅 | 扩大或收缩宽度
+transform-selection | Move, scale or rotate | 이동·크기 조절·회전 | 移動・拡大縮小・回転 | 移动、缩放或旋转
+transform-empty | There is no drawing on this layer to transform. | 이 레이어에 변형할 그림이 없습니다. | このレイヤーに変形する絵がありません。 | 此图层上没有可变换的内容。
 flip-horizontal | Flip selection horizontally | 선택 영역 좌우 반전 | 選択範囲を左右反転 | 水平翻转选区
 flip-vertical | Flip selection vertically | 선택 영역 상하 반전 | 選択範囲を上下反転 | 垂直翻转选区
 transform-apply | Apply transform | 변형 적용 | 変形を適用 | 应用变换
@@ -641,6 +650,15 @@ settings-restore-title | Restore the default settings? | 설정을 기본값으�
 settings-restore-text | Every setting in this window goes back to its default, and every shortcut you changed with it. Tools, color history and the panel layout stay as they are. | 이 창의 모든 설정이 기본값으로 돌아가고, 바꾼 단축키도 모두 되돌아갑니다. 도구, 색상 기록, 패널 배치는 그대로입니다. | このウィンドウのすべての設定がデフォルトに戻り、変更したショートカットもすべて元に戻ります。ツール、カラー履歴、パネル配置はそのままです。 | 此窗口中的所有设置都会恢复为默认值，你更改过的快捷键也会全部恢复。工具、颜色历史和面板布局保持不变。
 settings-close | Close | 닫기 | 閉じる | 关闭
 escape-canvas | Cancel current canvas action | 현재 캔버스 작업 취소 | 現在のキャンバス操作をキャンセル | 取消当前画布操作
+shortcut-layer-above | Select layer above | 위 레이어 선택 | 上のレイヤーを選択 | 选择上方图层
+shortcut-layer-below | Select layer below | 아래 레이어 선택 | 下のレイヤーを選択 | 选择下方图层
+shortcut-less-opacity | Decrease brush opacity | 브러시 불투명도 낮추기 | ブラシの不透明度を下げる | 降低画笔不透明度
+shortcut-more-opacity | Increase brush opacity | 브러시 불투명도 높이기 | ブラシの不透明度を上げる | 提高画笔不透明度
+shortcut-prev-tool | Previous tool | 이전 도구 | 前のツール | 上一个工具
+shortcut-next-tool | Next tool | 다음 도구 | 次のツール | 下一个工具
+shortcut-reference | Refer to multiple layers | 여러 레이어 참조 | 複数のレイヤーを参照 | 参照多个图层
+shortcut-rotate | Rotate canvas while held | 누른 채 화면 회전 | 押している間キャンバスを回転 | 按住旋转画布
+shortcut-zoom | Zoom canvas while held | 누른 채 화면 확대·축소 | 押している間キャンバスを拡大・縮小 | 按住缩放画布
 settings-shortcuts | Shortcuts | 단축키 | ショートカット | 快捷键
 settings-shortcuts-hint | Click a shortcut field, then press the new key combination. | 단축키 입력란을 클릭한 다음 새 키 조합을 누르세요. | ショートカット欄をクリックして、新しいキーの組み合わせを押してください。 | 点击快捷键栏，然后按下新的组合键。
 settings-shortcut-taken | This shortcut is already assigned to %1. | 이 단축키는 이미 %1에 할당되어 있습니다. | このショートカットはすでに %1 に割り当てられています。 | 此快捷键已分配给 %1。 | args=action
@@ -674,7 +692,7 @@ help-brush | Adjust stabilization in Tool settings. To make a brush, draw on a t
 help-shapes | Drag to draw a shape. For a closed shape choose an outline, a fill or both. Use the eyedropper to reuse a colour. | 도형을 고르고 끌어 그립니다. 닫힌 도형은 외곽선과 채우기를 따로 또는 함께 쓸 수 있습니다. 그림의 색을 다시 쓰려면 스포이드로 찍으세요. | ドラッグして図形を描きます。閉じた図形には輪郭、塗り、または両方を選べます。色を再利用するにはスポイトで拾います。 | 拖动绘制形状。闭合形状可选择描边、填充或两者。用吸管拾取已有颜色。
 help-selection | Selection and fill | 선택과 채우기 | 選択と塗りつぶし | 选区和填充
 help-fill | Mark the line art as a reference. On the colour layer set the bucket to read reference layers. If paint leaks, undo and increase Close gaps a little. | 선화 레이어를 참조로 표시하고 밑색 레이어에서 페인트통의 참조를 참조 레이어로 바꾸세요. 색이 새면 실행 취소 후 틈 닫기를 조금 올려 보세요. | 線画を参照レイヤーに指定し、色のレイヤーでバケツの参照先を参照レイヤーにします。色が漏れたら取り消して隙間閉じを少し強くします。 | 将线稿设为参考图层，在上色图层将油漆桶的参考范围设为参考图层。若颜色溢出，撤销后稍微增大闭合间隙的值。
-help-select | Select a rectangle, ellipse or freehand area, or use the wand. Transform the selection, apply, then deselect to draw anywhere again. | 사각형·타원·자유 선택 또는 자동 선택으로 범위를 잡으세요. 선택 영역을 변형하고 적용한 뒤 선택을 해제하면 다시 어디든 그릴 수 있습니다. | 長方形、楕円、フリーハンド、自動選択で範囲を指定します。変形を適用して選択を解除すると、また全体に描けます。 | 使用矩形、椭圆、自由或自动选择。变换选区并应用，然后取消选择即可在任意位置绘制。
+help-select | Transform moves, scales or rotates the selected area. With no selection it targets the current paint layer. Apply to finish or press Esc to cancel. | 변형으로 선택한 부분을 옮기거나 크기를 바꾸고 회전하세요. 선택이 없으면 현재 그리기 레이어의 그림 전체가 대상입니다. 적용으로 끝내거나 Esc로 취소합니다. | 選択範囲を移動・拡大縮小・回転できます。選択範囲がないときは現在の描画レイヤー全体を変形します。適用で確定、Esc で取り消します。 | 可移动、缩放或旋转选区。没有选区时变换当前绘画图层的全部内容。选择应用以确认，按 Esc 取消。
 help-stack | Layers and clipping | 레이어와 클리핑 | レイヤーとクリッピング | 图层和剪贴
 help-multi | Ctrl (⌘ on Mac) + click a thumbnail to select its painted area, or a name to toggle a layer. Shift+click a name to select a range. | Ctrl(macOS는 ⌘)을 누르고 썸네일을 클릭하면 그려진 부분을 선택합니다. 이름을 클릭하면 레이어를 선택 목록에 넣거나 뺍니다. Shift+클릭은 연속된 레이어를 선택합니다. | Ctrl（Mac は⌘）を押しながらサムネイルを押すと描画部分を選択し、名前を押すとレイヤーの選択を切り替えます。Shift+クリックで範囲を選択します。 | 按住 Ctrl（Mac 上为 ⌘）点击缩略图可选中绘制区域，点击名称可切换图层选择。按住 Shift 点击可连续选择。
 help-clip | Add a layer above the base colour and turn on clipping to shade inside the base. A locked group locks its children too. | 밑색 위에 새 레이어를 만들고 클리핑을 켜면 밑색 안쪽에만 그림자를 넣을 수 있습니다. 그룹을 잠그면 안쪽 레이어도 잠깁니다. | 下塗りの上に新規レイヤーを置き、クリッピングを有効にして下塗りの内側に影を描きます。グループのロックは中のレイヤーにも適用されます。 | 在底色上方新建图层并启用剪贴，即可在底色范围内画阴影。锁定组也会锁定其中的图层。

@@ -873,7 +873,7 @@ mod tests {
                 tools
             },
             shortcuts: {
-                let mut shortcuts = Shortcuts::in_set(KeySet::ClipStudio);
+                let mut shortcuts = Shortcuts::in_set(KeySet::Ugurugu);
                 let fit = crate::shortcuts::Chord::parse("F").unwrap();
                 shortcuts
                     .assign(crate::shortcuts::Action::Fit, Some(fit))
@@ -931,10 +931,7 @@ mod tests {
         assert!(text.contains("\"format\": \"ugurugu.settings\""), "{text}");
         assert!(text.contains("\"accent\": \"#12abef\""), "{text}");
         assert!(text.contains("\"fit\": \"F\""), "{text}");
-        assert!(
-            text.contains("\"shortcutSet\": \"clipStudioPaint\""),
-            "{text}"
-        );
+        assert!(text.contains("\"shortcutSet\": \"ugurugu\""), "{text}");
     }
 
     #[test]
@@ -945,7 +942,7 @@ mod tests {
         assert_eq!(settings.shortcuts.set(), KeySet::ClipStudio);
         assert_eq!(settings.shortcuts.key(Action::Select), Chord::parse("M"));
         assert_eq!(settings.shortcuts.key(Action::Hand), Chord::parse("H"));
-        // A set this version does not know starts from Ugurugu's keys.
+        // A set this version does not know starts from the default keys.
         let settings = Settings::parse(r#"{"shortcutSet": "paintOfTheFuture"}"#);
         assert_eq!(settings.shortcuts, Shortcuts::default());
         assert!(!settings.to_json().contains("shortcutSet"));

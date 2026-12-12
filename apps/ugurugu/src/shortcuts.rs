@@ -443,6 +443,7 @@ actions! {
     OutlineSelection "outlineSelection" "edit-outline-selection" [] [];
     FillSelection "fillSelection" "edit-fill-selection" [alt(Key::Delete)] [];
     Restyle "editStrokeProperties" "restyle-selected" [ctrl_shift(Key::R)] [];
+    ClearOutside "clearOutside" "selection-clear-outside" [] [];
     DeleteSelected "deleteSelection" "delete-selected" [plain(Key::Delete)] [];
     Transform "transformSelection" "transform-selection" [ctrl(Key::T)] [];
     FlipHorizontal "flipSelectionHorizontal" "flip-horizontal" [shift(Key::H)] [];
@@ -462,6 +463,17 @@ actions! {
     LockLayer "lockLayer" "layer-lock-unlock" [] [];
     DeleteLayer "deleteLayer" "layer-delete" [ctrl(Key::Delete)] [];
     Escape "escapeCanvas" "escape-canvas" [plain(Key::Escape)] [];
+    ShortcutSettings "shortcutSettings" "settings-shortcuts" [] [];
+    SelectAbove "selectLayerAbove" "shortcut-layer-above" [] [];
+    SelectBelow "selectLayerBelow" "shortcut-layer-below" [] [];
+    ClipBelow "clipBelow" "clip" [] [];
+    LessOpacity "lessOpacity" "shortcut-less-opacity" [] [];
+    MoreOpacity "moreOpacity" "shortcut-more-opacity" [] [];
+    PreviousTool "previousTool" "shortcut-prev-tool" [] [];
+    NextTool "nextTool" "shortcut-next-tool" [] [];
+    MultipleReference "multipleReference" "shortcut-reference" [] [];
+    RotateView "rotateViewTool" "shortcut-rotate" [] [];
+    ZoomView "zoomViewTool" "shortcut-zoom" [] [];
     Settings "settings" "edit-settings" [ctrl(Key::Comma)] [];
     ZoomIn "zoomIn" "view-zoom-in" [ctrl(Key::Plus)] [ctrl(Key::Equals)];
     ZoomOut "zoomOut" "view-zoom-out" [ctrl(Key::Minus)] [];
@@ -520,13 +532,13 @@ actions! {
 /// The keys every action starts with, before the user changes any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeySet {
-    #[default]
     Ugurugu,
+    #[default]
     ClipStudio,
 }
 
 impl KeySet {
-    pub const ALL: [Self; 2] = [Self::Ugurugu, Self::ClipStudio];
+    pub const ALL: [Self; 2] = [Self::ClipStudio, Self::Ugurugu];
 
     /// Its name in the settings file.
     pub fn code(self) -> &'static str {
@@ -565,6 +577,20 @@ impl Action {
     fn clip_studio_key(self) -> Option<Chord> {
         use Action as A;
         match self {
+            A::ShortcutSettings => Some(Chord {shift:true,..ctrl_alt(Key::K)}),
+            A::ClearOutside => Some(shift(Key::Delete)),
+            A::SelectAbove => Some(alt(Key::CloseBracket)),
+            A::SelectBelow => Some(alt(Key::OpenBracket)),
+            A::ClipBelow => Some(ctrl_alt(Key::G)),
+            A::LessOpacity => Some(ctrl(Key::OpenBracket)),
+            A::MoreOpacity => Some(ctrl(Key::CloseBracket)),
+            A::PreviousTool => Some(plain(Key::Comma)),
+            A::NextTool => Some(plain(Key::Period)),
+            A::MultipleReference => Some(plain(Key::Num0)),
+            A::RotateView => Some(plain(Key::R)),
+            A::ZoomView => Some(plain(Key::Slash)),
+            A::ZoomIn => Some(ctrl(Key::Semicolon)),
+            A::Symmetry => None,
             A::Select => Some(plain(Key::M)),
             A::MoveLayer => Some(plain(Key::K)),
             A::Hand => Some(plain(Key::H)),
@@ -599,6 +625,7 @@ impl Action {
             A::Cut => const { &[plain(Key::F2)] },
             A::Copy => const { &[plain(Key::F3), ctrl(Key::Insert)] },
             A::Paste => const { &[plain(Key::F4), shift(Key::Insert)] },
+            A::ClearOutside => const { &[shift(Key::Backspace)] },
             A::DeleteSelected => {
                 const {
                     &[
@@ -610,7 +637,8 @@ impl Action {
             }
             A::FillSelection => const { &[alt(Key::Backspace)] },
             A::InvertSelection => const { &[shift(Key::F7)] },
-            A::ZoomIn => const { &[ctrl(Key::Equals), ctrl(Key::Semicolon)] },
+            A::ZoomIn => const { &[ctrl(Key::Plus), ctrl(Key::Equals)] },
+            A::TurnRight => const { &[shift(Key::Num6)] },
             // Its pen and pencil are the brush tool's pens here.
             A::Brush => const { &[plain(Key::P)] },
             _ => self.ugurugu_aliases(),
@@ -733,6 +761,7 @@ impl Shortcuts {
 
 /// Which action each key runs.
 pub struct Keymap {
+    shared_fill: bool,
     set: KeySet,
     primary: Vec<Option<Chord>>,
     actions: HashMap<Chord, Action>,
@@ -781,6 +810,9 @@ impl Keymap {
             primary,
             actions,
             set: shortcuts.set,
+            shared_fill: shortcuts.set == KeySet::ClipStudio
+                && !shortcuts.changed.contains_key(&Action::Fill)
+                && !shortcuts.changed.contains_key(&Action::Gradient),
         }
     }
 
@@ -796,8 +828,11 @@ impl Keymap {
     /// Include only aliases that survived the user's overrides.
     pub fn bindings(&self, action: Action) -> String {
         let primary = self.key(action);
+        let shared = (action == Action::Gradient && self.cycles_fill(plain(Key::G)))
+            .then_some(plain(Key::G));
         primary
             .into_iter()
+            .chain(shared)
             .chain(
                 action
                     .aliases(self.set)
@@ -808,6 +843,10 @@ impl Keymap {
             .map(Chord::shown)
             .collect::<Vec<_>>()
             .join(" / ")
+    }
+
+    pub fn cycles_fill(&self, key: Chord) -> bool {
+        self.shared_fill && key == plain(Key::G) && self.action(key) == Some(Action::Fill)
     }
 
     pub fn action(&self, key: Chord) -> Option<Action> {
@@ -821,7 +860,9 @@ mod tests {
 
     #[test]
     fn the_settings_key_is_written_and_read_as_ctrl_comma() {
-        let key = Shortcuts::default().key(Action::Settings).unwrap();
+        let key = Shortcuts::in_set(KeySet::Ugurugu)
+            .key(Action::Settings)
+            .unwrap();
         assert_eq!(key.text(), "Ctrl+,");
         assert_eq!(Chord::parse(&key.text()), Some(key));
     }
@@ -899,25 +940,35 @@ mod tests {
             (alt_shift(Key::S), Some(Action::SaveAs)),
             (ctrl(Key::J), Some(Action::DuplicateLayer)),
             (plain(Key::O), None),
-            (plain(Key::R), None),
+            (plain(Key::R), Some(Action::RotateView)),
             (plain(Key::L), None),
-            (plain(Key::Num0), None),
-            (plain(Key::Comma), None),
-            (ctrl(Key::OpenBracket), None),
+            (plain(Key::Num0), Some(Action::MultipleReference)),
+            (plain(Key::Comma), Some(Action::PreviousTool)),
+            (ctrl(Key::OpenBracket), Some(Action::LessOpacity)),
+            (ctrl(Key::Num2), None),
+            (shift(Key::Num6), Some(Action::TurnRight)),
+            (plain(Key::Slash), Some(Action::ZoomView)),
+            (ctrl_alt(Key::G), Some(Action::ClipBelow)),
             (ctrl(Key::Num1), None),
             (ctrl_shift(Key::E), None),
             (ctrl_shift(Key::T), None),
-            (shift(Key::Delete), None),
+            (shift(Key::Delete), Some(Action::ClearOutside)),
         ] {
             assert_eq!(keymap.action(key), action, "{}", key.text());
         }
         assert_eq!(keymap.key(Action::Animate), None);
-        assert_eq!(Keymap::default().key(Action::Hand), None);
+        assert_eq!(Keymap::default().key(Action::Hand), Some(plain(Key::H)));
+        assert_eq!(KeySet::default(), KeySet::ClipStudio);
+        assert!(keymap.cycles_fill(plain(Key::G)));
+        assert_eq!(
+            keymap.bindings(Action::Gradient),
+            format!("{} / G", shift(Key::G).shown())
+        );
     }
 
     #[test]
     fn choosing_a_set_keeps_the_keys_chosen() {
-        let mut shortcuts = Shortcuts::default();
+        let mut shortcuts = Shortcuts::in_set(KeySet::Ugurugu);
         shortcuts.assign(Action::Fit, Some(plain(Key::F))).unwrap();
         shortcuts.assign(Action::Mirror, None).unwrap();
         shortcuts.assign(Action::ShowLayer, None).unwrap();
@@ -1007,7 +1058,7 @@ mod tests {
             pressed(egui::Modifiers::COMMAND, Key::T),
             Some(Action::Transform)
         );
-        assert_eq!(pressed(command_shift, Key::T), Some(Action::AnimationBar));
+        assert_eq!(pressed(command_shift, Key::T), None);
         assert_eq!(pressed(egui::Modifiers::SHIFT, Key::B), None);
         assert_eq!(
             pressed(egui::Modifiers::ALT, Key::Delete),
@@ -1056,7 +1107,7 @@ mod tests {
         assert_eq!(keymap.bindings(Action::Redo), ctrl(Key::Y).shown());
         assert_eq!(keymap.action(ctrl(Key::Y)), Some(Action::Redo));
         // A cleared key leaves the aliases, as in 2.2.13.
-        let mut shortcuts = Shortcuts::default();
+        let mut shortcuts = Shortcuts::in_set(KeySet::Ugurugu);
         shortcuts.assign(Action::Undo, None).unwrap();
         assert_eq!(
             shortcuts.assign(Action::Fit, Some(alt(Key::Backspace))),
@@ -1066,7 +1117,7 @@ mod tests {
 
     #[test]
     fn only_changed_keys_are_kept_and_read_back() {
-        let mut shortcuts = Shortcuts::default();
+        let mut shortcuts = Shortcuts::in_set(KeySet::Ugurugu);
         assert_eq!(shortcuts.to_json(), None);
         shortcuts.assign(Action::Fit, Some(plain(Key::F))).unwrap();
         shortcuts.assign(Action::Animate, None).unwrap();
@@ -1111,7 +1162,7 @@ mod tests {
         );
         assert_eq!(
             Shortcuts::parse(&serde_json::json!([1]), KeySet::Ugurugu),
-            Shortcuts::default()
+            Shortcuts::in_set(KeySet::Ugurugu)
         );
     }
 

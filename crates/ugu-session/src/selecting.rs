@@ -151,6 +151,39 @@ impl Session {
         Ok(self.history_mut()?.select("Invert selection", inverted))
     }
 
+    pub fn resize_selection(&mut self, expand: bool, width: u16) -> Result<bool, EditError> {
+        use ugu_core::selection::{Border, BorderPosition};
+        self.settle()?;
+        let Some(selection) = self.selection() else {
+            return Ok(false);
+        };
+        let (position, combine, label) = if expand {
+            (BorderPosition::Outside, Combine::Add, "Expand selection")
+        } else {
+            (
+                BorderPosition::Inside,
+                Combine::Subtract,
+                "Shrink selection",
+            )
+        };
+        let band = selection.border(Border {
+            position,
+            width,
+            round: true,
+        });
+        let next = Selection::combine(Some(selection), band, combine);
+        Ok(self.history_mut()?.select(label, next))
+    }
+
+    pub fn crop_selection(&mut self) -> Result<Outcome, EditError> {
+        self.settle()?;
+        let Some(selection) = self.selection() else {
+            return Ok(Outcome::NoChange);
+        };
+        let [x, y, w, h] = selection.mask().bounds;
+        self.crop_canvas([-x, -y], [w as u32, h as u32])
+    }
+
     pub fn deselect(&mut self) -> Result<bool, EditError> {
         self.lasso = None;
         Ok(self.history_mut()?.select("Deselect", None))

@@ -4451,3 +4451,45 @@ fn move_layers_to_same_slots_is_no_change_and_follow_cel_keeps_selection() {
     session.set_frame(1).unwrap();
     assert_eq!(session.selected_layers(), &[l2, l1]);
 }
+
+#[test]
+fn launcher_edits_preserve_the_selection_and_undo_atomically() {
+    let mut session = session();
+    drag(
+        &mut session,
+        ShapeKind::Rectangle,
+        [20., 20.],
+        [80., 70.],
+        Combine::Replace,
+    );
+    let original = selected(&session);
+    session.resize_selection(true, 3).unwrap();
+    assert_eq!(selected(&session), Some([17, 17, 66, 56]));
+    session.undo().unwrap();
+    session.resize_selection(false, 3).unwrap();
+    assert_eq!(selected(&session), Some([23, 23, 54, 44]));
+    session.undo().unwrap();
+    session.crop_selection().unwrap();
+    assert_eq!(session.document().canvas, [60, 50]);
+    session.undo().unwrap();
+    session.fill_selection(&Tools::default()).unwrap();
+    let before = session.document().clone();
+    session.clear_outside().unwrap();
+    assert_eq!(selected(&session), original);
+    session.undo().unwrap();
+    session
+        .add_tone(ugu_core::pattern::PATTERNS[2].pattern)
+        .unwrap();
+    assert_eq!(session.document().layers.len(), before.layers.len() + 1);
+    session.undo().unwrap();
+    assert_eq!(session.document(), &before);
+    for cut in [false, true] {
+        session.extract_selection(cut).unwrap();
+        assert_eq!(session.document().layers.len(), before.layers.len() + 1);
+        assert!(session.pending().is_some());
+        session.apply_transform().unwrap();
+        assert!(session.undo().unwrap());
+        assert_eq!(session.document(), &before);
+        assert_eq!(selected(&session), original);
+    }
+}

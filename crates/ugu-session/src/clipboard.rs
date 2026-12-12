@@ -35,15 +35,80 @@ impl Session {
     /// Adds `clip` as a new layer above the current one where it was copied
     /// from, selected and ready to move.
     pub fn paste(&mut self, clip: &Clip) -> Result<Outcome, EditError> {
-        self.add_selected("Paste", |document, parent, index, name| {
+        self.add_selected("Paste", None, |document, parent, index, name| {
             clip::paste(document, clip, parent, index, name)
         })
+    }
+
+    /// Extract to a new layer without replacing the system clipboard.
+    pub fn extract_selection(&mut self, cut: bool) -> Result<Outcome, FillError> {
+        let clip = self.copy()?;
+        let source = if cut {
+            self.can_change_alpha()?;
+            let area = self.selection().ok_or(FillError::NoSelection)?;
+            Some((
+                self.layer,
+                self.in_layer(area).ok_or(FillError::OutsideSelection)?,
+            ))
+        } else {
+            None
+        };
+        Ok(self.add_selected(
+            if cut {
+                "Cut and paste"
+            } else {
+                "Copy and paste"
+            },
+            source,
+            |doc, parent, index, name| clip::paste(doc, &clip, parent, index, name),
+        )?)
+    }
+
+    pub fn add_tone(&mut self, pattern: ugu_core::pattern::Pattern) -> Result<Outcome, FillError> {
+        self.settle()?;
+        let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
+        let (parent, index) = self
+            .document()
+            .position(self.layer)
+            .ok_or(FillError::NoLayer)?;
+        if let Some(parent) = parent {
+            self.unlocked(parent)?;
+        }
+        let (id, changes) = command::add_paint_layer(
+            self.document(),
+            parent,
+            index + 1,
+            self.name_of(
+                crate::Named::Layer,
+                command::next_layer_id(self.document()).0,
+            ),
+        );
+        let outcome = self.history.group("New tone", |group| {
+            group.apply(|_| changes)?;
+            let mask = crate::selecting::stored_mask(group, &selection)?;
+            group.apply(|doc| {
+                command::fill(
+                    doc,
+                    id,
+                    mask,
+                    ugu_core::ops::Rgba8([0, 0, 0, 255]),
+                    false,
+                    None,
+                    false,
+                    Some(pattern),
+                )
+            })
+        })?;
+        if matches!(outcome, Outcome::Committed(_)) {
+            self.set_single_layer(id);
+        }
+        Ok(outcome)
     }
 
     /// Adds `asset` as a new layer above the current one, in the middle of
     /// the canvas, selected and ready to move.
     pub fn place_image(&mut self, id: AssetId, asset: Asset) -> Result<Outcome, EditError> {
-        self.add_selected("Place image", |document, parent, index, name| {
+        self.add_selected("Place image", None, |document, parent, index, name| {
             clip::place_image(document, id, asset, parent, index, name)
         })
     }
@@ -53,6 +118,7 @@ impl Session {
     fn add_selected(
         &mut self,
         label: &str,
+        cut: Option<(LayerId, Arc<Selection>)>,
         make: impl FnOnce(
             &Document,
             Option<LayerId>,
@@ -79,6 +145,10 @@ impl Session {
         let cycle = self.cycle();
         let mut added = None;
         let outcome = self.history.group(label, |group| {
+            if let Some((source, selection)) = cut {
+                let mask = crate::selecting::stored_mask(group, &selection)?;
+                group.apply(|doc| command::clear_selection(doc, source, mask))?;
+            }
             let mut covered = None;
             group.apply(|document| {
                 let (id, changes, selection) = make(document, parent, index, name);

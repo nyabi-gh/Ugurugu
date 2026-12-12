@@ -54,7 +54,7 @@ impl Preview {
 /// The selected part's box: left, top, right, bottom before the transform.
 fn source_box(canvas: &Canvas) -> Option<([f64; 4], Affine)> {
     let pending = canvas.tab.session.pending()?;
-    let [left, top, width, height] = pending.selection.mask().bounds.map(f64::from);
+    let [left, top, width, height] = pending.bounds();
     Some(([left, top, left + width, top + height], pending.transform))
 }
 
@@ -190,10 +190,56 @@ impl Canvas {
         self.tab.session.set_transform(transform);
     }
 
-    /// Starts a transform of the selection (Ctrl+T).
+    fn ink_bounds(&self) -> Option<[u32; 4]> {
+        let session = &self.tab.session;
+        let layer = session.current_layer();
+        if let Some((key, split)) = &self.tab.split
+            && *key == self.key()
+            && !split.redraw
+            && let Some(bounds) = split.painted(layer)
+        {
+            return Some(bounds);
+        }
+        // Ctrl+T can arrive before the render worker returns the last stroke.
+        let doc = session.document();
+        let plan =
+            super::RenderPlan::reference(doc, super::Reference::Layer(layer), session.frame())
+                .without_wobble();
+        let pixels = ugu_render::document::DocumentRenderer::new(crate::cache::worker_threads())
+            .render_isolated(doc, &plan)?;
+        let [w, h] = doc.canvas;
+        let mut bounds = [w, h, 0, 0];
+        for (i, pixel) in pixels
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            if pixel[3] != 0 {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                let [l, t, r, b] = bounds;
+                bounds = [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)];
+            }
+        }
+        (bounds[2] != 0).then_some(bounds)
+    }
+
+    /// Starts a transform of the selection or the current drawing (Ctrl+T).
     pub fn begin_transform(&mut self) {
         self.notice = None;
-        if let Err(error) = self.edit(|session| session.begin_transform()) {
+        if self.tab.session.pending().is_some() || !self.apply_text() {
+            return;
+        }
+        let result = if self.tab.session.selection().is_some() {
+            self.edit(Session::begin_transform)
+        } else if let Some(bounds) = self.ink_bounds() {
+            self.edit(|session| session.begin_layer_transform(bounds))
+        } else {
+            self.notice = Some(tr("transform-empty").to_owned());
+            return;
+        };
+        if let Err(error) = result {
             self.fill_notice(&error);
         }
         self.refresh_preview();
@@ -263,8 +309,15 @@ impl Canvas {
     }
 
     pub fn delete_selected(&mut self) {
+        self.selection_edit(Session::delete_selected);
+    }
+
+    pub fn selection_edit(
+        &mut self,
+        change: impl FnOnce(&mut Session) -> Result<ugu_core::edit::Outcome, FillError>,
+    ) {
         self.notice = None;
-        if let Err(error) = self.edit(|session| session.delete_selected()) {
+        if let Err(error) = self.edit(change) {
             self.fill_notice(&error);
         }
     }

@@ -370,7 +370,41 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
     canvas.report(result);
 }
 
+pub(super) fn toggle_clip(canvas: &mut Canvas) {
+    let session = canvas.session();
+    let current = session.current_layer();
+    let Some(layer) = session.document().layer(current) else {
+        return;
+    };
+    let clip = !layer.clip_to_below();
+    let result = canvas.edit(|session| {
+        session.update_layer(current, "Change layer clipping", |layer| {
+            match &mut layer.kind {
+                LayerKind::Paint(paint) => paint.clip_to_below = clip,
+                LayerKind::Group(group) => group.clip_to_below = clip,
+                LayerKind::Filter(filter) => filter.clip_to_below = clip,
+            }
+        })
+    });
+    canvas.report(result);
+}
+
 impl LayerDock {
+    pub(super) fn select_neighbor(&self, canvas: &mut Canvas, above: bool) {
+        let session = canvas.session();
+        let doc = session.document();
+        let mut rows = Vec::new();
+        flatten(doc, &doc.layers, 0, &self.folded, &mut rows);
+        if let Some(index) = rows
+            .iter()
+            .position(|row| row.id == session.current_layer())
+            && let Some(i) = index.checked_add_signed(if above { -1 } else { 1 })
+            && let Some(row) = rows.get(i)
+        {
+            canvas.edit_settled(|session| session.select_layer(row.id));
+        }
+    }
+
     /// Drops the thumbnail textures, which a new GPU device does not have;
     /// they are made again from the canvas's thumbnails.
     pub fn forget_textures(&mut self) {
@@ -1237,16 +1271,7 @@ impl LayerDock {
             .on_hover_text(tr("clip-tip"))
             .changed()
         {
-            let result = canvas.edit(|session| {
-                session.update_layer(current, "Change layer clipping", |layer| {
-                    match &mut layer.kind {
-                        LayerKind::Paint(paint) => paint.clip_to_below = clip,
-                        LayerKind::Group(group) => group.clip_to_below = clip,
-                        LayerKind::Filter(filter) => filter.clip_to_below = clip,
-                    }
-                })
-            });
-            canvas.report(result);
+            toggle_clip(canvas);
         }
         if is_paint {
             if ui

@@ -319,7 +319,7 @@ fn the_settings_fit_a_narrow_window() {
     let mut window = Window::new();
     window.size = vec2(640.0, 700.0);
     window.frame(Vec::new());
-    window.key(Modifiers::COMMAND, Key::Comma);
+    window.key(Modifiers::COMMAND, Key::K);
     assert!(window.dialog());
     let shown = window
         .ctx
@@ -335,7 +335,7 @@ fn restoring_the_default_settings_asks_first() {
     window
         .settings
         .change(|settings| settings.theme = Mode::Light);
-    window.key(Modifiers::COMMAND, Key::Comma);
+    window.key(Modifiers::COMMAND, Key::K);
     window.tab_to_label(tr("settings-restore-defaults"));
     window.key(NONE, Key::Space);
     assert_eq!(window.settings.get().theme, Mode::Light, "not before a yes");
@@ -705,11 +705,13 @@ fn a_frame_count_is_set_when_typing_ends_not_at_each_key() {
 }
 
 #[test]
-fn csp_style_default_shortcuts_act() {
+fn legacy_ugurugu_shortcuts_act() {
     use crate::layout::Panel;
     use ugu_core::document::LayerKind;
 
     let mut window = Window::new();
+    use crate::shortcuts::{KeySet, Keymap, Shortcuts};
+    window.panels.keys = Keymap::new(&Shortcuts::in_set(KeySet::Ugurugu));
     let ctrl = Modifiers::COMMAND;
 
     // Group and ungroup (Ctrl+G, Ctrl+Shift+G).
@@ -863,14 +865,18 @@ fn selection_launcher_buttons_follow_clip_studio_order() {
 
     let idle_expected = [
         tr("edit-deselect"),
+        tr("selection-crop"),
         tr("edit-invert-selection"),
+        tr("selection-expand"),
+        tr("selection-shrink"),
         tr("delete-selected"),
-        tr("transform-duplicate"),
+        tr("selection-clear-outside"),
+        tr("selection-cut-paste"),
+        tr("selection-copy-paste"),
         tr("transform-selection"),
-        tr("flip-horizontal"),
-        tr("flip-vertical"),
         tr("edit-fill-selection"),
-        tr("restyle-selected"),
+        tr("selection-tone"),
+        tr("selection-settings"),
     ];
     let lefts: Vec<f64> = idle_expected
         .iter()
@@ -924,6 +930,51 @@ fn selection_launcher_buttons_follow_clip_studio_order() {
 }
 
 #[test]
+fn default_drawing_keys_follow_clip_studio_and_cycle_tools() {
+    use ugu_session::Tool;
+    let mut window = Window::new();
+    window.key(NONE, Key::M);
+    assert_eq!(window.canvas.tool(), Tool::Select);
+    window.key(NONE, Key::G);
+    assert_eq!(window.canvas.tool(), Tool::Fill);
+    window.key(NONE, Key::G);
+    assert_eq!(window.canvas.tool(), Tool::Gradient);
+    window.key(NONE, Key::G);
+    assert_eq!(window.canvas.tool(), Tool::Fill);
+    window.key(NONE, Key::Num0);
+    assert_eq!(
+        window.canvas.tools().fill.reads,
+        ugu_session::Reads::Visible
+    );
+    window.key(NONE, Key::P);
+    assert_eq!(window.canvas.tool(), Tool::Pen);
+    window.key(Modifiers::CTRL, Key::OpenBracket);
+    assert!(window.canvas.brushes().pen.opacity < 1.);
+    window.key(NONE, Key::Period);
+    assert_eq!(window.canvas.tool(), Tool::Eraser);
+    window.key(NONE, Key::Comma);
+    assert_eq!(window.canvas.tool(), Tool::Pen);
+}
+
+#[test]
+fn default_layer_keys_select_without_reordering_and_toggle_clipping() {
+    let mut window = Window::new();
+    let lower = window.canvas.session().current_layer();
+    window.canvas.edit(|s| s.add_layer()).unwrap();
+    let upper = window.canvas.session().current_layer();
+    window.key(Modifiers::ALT, Key::OpenBracket);
+    assert_eq!(window.canvas.session().current_layer(), lower);
+    window.key(Modifiers::ALT, Key::CloseBracket);
+    assert_eq!(window.canvas.session().current_layer(), upper);
+    window.key(Modifiers::CTRL | Modifiers::ALT, Key::G);
+    let doc = window.canvas.session().document();
+    assert!(doc.layer(upper).unwrap().clip_to_below());
+    assert_eq!(doc.layers[0].id, lower);
+    window.key(Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT, Key::K);
+    assert!(window.panels.settings.is_some());
+}
+
+#[test]
 fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
     use crate::shortcuts::{KeySet, Keymap, Shortcuts};
     use ugu_session::Tool;
@@ -942,7 +993,7 @@ fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
     };
     let held = |window: &mut Window| {
         let ctx = window.ctx.clone();
-        ctx.input(|input| window.canvas.hand_held(|key| input.key_down(key)))
+        ctx.input(|input| window.canvas.view_held(|key| input.key_down(key)))
     };
     let h = |pressed| Event::Key {
         key: Key::H,
@@ -963,4 +1014,19 @@ fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
     assert_eq!(window.canvas.tool(), Tool::Select);
     window.key(NONE, Key::P);
     assert_eq!(window.canvas.tool(), Tool::Pen);
+}
+
+#[test]
+fn transform_without_selection_targets_layer() {
+    let mut window = Window::new();
+    window.key(Modifiers::COMMAND, Key::T);
+    assert!(window.canvas.session().pending().is_none());
+    window.canvas.edit(Session::select_all).unwrap();
+    window.canvas.fill_selection();
+    window.canvas.edit(Session::deselect).unwrap();
+    window.key(Modifiers::COMMAND, Key::T);
+    assert!(window.canvas.session().pending().is_some());
+    assert!(window.canvas.session().selection().is_none());
+    window.click_named(tr("transform-cancel"));
+    assert!(window.canvas.session().pending().is_none());
 }

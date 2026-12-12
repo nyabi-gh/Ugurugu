@@ -156,7 +156,6 @@
 | B3-23 | 설정 "그리는 동안에도 우글거림 유지" | 2.2.13에 있던 선택지. 3.0은 2.2.13 기본값(획 동안 멈추고 끝나면 다시 재생)만 옮겼다. 원하면 넣는다 | `apps/ugurugu/src/canvas.rs` `pause_playback`, 설정 그리기 탭 | m6-plan 2절 22, 8절 |
 | B3-30 | 패널을 메인 창 밖(두 번째 모니터)으로 떼기 | 자체 도킹은 떠 있는 패널도 메인 창 안이다. 2.2.13 Qt 도크와 남은 차이 | `apps/ugurugu/src/layout.rs`, `ui/dock.rs` | m5-plan 119행(M5-11) |
 | B3-52 | 작업 흐름 안내 | [사용자 안내 검토](../manual-review.md)의 첫 실행 안내와 사용자 제공 예제, 실제 이미지 축소 크기와 GIF·WebP 첫 프레임 삽입 알림, 내보내기 명칭 통일, 설정 검색을 검토한다. 문자 재편집과 셀 가져오기는 파일 호환성을 검토한다. | `apps/ugurugu/src/ui/`, `files.rs`, `crates/ugu-io/src/import.rs` | 3.8.4 검토 |
-| B3-246 | 클립 스튜디오 페인트 키 대응 | [공식 표 대조](../manual/ko/shortcuts.md)에서 확인한 Ctrl+2의 기능 충돌, G 공유와 오른쪽 회전의 배열 차이를 검토한다. | `apps/ugurugu/src/shortcuts.rs` | 3.8.4 검토 |
 | B3-53 | PNG 연속 프레임·sprite sheet 내보내기 | 게임 엔진·영상 편집으로 재사용, 픽셀 모드와 잘 맞는다 | `apps/ugurugu/src/export.rs` | 분석 3.8 |
 | B3-54 | 폴더 밖 레이어의 어니언 스킨 | 3.2.0의 어니언 스킨은 애니메이션 폴더와 그 셀에서만 켜진다(`Canvas::onion_wanted`는 `session.folder()`가 없으면 `None`). 보통 레이어에서 앞뒤 프레임을 겹쳐 우글거림 진폭·끊김·연결을 정지 상태에서 비교하는 것은 아직 없다. `RenderPlan::alone`은 레이어 id 하나를 그 프레임의 자세로 그리므로 폴더가 아닌 레이어에도 쓸 수 있어 보이나 확인하지 않았다(가설). 키프레임 편집기 전체가 아니라 포즈 비교로 한정 | `apps/ugurugu/src/canvas/onion.rs` `onion_wanted`, `crates/ugu-render/src/plan.rs` `RenderPlan::alone` | 분석 3.8, decisions.md 4절 |
 | B3-55 | 모션 seed 다시 뽑기·잠금, A/B 비교 | 같은 설정에서 다른 느낌을 찾고 고른 결과를 재현 | `crates/ugu-core/src/store.rs`, `apps/ugurugu/src/ui/mod.rs` | 분석 3.8 |

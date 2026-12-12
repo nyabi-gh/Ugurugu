@@ -699,7 +699,7 @@ impl RenderThread {
                     (
                         input.modifiers,
                         input.key_down(egui::Key::Space),
-                        canvas.hand_held(|key| input.key_down(key)),
+                        canvas.view_held(|key| input.key_down(key)),
                     )
                 });
                 let pan_held = (space || hand) && !self.egui_ctx.text_edit_focused();

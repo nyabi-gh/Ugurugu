@@ -60,14 +60,14 @@ Search Help (F1 by default) for topics, commands and your current shortcuts.
 - **Tabs** — work on several drawings in one window.
 - **Make it yours** — arrange the panels, pick a light or dark theme and customize shortcuts. If recovery data is available, you can restore work on the next launch.
 
-Settings are under **Edit → Settings** (`Ctrl+,`); on macOS they are in the app menu (`⌘,`).
+Settings are under **Edit → Settings** (`Ctrl+K`); on macOS they are in the app menu (`⌘K`).
 
 ## Handy shortcuts (Ugurugu defaults)
 
 | Key | Action |
 | --- | --- |
-| `B` / `E` | Brush / Eraser |
-| `P` | Play / Pause |
+| `B` · `P` / `E` | Brush / Eraser |
+| `M` / `Ctrl+T` | Select / Transform |
 | `Space` + drag, scroll | Move the canvas, zoom |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | `I` or `Alt` + click | Pick a color |

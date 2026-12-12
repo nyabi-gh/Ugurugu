@@ -42,6 +42,10 @@ const TOPICS: &[Topic] = &[
         ],
         &[
             A::ToolSettings,
+            A::LessOpacity,
+            A::MoreOpacity,
+            A::PreviousTool,
+            A::NextTool,
             A::Brush,
             A::Eraser,
             A::Shape,
@@ -55,6 +59,8 @@ const TOPICS: &[Topic] = &[
         &[
             A::Select,
             A::Wand,
+            A::MultipleReference,
+            A::ClearOutside,
             A::Fill,
             A::Transform,
             A::ApplyTransform,
@@ -64,7 +70,15 @@ const TOPICS: &[Topic] = &[
     topic(
         "help-stack",
         &["help-multi", "help-clip", "help-start-outline"],
-        &[A::Layers, A::AddLayer, A::AddGroup, A::DuplicateLayer],
+        &[
+            A::Layers,
+            A::AddLayer,
+            A::AddGroup,
+            A::DuplicateLayer,
+            A::ClipBelow,
+            A::SelectAbove,
+            A::SelectBelow,
+        ],
     ),
     topic(
         "help-wobble",

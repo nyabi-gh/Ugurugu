@@ -29,6 +29,7 @@ pub struct Pending {
     pub transform: Affine,
     /// Duplicates: the selected part stays where it was too.
     pub keep_source: bool,
+    layer_bounds: Option<[f64; 4]>,
 }
 
 /// How a pending transform ended.
@@ -51,7 +52,31 @@ impl Session {
         if self.pending.is_some() {
             return Ok(false);
         }
-        let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
+        self.start_transform(None)
+    }
+
+    /// Use the full layer as the source on every frame, with handles around
+    /// the ink visible on this frame. No selection enters the undo history.
+    pub fn begin_layer_transform(&mut self, bounds: [u32; 4]) -> Result<bool, FillError> {
+        if self.pending.is_some() || self.selection().is_some() {
+            return Ok(false);
+        }
+        let [l, t, r, b] = bounds.map(f64::from);
+        let moved = self.layer_transform().unwrap_or(Affine::IDENTITY);
+        let corners = [[l, t], [r, t], [r, b], [l, b]].map(|point| moved.apply(point));
+        let [x, y] = corners[0];
+        let [l, t, r, b] = corners.iter().fold([x, y, x, y], |[l, t, r, b], &[x, y]| {
+            [l.min(x), t.min(y), r.max(x), b.max(y)]
+        });
+        self.start_transform(Some([l, t, r - l, b - t]))
+    }
+
+    fn start_transform(&mut self, layer_bounds: Option<[f64; 4]>) -> Result<bool, FillError> {
+        let selection = if layer_bounds.is_some() {
+            Arc::new(Selection::all(self.document().canvas).ok_or(FillError::NothingThere)?)
+        } else {
+            self.selection().cloned().ok_or(FillError::NoSelection)?
+        };
         self.can_change_alpha()?;
         self.settle()?;
         self.drop_live();
@@ -61,6 +86,7 @@ impl Session {
             selection,
             transform: Affine::IDENTITY,
             keep_source: false,
+            layer_bounds,
         });
         Ok(true)
     }
@@ -72,7 +98,7 @@ impl Session {
         let Some(pending) = self.pending.as_mut() else {
             return false;
         };
-        let [left, top, width, height] = pending.selection.mask().bounds.map(f64::from);
+        let [left, top, width, height] = pending.bounds();
         let within = [
             [left, top],
             [left + width, top],
@@ -146,7 +172,7 @@ impl Session {
     pub fn flip(&mut self, horizontally: bool) -> Result<(), FillError> {
         self.begin_transform()?;
         let pending = self.pending.as_ref().expect("begun above");
-        let [left, top, width, height] = pending.selection.mask().bounds.map(f64::from);
+        let [left, top, width, height] = pending.bounds();
         let scale = if horizontally {
             [-1.0, 1.0]
         } else {
@@ -162,11 +188,28 @@ impl Session {
     /// Clears the selected part of the current layer, after the pending
     /// transform if there is one.
     pub fn delete_selected(&mut self) -> Result<Outcome, FillError> {
+        self.clear_selected(false)
+    }
+
+    pub fn clear_outside(&mut self) -> Result<Outcome, FillError> {
+        self.clear_selected(true)
+    }
+
+    fn clear_selected(&mut self, outside: bool) -> Result<Outcome, FillError> {
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
         self.can_change_alpha()?;
         let layer = self.layer;
-        let Some(selection) = self.in_layer(&selection) else {
+        let local = self.in_layer(&selection);
+        let target = if outside {
+            match local {
+                Some(area) => area.invert().map(Arc::new),
+                None => Selection::all(self.document().canvas).map(Arc::new),
+            }
+        } else {
+            local
+        };
+        let Some(selection) = target else {
             return Ok(Outcome::NoChange);
         };
         Ok(self.history.group("Delete", |group| {
@@ -206,6 +249,11 @@ impl Session {
 }
 
 impl Pending {
+    pub fn bounds(&self) -> [f64; 4] {
+        self.layer_bounds
+            .unwrap_or_else(|| self.selection.mask().bounds.map(f64::from))
+    }
+
     /// The selection and transform in the pixels of a layer that `moved`
     /// shows elsewhere on this frame: what is selected on screen, and the
     /// move on screen undone in the layer's own pixels. `None` when the
@@ -215,7 +263,11 @@ impl Pending {
             return Some((self.selection.clone(), self.transform));
         };
         let back = moved.inverse()?;
-        let selection = Arc::new(self.selection.transformed(back)?);
+        let selection = if self.layer_bounds.is_some() {
+            self.selection.clone()
+        } else {
+            Arc::new(self.selection.transformed(back)?)
+        };
         Some((selection, moved.then(self.transform).then(back)))
     }
 }
@@ -241,6 +293,8 @@ fn transform_into(
             )
         })?;
     }
-    group.select(pending.selection.transformed(pending.transform));
+    if pending.layer_bounds.is_none() {
+        group.select(pending.selection.transformed(pending.transform));
+    }
     Ok(())
 }
