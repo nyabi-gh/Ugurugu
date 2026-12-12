@@ -689,6 +689,7 @@ mod tests {
                 clip: Some(MaskId(0)),
             },
             Op::Fill {
+                follow: None,
                 pattern: None,
                 coverage: MaskId(0),
                 color: Rgba8([255, 0, 0, 255]),

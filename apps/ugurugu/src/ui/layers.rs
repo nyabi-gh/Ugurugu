@@ -155,6 +155,7 @@ struct Row {
     clipped: bool,
     reference: bool,
     locked: bool,
+    alpha_locked: bool,
     /// Locked by a group holding it rather than by itself.
     locked_by_group: bool,
     /// For a paint layer, whether it wobbles.
@@ -193,6 +194,7 @@ fn flatten(
             clipped: layer.clip_to_below(),
             reference: layer.reference,
             locked: layer.locked,
+            alpha_locked: matches!(&layer.kind, LayerKind::Paint(paint) if paint.alpha_locked()),
             locked_by_group: !layer.locked && document.locked(layer.id),
             wobbles: match &layer.kind {
                 LayerKind::Paint(paint) => {
@@ -794,8 +796,14 @@ impl LayerDock {
             }
             text_right = wobble.left() - 6.0;
         }
-        // Marks, not buttons: locked, moved by keys, and an animation folder.
+        // Status marks are not buttons.
         for (shown, glyph, name, color) in [
+            (
+                row.alpha_locked,
+                Glyph::Lock,
+                tr("alpha-lock"),
+                theme::accent(),
+            ),
             (row.locked, Glyph::Lock, tr("layer-locked"), theme::muted()),
             (
                 row.locked_by_group,
@@ -1162,6 +1170,8 @@ impl LayerDock {
             layer.locked,
         );
         let is_paint = matches!(layer.kind, LayerKind::Paint(_));
+        let mut alpha_lock = document.alpha_locked(current);
+        let editable = !document.locked(current);
         let parent = document.position(current).and_then(|(parent, _)| parent);
         let mut groups = Vec::new();
         groups_outside(&document.layers, current, &mut groups);
@@ -1239,6 +1249,17 @@ impl LayerDock {
             canvas.report(result);
         }
         if is_paint {
+            if ui
+                .add_enabled_ui(editable, |ui| {
+                    widgets::checkbox(ui, &mut alpha_lock, tr("alpha-lock"))
+                        .on_hover_text(tr("alpha-lock-tip"))
+                        .changed()
+                })
+                .inner
+            {
+                let result = canvas.edit(|session| session.set_alpha_lock(alpha_lock));
+                canvas.report(result);
+            }
             let mut marked = reference;
             if widgets::checkbox(ui, &mut marked, tr("reference"))
                 .on_hover_text(tr("reference-tip"))

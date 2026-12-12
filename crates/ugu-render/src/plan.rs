@@ -87,6 +87,7 @@ pub enum Reference {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPlan {
     pub purpose: Purpose,
+    wobble: bool,
     pub steps: Vec<Step>,
     /// The paint layers drawn, in step order, with whether they change from
     /// frame to frame.
@@ -106,6 +107,19 @@ impl RenderPlan {
         Self::with(document, purpose, false, frame)
     }
 
+    /// Keep the chosen cels and key transforms but draw the original strokes.
+    pub fn without_wobble(mut self) -> Self {
+        self.wobble = false;
+        for (_, moves) in &mut self.layers {
+            *moves = false;
+        }
+        self
+    }
+
+    pub(crate) fn stroke_frame(&self, cycle: u32) -> Option<u32> {
+        self.wobble.then_some(cycle)
+    }
+
     /// What a tool reading `reference` on `frame` sees, drawn over
     /// transparency. Has no layers when there is nothing to read: no such
     /// paint layer, or no marked layer shown. A layer on its own is read
@@ -118,6 +132,7 @@ impl RenderPlan {
                     steps: Vec::new(),
                     layers: Vec::new(),
                     frame: frame_in_cycle(frame, document.frames),
+                    wobble: true,
                     animated: false,
                     cels: Vec::new(),
                 };
@@ -140,6 +155,7 @@ impl RenderPlan {
             steps: Vec::new(),
             layers: Vec::new(),
             frame: frame_in_cycle(frame, document.frames),
+            wobble: true,
             animated: false,
             cels: Vec::new(),
         };
@@ -159,6 +175,7 @@ impl RenderPlan {
             steps: Vec::new(),
             layers: Vec::new(),
             frame: frame_in_cycle(frame, document.frames),
+            wobble: true,
             animated: false,
             cels: Vec::new(),
         };
@@ -370,6 +387,10 @@ fn moves(ops: &[Op], store: &Store, document: Wobble, wobble: Wobble) -> bool {
                     || stroke.brush.scatters_each_frame()
             })
         }
+        Op::Fill {
+            follow: Some(ugu_core::ops::FillMotion::Marked | ugu_core::ops::FillMotion::Visible),
+            ..
+        } => true,
         Op::Isolated(section) => moves(
             &section.ops,
             store,

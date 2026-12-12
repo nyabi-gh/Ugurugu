@@ -62,6 +62,8 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
             document.wobble.motion.classic_poses.is_some() || classic_poses(&document.layers),
             CLASSIC_POSES_FEATURE,
         ),
+        (used.alpha_lock, ALPHA_LOCK_FEATURE),
+        (used.moving_fill, MOVING_FILL_FEATURE),
         (keyed, KEYS_FEATURE),
         (folders, CELS_FEATURE),
         (long, FRAMES_FEATURE),
@@ -388,6 +390,8 @@ pub fn masks_bytes<'a>(masks: impl ExactSizeIterator<Item = (MaskId, &'a Mask)>)
 
 #[derive(Default)]
 struct Used {
+    alpha_lock: bool,
+    moving_fill: bool,
     strokes: BTreeSet<StrokeId>,
     masks: BTreeSet<MaskId>,
     assets: BTreeSet<AssetId>,
@@ -416,11 +420,18 @@ impl Used {
     fn ops(&mut self, ops: &[Op]) {
         for op in ops {
             match op {
+                Op::AlphaLock(_) => self.alpha_lock = true,
                 Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
                     self.strokes.insert(*stroke);
                     self.masks.extend(clip);
                 }
-                Op::Fill { coverage, clip, .. } => {
+                Op::Fill {
+                    coverage,
+                    clip,
+                    follow,
+                    ..
+                } => {
+                    self.moving_fill |= follow.is_some();
                     self.masks.insert(*coverage);
                     self.masks.extend(clip);
                 }
@@ -610,6 +621,7 @@ fn spread(spread: Spread) -> SpreadDto {
 
 fn op(op: &Op) -> OpDto {
     match op {
+        Op::AlphaLock(enabled) => OpDto::AlphaLock { enabled: *enabled },
         Op::Gradient { fill, clip } => OpDto::Gradient {
             shape: match fill.shape {
                 Shape::Linear => ShapeDto::Linear,
@@ -637,7 +649,14 @@ fn op(op: &Op) -> OpDto {
             clip,
             behind,
             pattern: tile,
+            follow,
         } => OpDto::Fill {
+            follow: follow.map(|kind| match kind {
+                ugu_core::ops::FillMotion::Outline => FillMotionDto::Outline,
+                ugu_core::ops::FillMotion::Current => FillMotionDto::Current,
+                ugu_core::ops::FillMotion::Marked => FillMotionDto::Marked,
+                ugu_core::ops::FillMotion::Visible => FillMotionDto::Visible,
+            }),
             coverage: coverage.0,
             color: color_hex(color.0),
             antialias: *antialias,

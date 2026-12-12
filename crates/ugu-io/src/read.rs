@@ -786,6 +786,7 @@ fn spread(dto: SpreadDto) -> Spread {
 fn op(dto: &OpDto) -> Result<Op, ReadError> {
     let clip = |mask: &Option<u32>| mask.map(MaskId);
     Ok(match dto {
+        OpDto::AlphaLock { enabled } => Op::AlphaLock(*enabled),
         OpDto::Gradient {
             shape,
             from,
@@ -823,7 +824,14 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
             clip: mask,
             behind,
             pattern: tile,
+            follow,
         } => Op::Fill {
+            follow: follow.map(|kind| match kind {
+                FillMotionDto::Outline => ugu_core::ops::FillMotion::Outline,
+                FillMotionDto::Current => ugu_core::ops::FillMotion::Current,
+                FillMotionDto::Marked => ugu_core::ops::FillMotion::Marked,
+                FillMotionDto::Visible => ugu_core::ops::FillMotion::Visible,
+            }),
             pattern: tile.as_ref().map(pattern).transpose()?,
             coverage: MaskId(*coverage),
             color: Rgba8(parse_color(color).ok_or_else(|| corrupt("fill colour"))?),

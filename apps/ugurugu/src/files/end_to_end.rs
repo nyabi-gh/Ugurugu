@@ -116,22 +116,21 @@ fn draw_move_save_reopen_and_export() {
 
     // What the canvas shows after adding strokes at pen-up is the frame a
     // full render gives, within the rounding of the split and the additions.
-    let full = render(&document, 0, RenderPurpose::Display);
+    let mut original = document.clone();
+    original.wobble = ugu_core::ops::Wobble::classic(0.0);
+    let full = render(&original, 0, RenderPurpose::Display);
     let shown = largest_difference(canvas.display().data_as_u8_slice(), full.data_as_u8_slice());
     assert!(
         shown <= 3,
         "the canvas differs from a full render by {shown}"
     );
 
-    // Another frame moves the strokes and is shown from a fresh split.
+    // Scrubbing changes the timeline position without displacing the ink.
     canvas.edit(|session| session.set_frame(7)).unwrap();
     settle(&mut canvas, &renders);
     let moved = render(&document, 7, RenderPurpose::Display);
     assert!(largest_difference(moved.data_as_u8_slice(), full.data_as_u8_slice()) > 0);
-    let shown = largest_difference(
-        canvas.display().data_as_u8_slice(),
-        moved.data_as_u8_slice(),
-    );
+    let shown = largest_difference(canvas.display().data_as_u8_slice(), full.data_as_u8_slice());
     assert!(shown <= 2, "frame 7 differs from a full render by {shown}");
 
     // Save and open again into a new canvas.
@@ -143,10 +142,15 @@ fn draw_move_save_reopen_and_export() {
     files.handle(file_event(), &mut canvas);
     assert!(!canvas.session().is_dirty());
 
-    let mut reopened = Canvas::new(Document::new([16, 16]), |_| {});
+    let (to_reopened, reopened_renders) = channel();
+    let mut reopened = Canvas::new(Document::new([16, 16]), move |rendered| {
+        let _ = to_reopened.send(rendered);
+    });
     files.open_path(folder.join("drawing.ugurugu"), &mut reopened);
     files.handle(file_event(), &mut reopened);
     assert!(reopened.session().document() == &document);
+    settle(&mut reopened, &reopened_renders);
+    assert!(reopened.display().data_as_u8_slice() == full.data_as_u8_slice());
 
     // The PNG of frame 7 is that frame as the renderer draws it for export.
     let png = folder.join("frame.png");
@@ -162,7 +166,7 @@ fn draw_move_save_reopen_and_export() {
             .unwrap();
     let mut decoded = vec![0; decoder.output_buffer_size().unwrap()];
     decoder.next_frame(&mut decoded).unwrap();
-    let expected: Vec<u8> = render(&document, 7, RenderPurpose::Export)
+    let expected: Vec<u8> = render(&original, 7, RenderPurpose::Export)
         .data_as_u8_slice()
         .as_chunks::<4>()
         .0
@@ -179,7 +183,9 @@ fn shows_the_document(canvas: &Canvas) {
     let document = canvas.session().document();
     let [width, height] = document.canvas.map(|edge| edge as u16);
     let mut full = vello_cpu::Pixmap::new(width, height);
-    DocumentRenderer::new(0).render(document, 0, RenderPurpose::Display, &mut full);
+    let plan =
+        ugu_render::plan::RenderPlan::new(document, RenderPurpose::Display, 0).without_wobble();
+    DocumentRenderer::new(0).render_plan(document, &plan, 0, None, &mut full);
     let shown = canvas.display();
     assert_eq!([shown.width(), shown.height()], [width, height]);
     let most = largest_difference(shown.data_as_u8_slice(), full.data_as_u8_slice());
@@ -262,4 +268,10 @@ fn playback_shows_every_frame_in_order_as_soon_as_it_is_ready() {
         }
     }
     assert_eq!(seen, [28, 29, 30, 31, 32, 33]);
+    let playing = canvas.display().data_as_u8_slice().to_vec();
+    canvas.toggle_playback();
+    settle(&mut canvas, &renders);
+    assert_eq!(canvas.session().frame(), 33);
+    assert!(canvas.display().data_as_u8_slice() != playing);
+    shows_the_document(&canvas);
 }

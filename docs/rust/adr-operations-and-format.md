@@ -33,9 +33,15 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 
 ### 선택과 자동 선택
 
-선택 자체는 문서 연산이 아니라 세션 상태(마스크)다. 선택이 문서에 남는 것은 그것을 쓰는 연산이 확정될 때뿐이다: 선택 안에 그린 획의 `clip`, 선택 이동·변형(`TransformSelection`), 삭제(`ClearSelection`), 선택 안 채우기(`Fill`의 `clip`). 자동 선택(참조 범위 3종: 현재 레이어·참조 레이어·보이는 레이어 전체)과 채우기는 클릭 시 현재 프레임의 참조 이미지에서 마스크를 계산하고, 그 결과만 저장한다. 이 계산은 세션이 불변 snapshot으로 작업자에게 맡긴다(계획 5.1절).
+선택 자체는 문서 연산이 아니라 세션 상태(마스크)다. 선택이 문서에 남는 것은 그것을 쓰는 연산이 확정될 때뿐이다: 선택 안에 그린 획의 `clip`, 선택 이동·변형(`TransformSelection`), 삭제(`ClearSelection`), 선택 안 채우기(`Fill`의 `clip`). 자동 선택(참조 범위 3종: 현재 레이어·참조 레이어·보이는 레이어 전체)과 채우기는 클릭 시 현재 프레임의 참조 이미지에서 마스크를 계산하고, 그 결과를 저장한다. 새 페인트통 채우기는 픽셀 모드를 제외하고 참조 범위도 기록한다. 이 계산은 세션이 불변 snapshot으로 작업자에게 맡긴다(계획 5.1절).
+
+### 투명 픽셀 잠금
+
+`{"op":"alpha_lock","enabled":true}` 이후의 획·채우기·그라데이션은 각 프레임에서 바로 아래 그림의 투명도를 보존한다. `false`는 그 뒤의 잠금만 푼다. 레이어와 병합 section은 각각 잠금이 꺼진 상태로 시작하고, 안쪽 section의 잠금은 밖으로 이어지지 않는다. 현재 편집 상태는 레이어 최상위의 마지막 `alpha_lock`이 정한다. 마지막 값이 꺼짐이어도 과거의 잠금 기록은 저장한다.
 
 ### 채우기의 가장자리
+
+`fill.follow`가 없으면 저장한 영역이 고정된다. `outline`은 바로 다음 도형 윤곽 획으로 재생 프레임의 내부를 구한다. 페인트통의 `current`·`marked`·`visible`은 각각 현재 레이어의 앞선 획, 참조 표시가 있는 보이는 레이어, 보이는 레이어 전체에서 가까운 선 획의 변위로 저장한 영역의 경계를 옮긴다. 정지 화면에서는 모두 저장한 영역을 쓴다.
 
 3.3.0부터 `behind`가 켜진 채우기(선에서 멈추는 페인트통)는 coverage ∩ clip도 대체하지 않고 가장자리와 함께 `기존 + 색 × (1 − 기존 alpha)`로 뒤에 깐다. coverage는 만들 때 선 밑으로 가운데까지 넓힌다(decisions.md 4절). 파일은 `fill` 연산의 `behind: true`(켜졌을 때만 씀)와 manifest `required`의 `"fill-behind"`다.
 
@@ -143,7 +149,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `paint`·`group`·`filter` | `keys` | `"keys"` | `pivot`(문서 px [x, y]), `keys`(프레임 순): `frame`(0 ≤ frame < 문서 프레임 수, 프레임마다 하나), `offset`(px, ±32767), `rotation`(도, 시계 방향, ±3600), `scale`(0.05~20), `flip`(켜졌을 때만 씀), `opacity`(0~1, 레이어 불투명도에 곱함, 1이면 쓰지 않음, 3.3.0), `ease`(`linear`·`smooth`·`hold`, 이 키에서 다음 키까지) |
 | `group` | `cels` | `"cels"` | 애니메이션 폴더의 노출표(프레임 순): `frame`, `cel`(그 그룹의 바로 아래 자식 id, `null`은 빈 프레임). 다음 노출 전까지 유지, 첫 노출 전 프레임은 마지막 노출 |
 
-3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip`·`filter-layer`·`gradient-op`·`pattern`·`classic-poses` 열셋이다.
+3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip`·`filter-layer`·`gradient-op`·`pattern`·`classic-poses`·`moving-fill`·`alpha-lock` 열다섯이다.
 
 | `required` | 넣는 때 | 그 이름을 모르는 판이 읽으면(`format.rs` 주석) |
 |---|---|---|
@@ -156,6 +162,8 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `"image-tip"` | 저장되는 획 하나라도 `tip`이 `image`일 때 | 3.7.1 이하는 모르는 값이라 손상된 파일로 본다 |
 | `"filter-layer"` | 레이어 하나라도 `filter`일 때(그룹 안 포함) | 3.7 이하는 모르는 필드라 손상된 파일로 본다 |
 | `"gradient-op"` | `gradient` 연산이 하나라도 있을 때(그룹·병합 section 안 포함) | 3.7 이하는 모르는 연산이라 손상된 파일로 본다 |
+| `"alpha-lock"` | 병합 section을 포함해 `alpha_lock` 연산이 있을 때 | 3.8.4 이하는 잠긴 동안 칠한 색을 원래 투명도에 맞춰 합성하지 못한다 |
+| `"moving-fill"` | 병합 section을 포함해 `fill.follow`가 있을 때 | 3.8.4 이하는 재생 중 채우기의 경계를 옮기지 못한다 |
 | `"classic-poses"` | 문서·레이어·병합 section 중 하나라도 `classic_poses`를 저장할 때 | 3.8.4 이하는 별도 선 모양 수를 읽지 못한다 |
 | `"pattern"` | 저장되는 획이나 `fill` 연산(그룹·병합 section 안 포함) 하나라도 `pattern`이 있을 때 | 3.7 이하는 모르는 필드라 손상된 파일로 본다 |
 

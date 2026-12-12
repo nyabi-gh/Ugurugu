@@ -722,6 +722,7 @@ impl<'a> Importer<'a> {
                     return Ok(None);
                 };
                 Op::Fill {
+                    follow: None,
                     pattern: None,
                     coverage,
                     color: Rgba8(rgba),

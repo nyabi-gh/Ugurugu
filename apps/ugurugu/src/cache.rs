@@ -519,10 +519,12 @@ fn run(
             let document = &snapshot.document;
             let [width, height] = document.canvas.map(|edge| edge as u16);
             let mut display = Pixmap::new(width, height);
-            let Some(split) = renderer.split(
+            let plan =
+                RenderPlan::new(document, Purpose::Display, i64::from(key.frame)).without_wobble();
+            let Some(split) = renderer.split_plan(
                 document,
                 key.layer,
-                i64::from(key.frame),
+                plan,
                 Some(&snapshot.layers),
                 &mut display,
             ) else {
@@ -601,7 +603,7 @@ fn run(
             let mut kept = std::mem::take(onion);
             let mut drawn = 0;
             for (frame, _) in &frames {
-                let plan = RenderPlan::alone(document, key.folder, *frame);
+                let plan = RenderPlan::alone(document, key.folder, *frame).without_wobble();
                 let wanted = OnionFrame {
                     revisions: plan
                         .layers
@@ -616,7 +618,7 @@ fn run(
                     onion.push(kept.swap_remove(at));
                     continue;
                 }
-                let Some(pixels) = renderer.render_alone(document, key.folder, *frame) else {
+                let Some(pixels) = renderer.render_isolated(document, &wanted.plan) else {
                     tracing::debug!(ms = ms(), "onion skin stopped");
                     onion.extend(kept);
                     return None;
@@ -793,6 +795,7 @@ mod tests {
             unreachable!()
         };
         paint.ops.push(Op::Fill {
+            follow: None,
             pattern: None,
             coverage: MaskId(0),
             color: Rgba8([0, 0, 0, 255]),

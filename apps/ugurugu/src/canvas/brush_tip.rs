@@ -139,7 +139,7 @@ impl Canvas {
         let session = &self.tab.session;
         let document = session.document();
         let frame = session.frame();
-        let plan = RenderPlan::reference(document, Reference::Layer(layer), frame);
+        let plan = RenderPlan::reference(document, Reference::Layer(layer), frame).without_wobble();
         let [width, height] = document.canvas.map(|edge| edge as u16);
         let mut pixels = Pixmap::new(width, height);
         DocumentRenderer::new(crate::cache::worker_threads()).render_plan(

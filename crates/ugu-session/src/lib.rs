@@ -591,6 +591,26 @@ impl Session {
         Ok(())
     }
 
+    pub fn set_alpha_lock(&mut self, enabled: bool) -> Result<Outcome, EditError> {
+        self.settle()?;
+        let layer = self.layer;
+        self.unlocked(layer)?;
+        let Some(LayerKind::Paint(paint)) = self.document().layer(layer).map(|l| &l.kind) else {
+            return Err(EditError::NotPaintLayer(layer));
+        };
+        if paint.alpha_locked() == enabled {
+            return Ok(Outcome::NoChange);
+        }
+        let index = paint.ops.len();
+        self.history_mut()?.edit("Lock transparent pixels", |_| {
+            vec![ugu_core::edit::Change::InsertOp {
+                layer,
+                index,
+                op: ugu_core::ops::Op::AlphaLock(enabled),
+            }]
+        })
+    }
+
     /// Whether the current layer can be drawn on.
     fn can_paint(&self) -> Result<(), StrokeRefused> {
         if !matches!(
@@ -670,6 +690,10 @@ impl Session {
             .and_then(|transform| transform.inverse());
         let settings = *tools.stroke(self.pixel_mode());
         let erase = tools.tool == Tool::Eraser || tools.transparent;
+        if erase && self.document().alpha_locked(self.layer) {
+            self.drop_cel();
+            return Err(StrokeRefused::LockedLayer);
+        }
         self.strokes_started += 1;
         // A pixel brush draws whole pixels, a whole number of them wide.
         let pixel = settings.preset.brush.engine == BrushEngine::Pixel;

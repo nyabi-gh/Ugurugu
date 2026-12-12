@@ -45,6 +45,6 @@ impl Session {
         if self.pending.is_some() || self.placed.is_some() {
             return Err(FillError::Pending);
         }
-        self.paintable()
+        self.can_change_alpha()
     }
 }

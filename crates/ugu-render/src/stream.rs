@@ -119,7 +119,7 @@ pub struct Program {
 /// What the renderer needs to run nodes one step at a time.
 struct Run<'a> {
     document: &'a Document,
-    frame: u32,
+    frame: Option<u32>,
     shrink: u32,
     /// Takes note of what each paint layer drawn covers.
     coverage: Option<&'a RefCell<HashMap<LayerId, Coverage>>>,
@@ -137,7 +137,7 @@ impl DocumentRenderer {
     ) -> bool {
         let run = Run {
             document,
-            frame,
+            frame: plan.stroke_frame(frame),
             shrink,
             coverage: None,
         };
@@ -163,7 +163,7 @@ impl DocumentRenderer {
         let coverage = RefCell::new(HashMap::new());
         let run = Run {
             document,
-            frame,
+            frame: plan.stroke_frame(frame),
             shrink: 1,
             coverage: Some(&coverage),
         };

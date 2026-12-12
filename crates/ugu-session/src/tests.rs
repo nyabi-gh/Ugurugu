@@ -358,6 +358,37 @@ fn a_filter_effect_changes_in_one_undo_step_within_the_limits() {
 }
 
 #[test]
+fn alpha_lock_allows_paint_but_refuses_erasing_deleting_and_moving_pixels() {
+    let mut s = session();
+    let mut tools = Tools::default();
+    let layer = s.current_layer();
+    draw(&mut s, &tools, 10., 60.);
+    s.set_alpha_lock(true).unwrap();
+    s.select_all().unwrap();
+    draw(&mut s, &tools, 30., 90.);
+    s.fill_selection(&tools).unwrap();
+    assert_eq!(s.delete_selected(), Err(FillError::LockedLayer));
+    assert_eq!(s.begin_transform(), Err(FillError::LockedLayer));
+    tools.transparent = true;
+    assert_eq!(
+        s.begin_stroke(&tools, at(1., 1., 0.)),
+        Err(StrokeRefused::LockedLayer)
+    );
+    tools.transparent = false;
+    tools.tool = Tool::Eraser;
+    assert_eq!(
+        s.begin_stroke(&tools, at(1., 1., 0.)),
+        Err(StrokeRefused::LockedLayer)
+    );
+    s.set_alpha_lock(false).unwrap();
+    assert!(!s.document().alpha_locked(layer));
+    s.undo().unwrap();
+    assert!(s.document().alpha_locked(layer));
+    s.redo().unwrap();
+    draw(&mut s, &tools, 10., 60.);
+}
+
+#[test]
 fn a_locked_layer_refuses_drawing_fills_deleting_and_transforms() {
     let mut session = session();
     let tools = Tools::default();

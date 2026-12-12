@@ -1829,7 +1829,7 @@ impl Canvas {
     fn read_reference(&mut self, number: u64, reference: Reference) -> Option<bool> {
         let document = self.tab.session.document();
         let frame = self.tab.session.frame();
-        let plan = RenderPlan::reference(document, reference, frame);
+        let plan = RenderPlan::reference(document, reference, frame).without_wobble();
         if plan.layers.is_empty() {
             return Some(false);
         }
@@ -1927,6 +1927,10 @@ impl Canvas {
                 .is_some_and(|layer| layer.locked)
         }) {
             tr("draw-layer-locked")
+        } else if !session.document().locked(cel.unwrap_or(current))
+            && session.document().alpha_locked(cel.unwrap_or(current))
+        {
+            tr("draw-alpha-locked")
         } else {
             tr("draw-group-locked")
         }
@@ -2064,12 +2068,16 @@ impl Canvas {
     fn shown_stroke(&self, template: &ugu_core::store::Stroke, spare: Option<Spare>) -> LiveStroke {
         let live = self.tab.session.live().expect("a stroke has begun");
         let document = self.tab.session.document();
-        let pen = Pen::new(template, wobble_of(document, live.layer), document.frames);
+        let pen = Pen::new(
+            template,
+            ugu_core::ops::Wobble::classic(0.0),
+            document.frames,
+        );
         let size = document.canvas.map(|edge| edge as u16);
         LiveStroke::new(
             size,
             pen,
-            self.key().frame,
+            0,
             template.color.0,
             live.erase,
             ugu_render::dab::stored_tip(&template.brush, &document.store.assets)
@@ -2216,7 +2224,7 @@ impl Canvas {
         let document = self.tab.session.document();
         let added = match self.tab.split.as_mut() {
             Some((key, split)) if *key == before && after.layer == before.layer => {
-                let wobble = wobble_of(document, after.layer);
+                let wobble = ugu_core::ops::Wobble::classic(0.0);
                 // The symmetry ruler's strokes are drawn side by side.
                 let threads =
                     std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
@@ -2476,17 +2484,9 @@ fn committed_line<'a>(
     split.line_shown(
         stamp,
         &stroke,
-        wobble_of(document, live.layer),
+        ugu_core::ops::Wobble::classic(0.0),
         document.frames,
     )
-}
-
-/// The wobble of strokes on `layer`.
-fn wobble_of(document: &Document, layer: ugu_core::document::LayerId) -> ugu_core::ops::Wobble {
-    match document.layer(layer).map(|layer| &layer.kind) {
-        Some(LayerKind::Paint(paint)) => paint.wobble.unwrap_or(document.wobble),
-        _ => document.wobble,
-    }
 }
 
 /// The stroke the last operation of `layer` draws, and whether it erases.
@@ -2552,6 +2552,7 @@ fn op_fill<'a>(document: &'a Document, op: &Op) -> Option<FillParts<'a>> {
         clip,
         behind,
         pattern,
+        ..
     } = op
     else {
         return None;
@@ -2742,6 +2743,13 @@ mod tests {
         canvas
             .edit(|session| session.update_layer(layer, "Lock layer", |layer| layer.locked = false))
             .unwrap();
+        canvas.edit(|s| s.set_alpha_lock(true)).unwrap();
+        let revision = canvas.session().revision();
+        assert!(canvas.cut().is_none());
+        assert_eq!(canvas.notice(), Some(tr("draw-alpha-locked")));
+        assert_eq!(canvas.session().revision(), revision);
+        canvas.edit(|s| s.set_alpha_lock(false)).unwrap();
+        let revision = canvas.session().revision();
         assert!(canvas.cut().is_some());
         assert_ne!(canvas.session().revision(), revision);
     }
@@ -3421,13 +3429,7 @@ mod tests {
         render_until(&mut canvas, &renders, |canvas| {
             canvas.session().revision() >= revision + 2
         });
-        let mut full = Pixmap::new(320, 200);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            canvas.session().document(),
-            canvas.session().frame(),
-            Purpose::Display,
-            &mut full,
-        );
+        let full = full_render(&canvas);
         for ([x, y], color) in clicks {
             let pixel = full.sample(x, y);
             assert_eq!([pixel.r, pixel.g, pixel.b, pixel.a], color);
@@ -3625,14 +3627,7 @@ mod tests {
             canvas.tab.split.as_ref().map(|(key, _)| *key),
             Some(canvas.key())
         );
-        let document = canvas.session().document();
-        let mut full = Pixmap::new(320, 200);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            document,
-            canvas.session().frame(),
-            Purpose::Display,
-            &mut full,
-        );
+        let full = full_render(&canvas);
         let most = canvas
             .display()
             .data_as_u8_slice()
@@ -3829,13 +3824,7 @@ mod tests {
             canvas.tab.split.as_ref().map(|(key, _)| *key),
             Some(canvas.key())
         );
-        let mut full = Pixmap::new(320, 200);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            canvas.session().document(),
-            canvas.session().frame(),
-            Purpose::Display,
-            &mut full,
-        );
+        let full = full_render(&canvas);
         let most = max_difference(canvas.display(), &full);
         assert!(most <= 2, "shown differs by {most}");
 
@@ -3949,17 +3938,6 @@ mod tests {
             session.end_selection(&tools, [180.0, 130.0]).unwrap();
         });
         settle(&mut canvas, &renders);
-        let full = |canvas: &super::Canvas| {
-            let [width, height] = canvas.session().document().canvas.map(|edge| edge as u16);
-            let mut full = Pixmap::new(width, height);
-            ugu_render::document::DocumentRenderer::new(0).render(
-                canvas.session().document(),
-                canvas.session().frame(),
-                Purpose::Display,
-                &mut full,
-            );
-            full
-        };
         for change in 0..2 {
             canvas.begin_transform();
             canvas.begin_transform_drag([120.0, 90.0]);
@@ -3980,13 +3958,13 @@ mod tests {
             }
             assert!(canvas.tab.preview.is_none() && canvas.session().pending().is_none());
             settle(&mut canvas, &renders);
-            let most = max_difference(canvas.display(), &full(&canvas));
+            let most = max_difference(canvas.display(), &full_render(&canvas));
             assert!(most <= 2, "shown differs by {most}");
         }
         for _ in 0..4 {
             canvas.edit(Session::undo).unwrap();
             settle(&mut canvas, &renders);
-            let most = max_difference(canvas.display(), &full(&canvas));
+            let most = max_difference(canvas.display(), &full_render(&canvas));
             assert!(most <= 2, "shown differs by {most} after undo");
         }
         assert_eq!(canvas.session().document().canvas, [320, 200]);
@@ -4019,16 +3997,6 @@ mod tests {
         });
         settle(&mut canvas, &renders);
         let before = canvas.display().clone();
-        let full = |canvas: &super::Canvas| {
-            let mut full = Pixmap::new(320, 200);
-            ugu_render::document::DocumentRenderer::new(0).render(
-                canvas.session().document(),
-                canvas.session().frame(),
-                Purpose::Display,
-                &mut full,
-            );
-            full
-        };
 
         canvas.press_text([40.0, 30.0]);
         canvas.drag_text([60.0, 40.0]);
@@ -4062,7 +4030,7 @@ mod tests {
             canvas.tab.split.as_ref().map(|(key, _)| *key),
             Some(canvas.key())
         );
-        let most = max_difference(canvas.display(), &full(&canvas));
+        let most = max_difference(canvas.display(), &full_render(&canvas));
         assert!(most <= 2, "shown differs by {most}");
         canvas.edit(Session::undo).unwrap();
         settle(&mut canvas, &renders);
@@ -4297,13 +4265,7 @@ mod tests {
         };
         assert_eq!(paint.ops.len(), 1);
         assert_eq!(canvas.session().undo_label(), Some("Draw"));
-        let mut full = Pixmap::new(120, 90);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            canvas.session().document(),
-            canvas.session().frame(),
-            ugu_render::document::Purpose::Display,
-            &mut full,
-        );
+        let full = full_render(&canvas);
         assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
     }
 
@@ -4345,13 +4307,7 @@ mod tests {
         canvas.take_upload();
         assert_eq!(canvas.session().undo_label(), Some("Gradient"));
         assert!(canvas.display().data_as_u8_slice() == dragged.data_as_u8_slice());
-        let mut full = Pixmap::new(120, 90);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            canvas.session().document(),
-            canvas.session().frame(),
-            ugu_render::document::Purpose::Display,
-            &mut full,
-        );
+        let full = full_render(&canvas);
         assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
 
         // A filter layer takes none, and says why.
@@ -4363,6 +4319,76 @@ mod tests {
         canvas.apply(CanvasInput::End(end));
         assert_eq!(canvas.session().revision(), revision);
         assert!(canvas.notice().is_some());
+    }
+
+    #[test]
+    fn animated_ink_keeps_the_interior_attached() {
+        use ugu_session::Reads;
+        use ugu_session::ShapePaint;
+        for (paint, reads, by_colour) in [
+            (ShapePaint::Both, Reads::Current, false),
+            (ShapePaint::Outline, Reads::Current, false),
+            (ShapePaint::Outline, Reads::Current, true),
+            (ShapePaint::Outline, Reads::Visible, false),
+            (ShapePaint::Outline, Reads::Marked, false),
+        ] {
+            let (to_test, renders) = std::sync::mpsc::channel();
+            let mut doc = Document::new([320, 200]);
+            doc.wobble = ugu_core::ops::Wobble::classic(8.0);
+            let mut canvas = super::Canvas::new(doc, move |rendered| {
+                let _ = to_test.send(rendered);
+            });
+            canvas.set_area([0, 0, 320, 200]);
+            settle(&mut canvas, &renders);
+            canvas.set_tool(Tool::Shape).unwrap();
+            canvas.tools_mut().shape.paint = paint;
+            canvas.tools_mut().shape.shape = ugu_session::Shape::Rectangle;
+            canvas.tools_mut().color = ugu_core::ops::Rgba8([0, 0, 0, 255]);
+            canvas.brushes_mut().pen.width = 3.0;
+            let at = |p| {
+                let [x, y] = canvas.to_client(p);
+                press(x, y)
+            };
+            let (start, end) = (at([60.0, 40.0]), at([260.0, 160.0]));
+            canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, start));
+            canvas.apply(CanvasInput::End(end));
+            settle(&mut canvas, &renders);
+            if paint == ShapePaint::Outline {
+                if reads != Reads::Current {
+                    let ink = canvas.session().current_layer();
+                    if reads == Reads::Marked {
+                        canvas
+                            .edit(|s| {
+                                s.update_layer(ink, "Reference", |layer| layer.reference = true)
+                            })
+                            .unwrap();
+                    }
+                    canvas.edit(Session::add_layer).unwrap();
+                    canvas.edit(|s| s.move_layer(-1)).unwrap();
+                    settle(&mut canvas, &renders);
+                }
+                canvas.set_tool(Tool::Fill).unwrap();
+                canvas.tools_mut().fill.reads = reads;
+                canvas.tools_mut().fill.by_colour = by_colour;
+                canvas.tools_mut().color = ugu_core::ops::Rgba8([0, 80, 200, 255]);
+                canvas.click_area([160.0, 100.0]);
+                settle(&mut canvas, &renders);
+            }
+            for frame in 0..12 {
+                let image = full_frame(&canvas, frame);
+                for y in 65..135 {
+                    let row = &image.data_as_u8_slice()[y * 320 * 4..(y + 1) * 320 * 4];
+                    let red = |x: usize| row[x * 4];
+                    assert_eq!(red(30), 255);
+                    assert!(red(160) < 10);
+                    let first = (30..100).find(|&x| red(x) < 32).unwrap();
+                    assert!(
+                        (first..160).all(|x| red(x) < 220),
+                        "{paint:?} {reads:?} colour={by_colour} frame {frame} row {y} gap after {first}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -4399,13 +4425,7 @@ mod tests {
                 "{paint:?}"
             );
             canvas.apply(CanvasInput::End(end));
-            let mut full = Pixmap::new(120, 90);
-            ugu_render::document::DocumentRenderer::new(0).render(
-                canvas.session().document(),
-                canvas.session().frame(),
-                ugu_render::document::Purpose::Display,
-                &mut full,
-            );
+            let full = full_render(&canvas);
             assert!(
                 canvas.display().data_as_u8_slice() == full.data_as_u8_slice(),
                 "{paint:?}"
@@ -4452,13 +4472,7 @@ mod tests {
             canvas.take_upload();
             let dragged = canvas.display().clone();
             canvas.apply(CanvasInput::End(end));
-            let mut full = Pixmap::new(120, 90);
-            ugu_render::document::DocumentRenderer::new(0).render(
-                canvas.session().document(),
-                canvas.session().frame(),
-                ugu_render::document::Purpose::Display,
-                &mut full,
-            );
+            let full = full_render(&canvas);
             // The outline shows with the coverage it is committed with, but
             // painted over pixels it rounds a level apart (`compose::paint`).
             // The fill shows as it is committed.
@@ -4661,13 +4675,7 @@ mod tests {
             panic!("a paint layer");
         };
         assert_eq!(paint.ops.len(), 4);
-        let mut full = Pixmap::new(120, 90);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            canvas.session().document(),
-            canvas.session().frame(),
-            ugu_render::document::Purpose::Display,
-            &mut full,
-        );
+        let full = full_render(&canvas);
         assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
         canvas.edit(|session| session.undo()).unwrap();
         settle(&mut canvas, &renders);
@@ -5017,11 +5025,11 @@ mod tests {
         let document = canvas.session().document();
         let [width, height] = document.canvas.map(|edge| edge as u16);
         let mut full = Pixmap::new(width, height);
-        ugu_render::document::DocumentRenderer::new(0).render(
-            document,
-            canvas.session().frame(),
-            ugu_render::document::Purpose::Display,
-            &mut full,
+        let frame = canvas.session().frame();
+        let plan = RenderPlan::new(document, Purpose::Display, frame).without_wobble();
+        assert!(
+            ugu_render::document::DocumentRenderer::new(0)
+                .render_plan(document, &plan, frame, None, &mut full)
         );
         full
     }
@@ -5248,6 +5256,7 @@ mod tests {
         let mut shifted = Document::new([120, 90]);
         shifted.layers = canvas.session().shown_document().layers.clone();
         shifted.store = canvas.session().document().store.clone();
+        shifted.wobble = ugu_core::ops::Wobble::classic(0.0);
         let mut expected = Pixmap::new(120, 90);
         ugu_render::document::DocumentRenderer::new(0).render(
             &shifted,

@@ -23,6 +23,7 @@ use std::thread::JoinHandle;
 use ugu_core::document::Document;
 use ugu_core::ops::Rgba8;
 use ugu_io::image::Format;
+use ugu_render::{document::Purpose, plan::RenderPlan};
 use vello_cpu::peniko::ImageAlphaType;
 
 use crate::cache::Renders;
@@ -346,7 +347,8 @@ pub fn still(
 ) -> Outcome {
     let cancelled = || cancel.load(Ordering::Relaxed);
     let canvas = document.canvas;
-    let Some(pixmap) = renders.export(document, frame) else {
+    let plan = RenderPlan::new(&document, Purpose::Export, frame).without_wobble();
+    let Some(pixmap) = renders.render(document, plan, frame) else {
         return Outcome::Failed("the render worker has stopped".to_owned());
     };
     if cancelled() {
@@ -897,6 +899,37 @@ mod tests {
             paint.ops = ops;
         }
         document
+    }
+
+    #[test]
+    fn animated_exports_keep_wobble_between_frames() {
+        let folder = folder("animated-ink");
+        let worker = CacheWorker::start(|_| {}).unwrap();
+        let mut document = pixel_art();
+        for stroke in document.store.strokes.values_mut() {
+            stroke.brush = ugu_core::brush::find("ink-pen").unwrap().brush;
+        }
+        let document = Arc::new(document);
+        for (format, name) in [(Animation::Gif, "ink.gif"), (Animation::WebP, "ink.webp")] {
+            let path = folder.join(name);
+            assert_eq!(
+                animation(
+                    document.clone(),
+                    format,
+                    document.canvas,
+                    true,
+                    threads(),
+                    &path,
+                    &worker.renders(),
+                    &AtomicBool::new(false),
+                    &AtomicUsize::new(0)
+                ),
+                Outcome::Done
+            );
+            let frames = decoded(&path);
+            assert_eq!(frames.len(), 2, "{name}");
+            assert_ne!(frames[0].1, frames[1].1, "{name}");
+        }
     }
 
     #[test]

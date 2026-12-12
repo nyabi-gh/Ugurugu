@@ -8,6 +8,7 @@ pub mod compose;
 pub mod composite;
 pub mod dab;
 pub mod document;
+mod follow;
 pub mod gpu;
 pub mod image;
 pub mod live;

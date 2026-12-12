@@ -190,8 +190,20 @@ impl Wobble {
     }
 }
 
+/// The ink that moves a fill boundary during playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillMotion {
+    /// The outline stored directly after a shape's fill.
+    Outline,
+    Current,
+    Marked,
+    Visible,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    /// Subsequent paint on this surface preserves its destination alpha.
+    AlphaLock(bool),
     /// Draws a stroke, moved by the frame's motion.
     Paint {
         stroke: StrokeId,
@@ -203,9 +215,9 @@ pub enum Op {
         stroke: StrokeId,
         clip: Option<MaskId>,
     },
-    /// Fills a coverage mask fixed when the fill was made. The fill does not
-    /// move with motion and is not flood-filled again per frame.
+    /// The original coverage is always used for editing and still images.
     Fill {
+        follow: Option<FillMotion>,
         coverage: MaskId,
         color: Rgba8,
         antialias: bool,
@@ -288,6 +300,17 @@ pub struct PaintLayer {
 }
 
 impl PaintLayer {
+    pub fn alpha_locked(&self) -> bool {
+        self.ops
+            .iter()
+            .rev()
+            .find_map(|op| match op {
+                Op::AlphaLock(enabled) => Some(*enabled),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
     /// The canvas size after the last operation.
     pub fn final_size(&self) -> [u32; 2] {
         final_size(&self.ops, self.initial_size)
@@ -414,6 +437,9 @@ pub fn merge_down(
         vec![section(below, moves[0])]
     };
     ops.push(section(above, moves[1]));
+    if shown(below) != 1.0 && below.alpha_locked() {
+        ops.push(Op::AlphaLock(true));
+    }
     Ok(PaintLayer {
         outline: None,
         ops,

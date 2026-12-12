@@ -104,6 +104,7 @@ pub(crate) fn sample() -> Document {
             clip: Some(MaskId(0)),
         },
         Op::Fill {
+            follow: None,
             pattern: None,
             coverage: MaskId(0),
             color: Rgba8([1, 2, 3, 4]),
@@ -835,6 +836,7 @@ fn masks_that_fill_the_store_read_back() {
             },
         );
         base.ops.push(Op::Fill {
+            follow: None,
             pattern: None,
             coverage: MaskId(id),
             color: Rgba8([1, 2, 3, 4]),
@@ -1025,6 +1027,48 @@ fn a_key_that_fades_reads_back_and_is_named_as_required() {
         manifest_of(&bytes)
     );
     assert!(read_bytes(bytes).unwrap().0.layers == document.layers);
+}
+
+#[test]
+fn alpha_lock_survives_unlock_and_round_trip() {
+    let mut doc = sample_as_saved();
+    assert!(!manifest_of(&written(&doc)).contains("alpha-lock"));
+    for enabled in [true, false] {
+        let LayerKind::Paint(layer) = &mut doc.layers[0].kind else {
+            unreachable!()
+        };
+        layer.ops.push(Op::AlphaLock(enabled));
+        let bytes = written(&doc);
+        assert!(manifest_of(&bytes).contains("alpha-lock"));
+        let loaded = read_bytes(bytes).unwrap().0;
+        assert_eq!(loaded, doc);
+        assert_eq!(loaded.alpha_locked(loaded.layers[0].id), enabled);
+    }
+}
+
+#[test]
+fn moving_fills_keep_their_reference_mode_and_old_fills_stay_fixed() {
+    use ugu_core::ops::FillMotion::*;
+    for mode in [
+        None,
+        Some(Outline),
+        Some(Current),
+        Some(Visible),
+        Some(Marked),
+    ] {
+        let mut doc = sample_as_saved();
+        let LayerKind::Paint(base) = &mut doc.layers[0].kind else {
+            unreachable!()
+        };
+        for op in &mut base.ops {
+            if let Op::Fill { follow, .. } = op {
+                *follow = mode;
+            }
+        }
+        let bytes = written(&doc);
+        assert_eq!(manifest_of(&bytes).contains("moving-fill"), mode.is_some());
+        assert_eq!(read_bytes(bytes).unwrap().0, doc);
+    }
 }
 
 #[test]
@@ -1305,6 +1349,7 @@ fn patterns_read_back_and_name_their_feature() {
         panic!("the first layer paints");
     };
     let fill = |pattern| Op::Fill {
+        follow: None,
         coverage: MaskId(0),
         color: Rgba8([10, 200, 30, 128]),
         antialias: true,

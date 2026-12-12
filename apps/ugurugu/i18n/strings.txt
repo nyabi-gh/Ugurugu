@@ -446,6 +446,8 @@ clip | Clip to layer below | 아래 레이어에 클리핑 | 下のレイヤー�
 clip-tip | Limit this layer to the opacity of the base layer below it | 이 레이어를 아래 기준 레이어의 불투명 영역 안에 표시합니다 | このレイヤーを下の基準レイヤーの不透明領域内に表示します | 仅在下方基础图层的不透明区域内显示此图层
 reference | Reference layer | 참조 레이어 | 参照レイヤー | 参照图层
 reference-tip | Use this layer when a selection tool references marked layers | 표시한 레이어를 참조하는 선택 도구에서 이 레이어 사용 | マークしたレイヤーを参照する選択ツールでこのレイヤーを使用 | 当选择工具参照标记的图层时使用此图层
+alpha-lock | Lock transparent pixels | 투명 픽셀 잠금 | 透明ピクセルをロック | 锁定透明像素
+alpha-lock-tip | Recolor existing marks without changing their opacity. Unlock to erase, delete or move selected pixels. | 그린 부분의 투명도를 유지하면서 색만 바꿉니다. 지우거나 선택한 부분을 삭제·이동하려면 잠금을 풀어 주세요. | 描いた部分の透明度を保って色だけを変えます。消しゴムを使うときや選択範囲を削除・移動するときはロックを解除してください。 | 只改变已绘制部分的颜色，保持透明度不变。擦除、删除或移动选区前请先解锁。
 layer-lock | Lock layer | 레이어 잠금 | レイヤーをロック | 锁定图层
 layer-lock-tip | Keep what this layer shows, and where, from being changed. In a group, this locks every layer in it. | 이 레이어에 그려진 것과 그 위치가 바뀌지 않게 합니다. 그룹이면 그 안의 레이어를 모두 잠급니다. | このレイヤーに描かれたものとその位置が変わらないようにします。グループでは中のレイヤーをすべてロックします。 | 防止更改此图层绘制的内容及其位置。对于组，会锁定其中的所有图层。
 layer-outline | Outline | 외곽선 | 輪郭線 | 描边
@@ -696,7 +698,7 @@ help-start-size | Ctrl+Alt+drag or Alt+right-drag on the canvas to resize the br
 help-start-fade | Fade in the brush settings narrows each stroke from where it starts until it ends, for hair or long tapered shapes. | 브러시 설정의 페이드는 획을 시작점부터 끝날 때까지 가늘게 줄입니다. 머리카락이나 길게 가늘어지는 모양에 씁니다. | ブラシ設定のフェードは、ストロークを始点から終わりまで細くしていきます。髪の毛や細長く先細る形に使えます。 | 画笔设置中的“渐隐”会让每一笔从起点开始逐渐变细直到结束，适合画头发或细长的尖形。
 help-start-outline | Outline under a paint layer's properties draws a line around everything the layer shows. | 페인트 레이어 속성의 외곽선은 레이어에 보이는 모든 것의 둘레에 선을 그립니다. | ペイントレイヤーのプロパティの輪郭線は、レイヤーに見えているものすべての周りに線を描きます。 | 绘画图层属性中的描边会在图层显示的所有内容周围绘制线条。
 help-start-pixel | For pixel art, turn on Pixel mode in the Edit menu, or when making a new project. | 픽셀 그림을 그리려면 편집 메뉴에서, 또는 새 프로젝트를 만들 때 픽셀 모드를 켜세요. | ピクセルアートを描くときは、編集メニューで、または新しい作業を作るときにピクセルモードをオンにします。 | 要画像素画，请在编辑菜单中或新建项目时打开像素模式。
-help-start-export | Export the animation as GIF or WebP, or the current frame as PNG or JPEG, from the File menu. | 파일 메뉴에서 애니메이션을 GIF·WebP로, 현재 프레임을 PNG·JPEG로 내보낼 수 있습니다. | ファイルメニューから、アニメーションを GIF・WebP に、現在のフレームを PNG・JPEG に書き出せます。 | 在文件菜单中可以将动画导出为 GIF 或 WebP，或将当前帧导出为 PNG 或 JPEG。
+help-start-export | Stop playback to see the original lines at the current frame. PNG and JPEG keep that shape. GIF and animated WebP include wobble. | 재생을 멈추면 현재 프레임에서 선이 그린 그대로 보입니다. PNG·JPEG는 이 모양으로 저장되고, GIF·애니메이션 WebP에는 우글거림이 들어갑니다. | 再生を止めると、現在のフレームで線が描いたときの形に戻ります。PNG・JPEG はその形で保存され、GIF・アニメーション WebP にはゆらぎが入ります。 | 停止播放后，当前帧的线条会恢复绘制时的形状。PNG 和 JPEG 保留原形，GIF 和动态 WebP 保留抖动。
 help-files | Projects | 프로젝트 | 作業ファイル | 项目
 help-files-format | Ugurugu 3 saves projects as .ugurugu files. | Ugurugu 3은 프로젝트를 .ugurugu 파일로 저장합니다. | Ugurugu 3 は作業を .ugurugu ファイルに保存します。 | Ugurugu 3 将项目保存为 .ugurugu 文件。
 help-files-tabs | Each project opens in a tab above the canvas, and a project opened from your file manager opens as a tab of the window already open. | 프로젝트마다 캔버스 위의 탭으로 열리고, 파일 관리자에서 연 프로젝트도 이미 열린 창의 탭으로 열립니다. | 作業はキャンバスの上のタブで開き、ファイルマネージャーから開いた作業もすでに開いているウィンドウのタブで開きます。 | 每个项目在画布上方的标签页中打开，从文件管理器打开的项目也会作为已打开窗口的标签页打开。
@@ -724,6 +726,7 @@ update-not-installed | Updates are checked only in the installed app. | 업데�
 settings-check-updates | Check for updates automatically | 자동으로 업데이트 확인 | アップデートを自動的に確認 | 自动检查更新
 draw-layer-hidden | The active layer is hidden. Make it visible to draw. | 활성 레이어가 숨겨져 있습니다. 표시한 후 그릴 수 있습니다. | アクティブレイヤーが非表示です。描画するには表示してください。 | 当前图层已隐藏。请先显示它再绘制。
 draw-group-hidden | The group holding the active layer is hidden. Make it visible to draw. | 활성 레이어가 속한 그룹이 숨겨져 있습니다. 표시한 후 그릴 수 있습니다. | アクティブレイヤーが入っているグループが非表示です。表示してから描画してください。 | 当前图层所在的组已隐藏。请先显示它再绘制。
+draw-alpha-locked | Turn off Lock transparent pixels in the Layers panel to do this. | 이 작업을 하려면 레이어 패널에서 투명 픽셀 잠금을 풀어 주세요. | この操作をするにはレイヤーパネルで「透明ピクセルをロック」を解除してください。 | 请先在图层面板中关闭“锁定透明像素”。
 draw-layer-locked | The active layer is locked. Unlock it to edit it. | 활성 레이어가 잠겨 있습니다. 잠금을 푼 후 편집할 수 있습니다. | アクティブレイヤーはロックされています。編集するにはロックを解除してください。 | 当前图层已锁定。请先解锁再编辑。
 draw-group-locked | The group holding the active layer is locked. Unlock it to edit the layer. | 활성 레이어가 속한 그룹이 잠겨 있습니다. 잠금을 푼 후 편집할 수 있습니다. | アクティブレイヤーが入っているグループはロックされています。編集するにはロックを解除してください。 | 当前图层所在的组已锁定。请先解锁再编辑。
 draw-on-group | Groups can't be painted on. Select a paint layer to draw. | 그룹에는 그릴 수 없습니다. 그리려면 페인트 레이어를 선택하세요. | グループには描画できません。描画するにはペイントレイヤーを選択してください。 | 不能在组上绘制。请选择一个绘画图层。

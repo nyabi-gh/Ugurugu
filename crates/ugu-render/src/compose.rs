@@ -47,6 +47,28 @@ fn mul(a: u8, b: u8) -> u8 {
     ((u16::from(a) * u16::from(b) + 255) >> 8) as u8
 }
 
+/// Source atop the original pixel. Round the sum once so the destination
+/// alpha is exact even after repeated strokes on a translucent edge.
+pub(crate) fn atop(base: &[u8], source: &[u8]) -> [u8; 4] {
+    let mut result = [0, 0, 0, base[3]];
+    for c in 0..3 {
+        let sum = u32::from(source[c]) * u32::from(base[3])
+            + u32::from(base[c]) * u32::from(255 - source[3]);
+        result[c] = ((sum + 127) / 255) as u8;
+    }
+    result
+}
+
+pub(crate) fn recolor(pixel: &mut [u8; 4], locked: bool, apply: impl FnOnce(&mut [u8; 4])) {
+    if !locked {
+        apply(pixel);
+    } else if pixel[3] != 0 {
+        let mut source = [0; 4];
+        apply(&mut source);
+        *pixel = atop(pixel, &source);
+    }
+}
+
 /// Premultiplied `source` over `target`.
 pub fn src_over(target: &mut [u8], source: &[u8]) {
     let keep = 255 - source[3];
@@ -110,8 +132,9 @@ pub fn premultiplied([r, g, b, a]: [u8; 4]) -> [u8; 4] {
 }
 
 pub struct Split {
+    pub(crate) alpha_locked: bool,
     pub layer: LayerId,
-    /// The frame within the cycle.
+    /// Stroke sampling frame, independent of the selected cel.
     pub frame: u32,
     /// How the shown image is put together.
     pub puts: Vec<Put>,
@@ -184,12 +207,16 @@ impl Split {
             source.parts_into(y, left, row);
             for painting in &paintings {
                 for (index, pixel) in row.iter_mut().enumerate() {
-                    painting.apply(left + index, y, pixel);
+                    recolor(pixel, self.alpha_locked, |pixel| {
+                        painting.apply(left + index, y, pixel)
+                    });
                 }
             }
             if let Some(gradient) = gradient {
                 for (index, pixel) in row.iter_mut().enumerate() {
-                    gradient.apply(left + index, y, pixel);
+                    recolor(pixel, self.alpha_locked, |pixel| {
+                        gradient.apply(left + index, y, pixel)
+                    });
                 }
             }
         };
@@ -298,7 +325,16 @@ impl Split {
         };
         let surface = Arc::make_mut(surface);
         let changed = stamp.apply_stroke(
-            surface, stroke, erase, &pen, self.frame, clip, drawn, 1, assets,
+            surface,
+            stroke,
+            erase,
+            self.alpha_locked,
+            &pen,
+            self.frame,
+            clip,
+            drawn,
+            1,
+            assets,
         );
         if changed.is_some() {
             self.clear_edited_painted();
@@ -459,6 +495,7 @@ impl Split {
                 drawn[index].as_ref().map(|(rect, coverage)| {
                     run.push(Laid {
                         rect: *rect,
+                        locked: self.alpha_locked,
                         coverage,
                         color: premultiplied(stroke_color(stroke, erase)),
                         erase,
@@ -474,6 +511,7 @@ impl Split {
                     surface,
                     stroke,
                     erase,
+                    self.alpha_locked,
                     &pens[index],
                     frame,
                     clip,
@@ -602,6 +640,8 @@ impl Split {
                 let from = span.start;
                 for (x, target) in line[span].iter_mut().enumerate() {
                     if !painted(from + x) {
+                    } else if self.alpha_locked {
+                        *target = atop(target, &color);
                     } else if behind {
                         dest_over(target, color);
                     } else {
@@ -614,7 +654,7 @@ impl Split {
                 let from = span.start;
                 for (x, target) in line[span].iter_mut().enumerate() {
                     if painted(from + x) {
-                        dest_over(target, color);
+                        recolor(target, self.alpha_locked, |target| dest_over(target, color));
                     }
                 }
             }
@@ -640,7 +680,9 @@ impl Split {
         surface.ensure(rect);
         for (y, line) in surface.rows_mut(rect) {
             for (offset, target) in line.iter_mut().enumerate() {
-                gradient.apply(rect[0] as usize + offset, y as usize, target);
+                recolor(target, self.alpha_locked, |target| {
+                    gradient.apply(rect[0] as usize + offset, y as usize, target)
+                });
             }
         }
         self.clear_edited_painted();
@@ -702,7 +744,20 @@ impl DocumentRenderer {
         display: &mut Pixmap,
     ) -> Option<Split> {
         let plan = RenderPlan::new(document, Purpose::Display, frame);
-        let cycle = ugu_core::motion::frame_in_cycle(frame, document.frames);
+        self.split_plan(document, layer, plan, revisions, display)
+    }
+
+    pub fn split_plan(
+        &mut self,
+        document: &Document,
+        layer: LayerId,
+        plan: RenderPlan,
+        revisions: Option<&LayerRevisions>,
+        display: &mut Pixmap,
+    ) -> Option<Split> {
+        let cycle = plan.frame;
+        let frame = i64::from(cycle);
+        let stroke_frame = plan.stroke_frame(cycle).unwrap_or(0);
         let moved = plan.steps.iter().find_map(|step| match step {
             crate::plan::Step::Paint(id, composite) if *id == layer => composite.moved,
             _ => None,
@@ -726,7 +781,8 @@ impl DocumentRenderer {
             let split = Split {
                 moved,
                 layer,
-                frame: cycle,
+                frame: stroke_frame,
+                alpha_locked: document.alpha_locked(layer),
                 puts: program.puts,
                 background: None,
                 reached: reached(&program.sources, program.edited),
@@ -783,7 +839,8 @@ impl DocumentRenderer {
         Some(Split {
             moved,
             layer,
-            frame: cycle,
+            frame: stroke_frame,
+            alpha_locked: document.alpha_locked(layer),
             edited,
             puts: composite::program(&plan),
             background: Some(plan.background(document)),
@@ -830,7 +887,9 @@ pub fn composite(split: &Split, live: &[&LiveStroke], rect: PixelRect, out: &mut
         Some(source) if !paintings.is_empty() && !split.has_outline() => {
             let apply = |x: usize, y: usize, pixel: &mut [u8; 4]| {
                 for painting in &paintings {
-                    painting.apply(x, y, pixel);
+                    recolor(pixel, split.alpha_locked, |pixel| {
+                        painting.apply(x, y, pixel)
+                    });
                 }
             };
             let overlay = Overlay {
@@ -939,7 +998,11 @@ pub fn composite_gradient(
         );
         return;
     };
-    let apply = |x: usize, y: usize, pixel: &mut [u8; 4]| gradient.apply(x, y, pixel);
+    let apply = |x: usize, y: usize, pixel: &mut [u8; 4]| {
+        recolor(pixel, split.alpha_locked, |pixel| {
+            gradient.apply(x, y, pixel)
+        })
+    };
     let overlay = Overlay {
         source,
         apply: &apply,
@@ -1017,6 +1080,7 @@ impl Stamp {
         surface: &mut TiledSurface,
         stroke: &Stroke,
         erase: bool,
+        locked: bool,
         pen: &Pen,
         frame: u32,
         clip: Option<&Mask>,
@@ -1026,14 +1090,18 @@ impl Stamp {
     ) -> Option<PixelRect> {
         match stroke.brush.engine {
             BrushEngine::Line => {}
-            BrushEngine::Pixel => return apply_pixels(surface, stroke, erase, pen, frame, clip),
+            BrushEngine::Pixel => {
+                return apply_pixels(surface, stroke, erase, locked, pen, frame, clip);
+            }
             BrushEngine::Airbrush | BrushEngine::Spray => {
                 let look = dab::look(&stroke.brush, dab::stored_tip(&stroke.brush, assets));
-                return self.apply_dabs(surface, stroke, erase, pen, frame, clip, threads, &look);
+                return self.apply_dabs(
+                    surface, stroke, erase, locked, pen, frame, clip, threads, &look,
+                );
             }
         }
         let rect = self.line_coverage(stroke, pen, frame, surface.size(), drawn)?;
-        lay_line(surface, rect, &self.piece, stroke, erase, clip);
+        lay_line(surface, rect, &self.piece, stroke, erase, locked, clip);
         Some(rect)
     }
 
@@ -1124,6 +1192,7 @@ impl Stamp {
         surface: &mut TiledSurface,
         stroke: &Stroke,
         erase: bool,
+        locked: bool,
         pen: &Pen,
         frame: u32,
         clip: Option<&Mask>,
@@ -1175,7 +1244,7 @@ impl Stamp {
                     if erase {
                         dest_out(target, source[3]);
                     } else {
-                        src_over(target, source);
+                        recolor(target, locked, |target| src_over(target, source));
                     }
                 }
             }
@@ -1224,9 +1293,11 @@ fn lay_line(
     coverage: &Pixmap,
     stroke: &Stroke,
     erase: bool,
+    locked: bool,
     clip: Option<&Mask>,
 ) {
     let line = Laid {
+        locked,
         rect,
         coverage,
         color: premultiplied(stroke_color(stroke, erase)),
@@ -1239,6 +1310,7 @@ fn lay_line(
 
 /// A line stroke's coverage drawn ahead, and how it is laid.
 struct Laid<'a> {
+    locked: bool,
     rect: PixelRect,
     coverage: &'a Pixmap,
     /// Premultiplied.
@@ -1275,7 +1347,9 @@ impl Laid<'_> {
             if self.erase {
                 erase(target, self.color, cover);
             } else {
-                paint(target, self.color, cover);
+                recolor(target, self.locked, |target| {
+                    paint(target, self.color, cover)
+                });
             }
         }
     }
@@ -1325,6 +1399,7 @@ fn apply_pixels(
     surface: &mut TiledSurface,
     stroke: &Stroke,
     erase: bool,
+    locked: bool,
     pen: &Pen,
     frame: u32,
     clip: Option<&Mask>,
@@ -1353,7 +1428,7 @@ fn apply_pixels(
                 if erase {
                     self::erase(target, color, 255);
                 } else {
-                    paint(target, color, 255);
+                    recolor(target, locked, |target| paint(target, color, 255));
                 }
             }
             next += 1;
@@ -1546,6 +1621,7 @@ mod tests {
                     bits: bits.into(),
                 };
                 let fill = ugu_core::ops::Op::Fill {
+                    follow: None,
                     pattern: None,
                     coverage: mask,
                     color: Rgba8([20, 120, 220, 170]),
@@ -3364,6 +3440,144 @@ mod tests {
             a[2].max(b[2]),
             a[3].max(b[3]),
         ]
+    }
+
+    #[test]
+    fn alpha_lock_recolors_with_fill_and_gradient_on_both_render_paths() {
+        let mut doc = Document::new([120, 80]);
+        doc.background = Rgba8([0; 4]);
+        let layer = LayerId(1);
+        let mut history = History::new(doc, false);
+        let mask = ugu_core::ops::MaskId(1);
+        let area =
+            Selection::of_shape(&Shape::Rectangle([0., 0.], [120., 80.]), [120, 80]).unwrap();
+        history
+            .edit("Base", |doc| {
+                let mut changes = command::draw(
+                    doc,
+                    layer,
+                    stroke([10., 40.], [110., 40.], [200, 30, 30, 150], 1),
+                    false,
+                    None,
+                );
+                changes.push(Change::InsertOp {
+                    layer,
+                    index: 1,
+                    op: ugu_core::ops::Op::AlphaLock(true),
+                });
+                changes.push(Change::InsertMask(mask, area.mask().clone()));
+                changes
+            })
+            .unwrap();
+        let (mut split, before) = split(&history, layer, 0);
+        let color = Rgba8([0, 0, 255, 255]);
+        split
+            .stamp_fill(area.mask(), None, false, color.0, true, None)
+            .unwrap();
+        history
+            .edit("Fill", |doc| {
+                command::fill(doc, layer, mask, color, false, None, true, None)
+            })
+            .unwrap();
+        let mut previous = before;
+        for gradient in [None, Some(gradient_fills().remove(0))] {
+            if let Some(fill) = gradient {
+                let preview = GradientPreview::new(&fill, None, [120, 80], 1);
+                split.stamp_gradient(&preview).unwrap();
+                history
+                    .edit("Gradient", |doc| command::gradient(doc, layer, fill, None))
+                    .unwrap();
+            }
+            let doc = history.document();
+            let mut shown = canvas(doc);
+            composite(&split, &[], whole(doc), &mut shown);
+            let full = render(doc, 0);
+            assert!(max_difference(&previous, &full) > 2);
+            assert!(max_difference(&full, &shown) <= 2);
+            let mut renderer = DocumentRenderer::new(2);
+            renderer.set_surface_budget(0);
+            let mut streamed = canvas(doc);
+            renderer.render(doc, 0, Purpose::Export, &mut streamed);
+            assert_eq!(max_difference(&full, &streamed), 0);
+            assert!(
+                previous
+                    .data_as_u8_slice()
+                    .iter()
+                    .skip(3)
+                    .step_by(4)
+                    .eq(full.data_as_u8_slice().iter().skip(3).step_by(4))
+            );
+            previous = full;
+        }
+    }
+
+    #[test]
+    fn alpha_lock_keeps_live_and_stamped_edges_through_a_merge() {
+        let mut doc = Document::new([120, 80]);
+        doc.background = Rgba8([0; 4]);
+        doc.wobble = Wobble::classic(0.);
+        let mut history = History::new(doc, false);
+        let layer = LayerId(2);
+        history
+            .edit("Layer", |doc| {
+                command::add_paint_layer(doc, None, 1, "Ink".into()).1
+            })
+            .unwrap();
+        let base = stroke([10., 40.], [110., 40.], [200, 30, 30, 150], 1);
+        history
+            .edit("Base", |doc| command::draw(doc, layer, base, false, None))
+            .unwrap();
+        history
+            .edit("Lock", |_| {
+                vec![Change::InsertOp {
+                    layer,
+                    index: 1,
+                    op: ugu_core::ops::Op::AlphaLock(true),
+                }]
+            })
+            .unwrap();
+        let (mut split, before) = split(&history, layer, 0);
+        let doc = history.document();
+        let mut ink = stroke([10., 40.], [110., 40.], [0, 240, 40, 255], 2);
+        ink.width = 30.;
+        let pen = Pen::new(&ink, doc.wobble, doc.frames);
+        let mut live = LiveStroke::new([120, 80], pen, 0, ink.color.0, false, None, None);
+        live.update(&ink.points).unwrap();
+        let mut preview = canvas(doc);
+        composite(&split, &[&live], whole(doc), &mut preview);
+        split
+            .stamp(
+                &mut Stamp::default(),
+                &ink,
+                false,
+                doc.wobble,
+                doc.frames,
+                None,
+                &doc.store.assets,
+            )
+            .unwrap();
+        let mut committed = canvas(doc);
+        composite(&split, &[], whole(doc), &mut committed);
+        history
+            .edit("Recolor", |doc| command::draw(doc, layer, ink, false, None))
+            .unwrap();
+        let full = render(history.document(), 0);
+        history
+            .edit("Merge", |doc| command::merge_down(doc, layer).unwrap())
+            .unwrap();
+        let merged = render(history.document(), 0);
+        assert!(max_difference(&before, &full) > 20);
+        for image in [&preview, &committed, &full, &merged] {
+            assert!(
+                before.data_as_u8_slice().iter().skip(3).step_by(4).eq(image
+                    .data_as_u8_slice()
+                    .iter()
+                    .skip(3)
+                    .step_by(4))
+            );
+            let diff = max_difference(&full, image);
+            assert!(diff <= 2, "differs by {diff}");
+        }
     }
 
     #[test]

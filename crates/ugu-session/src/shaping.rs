@@ -507,6 +507,8 @@ impl Session {
             points: std::sync::Arc::from(live.points.as_slice()),
             ..live.template.clone()
         });
+        let follow =
+            (stroke.is_some() && !self.pixel_mode()).then_some(ugu_core::ops::FillMotion::Outline);
         let outcome = self.with_cel(|session| {
             session.history_mut()?.group("Draw", |group| {
                 let clip = match &live.clip {
@@ -515,8 +517,8 @@ impl Session {
                 };
                 let coverage = selecting::stored_mask(group, area)?;
                 group.apply(|document| {
-                    command::fill(
-                        document, live.layer, coverage, color, antialias, clip, false, None,
+                    command::fill_with_motion(
+                        document, live.layer, coverage, color, antialias, clip, false, None, follow,
                     )
                 })?;
                 match stroke {

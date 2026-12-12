@@ -78,8 +78,26 @@ pub fn fill(
     behind: bool,
     pattern: Option<crate::pattern::Pattern>,
 ) -> Vec<Change> {
+    fill_with_motion(
+        document, layer, coverage, color, antialias, clip, behind, pattern, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fill_with_motion(
+    document: &Document,
+    layer: LayerId,
+    coverage: MaskId,
+    color: Rgba8,
+    antialias: bool,
+    clip: Option<MaskId>,
+    behind: bool,
+    pattern: Option<crate::pattern::Pattern>,
+    follow: Option<crate::ops::FillMotion>,
+) -> Vec<Change> {
     let index = top_of(document, layer);
     let op = Op::Fill {
+        follow,
         pattern,
         coverage,
         color,
@@ -288,7 +306,7 @@ impl Used {
                 Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
                     self.masks.insert(*mask);
                 }
-                Op::Crop { .. } | Op::Resample { .. } => {}
+                Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {}
                 Op::Isolated(section) => self.ops(&section.ops, store),
             }
         }

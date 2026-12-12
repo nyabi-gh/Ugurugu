@@ -38,7 +38,11 @@ pub const GRADIENT_OP_FEATURE: &str = "gradient-op";
 /// damaged file.
 pub const PATTERN_FEATURE: &str = "pattern";
 pub const CLASSIC_POSES_FEATURE: &str = "classic-poses";
-pub const FEATURES: [&str; 13] = [
+pub const ALPHA_LOCK_FEATURE: &str = "alpha-lock";
+pub const MOVING_FILL_FEATURE: &str = "moving-fill";
+pub const FEATURES: [&str; 15] = [
+    ALPHA_LOCK_FEATURE,
+    MOVING_FILL_FEATURE,
     CLASSIC_POSES_FEATURE,
     KEYS_FEATURE,
     CELS_FEATURE,
@@ -351,9 +355,21 @@ pub enum SamplingDto {
     Smooth,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FillMotionDto {
+    Outline,
+    Current,
+    Marked,
+    Visible,
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpDto {
+    AlphaLock {
+        enabled: bool,
+    },
     Paint {
         stroke: u32,
         clip: Option<u32>,
@@ -363,6 +379,8 @@ pub enum OpDto {
         clip: Option<u32>,
     },
     Fill {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow: Option<FillMotionDto>,
         coverage: u32,
         color: String,
         antialias: bool,

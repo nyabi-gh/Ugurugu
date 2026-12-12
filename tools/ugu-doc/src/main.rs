@@ -766,6 +766,7 @@ fn fills(from: &Path, to: &Path) -> Result<(), String> {
         paint.ops.insert(
             at,
             Op::Fill {
+                follow: None,
                 pattern: None,
                 coverage: disc,
                 color: Rgba8([40, 140, 200, 200]),

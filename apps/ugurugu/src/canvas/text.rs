@@ -15,7 +15,7 @@ use ugu_render::placing::Placing;
 use ugu_session::{Session, TextDrawing, TextSettings, TextStyle};
 use ugu_text::Fonts;
 
-use super::{Canvas, Interaction, wobble_of};
+use super::{Canvas, Interaction};
 use crate::i18n::tr;
 
 /// Logical pixels around placed text that still grab it, as in 2.2.13.
@@ -259,7 +259,7 @@ impl Canvas {
             &mut self.stamp,
             fill.as_ref().map(|fill| (fill.mask(), antialias, color)),
             &strokes,
-            wobble_of(document, placed.layer),
+            ugu_core::ops::Wobble::classic(0.0),
             document.frames,
             clip.as_ref().map(|clip| clip.mask()),
         );

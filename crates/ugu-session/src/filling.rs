@@ -13,6 +13,7 @@ use std::sync::Arc;
 use ugu_core::command;
 use ugu_core::document::LayerId;
 use ugu_core::edit::{EditError, Outcome};
+use ugu_core::ops::FillMotion;
 use ugu_core::selection::{Combine, Compare, Selection};
 
 use crate::{Session, Tools, selecting};
@@ -278,7 +279,12 @@ impl Session {
                 session.in_layer(&area).ok_or(FillError::NothingThere)?
             };
             let clip = session.layer_clip()?;
-            session.commit_fill(tools, &area, clip, behind)
+            let follow = (!session.pixel_mode()).then_some(match tools.fill.reads {
+                Reads::Current => FillMotion::Current,
+                Reads::Marked => FillMotion::Marked,
+                Reads::Visible => FillMotion::Visible,
+            });
+            session.commit_fill(tools, &area, clip, behind, follow)
         })
     }
 
@@ -313,7 +319,7 @@ impl Session {
             let coverage = session
                 .in_layer(&Arc::new(band))
                 .ok_or(FillError::OutsideSelection)?;
-            session.commit_fill(tools, &coverage, None, false)
+            session.commit_fill(tools, &coverage, None, false, None)
         })
     }
 
@@ -330,7 +336,7 @@ impl Session {
             let coverage = session
                 .in_layer(&selection)
                 .ok_or(FillError::OutsideSelection)?;
-            session.commit_fill(tools, &coverage, clip, false)
+            session.commit_fill(tools, &coverage, clip, false, None)
         })
     }
 
@@ -353,8 +359,17 @@ impl Session {
                 return Ok(Outcome::NoChange);
             };
             let clip = session.layer_clip()?;
-            session.commit_fill(tools, &shape, clip, false)
+            session.commit_fill(tools, &shape, clip, false, None)
         })
+    }
+
+    /// Whether edits may change which pixels are opaque.
+    pub fn can_change_alpha(&self) -> Result<(), FillError> {
+        self.paintable()?;
+        if self.document().alpha_locked(self.layer) {
+            return Err(FillError::LockedLayer);
+        }
+        Ok(())
     }
 
     /// Whether the current layer's pixels can be changed.
@@ -375,6 +390,7 @@ impl Session {
         coverage: &Selection,
         clip: Option<Arc<Selection>>,
         behind: bool,
+        follow: Option<FillMotion>,
     ) -> Result<Outcome, FillError> {
         let antialias = tools.fill.antialias && !self.pixel_mode();
         let (layer, color, pattern) = (self.layer, tools.color, tools.pattern);
@@ -385,8 +401,8 @@ impl Session {
                 None => None,
             };
             group.apply(|document| {
-                command::fill(
-                    document, layer, coverage, color, antialias, clip, behind, pattern,
+                command::fill_with_motion(
+                    document, layer, coverage, color, antialias, clip, behind, pattern, follow,
                 )
             })
         })?;

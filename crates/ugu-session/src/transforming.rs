@@ -52,7 +52,7 @@ impl Session {
             return Ok(false);
         }
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
-        self.paintable()?;
+        self.can_change_alpha()?;
         self.settle()?;
         self.drop_live();
         self.lasso = None;
@@ -164,7 +164,7 @@ impl Session {
     pub fn delete_selected(&mut self) -> Result<Outcome, FillError> {
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
-        self.paintable()?;
+        self.can_change_alpha()?;
         let layer = self.layer;
         let Some(selection) = self.in_layer(&selection) else {
             return Ok(Outcome::NoChange);

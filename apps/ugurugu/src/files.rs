@@ -3325,7 +3325,7 @@ mod tests {
     }
 
     #[test]
-    fn an_exported_png_is_the_rendered_frame_without_reference_layers() {
+    fn still_exports_use_original_ink_without_reference_layers() {
         use std::sync::Arc as Shared;
         use ugu_core::ops::{Op, Rgba8, StrokeId, Wobble};
         use ugu_core::store::{Brush, BrushEngine, Point, Stroke};
@@ -3392,6 +3392,19 @@ mod tests {
         decoder.next_frame(&mut decoded).unwrap();
 
         use ugu_render::document::{DocumentRenderer, Purpose as RenderPurpose};
+        let jpeg = path.with_extension("jpg");
+        assert_eq!(
+            crate::export::still(
+                Arc::new(document.clone()),
+                5,
+                1,
+                &jpeg,
+                &worker.renders(),
+                &not_cancelled
+            ),
+            Outcome::Done
+        );
+        document.wobble = Wobble::classic(0.0);
         let mut expected = vello_cpu::Pixmap::new(64, 40);
         DocumentRenderer::new(0).render(&document, 5, RenderPurpose::Export, &mut expected);
         let straight: Vec<u8> = expected
@@ -3402,6 +3415,10 @@ mod tests {
             .flat_map(|&pixel| ugu_io::image::unpremultiply(pixel))
             .collect();
         assert!(decoded == straight);
+        let mut encoded = Vec::new();
+        ugu_io::image::encode_jpeg(expected.data_as_u8_slice(), document.canvas, &mut encoded)
+            .unwrap();
+        assert!(std::fs::read(jpeg).unwrap() == encoded);
         let mut shown = vello_cpu::Pixmap::new(64, 40);
         DocumentRenderer::new(0).render(&document, 5, RenderPurpose::Display, &mut shown);
         assert!(shown.data_as_u8_slice() != expected.data_as_u8_slice());

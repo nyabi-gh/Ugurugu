@@ -195,6 +195,10 @@ impl std::fmt::Display for DocumentError {
 impl std::error::Error for DocumentError {}
 
 impl Document {
+    pub fn alpha_locked(&self, id: LayerId) -> bool {
+        matches!(self.layer(id).map(|layer| &layer.kind), Some(LayerKind::Paint(paint)) if paint.alpha_locked())
+    }
+
     /// A white canvas with one empty paint layer.
     pub fn new(canvas: [u32; 2]) -> Self {
         Self {
@@ -397,7 +401,7 @@ impl Walk<'_> {
                 Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
                     self.store.masks.contains_key(mask)
                 }
-                Op::Crop { .. } | Op::Resample { .. } | Op::Isolated(_) => true,
+                Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } | Op::Isolated(_) => true,
             };
             if !stored {
                 return Err(DocumentError::MissingData(id));

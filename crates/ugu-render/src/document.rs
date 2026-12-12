@@ -136,7 +136,7 @@ impl std::ops::AddAssign for Timings {
 #[derive(Clone, Copy)]
 struct Frame<'a> {
     document: &'a Document,
-    frame: u32,
+    frame: Option<u32>,
     shrink: u32,
     detail: u32,
     masks: &'a DrawCache,
@@ -197,6 +197,7 @@ pub const TILE_EDGE: u32 = 128;
 enum Step<'a> {
     /// Starts a surface: a layer or an isolated section.
     Push(f32),
+    Alpha(bool),
     Pop,
     Draw {
         stroke: &'a Stroke,
@@ -493,7 +494,7 @@ impl DocumentRenderer {
     pub(crate) fn draw_alone(
         &mut self,
         document: &Document,
-        frame: u32,
+        frame: Option<u32>,
         shrink: u32,
         paint: &PaintLayer,
     ) -> TiledSurface {
@@ -524,7 +525,7 @@ impl DocumentRenderer {
             .unwrap_or(1)
             .max(1);
         Some(match &layer.kind {
-            LayerKind::Paint(paint) => self.draw_alone(document, 0, shrink, paint).to_pixmap(),
+            LayerKind::Paint(paint) => self.draw_alone(document, None, shrink, paint).to_pixmap(),
             LayerKind::Group(_) => self.group_alone(document, layer, shrink.next_power_of_two()),
             LayerKind::Filter(_) => return None,
         })
@@ -548,7 +549,9 @@ impl DocumentRenderer {
             ..document.clone()
         };
         // Thumbnails show what is drawn, where it is drawn.
-        let plan = RenderPlan::new(&alone, Purpose::Display, 0).in_place();
+        let plan = RenderPlan::new(&alone, Purpose::Display, 0)
+            .without_wobble()
+            .in_place();
         let [width, height] = scaled_size(alone.canvas, shrink).map(|edge| edge as u16);
         let mut pixmap = Pixmap::new(width, height);
         let kept = std::mem::take(&mut self.cache);
@@ -562,13 +565,18 @@ impl DocumentRenderer {
     /// left as they were. `None` when the stop flag ended it.
     pub fn render_alone(&mut self, document: &Document, id: LayerId, frame: i64) -> Option<Pixmap> {
         let plan = RenderPlan::alone(document, id, frame);
+        self.render_isolated(document, &plan)
+    }
+
+    /// Renders a preview without replacing the canvas's cached surfaces.
+    pub fn render_isolated(&mut self, document: &Document, plan: &RenderPlan) -> Option<Pixmap> {
         let [width, height] = document.canvas.map(|edge| edge as u16);
         let mut pixmap = Pixmap::new(width, height);
         if plan.layers.is_empty() {
             return Some(pixmap);
         }
         let kept = std::mem::take(&mut self.cache);
-        let finished = self.render_plan(document, &plan, frame, None, &mut pixmap);
+        let finished = self.render_plan(document, plan, i64::from(plan.frame), None, &mut pixmap);
         self.cache = kept;
         finished.then_some(pixmap)
     }
@@ -677,6 +685,7 @@ impl DocumentRenderer {
             self.timings = Timings::default();
             return self.render_streamed(document, plan, frame, shrink, pixmap);
         }
+        let stroke_frame = plan.stroke_frame(frame);
         let detail = self.detail;
         self.cache.retain(|id, cached| {
             (plan.moves(*id).is_some() || plan.cels.contains(id))
@@ -696,6 +705,9 @@ impl DocumentRenderer {
             let Some(LayerKind::Paint(paint)) = document.layer(*id).map(|layer| &layer.kind) else {
                 panic!("the plan was made from another document");
             };
+            // The local revision cannot validate ink on other layers.
+            let revision =
+                revision.filter(|_| at.is_none() || !crate::follow::reads_other_layers(&paint.ops));
             // A surface still shared elsewhere is left to its other owner.
             let surface = self
                 .cache
@@ -727,12 +739,12 @@ impl DocumentRenderer {
         let alone = work.partition_point(|each| draws_in_runs(&each.paint.ops));
         let together = work.len() - alone;
         if together >= 2 && self.threads > 1 {
-            self.draw_one_by_one(document, &mut work[..alone], frame, shrink);
+            self.draw_one_by_one(document, &mut work[..alone], stroke_frame, shrink);
             if !self.stopped() {
-                self.draw_at_once(document, &mut work[alone..], frame, shrink);
+                self.draw_at_once(document, &mut work[alone..], stroke_frame, shrink);
             }
         } else {
-            self.draw_one_by_one(document, &mut work, frame, shrink);
+            self.draw_one_by_one(document, &mut work, stroke_frame, shrink);
         }
         let complete = work.iter().all(|each| each.drawn);
         for each in work.into_iter().filter(|each| each.drawn) {
@@ -793,7 +805,7 @@ impl DocumentRenderer {
         &mut self,
         document: &Document,
         work: &mut [Work<'_>],
-        frame: u32,
+        frame: Option<u32>,
         shrink: u32,
     ) {
         let detail = self.detail;
@@ -826,7 +838,7 @@ impl DocumentRenderer {
         &mut self,
         document: &Document,
         work: &mut [Work<'_>],
-        frame: u32,
+        frame: Option<u32>,
         shrink: u32,
     ) {
         let groups = if work.len() >= self.threads {
@@ -932,7 +944,7 @@ impl Raster {
             masks,
             ..
         } = *at;
-        let steps = layer_steps(document, paint, masks);
+        let steps = layer_steps(document, paint, masks, at.frame, at.detail);
         let mut bounds = Vec::new();
         step_bounds(&steps, &mut bounds);
         let (span, reached) = reach(bounds.into_iter(), shrink, surface);
@@ -1007,7 +1019,7 @@ impl Raster {
         let started = std::time::Instant::now();
         let mut paths = std::mem::take(&mut self.paths);
         let mut dabs = std::mem::take(&mut self.dabs);
-        self.outlines(steps, frame, detail, &mut paths, &mut dabs);
+        self.outlines(steps, frame.unwrap_or(0), detail, &mut paths, &mut dabs);
         timings.outlines += started.elapsed();
         let mut next_draw = 0;
 
@@ -1025,6 +1037,7 @@ impl Raster {
         // The resample that carries `so_far` to this run's canvas.
         let mut carried: Option<Reframe> = None;
         let mut rest = steps;
+        let mut locked = false;
         loop {
             let area = areas[canvas];
             let [width, height] = area.size;
@@ -1047,6 +1060,7 @@ impl Raster {
             // A selection moved right after a resample moves what was
             // carried, which needs a run of its own first.
             let fresh = carried.is_some();
+            let preserve = locked;
             let mut here = base * shift * cuts.shifts[part];
             // A move that cuts away every pixel of the run leaves nothing of
             // what was drawn before but what it moves.
@@ -1061,7 +1075,7 @@ impl Raster {
                             .set_transform(base * reframe.map * before.inverse());
                         self.put_image(so_far, reframe.quality);
                     }
-                    None if replaced => {}
+                    None if replaced || preserve => {}
                     None => {
                         self.context.set_transform(Affine::IDENTITY);
                         self.put_image(so_far, ImageQuality::Low);
@@ -1086,6 +1100,10 @@ impl Raster {
                 }
                 taken += 1;
                 match step {
+                    Step::Alpha(next) => {
+                        locked = *next;
+                        break;
+                    }
                     Step::Push(opacity) => {
                         depth += 1;
                         self.context
@@ -1140,7 +1158,9 @@ impl Raster {
                         pattern,
                     } => {
                         let paint = patterned::paint(*color, *pattern);
-                        self.take_away_through(&ready.area, *pattern);
+                        if !preserve {
+                            self.take_away_through(&ready.area, *pattern);
+                        }
                         self.context.set_paint(paint.clone());
                         self.context.fill_path(&ready.area);
                         if let Some(fringe) = &ready.fringe {
@@ -1243,6 +1263,22 @@ impl Raster {
                 &mut self.resources,
                 RasterizerSettings::default(),
             );
+            if preserve {
+                let pixels = target.data_as_u8_slice_mut();
+                if let Some(base) = &so_far {
+                    for (dst, src) in base
+                        .data_as_u8_slice()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(pixels.as_chunks_mut::<4>().0)
+                    {
+                        *src = crate::compose::atop(dst, src);
+                    }
+                } else {
+                    pixels.fill(0);
+                }
+            }
             timings.encode += encoded;
             timings.rasterize += started.elapsed() - encoded;
             if rest.is_empty() && carried.is_none() {
@@ -1416,7 +1452,7 @@ impl Raster {
                     }
                     index += 1;
                 }
-                Step::Move { .. } | Step::Canvas(_) => break,
+                Step::Move { .. } | Step::Canvas(_) | Step::Alpha(_) => break,
                 _ => {}
             }
         }
@@ -1569,6 +1605,8 @@ fn layer_steps<'a>(
     document: &'a Document,
     paint: &'a PaintLayer,
     masks: &DrawCache,
+    frame: Option<u32>,
+    detail: u32,
 ) -> Vec<Step<'a>> {
     let mut steps = Vec::new();
     let mut size = paint.initial_size;
@@ -1576,7 +1614,12 @@ fn layer_steps<'a>(
         &paint.ops,
         document,
         masks,
-        paint.wobble.unwrap_or(document.wobble),
+        frame.map(|frame| crate::follow::Ink {
+            frame,
+            detail,
+            paint,
+            wobble: paint.wobble.unwrap_or(document.wobble),
+        }),
         &mut size,
         &mut steps,
     );
@@ -1753,8 +1796,16 @@ fn op_bounds(
                 coverage,
                 antialias,
                 clip,
+                follow,
                 ..
             } => {
+                if matches!(
+                    follow,
+                    Some(ugu_core::ops::FillMotion::Marked | ugu_core::ops::FillMotion::Visible)
+                ) {
+                    out.push([0., 0., f64::from(size[0]), f64::from(size[1])]);
+                    continue;
+                }
                 let edges = |id: &MaskId| {
                     store.masks.get(id).map(|mask| {
                         let [left, top, width, height] = mask.bounds;
@@ -2142,17 +2193,8 @@ const AT_ONCE: usize = 4;
 /// Whether drawing `ops` stops and starts again over what it drew before.
 fn draws_in_runs(ops: &[Op]) -> bool {
     ops.iter().any(|op| match op {
-        Op::TransformSelection { .. } | Op::Resample { .. } => true,
+        Op::AlphaLock(true) | Op::TransformSelection { .. } | Op::Resample { .. } => true,
         Op::Isolated(section) => draws_in_runs(&section.ops),
-        _ => false,
-    })
-}
-
-/// Whether `ops` move a selection, inside sections too.
-fn moves_selection(ops: &[Op]) -> bool {
-    ops.iter().any(|op| match op {
-        Op::TransformSelection { .. } => true,
-        Op::Isolated(section) => moves_selection(&section.ops),
         _ => false,
     })
 }
@@ -2161,13 +2203,16 @@ fn collect<'a>(
     ops: &'a [Op],
     document: &'a Document,
     masks: &DrawCache,
-    wobble: Wobble,
+    ink: Option<crate::follow::Ink<'_>>,
     size: &mut [u32; 2],
     steps: &mut Vec<Step<'a>>,
 ) {
     let store = &document.store;
-    for op in ops {
+    let mut locked = false;
+    for (index, op) in ops.iter().enumerate() {
+        let start = steps.len();
         match op {
+            Op::AlphaLock(enabled) => locked = *enabled,
             Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
                 let Some(stroke) = store.strokes.get(stroke) else {
                     continue;
@@ -2179,7 +2224,11 @@ fn collect<'a>(
                     .map(|mask| masks.area(mask));
                 steps.push(Step::Draw {
                     stroke,
-                    pen: Pen::new(stroke, wobble, document.frames),
+                    pen: Pen::new(
+                        stroke,
+                        ink.map_or(Wobble::classic(0.0), |ink| ink.wobble),
+                        document.frames,
+                    ),
                     erase: matches!(op, Op::Erase { .. }),
                     tip: dab::stored_tip(&stroke.brush, &store.assets),
                     clip,
@@ -2192,9 +2241,21 @@ fn collect<'a>(
                 clip,
                 behind,
                 pattern,
+                follow,
             } => {
                 let Some(coverage) = store.masks.get(coverage) else {
                     continue;
+                };
+                let moving = match (ink, follow) {
+                    (Some(ink), Some(kind)) => {
+                        ink.coverage(document, ops, index, *kind, coverage, *size)
+                    }
+                    _ => None,
+                };
+                let coverage = match &moving {
+                    Some(Some(area)) => area.mask(),
+                    Some(None) => continue,
+                    None => coverage,
                 };
                 let clip = clip.and_then(|id| store.masks.get(&id));
                 let ready = masks.fill(coverage, clip, *antialias);
@@ -2202,7 +2263,7 @@ fn collect<'a>(
                     steps.push(Step::Fill {
                         color: color.0,
                         ready,
-                        behind: *behind,
+                        behind: *behind && !locked,
                         pattern: *pattern,
                     });
                 }
@@ -2265,17 +2326,20 @@ fn collect<'a>(
                 }
             }
             Op::Isolated(section) => {
-                let wobble = section.wobble.unwrap_or(document.wobble);
-                if moves_selection(&section.ops) {
+                let ink = ink.map(|ink| crate::follow::Ink {
+                    wobble: section.wobble.unwrap_or(document.wobble),
+                    ..ink
+                });
+                if draws_in_runs(&section.ops) {
                     let mut inner = Vec::new();
-                    collect(&section.ops, document, masks, wobble, size, &mut inner);
+                    collect(&section.ops, document, masks, ink, size, &mut inner);
                     steps.push(Step::Section {
                         steps: inner,
                         opacity: section.opacity,
                     });
                 } else {
                     steps.push(Step::Push(section.opacity));
-                    collect(&section.ops, document, masks, wobble, size, steps);
+                    collect(&section.ops, document, masks, ink, size, steps);
                     steps.push(Step::Pop);
                 }
             }
@@ -2285,6 +2349,18 @@ fn collect<'a>(
                     steps.push(Step::Canvas(reframe));
                 }
             }
+        }
+        if locked
+            && steps.len() > start
+            && matches!(op, Op::Paint { .. } | Op::Fill { .. } | Op::Gradient { .. })
+        {
+            // Consecutive locked operations share a transparent run.
+            if start > 0 && matches!(steps[start - 1], Step::Alpha(false)) {
+                steps.remove(start - 1);
+            } else {
+                steps.insert(start, Step::Alpha(true));
+            }
+            steps.push(Step::Alpha(false));
         }
     }
 }
@@ -2995,6 +3071,41 @@ mod tests {
     }
 
     #[test]
+    fn alpha_lock_preserves_every_edge_on_every_frame_even_after_unlock() {
+        let mut doc = document();
+        let red = line(&mut doc, 8.0, 88.0, 24.0, [220, 30, 30, 120], true);
+        let green = line(&mut doc, 2.0, 94.0, 24.0, [0, 255, 0, 180], true);
+        let base = Op::Paint {
+            stroke: red,
+            clip: None,
+        };
+        let paint = Op::Paint {
+            stroke: green,
+            clip: None,
+        };
+        let before = with_ops(&doc, vec![base.clone()]);
+        let after = with_ops(
+            &doc,
+            vec![base, Op::AlphaLock(true), paint, Op::AlphaLock(false)],
+        );
+        for frame in 0..4 {
+            let a = render(&before, frame, 0);
+            let b = render(&after, frame, 0);
+            let pixels = |p: &Pixmap| {
+                p.data_as_u8_slice()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[3])
+                    .collect::<Vec<_>>()
+            };
+            assert!(pixels(&a).iter().any(|&v| v > 0 && v < 255));
+            assert!(pixels(&a) == pixels(&b));
+            assert_ne!(a.data_as_u8_slice(), b.data_as_u8_slice());
+        }
+    }
+
+    #[test]
     fn a_fill_replaces_what_it_covers_and_goes_behind_its_edge() {
         let mut document = document();
         let red = line(&mut document, 8.0, 88.0, 24.0, [220, 30, 30, 120], true);
@@ -3023,6 +3134,7 @@ mod tests {
                             clip: None,
                         },
                         Op::Fill {
+                            follow: None,
                             pattern: None,
                             coverage,
                             color: half_green,
@@ -3069,6 +3181,7 @@ mod tests {
         let coverage = add_mask(&mut document, [10, 4, 70, 40], blob);
         let clip = add_mask(&mut document, [0, 0, 60, 48], |x, y| (x + y) % 9 != 0);
         let fill = Op::Fill {
+            follow: None,
             pattern: None,
             coverage,
             color: Rgba8([0, 160, 90, 200]),
@@ -3638,6 +3751,7 @@ mod tests {
             (x - 40) * (x - 40) + (y - 20) * (y - 20) < 220
         });
         let fill = Op::Fill {
+            follow: None,
             pattern: None,
             coverage: mask,
             color: Rgba8([250, 200, 0, 200]),
@@ -3862,6 +3976,48 @@ mod tests {
         assert!(runs.data_as_u8_slice() == whole.data_as_u8_slice());
         // One layer on many threads paints its dab strokes side by side.
         assert!(render(&document, 2, 8).data_as_u8_slice() == whole.data_as_u8_slice());
+    }
+
+    #[test]
+    fn still_plans_ignore_merged_motion_and_never_reuse_moving_ink() {
+        let (mut base, mut below, mut above) = two_layers();
+        base.wobble = Wobble::classic(0.0);
+        above.wobble = None;
+        base.store.strokes.get_mut(&StrokeId(0)).unwrap().brush =
+            ugu_core::brush::find("wobble-spray").unwrap().brush;
+        let plain = with_layers(&base, &[below.clone(), above.clone()]);
+        let mut expected = Pixmap::new(96, 48);
+        DocumentRenderer::new(1).render(&plain, 0, Purpose::Display, &mut expected);
+        let mut motion = Wobble::classic(5.0);
+        motion.motion.broken = true;
+        below.wobble = Some(motion);
+        above.ops = vec![Op::Isolated(Box::new(Section {
+            ops: above.ops,
+            opacity: 1.0,
+            wobble: Some(motion),
+        }))];
+        let doc = with_layers(&base, &[below, above]);
+        let revisions = LayerRevisions::default();
+        for budget in [usize::MAX, 0] {
+            let mut renderer = DocumentRenderer::new(2);
+            renderer.set_surface_budget(budget);
+            for frame in [0, 7] {
+                let playing = RenderPlan::new(&doc, Purpose::Display, frame);
+                let still = playing.clone().without_wobble();
+                let mut output = Pixmap::new(96, 48);
+                for plan in [&playing, &still, &playing, &still] {
+                    assert!(renderer.render_plan(&doc, plan, frame, Some(&revisions), &mut output));
+                    assert_eq!(
+                        output.data_as_u8_slice() == expected.data_as_u8_slice(),
+                        plan == &still
+                    );
+                }
+                renderer
+                    .split_plan(&doc, LayerId(1), still, Some(&revisions), &mut output)
+                    .unwrap();
+                assert!(output.data_as_u8_slice() == expected.data_as_u8_slice());
+            }
+        }
     }
 
     #[test]
@@ -4288,7 +4444,12 @@ mod tests {
 
     #[test]
     fn a_group_thumbnail_is_the_group_drawn_alone_and_keeps_the_kept_surfaces() {
-        let (base, below, mut above) = two_layers();
+        let (mut base, below, mut above) = two_layers();
+        // The two original lines only touch. Blend modes need overlapping ink.
+        above.ops[0] = Op::Paint {
+            stroke: line(&mut base, 20.0, 80.0, 20.0, BLUE, true),
+            clip: None,
+        };
         above.blend = Blend::Multiply;
         let grouped = |above: &PaintLayer, shown: bool| {
             let mut document = with_layers(&base, &[below.clone(), above.clone()]);
@@ -4335,7 +4496,7 @@ mod tests {
         let mut expected = Pixmap::new(48, 24);
         DocumentRenderer::new(0).render_scaled(
             &alone,
-            &RenderPlan::new(&alone, Purpose::Display, 0),
+            &RenderPlan::new(&alone, Purpose::Display, 0).without_wobble(),
             0,
             None,
             2,

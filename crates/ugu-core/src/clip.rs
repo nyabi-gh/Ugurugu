@@ -249,7 +249,7 @@ fn each_reference(op: &Op, each: &mut impl FnMut(Reference)) {
         Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
             each(Reference::Mask(*mask));
         }
-        Op::Crop { .. } | Op::Resample { .. } => {}
+        Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {}
         Op::Isolated(section) => {
             for op in &section.ops {
                 each_reference(op, each);
@@ -278,7 +278,9 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
             clip,
             behind,
             pattern,
+            follow,
         } => Op::Fill {
+            follow: *follow,
             pattern: *pattern,
             coverage: mask(coverage),
             color: *color,
@@ -311,7 +313,9 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
                 .collect();
             Op::Isolated(Box::new(section))
         }
-        Op::PlaceImage { .. } | Op::Crop { .. } | Op::Resample { .. } => op.clone(),
+        Op::PlaceImage { .. } | Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {
+            op.clone()
+        }
     }
 }
 

@@ -137,8 +137,18 @@ impl World {
     }
 
     fn apply(&self, ops: &[Op], surface: &mut Surface, frame: u32, wobble: Wobble) {
+        let mut locked = false;
         for op in ops {
+            if locked && matches!(op, Op::Paint { .. } | Op::Fill { .. } | Op::Gradient { .. }) {
+                let mut source = Surface::new(surface.size);
+                self.apply(std::slice::from_ref(op), &mut source, frame, wobble);
+                for (base, ink) in surface.pixels.iter_mut().zip(source.pixels) {
+                    *base = std::array::from_fn(|c| ink[c] * base[3] + base[c] * (1.0 - ink[3]));
+                }
+                continue;
+            }
             match op {
+                Op::AlphaLock(enabled) => locked = *enabled,
                 Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
                     let (rect, color) = &self.strokes[stroke];
                     let shift = if frame % 2 == 1 {
@@ -168,6 +178,7 @@ impl World {
                     clip,
                     behind,
                     pattern,
+                    ..
                 } => {
                     let [r, g, b, a] = color.0.map(|c| f32::from(c) / 255.0);
                     let color = [r * a, g * a, b * a, a];
@@ -608,6 +619,7 @@ fn a_fill_keeps_its_coverage_while_lines_move() {
     let outline = world.stroke([0, 0, 1, 3], BLUE);
     let inside = world.mask([1, 0, 3, 3]);
     let fill = Op::Fill {
+        follow: None,
         pattern: None,
         coverage: inside,
         color: Rgba8([0, 255, 0, 255]),
@@ -696,6 +708,7 @@ fn a_fill_replaces_what_it_covers_and_goes_behind_its_edge() {
     let inside = world.mask([1, 0, 3, 1]);
     let half_green = Rgba8([0, 255, 0, 128]);
     let fill = |antialias| Op::Fill {
+        follow: None,
         pattern: None,
         coverage: inside,
         color: half_green,
