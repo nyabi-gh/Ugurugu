@@ -389,6 +389,36 @@ fn alpha_lock_allows_paint_but_refuses_erasing_deleting_and_moving_pixels() {
 }
 
 #[test]
+fn filled_shapes_only_follow_line_outlines() {
+    use ugu_core::ops::{FillMotion, Op};
+    for (preset_id, expected) in [
+        ("ink-pen", Some(FillMotion::Outline)),
+        ("soft-airbrush", None),
+        ("rough-spray", None),
+    ] {
+        let mut s = session();
+        let layer = s.current_layer();
+        let mut tools = Tools {
+            tool: Tool::Shape,
+            ..Tools::default()
+        };
+        tools.shape.paint = ShapePaint::Both;
+        tools.shape.shape = Shape::Rectangle;
+        tools.plain.pen.preset = *ugu_core::brush::find(preset_id).unwrap();
+        s.begin_shape(&tools, [20.0, 20.0]).unwrap();
+        s.end_shape([80.0, 70.0], Drag::default()).unwrap();
+        let LayerKind::Paint(paint) = &s.document().layer(layer).unwrap().kind else {
+            unreachable!()
+        };
+        let follow = paint.ops.iter().find_map(|op| match op {
+            Op::Fill { follow, .. } => Some(*follow),
+            _ => None,
+        });
+        assert_eq!(follow, Some(expected), "{preset_id}");
+    }
+}
+
+#[test]
 fn a_locked_layer_refuses_drawing_fills_deleting_and_transforms() {
     let mut session = session();
     let tools = Tools::default();

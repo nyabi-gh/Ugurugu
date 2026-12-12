@@ -2446,3 +2446,11 @@ Windows x64에서 `77288a8a`의 작업 트리로 `cargo test --workspace --locke
 [Linux CI](https://github.com/nyabi-gh/Ugurugu/actions/runs/48980161510/job/150650916735)의 `the_symmetry_rulers_strokes_show_as_they_go_and_end_as_the_export_draws_them` 실패를 Ubuntu에서 재현했다. 대칭 획의 좌표는 맞았지만 (35, 65)가 흰색이었다. 아래쪽 두 획은 미리보기의 확정된 구간에 유한하지 않은 경로 좌표가 생겨 끝부분만 보였다.
 
 직선 위에서 원을 자르는 두 경계가 평행해도 반올림 때문에 한쪽 현의 양 끝이 다른 경계의 반대편에 놓일 수 있다. 이때 두 직선의 교점을 구하면 분모가 0이 된다. `stroke::chord_crossing`으로 미리보기와 확정 획 모두 현의 양 끝에서 경계까지의 부호 있는 거리를 보간한다. Windows에서 수정 전 `parallel_chords_keep_the_live_stroke_finite`가 실패했고, 수정 뒤 Ubuntu에서 이 시험과 기존 대칭자 시험이 모두 통과했다.
+
+### 움직이는 채우기의 좌표 변환
+
+Windows 디버그 렌더에서 위치 키로 선화나 채색 레이어를 옮긴 뒤 병합하면 프레임별 그림이 달라졌다. 캔버스를 줄였다 다시 넓히면 사라진 선이 새 채색을 움직였고, 세로로만 늘린 그림에서는 수직선에서 떨어진 채색도 함께 움직였다. 세 조건 모두 수정 전에 재현하고 같은 입력으로 수정 후 통과를 확인했다.
+
+- `moving_fill_merges_fixed_layer_positions`는 선화와 채색을 번갈아 이동해 병합 전후의 각 프레임을 비교한다.
+- `moving_fill_ignores_ink_cropped_away_before_expanding`과 `moving_fill_tracks_only_the_retained_side_of_a_crop`은 선을 전부 또는 일부 잘라 낸 뒤 캔버스를 다시 넓혀 고정 채색과 비교한다. 일부를 남기면 남긴 쪽의 채색만 움직인다.
+- `moving_fill_respects_each_axis_when_resizing`은 가로 또는 세로만 확대해 다른 축으로 떨어진 채색이 고정되는지 확인한다. `moving_fill_ignores_collapsed_ink`는 가로 폭이 사라진 획을 확인한다.

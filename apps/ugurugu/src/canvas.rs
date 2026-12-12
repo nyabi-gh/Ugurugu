@@ -848,6 +848,8 @@ impl Canvas {
             self.tab.split = None;
             self.spare_coverage.clear();
             self.fit();
+        } else if let Some((_, split)) = self.tab.split.as_mut() {
+            split.set_alpha_locked(self.tab.session.document().alpha_locked(split.layer));
         }
         self.follow_transform(key);
         result
@@ -2752,6 +2754,36 @@ mod tests {
         let revision = canvas.session().revision();
         assert!(canvas.cut().is_some());
         assert_ne!(canvas.session().revision(), revision);
+    }
+
+    #[test]
+    fn alpha_lock_applies_to_live_stroke_before_the_next_split_arrives() {
+        let (to_test, renders) = std::sync::mpsc::channel();
+        let mut doc = Document::new([120, 80]);
+        doc.background = ugu_core::ops::Rgba8([0; 4]);
+        let mut canvas = super::Canvas::new(doc, move |rendered| {
+            let _ = to_test.send(rendered);
+        });
+        canvas.set_area([0, 0, 120, 80]);
+        settle(&mut canvas, &renders);
+        let at = |canvas: &super::Canvas, p| {
+            let [x, y] = canvas.to_client(p);
+            press(x, y)
+        };
+        let (a, b) = (at(&canvas, [15.0, 40.0]), at(&canvas, [35.0, 40.0]));
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, a));
+        canvas.apply(CanvasInput::End(b));
+        settle(&mut canvas, &renders);
+
+        // Lock alpha and immediately paint on empty pixels without waiting for a new split.
+        canvas.edit(|s| s.set_alpha_lock(true)).unwrap();
+        canvas.tools_mut().color = ugu_core::ops::Rgba8([0, 200, 0, 255]);
+        let (c, d) = (at(&canvas, [70.0, 40.0]), at(&canvas, [100.0, 40.0]));
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, c));
+        canvas.apply(CanvasInput::Extend(d));
+        canvas.take_upload();
+        assert_eq!(canvas.display().sample(85, 40).a, 0);
+        canvas.apply(CanvasInput::End(d));
     }
 
     #[test]

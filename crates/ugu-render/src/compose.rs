@@ -180,6 +180,10 @@ struct EditedOutline {
 }
 
 impl Split {
+    pub fn set_alpha_locked(&mut self, locked: bool) {
+        self.alpha_locked = locked;
+    }
+
     /// Whether the edited layer has an outline, so changes to it are shown
     /// through `refresh_outline`, once per frame as it is costly.
     pub fn has_outline(&self) -> bool {
@@ -3508,6 +3512,86 @@ mod tests {
                     .eq(full.data_as_u8_slice().iter().skip(3).step_by(4))
             );
             previous = full;
+        }
+    }
+
+    #[test]
+    fn alpha_lock_antialiased_fill_fringe_matches_between_split_and_full_render() {
+        for behind in [false, true] {
+            let mut doc = Document::new([120, 80]);
+            doc.background = Rgba8([0; 4]);
+            doc.wobble = Wobble::classic(0.);
+            let layer = LayerId(1);
+            let mut history = History::new(doc, false);
+            let mask = ugu_core::ops::MaskId(1);
+            let area =
+                Selection::of_shape(&Shape::Rectangle([40., 25.], [80., 55.]), [120, 80]).unwrap();
+            let mut base = stroke([10., 40.], [110., 40.], [180, 180, 180, 150], 1);
+            base.width = 24.;
+            history
+                .edit("Base", |doc| {
+                    let mut changes = command::draw(doc, layer, base, false, None);
+                    changes.push(Change::InsertOp {
+                        layer,
+                        index: 1,
+                        op: ugu_core::ops::Op::AlphaLock(true),
+                    });
+                    changes.push(Change::InsertMask(mask, area.mask().clone()));
+                    changes
+                })
+                .unwrap();
+            let (mut split, before) = split(&history, layer, 0);
+            let mut red = stroke([10., 40.], [110., 40.], [255, 0, 0, 255], 2);
+            red.width = 30.;
+            split
+                .stamp(
+                    &mut Stamp::default(),
+                    &red,
+                    false,
+                    Wobble::classic(0.),
+                    history.document().frames,
+                    None,
+                    &history.document().store.assets,
+                )
+                .unwrap();
+            history
+                .edit("Red", |doc| command::draw(doc, layer, red, false, None))
+                .unwrap();
+            let blue = Rgba8([0, 0, 255, 255]);
+            split
+                .stamp_fill(area.mask(), None, true, blue.0, behind, None)
+                .unwrap();
+            history
+                .edit("Fill", |doc| {
+                    command::fill(doc, layer, mask, blue, true, None, behind, None)
+                })
+                .unwrap();
+            let doc = history.document();
+            let mut shown = canvas(doc);
+            composite(&split, &[], whole(doc), &mut shown);
+            let full = render(doc, 0);
+            let mut renderer = DocumentRenderer::new(2);
+            renderer.set_surface_budget(0);
+            let mut streamed = canvas(doc);
+            renderer.render(doc, 0, Purpose::Export, &mut streamed);
+            let fringe_pixel = full.sample(39, 40);
+            assert!(
+                fringe_pixel.a > 100 && fringe_pixel.b == fringe_pixel.a && fringe_pixel.r == 0,
+                "behind={behind}: expected blue fringe, got {fringe_pixel:?}"
+            );
+            assert!(
+                max_difference(&full, &shown) <= 2,
+                "behind={behind}: split differs by {}",
+                max_difference(&full, &shown)
+            );
+            assert_eq!(max_difference(&full, &streamed), 0);
+            assert!(
+                before.data_as_u8_slice().iter().skip(3).step_by(4).eq(full
+                    .data_as_u8_slice()
+                    .iter()
+                    .skip(3)
+                    .step_by(4))
+            );
         }
     }
 

@@ -507,8 +507,10 @@ impl Session {
             points: std::sync::Arc::from(live.points.as_slice()),
             ..live.template.clone()
         });
-        let follow =
-            (stroke.is_some() && !self.pixel_mode()).then_some(ugu_core::ops::FillMotion::Outline);
+        let follow = stroke
+            .as_ref()
+            .is_some_and(|s| s.brush.engine == store::BrushEngine::Line && !self.pixel_mode())
+            .then_some(ugu_core::ops::FillMotion::Outline);
         let outcome = self.with_cel(|session| {
             session.history_mut()?.group("Draw", |group| {
                 let clip = match &live.clip {
