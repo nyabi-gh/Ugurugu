@@ -411,7 +411,7 @@ fn filled_shapes_only_follow_line_outlines() {
             unreachable!()
         };
         let follow = paint.ops.iter().find_map(|op| match op {
-            Op::Fill { follow, .. } => Some(*follow),
+            Op::Fill { follow, .. } => Some(follow.clone()),
             _ => None,
         });
         assert_eq!(follow, Some(expected), "{preset_id}");

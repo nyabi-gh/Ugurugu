@@ -1805,7 +1805,11 @@ fn op_bounds(
             } => {
                 if matches!(
                     follow,
-                    Some(ugu_core::ops::FillMotion::Marked | ugu_core::ops::FillMotion::Visible)
+                    Some(
+                        ugu_core::ops::FillMotion::Marked
+                            | ugu_core::ops::FillMotion::Visible
+                            | ugu_core::ops::FillMotion::Sources { .. }
+                    )
                 ) {
                     out.push([0., 0., f64::from(size[0]), f64::from(size[1])]);
                     continue;
@@ -2252,7 +2256,7 @@ fn collect<'a>(
                 };
                 let moving = match (ink, follow) {
                     (Some(ink), Some(kind)) => {
-                        ink.coverage(document, ops, index, *kind, coverage, *size)
+                        ink.coverage(document, ops, index, kind, coverage, *size)
                     }
                     _ => None,
                 };
@@ -3221,6 +3225,193 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[ignore = "manual playback benchmark"]
+    fn bench_moving_fills() {
+        use ugu_core::selection::{Selection, Shape};
+        let mut doc = Document::new([768, 576]);
+        doc.wobble = Wobble::classic(6.);
+        let mut fills = Vec::new();
+        for i in 0..48 {
+            let x = (i % 8) as f32 * 96. + 12.;
+            let y = (i / 8) as f32 * 96. + 12.;
+            for (j, (dx, dy, w)) in [
+                (0., 0., 72.),
+                (12., 12., 12.),
+                (42., 12., 12.),
+                (24., 42., 16.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = box_stroke(
+                    &mut doc,
+                    [x + dx, y + dy, x + dx + w, y + dy + w],
+                    4.,
+                    [0, 0, 0, 255],
+                    u64::from(i) * 4 + j as u64,
+                );
+                paint_layer(&mut doc).ops.push(paint(id));
+            }
+            let mask = MaskId(i + 1);
+            let area = Selection::of_shape(
+                &Shape::Rectangle([x, y].map(f64::from), [x + 72., y + 72.].map(f64::from)),
+                doc.canvas,
+            )
+            .unwrap();
+            doc.store.masks.insert(mask, area.mask().clone());
+            fills.push(Op::Fill {
+                coverage: mask,
+                follow: Some(ugu_core::ops::FillMotion::Current),
+                antialias: false,
+                color: Rgba8(BLUE),
+                clip: None,
+                pattern: None,
+                behind: true,
+            });
+        }
+        paint_layer(&mut doc).ops.extend(fills);
+        let mut renderer = DocumentRenderer::new(8);
+        let mut out = Pixmap::new(768, 576);
+        let mut times = Vec::new();
+        for run in 0..6 {
+            let start = std::time::Instant::now();
+            for frame in 0..12 {
+                renderer.render(&doc, frame, Purpose::Display, &mut out);
+            }
+            if run > 0 {
+                times.push(start.elapsed().as_secs_f64() * 1000. / 12.);
+            }
+        }
+        let hash = out
+            .data_as_u8_slice()
+            .iter()
+            .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(*b)));
+        println!("ms/frame {times:?} hash {hash:x}");
+    }
+
+    #[test]
+    fn moving_fill_tracks_only_remaining_parts_of_selected_ink() {
+        use ugu_core::ops::{Affine, Sampling};
+        use ugu_core::selection::{Selection, Shape};
+        for keep in [None, Some(false), Some(true)] {
+            let mut history = visible_fill_with_ink();
+            history
+                .edit("Select left edge", |doc| {
+                    let mask = MaskId(2);
+                    let area =
+                        Selection::of_shape(&Shape::Rectangle([10., 5.], [26., 75.]), doc.canvas)
+                            .unwrap();
+                    let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                        mask,
+                        area.mask().clone(),
+                    )];
+                    changes.extend(match keep {
+                        None => ugu_core::command::clear_selection(doc, LayerId(2), mask),
+                        Some(copy) => ugu_core::command::transform_selection(
+                            doc,
+                            LayerId(2),
+                            mask,
+                            Affine::translation(14., 0.),
+                            Sampling::Nearest,
+                            copy,
+                        ),
+                    });
+                    changes
+                })
+                .unwrap();
+            for (x, moves) in [
+                (20., keep == Some(true)),
+                (34., keep.is_some()),
+                (80., true),
+            ] {
+                let mut trial = ugu_core::history::History::new(history.document().clone(), false);
+                fill_box(&mut trial, [x, 28.], [x + 9., 52.]);
+                let doc = trial.document();
+                let fixed = with_static_fill(doc);
+                let changed = (0..6).any(|frame| {
+                    max_difference(&render(doc, frame, 0), &render(&fixed, frame, 0)) > 0
+                });
+                assert_eq!(changed, moves, "keep={keep:?} x={x}");
+            }
+        }
+    }
+
+    #[test]
+    fn moving_fill_stays_local_at_a_gap_and_ignores_stamps() {
+        for preset in ["ink-pen", "soft-airbrush", "pixel-spray"] {
+            let mut doc = visible_fill_with_ink().document().clone();
+            let line = doc.store.strokes.get_mut(&StrokeId(1)).unwrap();
+            line.width = 1.;
+            line.points = line.points[..61].into();
+            line.brush = ugu_core::brush::find(preset).unwrap().brush;
+            let mut history = ugu_core::history::History::new(doc, false);
+            fill_box(&mut history, [20., 15.], [80., 65.]);
+            let doc = history.document();
+            let fixed = with_static_fill(doc);
+            let mut changed = false;
+            for frame in 0..6 {
+                let actual = render(doc, frame, 0);
+                let still = render(&fixed, frame, 0);
+                changed |= max_difference(&actual, &still) > 0;
+                for x in 0..35 {
+                    assert_eq!(at(&actual, x, 40), at(&still, x, 40), "gap at {x}");
+                }
+                let mut export = Pixmap::new(100, 80);
+                DocumentRenderer::new(8).render(doc, frame, Purpose::Export, &mut export);
+                assert_eq!(max_difference(&actual, &export), 0);
+            }
+            assert_eq!(changed, preset == "ink-pen", "{preset}");
+        }
+    }
+
+    #[test]
+    fn moving_fill_far_from_the_origin_still_follows_ink() {
+        let mut doc = visible_fill_with_ink().document().clone();
+        let small = box_stroke(&mut doc, [70., 40., 90., 60.], 4., [0, 0, 0, 255], 33);
+        let LayerKind::Paint(layer) = &mut doc.layers[1].kind else {
+            unreachable!()
+        };
+        layer.ops = vec![paint(small)];
+        let mut history = ugu_core::history::History::new(doc, false);
+        fill_box(&mut history, [70., 40.], [90., 60.]);
+        let doc = history.document();
+        let fixed = with_static_fill(doc);
+        assert!(
+            (0..6)
+                .any(|frame| max_difference(&render(doc, frame, 0), &render(&fixed, frame, 0)) > 0)
+        );
+    }
+
+    #[test]
+    fn moving_fill_ignores_erased_ink() {
+        let mut history = visible_fill_with_ink();
+        history
+            .edit("Erase", |doc| {
+                let mut eraser = doc.store.strokes.get(&StrokeId(1)).unwrap().clone();
+                eraser.width = 24.;
+                ugu_core::command::draw(doc, LayerId(2), eraser, true, None)
+            })
+            .unwrap();
+        fill_box(&mut history, [20., 15.], [80., 65.]);
+        assert_fill_stays_fixed(history.document());
+    }
+
+    #[test]
+    fn moving_fill_ignores_later_ink_on_another_layer() {
+        let mut history = visible_fill_with_ink();
+        fill_box(&mut history, [30., 25.], [70., 55.]);
+        history
+            .edit("Ink", |doc| {
+                let mut line = doc.store.strokes.get(&StrokeId(1)).unwrap().clone();
+                line.seed = 77;
+                line.width = 22.;
+                ugu_core::command::draw(doc, LayerId(2), line, false, None)
+            })
+            .unwrap();
+        assert_fill_stays_fixed(history.document());
     }
 
     fn visible_fill_with_ink() -> ugu_core::history::History {

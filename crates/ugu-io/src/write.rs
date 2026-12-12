@@ -651,7 +651,11 @@ fn op(op: &Op) -> OpDto {
             pattern: tile,
             follow,
         } => OpDto::Fill {
-            follow: follow.map(|kind| match kind {
+            follow: follow.as_ref().map(|kind| match kind {
+                ugu_core::ops::FillMotion::Sources { marked, seeds } => FillMotionDto::Sources {
+                    marked: *marked,
+                    seeds: seeds.to_vec(),
+                },
                 ugu_core::ops::FillMotion::Outline => FillMotionDto::Outline,
                 ugu_core::ops::FillMotion::Current => FillMotionDto::Current,
                 ugu_core::ops::FillMotion::Marked => FillMotionDto::Marked,

@@ -191,13 +191,18 @@ impl Wobble {
 }
 
 /// The ink that moves a fill boundary during playback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FillMotion {
     /// The outline stored directly after a shape's fill.
     Outline,
     Current,
     Marked,
     Visible,
+    /// Motion seeds survive stroke id remapping on merge and paste.
+    Sources {
+        marked: bool,
+        seeds: std::sync::Arc<[u64]>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

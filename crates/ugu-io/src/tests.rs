@@ -1055,6 +1055,10 @@ fn moving_fills_keep_their_reference_mode_and_old_fills_stay_fixed() {
         Some(Current),
         Some(Visible),
         Some(Marked),
+        Some(Sources {
+            marked: true,
+            seeds: [1, u64::MAX].into(),
+        }),
     ] {
         let mut doc = sample_as_saved();
         let LayerKind::Paint(base) = &mut doc.layers[0].kind else {
@@ -1062,7 +1066,7 @@ fn moving_fills_keep_their_reference_mode_and_old_fills_stay_fixed() {
         };
         for op in &mut base.ops {
             if let Op::Fill { follow, .. } = op {
-                *follow = mode;
+                *follow = mode.clone();
             }
         }
         let bytes = written(&doc);

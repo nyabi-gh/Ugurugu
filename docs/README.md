@@ -4,7 +4,7 @@
 
 ## 지금 상태
 
-- [3.8.5 개발판 변경 사항](../release-notes/3.8.5.en.md) · [파일 형식과 호환성](rust/adr-operations-and-format.md) · [Windows 자동 시험 결과](rust/evidence.md#159-개발판의-재생과-채색-2026-12-12)
+- [3.9.0 개발판 변경 사항](../release-notes/3.9.0.en.md) · [파일 형식과 호환성](rust/adr-operations-and-format.md) · [Windows 자동 시험 결과](rust/evidence.md#160-채색-추적과-재생-비용-2026-12-13)
 
 - Ugurugu 3(Rust, `apps/`, `crates/`)은 3.0.0(2026-10-13)부터 Windows판을 냈고, 3.6.3(2026-11-17)부터 macOS(Apple Silicon)·Linux(x64)판도 함께 낸다. 판마다 바뀐 것은 `release-notes/`와 GitHub 릴리스에 있다. 열린 일은 [backlog.md](rust/backlog.md)에 있고, macOS·Linux의 남은 일은 그 3절에 있다.
 - 2.2.13(C++)과 웹판은 더 고치거나 내지 않는다. 그 소스는 2026-10-13에 저장소에서 지웠고 `v2.2.13` 태그에 있다. 문서의 C++ 경로는 따로 적지 않으면 그 태그 기준이다. `.ugu` fixture 생성기(`tools/FixtureGenerator.cpp`)는 `051a15e^`에 있다.

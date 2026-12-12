@@ -25,7 +25,7 @@ pub(super) struct Ink<'a> {
 pub(super) fn reads_other_layers(ops: &[Op]) -> bool {
     ops.iter().any(|op| match op {
         Op::Fill {
-            follow: Some(FillMotion::Marked | FillMotion::Visible),
+            follow: Some(FillMotion::Marked | FillMotion::Visible | FillMotion::Sources { .. }),
             ..
         } => true,
         Op::Isolated(section) => reads_other_layers(&section.ops),
@@ -48,11 +48,11 @@ impl Ink<'_> {
         doc: &Document,
         ops: &[Op],
         index: usize,
-        kind: FillMotion,
+        kind: &FillMotion,
         mask: &Mask,
         size: [u32; 2],
     ) -> Option<Option<Selection>> {
-        if kind == FillMotion::Outline {
+        if *kind == FillMotion::Outline {
             let Op::Paint { stroke, .. } = ops.get(index + 1)? else {
                 return None;
             };
@@ -67,7 +67,10 @@ impl Ink<'_> {
         }
 
         let outline = mask.outline();
-        let mut field = Field::default();
+        let mut field = Field {
+            bounds: mask.bounds.map(f64::from),
+            ..Field::default()
+        };
         // Only index cells touched by the boundary, even for highly scaled layers.
         for corners in &outline {
             for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
@@ -80,7 +83,7 @@ impl Ink<'_> {
                 }
             }
         }
-        if kind == FillMotion::Current {
+        if *kind == FillMotion::Current {
             // Only operations before this fill can affect its local mask.
             let initial = if std::ptr::eq(ops.as_ptr(), self.paint.ops.as_ptr()) {
                 self.paint.initial_size
@@ -98,7 +101,14 @@ impl Ink<'_> {
             );
             self.lines(doc, &trace, Affine::IDENTITY, &mut field);
         } else {
-            let mut own = Trace::default();
+            let sources = match kind {
+                FillMotion::Sources { seeds, .. } => Some(seeds.as_ref()),
+                _ => None,
+            };
+            let mut own = Trace {
+                sources,
+                ..Trace::default()
+            };
             own.collect(
                 doc,
                 &self.paint.ops,
@@ -130,13 +140,20 @@ impl Ink<'_> {
                 .2
                 .inverse()?;
             for (paint, marked, transform) in layers.by_ref() {
-                if kind == FillMotion::Marked && !marked {
+                if matches!(
+                    kind,
+                    FillMotion::Marked | FillMotion::Sources { marked: true, .. }
+                ) && !marked
+                {
                     continue;
                 }
                 if std::ptr::eq(paint, self.paint) {
                     self.lines(doc, &own, final_to_fill, &mut field);
                 } else {
-                    let mut other = Trace::default();
+                    let mut other = Trace {
+                        sources,
+                        ..Trace::default()
+                    };
                     other.collect(
                         doc,
                         &paint.ops,
@@ -189,47 +206,156 @@ impl Ink<'_> {
         }
         // Visit ink in paint order to keep the same tie break at crossings.
         for &(stroke, clip, wobble, space) in trace.lines.iter().rev() {
-            let transform = space.map.then(base);
-            let Some(inverse) = transform.inverse() else {
-                continue;
-            };
             let pen = Pen::new(stroke, wobble, doc.frames);
+            let transform = space.map.then(base);
+            if !space.may_move && !field.near(stroke::bounds(&stroke.points, &pen), transform) {
+                continue;
+            }
             let samples = self.samples(stroke, &pen);
-            let mut moved = stroke::Moved::new(&samples, &pen, self.frame);
+            let moved = stroke::displaced(&samples, &pen, self.frame);
+            let shown = stroke::shown(&samples, &pen, self.frame);
             let radius = f64::from(stroke.width) * 0.5;
-            let [a, b, _, d, e, _] = transform.0;
-            let reach = [a.hypot(b), d.hypot(e)].map(|scale| radius * scale + 1.);
-            let brush = field.brushes.len();
-            field.brushes.push(BrushSpace {
-                inverse,
-                radius,
-                cut: space.cut.map(|i| first + i),
-            });
-            let mut previous = None;
-            for (i, sample) in samples.iter().enumerate() {
-                let [x, y] = sample.position;
-                let displaced = moved.at(i);
-                if clip.is_some_and(|cut| !cut.contains(x.floor() as i32, y.floor() as i32)) {
-                    previous = None;
+            let mut parts = vec![(space.map, 0..samples.len())];
+            let mut edit = space.edit;
+            while let Some(id) = edit {
+                let action = &trace.edits[id];
+                parts = action.apply(doc, &samples, parts);
+                edit = action.next;
+            }
+            for (map, range) in parts {
+                let transform = map.then(base);
+                let Some(inverse) = transform.inverse() else {
                     continue;
+                };
+                let [a, b, _, d, e, _] = transform.0;
+                let reach = [a.hypot(b), d.hypot(e)].map(|scale| radius * scale + 1.);
+                let brush = field.brushes.len();
+                field.brushes.push(BrushSpace {
+                    inverse,
+                    radius,
+                    cut: space.cut.map(|i| first + i),
+                });
+                let mut previous = None;
+                for i in range {
+                    let position = samples[i].position;
+                    if clip.is_some_and(|cut| !contains(cut, position)) {
+                        previous = None;
+                        continue;
+                    }
+                    let p = transform.apply(position);
+                    let to = transform.apply(moved[i]);
+                    if let Some((start, shifted)) = previous
+                        && shown.as_ref().is_none_or(|visible| visible[i - 1])
+                    {
+                        field.add(
+                            Segment {
+                                start,
+                                end: p,
+                                shifted,
+                                to,
+                                brush,
+                            },
+                            reach,
+                        );
+                    }
+                    previous = Some((p, to));
                 }
-                let p = transform.apply(sample.position);
-                let to = transform.apply(displaced);
-                if let Some((start, shifted)) = previous {
-                    field.add(
-                        Segment {
-                            start,
-                            end: p,
-                            shifted,
-                            to,
-                            brush,
-                        },
-                        reach,
-                    );
-                }
-                previous = Some((p, to));
             }
         }
+    }
+}
+
+fn contains(mask: &Mask, [x, y]: Point) -> bool {
+    mask.contains(x.floor() as i32, y.floor() as i32)
+}
+
+type Part = (Affine, std::ops::Range<usize>);
+
+enum Action<'a> {
+    Clear(&'a Mask),
+    Move(&'a Mask, Affine, bool),
+    Erase(
+        &'a Stroke,
+        Option<&'a Mask>,
+        std::cell::OnceCell<crate::tile::TiledSurface>,
+    ),
+}
+
+struct Edit<'a> {
+    action: Action<'a>,
+    local: Affine,
+    size: [u32; 2],
+    next: Option<usize>,
+}
+
+impl Edit<'_> {
+    // Split at selection edges so a moved fragment never draws a virtual
+    // segment back to the part left behind. Keep original sample indices
+    // for motion, even when an earlier edit has removed the start.
+    fn apply(&self, doc: &Document, samples: &[stroke::Sample], parts: Vec<Part>) -> Vec<Part> {
+        let mut out = Vec::new();
+        for (map, range) in parts {
+            let local = map.then(self.local);
+            let selected = |i: usize| {
+                let p = local.apply(samples[i].position);
+                match &self.action {
+                    Action::Clear(mask) | Action::Move(mask, ..) => contains(mask, p),
+                    Action::Erase(stroke, clip, cache) => {
+                        let [x, y] = p;
+                        let [w, h] = self.size;
+                        if x < 0. || y < 0. || x >= f64::from(w) || y >= f64::from(h) {
+                            return false;
+                        }
+                        let pixels = cache.get_or_init(|| {
+                            let mut surface = crate::tile::TiledSurface::new(self.size, 128);
+                            let mut eraser = (*stroke).clone();
+                            eraser.pattern = None;
+                            let pen = Pen::new(&eraser, Wobble::classic(0.), doc.frames);
+                            crate::compose::Stamp::default().apply_stroke(
+                                &mut surface,
+                                &eraser,
+                                false,
+                                false,
+                                &pen,
+                                0,
+                                *clip,
+                                [0, 0, w, h],
+                                1,
+                                &doc.store.assets,
+                            );
+                            surface
+                        });
+                        pixels.pixel(x as u32, y as u32)[3] == 255
+                    }
+                }
+            };
+            let copy = matches!(self.action, Action::Move(_, _, true));
+            if copy {
+                out.push((map, range.clone()));
+            }
+            let mut start = range.start;
+            while start < range.end {
+                let inside = selected(start);
+                let mut end = start + 1;
+                while end < range.end && selected(end) == inside {
+                    end += 1;
+                }
+                if inside {
+                    if let Action::Move(_, change, _) = self.action {
+                        out.push((map.then(change), start..end));
+                    }
+                } else if !copy {
+                    out.push((map, start..end));
+                }
+                start = end;
+            }
+        }
+        if matches!(self.action, Action::Move(_, _, true)) {
+            // Repeated copy commands can place the same fragment on top of itself.
+            let mut seen = std::collections::HashSet::new();
+            out.retain(|(map, range)| seen.insert((map.0.map(f64::to_bits), range.clone())));
+        }
+        out
     }
 }
 
@@ -237,6 +363,8 @@ impl Ink<'_> {
 // inherit the enclosing space but their own moves stay inside the section.
 #[derive(Clone, Copy)]
 struct Space {
+    edit: Option<usize>,
+    may_move: bool,
     map: Affine,
     cut: Option<usize>,
 }
@@ -246,6 +374,8 @@ impl Default for Space {
         Self {
             map: Affine::IDENTITY,
             cut: None,
+            edit: None,
+            may_move: false,
         }
     }
 }
@@ -258,6 +388,8 @@ struct Cut {
 
 #[derive(Default)]
 struct Trace<'a> {
+    edits: Vec<Edit<'a>>,
+    sources: Option<&'a [u64]>,
     lines: Vec<(&'a Stroke, Option<&'a Mask>, Wobble, Space)>,
     cuts: Vec<Cut>,
     target: Option<Affine>,
@@ -314,6 +446,48 @@ impl<'a> Trace<'a> {
                     space.map = transform.then(space.map);
                     self.limit(&mut space, size);
                 }
+                Op::ClearSelection { mask } | Op::TransformSelection { mask, .. } => {
+                    if let Some(mask) = doc.store.masks.get(mask)
+                        && let Some(local) = space.map.inverse()
+                    {
+                        let action = if let Op::TransformSelection {
+                            transform,
+                            keep_source,
+                            ..
+                        } = op
+                        {
+                            space.may_move = true;
+                            Action::Move(mask, local.then(*transform).then(space.map), *keep_source)
+                        } else {
+                            Action::Clear(mask)
+                        };
+                        self.edits.push(Edit {
+                            action,
+                            local,
+                            size,
+                            next: space.edit,
+                        });
+                        space.edit = Some(self.edits.len() - 1);
+                    }
+                }
+                Op::Erase { stroke, clip } => {
+                    if let Some(stroke) = doc.store.strokes.get(stroke)
+                        && let Some(local) = space.map.inverse()
+                    {
+                        let action = Action::Erase(
+                            stroke,
+                            clip.and_then(|id| doc.store.masks.get(&id)),
+                            Default::default(),
+                        );
+                        self.edits.push(Edit {
+                            action,
+                            local,
+                            size,
+                            next: space.edit,
+                        });
+                        space.edit = Some(self.edits.len() - 1);
+                    }
+                }
                 Op::Isolated(section) => {
                     self.collect(
                         doc,
@@ -328,7 +502,10 @@ impl<'a> Trace<'a> {
                 Op::Paint { stroke, clip } if position.is_none_or(|at| i < at) => {
                     if let Some(line) = doc.store.strokes.get(stroke)
                         && line.brush.engine == BrushEngine::Line
-                        && line.color.0[3] != 0
+                        && stroke::line_alpha(line) != 0
+                        && self
+                            .sources
+                            .is_none_or(|seeds| seeds.binary_search(&line.seed).is_ok())
                     {
                         self.lines.push((
                             line,
@@ -391,6 +568,7 @@ struct Segment {
 
 #[derive(Default)]
 struct Field {
+    bounds: [f64; 4],
     cells: HashMap<[i32; 2], Vec<usize>>,
     lines: Vec<Segment>,
     brushes: Vec<BrushSpace>,
@@ -403,6 +581,16 @@ fn cell(p: Point) -> [i32; 2] {
 }
 
 impl Field {
+    fn near(&self, [x, y, u, v]: [f64; 4], map: Affine) -> bool {
+        let [left, top, width, height] = self.bounds;
+        let [right, bottom] = [left + width, top + height];
+        let corners = [[x, y], [x, v], [u, y], [u, v]].map(|p| map.apply(p));
+        !(corners.iter().all(|p| p[0] < left - 1.)
+            || corners.iter().all(|p| p[0] > right + 1.)
+            || corners.iter().all(|p| p[1] < top - 1.)
+            || corners.iter().all(|p| p[1] > bottom + 1.))
+    }
+
     fn add(&mut self, line: Segment, reach: Point) {
         let [x0, y0] = cell(std::array::from_fn(|i| {
             line.start[i].min(line.end[i]) - reach[i]

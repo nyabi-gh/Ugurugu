@@ -64,6 +64,35 @@ pub fn draw(
     ]
 }
 
+fn collect_sources(doc: &Document, layers: &[Layer], marked: bool, seeds: &mut Vec<u64>) {
+    fn ink(doc: &Document, ops: &[Op], seeds: &mut Vec<u64>) {
+        for op in ops {
+            match op {
+                Op::Paint { stroke, .. } => {
+                    if let Some(line) = doc.store.strokes.get(stroke)
+                        && line.brush.engine == crate::store::BrushEngine::Line
+                        && line.color.0[3] != 0
+                    {
+                        seeds.push(line.seed);
+                    }
+                }
+                Op::Isolated(section) => ink(doc, &section.ops, seeds),
+                _ => {}
+            }
+        }
+    }
+    for layer in layers
+        .iter()
+        .filter(|layer| layer.visible && layer.opacity() > 0.)
+    {
+        match &layer.kind {
+            LayerKind::Group(group) => collect_sources(doc, &group.children, marked, seeds),
+            LayerKind::Paint(paint) if !marked || layer.reference => ink(doc, &paint.ops, seeds),
+            _ => {}
+        }
+    }
+}
+
 /// Fills `coverage`, a stored mask, with `color` on top of `layer`'s
 /// operations, behind what is there when `behind`, only the pixels
 /// `pattern` paints when there is one.
@@ -96,6 +125,21 @@ pub fn fill_with_motion(
     follow: Option<crate::ops::FillMotion>,
 ) -> Vec<Change> {
     let index = top_of(document, layer);
+    use ops::FillMotion;
+    let follow = match follow {
+        Some(mode @ (FillMotion::Visible | FillMotion::Marked)) => {
+            let marked = mode == FillMotion::Marked;
+            let mut seeds = Vec::new();
+            collect_sources(document, &document.layers, marked, &mut seeds);
+            seeds.sort_unstable();
+            seeds.dedup();
+            (!seeds.is_empty()).then(|| FillMotion::Sources {
+                marked,
+                seeds: seeds.into(),
+            })
+        }
+        other => other,
+    };
     let op = Op::Fill {
         follow,
         pattern,

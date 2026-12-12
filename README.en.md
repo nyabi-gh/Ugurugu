@@ -48,7 +48,7 @@ All three tell you by themselves when a new version is out.
 
 Search Help (F1 by default) for topics, commands and your current shortcuts.
 
-**In the development build** · Stop playback to see the original lines on the current frame. PNG and JPEG use this view. GIF and animated WebP keep the wobble. To recolor a drawing and keep its soft edges, turn on **Lock transparent pixels** in the Layers panel. See [changes and file compatibility](release-notes/3.8.5.en.md).
+**In the development build** · Stop playback to see the original lines on the current frame. PNG and JPEG use this view. GIF and animated WebP keep the wobble. To recolor a drawing and keep its soft edges, turn on **Lock transparent pixels** in the Layers panel. See [changes and file compatibility](release-notes/3.9.0.en.md).
 
 ## What you can do
 

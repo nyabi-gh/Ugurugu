@@ -355,13 +355,14 @@ pub enum SamplingDto {
     Smooth,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FillMotionDto {
     Outline,
     Current,
     Marked,
     Visible,
+    Sources { marked: bool, seeds: Vec<u64> },
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

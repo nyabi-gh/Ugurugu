@@ -388,7 +388,12 @@ fn moves(ops: &[Op], store: &Store, document: Wobble, wobble: Wobble) -> bool {
             })
         }
         Op::Fill {
-            follow: Some(ugu_core::ops::FillMotion::Marked | ugu_core::ops::FillMotion::Visible),
+            follow:
+                Some(
+                    ugu_core::ops::FillMotion::Marked
+                    | ugu_core::ops::FillMotion::Visible
+                    | ugu_core::ops::FillMotion::Sources { .. },
+                ),
             ..
         } => true,
         Op::Isolated(section) => moves(

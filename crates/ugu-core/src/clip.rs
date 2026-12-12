@@ -280,7 +280,7 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
             pattern,
             follow,
         } => Op::Fill {
-            follow: *follow,
+            follow: follow.clone(),
             pattern: *pattern,
             coverage: mask(coverage),
             color: *color,

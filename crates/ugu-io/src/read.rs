@@ -826,7 +826,16 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
             pattern: tile,
             follow,
         } => Op::Fill {
-            follow: follow.map(|kind| match kind {
+            follow: follow.as_ref().map(|kind| match kind {
+                FillMotionDto::Sources { marked, seeds } => {
+                    let mut sorted = seeds.clone();
+                    sorted.sort_unstable();
+                    sorted.dedup();
+                    ugu_core::ops::FillMotion::Sources {
+                        marked: *marked,
+                        seeds: sorted.into(),
+                    }
+                }
                 FillMotionDto::Outline => ugu_core::ops::FillMotion::Outline,
                 FillMotionDto::Current => ugu_core::ops::FillMotion::Current,
                 FillMotionDto::Marked => ugu_core::ops::FillMotion::Marked,
