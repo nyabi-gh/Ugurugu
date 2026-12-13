@@ -250,7 +250,7 @@ fn between(from: &Stop, to: &Stop, at: u32) -> [u32; 4] {
     if to.at == from.at {
         return b;
     }
-    let weight = i64::from((at - from.at) * UNIT / (to.at - from.at));
+    let weight = (u64::from(at - from.at) * u64::from(UNIT) / u64::from(to.at - from.at)) as i64;
     std::array::from_fn(|channel| {
         let (a, b) = (i64::from(a[channel]), i64::from(b[channel]));
         (a + ((b - a) * weight + i64::from(UNIT / 2)).div_euclid(i64::from(UNIT))) as u32
@@ -931,5 +931,15 @@ mod tests {
         assert_eq!(sin_cos(0), (0, 65_536));
         assert_eq!(sin_cos(90), (65_536, 0));
         assert_eq!(sin_cos(-30), (-32_768, 56_756));
+    }
+
+    #[test]
+    fn per_segment_full_span_does_not_overflow() {
+        let full = gradient(&BLACK_WHITE);
+        let bands = full.bands(Quantize::PerSegment(1));
+        assert_eq!(bands, vec![[0, 0, 0, 255 * 255], [255 * 255; 4]]);
+        let kernel = map(full, Quantize::PerSegment(1), Dither::None);
+        assert_eq!(kernel.apply(0, 0, [60, 60, 60, 255]), [0, 0, 0, 255]);
+        assert_eq!(kernel.apply(0, 0, [200, 200, 200, 255]), [255; 4]);
     }
 }

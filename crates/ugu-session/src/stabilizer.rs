@@ -26,14 +26,24 @@ pub struct Stabilizer {
 impl Stabilizer {
     /// Starts a stroke at `position`.
     pub fn new(strength: f32, position: [f64; 2], time: f64) -> Self {
+        let strength = if strength.is_finite() {
+            f64::from(strength).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let position = if position.iter().all(|v| v.is_finite()) {
+            position
+        } else {
+            [0.0; 2]
+        };
         Self {
-            stage_seconds: MAX_STAGE_SECONDS * f64::from(strength).clamp(0.0, 1.0),
+            stage_seconds: MAX_STAGE_SECONDS * strength,
             adjust_by_speed: false,
             lead: position,
             raw: position,
             filtered: position,
             velocity: [0.0; 2],
-            time,
+            time: if time.is_finite() { time } else { 0.0 },
         }
     }
 
@@ -49,15 +59,20 @@ impl Stabilizer {
 
     /// The smoothed position for the next raw one, at `time` milliseconds.
     pub fn update(&mut self, position: [f64; 2], time: f64) -> [f64; 2] {
+        if !position.iter().all(|v| v.is_finite()) {
+            return self.filtered;
+        }
         if self.stage_seconds == 0. {
             return position;
         }
-        let interval = if time > self.time {
+        let interval = if time.is_finite() && time > self.time {
             ((time - self.time) / 1000.0).clamp(MIN_INTERVAL, MAX_INTERVAL)
         } else {
             DEFAULT_INTERVAL
         };
-        self.time = time;
+        if time.is_finite() {
+            self.time = time;
+        }
         let mut tau = self.stage_seconds;
         if self.adjust_by_speed {
             let weight = interval / (SPEED_SECONDS + interval);

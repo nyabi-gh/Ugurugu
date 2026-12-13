@@ -146,16 +146,21 @@ impl Session {
         from: [f64; 2],
         to: [f64; 2],
     ) -> Option<GradientFill> {
+        let [from, to] = [from, to].map(|end| self.to_layer(end));
+        if !from.iter().chain(&to).all(|v| v.is_finite()) {
+            return None;
+        }
         let settings = &tools.gradient;
-        let [from, to] = [from, to].map(|end| subpixels(self.to_layer(end)));
-        (from != to).then(|| GradientFill {
+        let [from, to] = [from, to].map(subpixels);
+        let fill = GradientFill {
             gradient: settings.gradient.clone(),
             shape: settings.shape,
             from,
             to,
             quantize: settings.quantize,
             spread: settings.spread,
-        })
+        };
+        fill.is_valid().then_some(fill)
     }
 
     /// The selection a gradient is cut to, in the current layer's own

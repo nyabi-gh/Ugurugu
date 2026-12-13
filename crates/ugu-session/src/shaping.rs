@@ -125,6 +125,9 @@ pub fn outline(
     end: [f64; 2],
     drag: Drag,
 ) -> Vec<[f64; 2]> {
+    if !start.iter().chain(&end).all(|v| v.is_finite()) {
+        return Vec::new();
+    }
     let mut delta = [end[0] - start[0], end[1] - start[1]];
     if settings.shape == Shape::Line {
         if drag.constrain {
@@ -146,7 +149,8 @@ pub fn outline(
             start
         };
         let to = [start[0] + delta[0], start[1] + delta[1]];
-        if (to[0] - from[0]).hypot(to[1] - from[1]) < 1.0 {
+        let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        if !length.is_finite() || length < 1.0 {
             return Vec::new();
         }
         return dense(&[from, to]);
@@ -172,7 +176,9 @@ pub fn outline(
             ],
         )
     };
-    if high[0] - low[0] < 1.0 && high[1] - low[1] < 1.0 {
+    let width = high[0] - low[0];
+    let height = high[1] - low[1];
+    if (!width.is_finite() || width < 1.0) && (!height.is_finite() || height < 1.0) {
         return Vec::new();
     }
     let corners: Vec<[f64; 2]> = match settings.shape {
@@ -183,7 +189,8 @@ pub fn outline(
             // Pieces no longer than `STEP` even round the larger axis, a
             // whole number to each quarter so the outline reaches the box.
             let around = TAU * radius[0].max(radius[1]);
-            let count = ((around / STEP / 4.0).ceil() as usize).max(4) * 4;
+            let max_quarters = (ugu_core::store::limits::POINTS_PER_STROKE - 1) / 4;
+            let count = ((around / STEP / 4.0).ceil() as usize).clamp(4, max_quarters) * 4;
             return close(
                 (0..count)
                     .map(|index| {
@@ -251,7 +258,8 @@ pub fn outline(
 
 /// Enough pieces of at most `STEP` for an outline `around` long.
 fn pieces(around: f64) -> usize {
-    ((around / STEP).ceil() as usize).max(8)
+    let max_pieces = ugu_core::store::limits::POINTS_PER_STROKE / 4;
+    ((around / STEP).ceil() as usize).clamp(8, max_pieces)
 }
 
 /// `count` pieces of the circle round `centre` from angle `from` to `to`,
@@ -314,14 +322,23 @@ fn close(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     points
 }
 
-/// `corners` joined by straight pieces of points at most `STEP` apart.
+/// `corners` joined by straight pieces of points at most `STEP` apart, capped
+/// at `POINTS_PER_STROKE` so huge drags never allocate without bound.
 pub(crate) fn dense(corners: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let limit = ugu_core::store::limits::POINTS_PER_STROKE;
     let mut points = vec![corners[0]];
     for pair in corners.windows(2) {
+        let remaining = limit.saturating_sub(points.len());
+        if remaining == 0 {
+            break;
+        }
         let [from, to] = [pair[0], pair[1]];
-        let steps = ((to[0] - from[0]).hypot(to[1] - from[1]) / STEP)
-            .ceil()
-            .max(1.0) as usize;
+        let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        let steps = if length.is_finite() {
+            ((length / STEP).ceil().max(1.0) as usize).min(remaining)
+        } else {
+            1
+        };
         points.extend((1..=steps).map(|step| {
             let along = step as f64 / steps as f64;
             [

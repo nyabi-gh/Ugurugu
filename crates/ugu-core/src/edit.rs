@@ -307,6 +307,9 @@ impl Change {
                 index,
                 layer,
             } => {
+                if has_existing_layer(document, &layer) {
+                    return Err(EditError::IdInUse);
+                }
                 let container = document.container_mut(parent)?;
                 if index > container.len() {
                     return Err(EditError::Index);
@@ -346,5 +349,40 @@ impl Change {
                 Self::SetSettings(old)
             }
         }))
+    }
+}
+
+fn has_existing_layer(document: &Document, layer: &Layer) -> bool {
+    if document.layer(layer.id).is_some() {
+        return true;
+    }
+    match &layer.kind {
+        LayerKind::Group(group) => group
+            .children
+            .iter()
+            .any(|child| has_existing_layer(document, child)),
+        LayerKind::Paint(_) | LayerKind::Filter(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_insert_layer_rejects_without_removing_original() {
+        let mut document = Document::new([16, 16]);
+        let before = document.clone();
+        let dup = document.layer(LayerId(1)).unwrap().clone();
+        let result = commit(
+            &mut document,
+            vec![Change::InsertLayer {
+                parent: None,
+                index: 1,
+                layer: dup,
+            }],
+        );
+        assert_eq!(result, Err(EditError::IdInUse));
+        assert_eq!(document, before);
     }
 }

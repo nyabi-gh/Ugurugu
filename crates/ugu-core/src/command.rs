@@ -91,9 +91,11 @@ fn collect_sources(
         if clipped && !has_base {
             continue;
         }
-        has_base |= !clipped;
         match &layer.kind {
             LayerKind::Group(group) => {
+                if !marked || has_marked_base(doc, group, frame) {
+                    has_base |= !clipped;
+                }
                 let children: Vec<&Layer> = group
                     .children
                     .iter()
@@ -102,6 +104,7 @@ fn collect_sources(
                 collect_sources(doc, &children, owner, marked, frame, out);
             }
             LayerKind::Paint(paint) => {
+                has_base |= !clipped;
                 let mut count = 0;
                 let mut last = None;
                 ops::visit_ink(&paint.ops, &mut |id| {
@@ -125,6 +128,42 @@ fn collect_sources(
             LayerKind::Filter(_) => {}
         }
     }
+}
+
+/// Whether `group` renders any visible marked paint layer on `frame`, so it
+/// can serve as a non-empty clipping base when reading marked reference layers.
+fn has_marked_base(doc: &Document, group: &Group, frame: u32) -> bool {
+    let mut has_base = false;
+    for child in &group.children {
+        if !group.shows(child.id, frame) || matches!(child.kind, LayerKind::Filter(_)) {
+            continue;
+        }
+        let clipped = child.clip_to_below();
+        let own = !matches!(child.kind, LayerKind::Group(_));
+        let shown =
+            child.visible && !(own && !child.reference) && child.opacity_at(frame, doc.frames) > 0.;
+        if !shown {
+            if !clipped {
+                has_base = false;
+            }
+            continue;
+        }
+        if clipped && !has_base {
+            continue;
+        }
+        let active = match &child.kind {
+            LayerKind::Paint(_) => true,
+            LayerKind::Group(inner) => has_marked_base(doc, inner, frame),
+            LayerKind::Filter(_) => false,
+        };
+        if active {
+            return true;
+        }
+        if !clipped {
+            has_base = false;
+        }
+    }
+    false
 }
 
 /// Fills `coverage`, a stored mask, with `color` on top of `layer`'s
@@ -452,11 +491,15 @@ pub fn move_layer(
     parent: Option<LayerId>,
     index: usize,
 ) -> Result<Vec<Change>, EditError> {
+    let from = document.position(id).ok_or(EditError::NoSuchLayer(id))?;
+    if from == (parent, index) {
+        return Ok(Vec::new());
+    }
     let layer = document
         .layer(id)
         .ok_or(EditError::NoSuchLayer(id))?
         .clone();
-    let leaves = document.position(id).map(|(from, _)| from) != Some(parent);
+    let leaves = from.0 != parent;
     let mut changes: Vec<Change> = unexpose(document, id, None)
         .filter(|_| leaves)
         .into_iter()
@@ -617,11 +660,21 @@ pub fn wrap_layers_in_group(
             )
         })
         .count();
-    let clip_to_below = std::mem::take(match &mut inside[0].kind {
-        LayerKind::Paint(paint) => &mut paint.clip_to_below,
-        LayerKind::Group(group) => &mut group.clip_to_below,
-        LayerKind::Filter(filter) => &mut filter.clip_to_below,
-    });
+    // Leading clipped layers have no base inside the new group, so transfer
+    // their clipping to the group up to the first unclipped non-filter base.
+    let mut clip_to_below = false;
+    for layer in &mut inside {
+        let is_filter = matches!(layer.kind, LayerKind::Filter(_));
+        let flag = match &mut layer.kind {
+            LayerKind::Paint(paint) => &mut paint.clip_to_below,
+            LayerKind::Group(group) => &mut group.clip_to_below,
+            LayerKind::Filter(filter) => &mut filter.clip_to_below,
+        };
+        if !is_filter && !*flag {
+            break;
+        }
+        clip_to_below |= std::mem::take(flag);
+    }
     let id = next_layer_id(document);
     let group = Layer {
         id,
@@ -1923,5 +1976,93 @@ mod tests {
         assert_eq!(document.validate(), Ok(()));
         undo(&mut document, outcome);
         assert_eq!(document, before);
+    }
+
+    #[test]
+    fn wrapping_clipped_siblings_transfers_clipping_to_group_and_ungroups_cleanly() {
+        let mut document = Document::new([16, 16]);
+        let (a, changes) = add_paint_layer(&document, None, 1, "A".to_owned());
+        commit(&mut document, changes).unwrap();
+        let (b, changes) = add_paint_layer(&document, None, 2, "B".to_owned());
+        commit(&mut document, changes).unwrap();
+        for id in [a, b] {
+            let mut layer = document.layer(id).unwrap().clone();
+            if let LayerKind::Paint(paint) = &mut layer.kind {
+                paint.clip_to_below = true;
+            }
+            commit(&mut document, vec![Change::ReplaceLayer(layer)]).unwrap();
+        }
+        let before = document.clone();
+        let (group_id, changes) =
+            wrap_layers_in_group(&document, &[a, b], "Clipped".to_owned()).unwrap();
+        commit(&mut document, changes).unwrap();
+        assert!(document.layer(group_id).unwrap().clip_to_below());
+        assert!(!document.layer(a).unwrap().clip_to_below());
+        assert!(!document.layer(b).unwrap().clip_to_below());
+
+        let changes = ungroup(&document, group_id).unwrap();
+        commit(&mut document, changes).unwrap();
+        assert_eq!(document, before);
+    }
+
+    #[test]
+    fn move_layer_to_same_place_is_a_no_op() {
+        let mut document = Document::new([16, 16]);
+        let (second, changes) = add_paint_layer(&document, None, 1, "Second".to_owned());
+        commit(&mut document, changes).unwrap();
+        let changes = move_layer(&document, second, None, 1).unwrap();
+        assert!(changes.is_empty());
+    }
+
+    #[test]
+    fn collect_sources_skips_marked_layer_clipped_to_unmarked_group() {
+        let mut document = Document::new([16, 16]);
+        let (unmarked, changes) = add_paint_layer(&document, None, 1, "Unmarked".to_owned());
+        commit(&mut document, changes).unwrap();
+        let (_group_id, changes) = wrap_in_group(&document, unmarked, "Empty".to_owned()).unwrap();
+        commit(&mut document, changes).unwrap();
+        let (clipped, changes) = add_paint_layer(&document, None, 2, "Clipped".to_owned());
+        commit(&mut document, changes).unwrap();
+        let stroke = crate::store::Stroke {
+            brush: crate::store::Brush::default(),
+            color: Rgba8([0, 0, 0, 255]),
+            width: 3.0,
+            points: vec![crate::store::Point {
+                x: 2.0,
+                y: 2.0,
+                pressure: 1.0,
+            }]
+            .into(),
+            seed: 42,
+            pattern: None,
+        };
+        commit(
+            &mut document,
+            vec![
+                Change::InsertStroke(crate::ops::StrokeId(0), stroke),
+                Change::InsertOp {
+                    layer: clipped,
+                    index: 0,
+                    op: crate::ops::Op::Paint {
+                        stroke: crate::ops::StrokeId(0),
+                        clip: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+        let mut layer = document.layer(clipped).unwrap().clone();
+        layer.reference = true;
+        if let LayerKind::Paint(paint) = &mut layer.kind {
+            paint.clip_to_below = true;
+        }
+        commit(&mut document, vec![Change::ReplaceLayer(layer)]).unwrap();
+        let mut out = Vec::new();
+        let top: Vec<&Layer> = document.layers.iter().collect();
+        collect_sources(&document, &top, LayerId(1), true, 0, &mut out);
+        assert!(
+            out.is_empty(),
+            "invisible clipped ink must not be tracked: {out:?}"
+        );
     }
 }

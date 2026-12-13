@@ -142,11 +142,13 @@ pub fn restyle(
     if let LayerKind::Paint(paint) = &mut replaced.kind {
         paint.ops = ops;
     }
-    // Strokes still drawn by another layer stay stored.
+    // Strokes still drawn by another layer, or by untouched ops on this layer,
+    // stay stored.
     let mut kept = HashSet::new();
     for other in &document.layers {
         strokes_of(other, layer, &mut kept);
     }
+    strokes_of(&replaced, LayerId(u32::MAX), &mut kept);
     let mut changes = inserted;
     changes.push(Change::ReplaceLayer(replaced));
     changes.extend(
@@ -871,5 +873,35 @@ mod tests {
         let drawn = drawn_points(&faded);
         assert_eq!(drawn.len(), 3);
         assert_eq!(drawn[2], ([50.0, 5.0], 0.25));
+    }
+
+    #[test]
+    fn restyling_one_copy_of_a_shared_stroke_on_the_same_layer_keeps_the_original() {
+        let line = stroke(&[[10.0, 10.0], [20.0, 10.0]], 3.0, [0, 0, 0, 255]);
+        let (mut document, layer) = document(
+            vec![line],
+            vec![],
+            vec![
+                paint(0),
+                Op::Crop {
+                    offset: [40, 0],
+                    size: [100, 100],
+                },
+                paint(0),
+            ],
+        );
+        let right = Selection::of_shape(
+            &crate::selection::Shape::Rectangle([0.0, 0.0], [30.0, 30.0]),
+            [100, 100],
+        )
+        .expect("a selection");
+        let style = Style {
+            color: Some(Rgba8([255, 0, 0, 255])),
+            width: None,
+        };
+        let changes = restyle(&document, layer, &right, style).expect("a paint layer");
+        commit(&mut document, changes).expect("shared stroke stays stored");
+        assert!(document.store.strokes.contains_key(&StrokeId(0)));
+        assert_eq!(document.validate(), Ok(()));
     }
 }

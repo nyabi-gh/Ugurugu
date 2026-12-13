@@ -123,10 +123,10 @@ impl Session {
             placed.outline = outline;
             return Ok(());
         }
-        self.paintable()?;
-        self.settle()?;
         self.drop_live();
         self.lasso = None;
+        self.settle()?;
+        self.paintable()?;
         self.strokes_started += 1;
         self.placed = Some(Placed {
             layer: self.layer,
@@ -181,14 +181,31 @@ impl Session {
             None => None,
         };
         let contours = &placed.outline.contours;
-        // Laid out on screen, then taken into the layer's own pixels.
+        // Laid out on screen, then taken into the layer's own pixels before
+        // rasterizing coverage so moved/scaled layers are not clipped or
+        // upscaled from screen coordinates.
         let back = self
             .layer_transform()
             .and_then(|transform| transform.inverse());
-        let fill = style
-            .filled
-            .then(|| text::coverage(contours, placed.at, self.document().canvas))
-            .flatten();
+        let fill = if style.filled {
+            match back {
+                Some(back) => {
+                    let local: Vec<Vec<[f64; 2]>> = contours
+                        .iter()
+                        .map(|contour| {
+                            contour
+                                .iter()
+                                .map(|&[x, y]| back.apply([x + placed.at[0], y + placed.at[1]]))
+                                .collect()
+                        })
+                        .collect();
+                    text::coverage(&local, [0.0, 0.0], self.document().canvas)
+                }
+                None => text::coverage(contours, placed.at, self.document().canvas),
+            }
+        } else {
+            None
+        };
         let mut strokes = text::strokes(contours, placed.at, &template, placed.seed);
         if let Some(back) = back {
             for stroke in &mut strokes {
@@ -209,10 +226,7 @@ impl Session {
         }
         Some(TextDrawing {
             layer: placed.layer,
-            fill: fill.and_then(|fill| match back {
-                Some(back) => fill.transformed(back),
-                None => Some(fill),
-            }),
+            fill,
             strokes,
             clip,
             antialias,

@@ -4561,3 +4561,177 @@ fn pasting_from_an_alpha_locked_layer_starts_unlocked_and_pending() {
     assert!(!session.document().alpha_locked(extracted));
     assert!(session.pending().is_some());
 }
+
+#[test]
+fn outline_selection_keeps_exact_border_without_fill_antialias_fringe() {
+    use ugu_core::ops::Op;
+    use ugu_core::selection::{Border, BorderPosition};
+    let mut session = session();
+    let tools = Tools::default();
+    assert!(tools.fill.antialias);
+    let layer = session.current_layer();
+    drag(
+        &mut session,
+        ShapeKind::Rectangle,
+        [20., 20.],
+        [80., 70.],
+        Combine::Replace,
+    );
+    session
+        .outline_selection(
+            &tools,
+            Border {
+                position: BorderPosition::Inside,
+                width: 1,
+                round: false,
+            },
+        )
+        .unwrap();
+    let Some(LayerKind::Paint(paint)) = session.document().layer(layer).map(|l| &l.kind) else {
+        panic!("paint layer");
+    };
+    let Some(Op::Fill { antialias, .. }) = paint.ops.last() else {
+        panic!("expected fill op");
+    };
+    assert!(!antialias, "selection border must not add a 1px fringe");
+}
+
+#[test]
+fn selection_and_layer_edits_during_auto_cel_keep_undo_and_layer_valid() {
+    let mut session = session();
+    let first = session.current_layer();
+    session.make_animation_folder().unwrap();
+    let folder = session.document().position(first).unwrap().0.unwrap();
+    session.set_frame(5).unwrap();
+    session.expose(None).unwrap();
+    assert_eq!(session.current_layer(), folder);
+
+    let tools = Tools::default();
+    session.begin_stroke(&tools, at(20., 20., 0.)).unwrap();
+    assert_ne!(session.current_layer(), folder);
+
+    // Selecting all drops the live stroke and retracts the empty auto-cel.
+    session.select_all().unwrap();
+    assert_eq!(session.current_layer(), folder);
+    assert!(session.live().is_none());
+    let Some(LayerKind::Group(group)) = session.document().layer(folder).map(|l| &l.kind) else {
+        panic!("animation folder");
+    };
+    assert_eq!(group.children.len(), 1);
+
+    // Starting transform while an auto-cel is live retracts it first and refuses the folder.
+    session.begin_stroke(&tools, at(20., 20., 0.)).unwrap();
+    assert_eq!(session.begin_transform(), Err(FillError::NoLayer));
+    assert_eq!(session.current_layer(), folder);
+    assert!(session.pending().is_none());
+}
+
+#[test]
+fn alpha_lock_drops_active_eraser_stroke() {
+    let mut session = session();
+    let tools = Tools {
+        tool: Tool::Eraser,
+        ..Tools::default()
+    };
+    session.begin_stroke(&tools, at(20., 20., 0.)).unwrap();
+    assert!(session.live().is_some());
+    session.set_alpha_lock(true).unwrap();
+    assert!(session.live().is_none());
+    assert_eq!(session.end_stroke(at(40., 40., 10.)), Ok(Outcome::NoChange));
+}
+
+#[test]
+fn add_tone_in_keyed_group_transforms_selection_into_group_space() {
+    use ugu_core::keys::Pose;
+    let mut session = session();
+    let first = session.current_layer();
+    session.add_group().unwrap();
+    let group = session.document().position(first).unwrap().0.unwrap();
+    session
+        .set_pose(
+            group,
+            Pose {
+                offset: [40., 0.],
+                ..Pose::REST
+            },
+            [0., 0.],
+        )
+        .unwrap();
+    session.select_layer(first).unwrap();
+    drag(
+        &mut session,
+        ShapeKind::Rectangle,
+        [50., 10.],
+        [70., 30.],
+        Combine::Replace,
+    );
+    session
+        .add_tone(ugu_core::pattern::PATTERNS[2].pattern)
+        .unwrap();
+    let tone_layer = session.current_layer();
+    let [(mask_id, _, _, _)] = fills(&session, tone_layer)[..] else {
+        panic!("one fill");
+    };
+    let mask = &session.document().store.masks[&mask_id];
+    // Screen [50..70] minus group offset 40 lands at local [10..30].
+    assert_eq!(mask.bounds, [10, 10, 20, 20]);
+}
+
+#[test]
+fn filled_text_on_shifted_layer_is_not_clipped_to_screen_edge() {
+    use ugu_core::keys::Pose;
+    let mut session = session();
+    let layer = session.current_layer();
+    session
+        .set_pose(
+            layer,
+            Pose {
+                offset: [60., 0.],
+                ..Pose::REST
+            },
+            [0., 0.],
+        )
+        .unwrap();
+    let mut tools = Tools::default();
+    tools.text.filled = true;
+    let outline = Arc::new(ugu_core::text::Outline {
+        contours: vec![vec![[0., 0.], [30., 0.], [30., 20.], [0., 20.]]],
+        size: [30., 20.],
+    });
+    // Canvas is 200x100; placed at x=180 extends past screen x=200 to x=210,
+    // which is local x=120..150 inside the shifted layer.
+    session.place_text(&tools, [180., 10.], outline).unwrap();
+    let drawing = session.text_drawing().unwrap();
+    let fill = drawing.fill.expect("filled text");
+    assert_eq!(fill.mask().bounds, [120, 10, 30, 20]);
+}
+
+#[test]
+fn non_finite_input_and_out_of_reach_gradients_and_joins_are_safely_rejected() {
+    let mut session = session();
+    let mut tools = Tools::default();
+    tools.plain.pen.stabilizer = 0.8;
+    // NaN/Inf points and pressure must not poison the live stroke.
+    session.begin_stroke(&tools, at(20., 20., 0.)).unwrap();
+    assert!(!session.extend_stroke(InputPoint {
+        position: [f64::NAN, 20.],
+        pressure: Some(f32::NAN),
+        time: 10.,
+    }));
+    assert!(session.extend_stroke(InputPoint {
+        position: [40., 20.],
+        pressure: Some(f32::NAN),
+        time: 20.,
+    }));
+    assert!(matches!(
+        session.end_stroke(at(50., 20., 30.)),
+        Ok(Outcome::Committed(_))
+    ));
+
+    // Out-of-reach gradient returns None instead of producing an invalid fill.
+    assert!(
+        session
+            .gradient_between(&tools, [0., 0.], [100_000., 0.])
+            .is_none()
+    );
+}

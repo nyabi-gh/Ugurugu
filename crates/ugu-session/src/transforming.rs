@@ -72,15 +72,15 @@ impl Session {
     }
 
     fn start_transform(&mut self, layer_bounds: Option<[f64; 4]>) -> Result<bool, FillError> {
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
         let selection = if layer_bounds.is_some() {
             Arc::new(Selection::all(self.document().canvas).ok_or(FillError::NothingThere)?)
         } else {
             self.selection().cloned().ok_or(FillError::NoSelection)?
         };
         self.can_change_alpha()?;
-        self.settle()?;
-        self.drop_live();
-        self.lasso = None;
         self.pending = Some(Pending {
             layer: self.layer,
             selection,
@@ -196,6 +196,8 @@ impl Session {
     }
 
     fn clear_selected(&mut self, outside: bool) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
         self.can_change_alpha()?;
@@ -240,7 +242,9 @@ impl Session {
             let moved = self.layer_transform();
             scratch.group("", |group| transform_into(group, pending, sampling, moved))?;
         }
-        if let Some(drawing) = self.text_drawing() {
+        if let Some(drawing) = self.text_drawing()
+            && (!drawing.strokes.is_empty() || drawing.fill.is_some())
+        {
             let color = self.style.text.color;
             scratch.group("", |group| crate::placing::text_into(group, drawing, color))?;
         }

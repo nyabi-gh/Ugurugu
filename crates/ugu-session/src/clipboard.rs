@@ -65,27 +65,35 @@ impl Session {
     }
 
     pub fn add_tone(&mut self, pattern: ugu_core::pattern::Pattern) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
-        let (parent, index) = self
-            .document()
-            .position(self.layer)
-            .ok_or(FillError::NoLayer)?;
+        let above = self.outermost_folder().unwrap_or(self.layer);
+        let (parent, index) = self.document().position(above).ok_or(FillError::NoLayer)?;
         if let Some(parent) = parent {
             self.unlocked(parent)?;
         }
+        // Transform the screen-space selection into the parent group's local
+        // pixels so the new tone layer aligns with the selection on screen.
+        let local = match parent
+            .and_then(|parent| self.document().transform(parent, self.cycle()))
+            .and_then(|transform| transform.inverse())
+        {
+            Some(back) => selection
+                .transformed(back)
+                .ok_or(FillError::OutsideSelection)?,
+            None => selection.as_ref().clone(),
+        };
         let (id, changes) = command::add_paint_layer(
             self.document(),
             parent,
             index + 1,
-            self.name_of(
-                crate::Named::Layer,
-                command::next_layer_id(self.document()).0,
-            ),
+            self.first_free_name(crate::Named::Screentone),
         );
-        let outcome = self.history.group("New tone", |group| {
+        let outcome = self.history_mut()?.group("New tone", |group| {
             group.apply(|_| changes)?;
-            let mask = crate::selecting::stored_mask(group, &selection)?;
+            let mask = crate::selecting::stored_mask(group, &local)?;
             group.apply(|doc| {
                 command::fill(
                     doc,
@@ -126,6 +134,9 @@ impl Session {
             String,
         ) -> (LayerId, Vec<Change>, Option<Selection>),
     ) -> Result<Outcome, EditError> {
+        self.settle()?;
+        self.drop_live();
+        self.lasso = None;
         let (parent, index) = self
             .document()
             .position(self.layer)
@@ -135,9 +146,6 @@ impl Session {
         if let Some(parent) = parent {
             self.unlocked(parent)?;
         }
-        self.settle()?;
-        self.drop_live();
-        self.lasso = None;
         let name = self.name_of(
             crate::Named::Layer,
             command::next_layer_id(self.document()).0,

@@ -136,6 +136,7 @@ impl Session {
     }
 
     pub fn select_all(&mut self) -> Result<bool, EditError> {
+        self.drop_live();
         self.lasso = None;
         let all = Selection::all(self.document().canvas);
         Ok(self.history_mut()?.select("Select all", all))
@@ -143,6 +144,7 @@ impl Session {
 
     /// Selects what is not selected; nothing without a selection.
     pub fn invert_selection(&mut self) -> Result<bool, EditError> {
+        self.drop_live();
         self.lasso = None;
         self.settle()?;
         let Some(inverted) = self.selection().map(|selection| selection.invert()) else {
@@ -153,6 +155,8 @@ impl Session {
 
     pub fn resize_selection(&mut self, expand: bool, width: u16) -> Result<bool, EditError> {
         use ugu_core::selection::{Border, BorderPosition};
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let Some(selection) = self.selection() else {
             return Ok(false);
@@ -176,6 +180,8 @@ impl Session {
     }
 
     pub fn crop_selection(&mut self) -> Result<Outcome, EditError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let Some(selection) = self.selection() else {
             return Ok(Outcome::NoChange);
@@ -185,15 +191,21 @@ impl Session {
     }
 
     pub fn deselect(&mut self) -> Result<bool, EditError> {
+        self.drop_live();
         self.lasso = None;
         Ok(self.history_mut()?.select("Deselect", None))
     }
 
-    /// Esc: drops a shape being dragged, else a pending transform or placed
-    /// text, else the selection.
+    /// Esc: drops a shape, live stroke or pose drag under way, else a pending
+    /// transform or placed text, else the selection.
     pub fn escape(&mut self) -> bool {
+        if self.live.is_some() {
+            self.drop_live();
+            return true;
+        }
         // Nothing is pending by the time it deselects, so that cannot fail.
         self.cancel_selection()
+            || self.cancel_pose()
             || self.cancel_transform()
             || self.cancel_text()
             || self.deselect() == Ok(true)

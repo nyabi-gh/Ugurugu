@@ -260,6 +260,9 @@ impl LiveStroke {
     /// Continue along the filtered tangent, bending toward the actual lift
     /// without delaying the commit or modifying the previewed points.
     fn finish_curve(&mut self, end: [f64; 2], pressure: f32) {
+        if !end.iter().all(|v| v.is_finite()) {
+            return;
+        }
         let Some(control) = self.stabilizer.lift_control() else {
             return;
         };
@@ -270,7 +273,7 @@ impl LiveStroke {
         let steps = (2. * longest / 4.).ceil() as usize;
         let steps = steps
             .min(32)
-            .min(store::limits::POINTS_PER_STROKE - self.points.len());
+            .min(store::limits::POINTS_PER_STROKE.saturating_sub(self.points.len()));
         for step in 1..steps {
             let t = step as f64 / steps as f64;
             let u = 1. - t;
@@ -619,6 +622,8 @@ impl Session {
     }
 
     pub fn set_alpha_lock(&mut self, enabled: bool) -> Result<Outcome, EditError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let layer = self.layer;
         self.unlocked(layer)?;
@@ -675,9 +680,12 @@ impl Session {
         let from = self.stroke_end;
         self.start_stroke(tools, input, true)?;
         if let Some(from) = from {
-            let live = self.live.as_mut().expect("just begun");
-            let from = into(live.to_layer, from);
-            live.join_from(from);
+            let from = into(self.live.as_ref().expect("just begun").to_layer, from);
+            if !within_reach(from) {
+                self.drop_live();
+                return Err(StrokeRefused::OutOfReach);
+            }
+            self.live.as_mut().expect("just begun").join_from(from);
         }
         Ok(())
     }
@@ -835,6 +843,9 @@ impl Session {
 
     /// Returns whether the point was kept.
     pub fn extend_stroke(&mut self, input: InputPoint) -> bool {
+        if !input.position.iter().all(|v| v.is_finite()) {
+            return false;
+        }
         let Some(live) = self.live.as_mut() else {
             return false;
         };
@@ -846,7 +857,9 @@ impl Session {
             .stabilizer
             .update(into(live.to_layer, input.position), input.time);
         let last = live.points.last().expect("a stroke starts with a point");
-        if distance(position, last) < MIN_POINT_DISTANCE {
+        let step = distance(position, last);
+        if !position.iter().all(|v| v.is_finite()) || !step.is_finite() || step < MIN_POINT_DISTANCE
+        {
             return false;
         }
         live.points.push(point(
@@ -975,16 +988,21 @@ impl Session {
     /// the animation folder when that layer is one of its cels, and makes
     /// it current.
     pub fn add_filter_layer(&mut self, effect: Effect) -> Result<Outcome, EditError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         // A folder shows one cel a frame, so a filter beside the cels would
         // change nothing there.
-        let above = self.folder().unwrap_or(self.layer);
+        let above = self.outermost_folder().unwrap_or(self.layer);
         let document = self.document();
         let (parent, index) = document
             .position(above)
             .map_or((None, document.layers.len()), |(parent, index)| {
                 (parent, index + 1)
             });
+        if let Some(parent) = parent {
+            self.unlocked(parent)?;
+        }
         let name = self.first_free_name(match effect {
             Effect::GradientMap { .. } => Named::GradientMap,
             Effect::Screentone(_) => Named::Screentone,
@@ -1105,9 +1123,13 @@ impl Session {
         }
         let count = command::siblings(document, parent).map_or(0, <[Layer]>::len);
         if by > 0 {
-            indices.last().is_some_and(|&top| top + 1 < count)
+            indices
+                .last()
+                .is_some_and(|&top| top.checked_add_signed(by).is_some_and(|to| to < count))
         } else if by < 0 {
-            indices.first().is_some_and(|&bottom| bottom > 0)
+            indices
+                .first()
+                .is_some_and(|&bottom| bottom.checked_add_signed(by).is_some())
         } else {
             false
         }
@@ -1345,6 +1367,8 @@ impl Session {
         if offset == [0, 0] && size == self.document().canvas {
             return Ok(Outcome::NoChange);
         }
+        self.drop_live();
+        self.posing.clear();
         self.lasso = None;
         self.stroke_end = None;
         self.history_mut()?.group("Canvas size", |group| {
@@ -1366,6 +1390,8 @@ impl Session {
         if size == self.document().canvas {
             return Ok(Outcome::NoChange);
         }
+        self.drop_live();
+        self.posing.clear();
         self.lasso = None;
         self.stroke_end = None;
         let sampling = if self.pixel_mode() {
@@ -1542,7 +1568,7 @@ fn within_reach(position: [f64; 2]) -> bool {
 /// pressure; a pen's light touch never reaches zero width.
 fn pressure(pressure: Option<f32>, used: bool) -> f32 {
     match pressure {
-        Some(pressure) if used => pressure.clamp(0.05, 1.0),
+        Some(pressure) if used && pressure.is_finite() => pressure.clamp(0.05, 1.0),
         _ => 1.0,
     }
 }

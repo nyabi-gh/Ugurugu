@@ -36,6 +36,11 @@ pub mod limits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StateId(u64);
 
+/// Identifies an individual undo entry, including selection-only steps that
+/// leave [`StateId`] unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StepId(u64);
+
 /// Unique in the process, so revisions of different documents never meet.
 fn next_revision() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -156,6 +161,7 @@ fn each(layer: &Layer, visit: &mut impl FnMut(LayerId)) {
 }
 
 struct Entry {
+    id: StepId,
     /// What it holds apart from the document, from `held`.
     bytes: usize,
     label: String,
@@ -179,6 +185,7 @@ pub struct History {
     undo_bytes: usize,
     state: StateId,
     next_state: u64,
+    next_step: u64,
     saved: Option<StateId>,
     revision: u64,
     layers: LayerRevisions,
@@ -197,6 +204,7 @@ impl History {
             undo_bytes: 0,
             state,
             next_state: 1,
+            next_step: 1,
             saved: saved.then_some(state),
             revision: 0,
             layers: LayerRevisions::default(),
@@ -227,7 +235,9 @@ impl History {
         }
         let previous = std::mem::replace(&mut self.selection, selection.map(Arc::new));
         self.cleared = Some(std::mem::take(&mut self.redo));
+        let id = self.take_step();
         self.push_undo(Entry {
+            id,
             bytes: 0,
             label: label.to_owned(),
             changes: Vec::new(),
@@ -240,6 +250,17 @@ impl History {
 
     pub fn state(&self) -> StateId {
         self.state
+    }
+
+    /// The newest undo entry on the stack, if any.
+    pub fn top_step(&self) -> Option<StepId> {
+        self.undo.back().map(|entry| entry.id)
+    }
+
+    fn take_step(&mut self) -> StepId {
+        let id = StepId(self.next_step);
+        self.next_step += 1;
+        id
     }
 
     /// Goes up by one on every commit, undo and redo, never down, so a result
@@ -306,7 +327,9 @@ impl History {
             self.revision += 1;
         }
         self.cleared = Some(std::mem::take(&mut self.redo));
+        let id = self.take_step();
         self.push_undo(Entry {
+            id,
             bytes: 0,
             label: label.to_owned(),
             changes: changes.clone(),
@@ -328,7 +351,9 @@ impl History {
         self.undo_bytes -= newer.bytes + older.bytes;
         let mut changes = newer.changes;
         changes.extend(older.changes);
+        let id = self.take_step();
         self.push_undo(Entry {
+            id,
             bytes: 0,
             label: newer.label,
             changes,

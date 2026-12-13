@@ -14,7 +14,7 @@ use std::sync::Arc;
 use ugu_core::command;
 use ugu_core::document::{Document, LayerId, LayerKind};
 use ugu_core::edit::{EditError, Outcome};
-use ugu_core::history::StateId;
+use ugu_core::history::StepId;
 use ugu_core::keys::{self, Ease, Key, Pose};
 use ugu_core::motion::frame_in_cycle;
 use ugu_core::ops::Affine;
@@ -153,6 +153,7 @@ impl Session {
     /// Adds a key on this frame holding the pose `id` has now, or takes
     /// away the one there.
     pub fn toggle_key(&mut self, id: LayerId, pivot: [f64; 2]) -> Result<Outcome, EditError> {
+        self.posing.clear();
         self.unlocked(id)?;
         let cycle = self.cycle();
         if self.key_here(id).is_some() {
@@ -166,6 +167,7 @@ impl Session {
 
     /// Takes away the key of `id` on `frame`.
     pub fn remove_key(&mut self, id: LayerId, frame: u32) -> Result<Outcome, EditError> {
+        self.posing.clear();
         self.unlocked(id)?;
         self.update_layer(id, "Remove key", |layer| {
             layer.keys_mut().remove(frame);
@@ -177,6 +179,7 @@ impl Session {
         if from == to {
             return Ok(Outcome::NoChange);
         }
+        self.posing.clear();
         self.unlocked(id)?;
         self.update_layer(id, "Move key", |layer| {
             let keys = layer.keys_mut();
@@ -190,6 +193,7 @@ impl Session {
 
     /// How the key of `id` on `frame` eases on to the next.
     pub fn set_ease(&mut self, id: LayerId, frame: u32, ease: Ease) -> Result<Outcome, EditError> {
+        self.posing.clear();
         self.unlocked(id)?;
         self.update_layer(id, "Key easing", |layer| {
             let keys = layer.keys_mut();
@@ -206,6 +210,7 @@ impl Session {
     /// elsewhere, as moving a pivot changes the path in other animation
     /// apps.
     pub fn set_pivot(&mut self, id: LayerId, pivot: [f64; 2]) -> Result<Outcome, EditError> {
+        self.posing.clear();
         self.unlocked(id)?;
         self.update_layer(id, "Move pivot", |layer| {
             let keys = layer.keys_mut();
@@ -373,6 +378,24 @@ impl Session {
         document.layer(parent)?.cels().is_some().then_some(parent)
     }
 
+    /// The outermost animation folder containing the current layer, or the
+    /// current layer itself if it is an animation folder.
+    pub(crate) fn outermost_folder(&self) -> Option<LayerId> {
+        let document = self.document();
+        let ancestor = document
+            .ancestors(self.layer)?
+            .into_iter()
+            .find(|layer| layer.cels().is_some())
+            .map(|layer| layer.id);
+        ancestor.or_else(|| {
+            document
+                .layer(self.layer)?
+                .cels()
+                .is_some()
+                .then_some(self.layer)
+        })
+    }
+
     /// The cel `folder` shows on this frame.
     pub fn exposed(&self, folder: LayerId) -> Option<LayerId> {
         let cels = self.document().layer(folder)?.cels()?;
@@ -457,7 +480,7 @@ impl Session {
                     self.on_cel = Some(OnCel {
                         folder,
                         cel: self.layer,
-                        made: Some(self.history.state()),
+                        made: self.history.top_step(),
                     });
                 }
             }
@@ -507,19 +530,19 @@ impl Session {
     /// current.
     fn still_on(&self, on_cel: &OnCel) -> bool {
         match on_cel.made {
-            Some(state) => state == self.history.state(),
+            Some(step) => self.history.top_step() == Some(step),
             None => self.layer == on_cel.cel,
         }
     }
 }
 
 /// A folder drawn through: `draw_on_cel` made `cel`, the one it shows or one
-/// it added, current. `made` is the state the added cel left.
+/// it added, current. `made` is the undo step the added cel left.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnCel {
     folder: LayerId,
     cel: LayerId,
-    made: Option<StateId>,
+    made: Option<StepId>,
 }
 
 fn find_mut(

@@ -305,6 +305,8 @@ impl Session {
         tools: &Tools,
         border: ugu_core::selection::Border,
     ) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let Some(band) = self
             .selection()
@@ -319,12 +321,16 @@ impl Session {
             let coverage = session
                 .in_layer(&Arc::new(band))
                 .ok_or(FillError::OutsideSelection)?;
-            session.commit_fill(tools, &coverage, None, false, None)
+            // `border` already computes the exact pixel band, so omitting the
+            // 1 px fill fringe keeps Inside/Center/Outside widths exact.
+            session.commit_fill_with(tools, &coverage, None, false, None, false)
         })
     }
 
     /// Fills the selection on the current layer with the brush colour.
     pub fn fill_selection(&mut self, tools: &Tools) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
         self.draw_on_cel()?;
@@ -347,6 +353,8 @@ impl Session {
         tools: &Tools,
         shape: Option<Selection>,
     ) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
         let Some(shape) = shape else {
             self.paintable()?;
             return Ok(Outcome::NoChange);
@@ -393,6 +401,18 @@ impl Session {
         follow: Option<FillMotion>,
     ) -> Result<Outcome, FillError> {
         let antialias = tools.fill.antialias && !self.pixel_mode();
+        self.commit_fill_with(tools, coverage, clip, behind, follow, antialias)
+    }
+
+    fn commit_fill_with(
+        &mut self,
+        tools: &Tools,
+        coverage: &Selection,
+        clip: Option<Arc<Selection>>,
+        behind: bool,
+        follow: Option<FillMotion>,
+        antialias: bool,
+    ) -> Result<Outcome, FillError> {
         let (layer, color, pattern, frame) = (self.layer, tools.color, tools.pattern, self.cycle());
         let outcome = self.history_mut()?.group("Fill", |group| {
             let coverage = selecting::stored_mask(group, coverage)?;

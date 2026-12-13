@@ -433,7 +433,10 @@ impl Walk<'_> {
                 if let Some(follow) = follow {
                     let valid = match follow {
                         crate::ops::FillMotion::Ranges { ink, .. } => {
-                            ink.len() <= limits::LAYERS && ink.iter().all(|r| r.start < r.end)
+                            ink.len() <= limits::LAYERS
+                                && ink
+                                    .iter()
+                                    .all(|r| r.start < r.end && r.end <= limits::OPERATIONS as u32)
                         }
                         crate::ops::FillMotion::Sources { seeds, .. } => {
                             seeds.len() <= limits::OPERATIONS

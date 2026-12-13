@@ -519,7 +519,12 @@ impl<I: Iterator<Item = u32> + Clone> FreeIds<I> {
 
 pub fn check_asset(id: AssetId, asset: &Asset) -> Result<(), StoreError> {
     let pixels = u64::from(asset.size[0]) * u64::from(asset.size[1]);
-    if pixels == 0 || pixels > limits::ASSET_PIXELS || asset.png.is_empty() {
+    if pixels == 0
+        || pixels > limits::ASSET_PIXELS
+        || asset.size[0] > u32::from(u16::MAX)
+        || asset.size[1] > u32::from(u16::MAX)
+        || asset.png.is_empty()
+    {
         return Err(StoreError::AssetSize(id));
     }
     Ok(())

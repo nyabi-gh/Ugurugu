@@ -57,8 +57,11 @@ impl Fonts {
     /// `text` in `family` (the fallback alone when `None`) at `size` pixels
     /// per em, one line per `\n`.
     pub fn outline(&mut self, text: &str, family: Option<&str>, size: f32) -> Outline {
+        if !size.is_finite() || size <= 0.0 {
+            return Outline::default();
+        }
         let stack = match family {
-            Some(family) => format!("\"{}\", {}", family.replace('"', ""), self.fallback),
+            Some(family) => format!("\"{}\", {}", family.replace(['"', '\\'], ""), self.fallback),
             None => self.fallback.to_owned(),
         };
         let mut builder = self
