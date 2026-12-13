@@ -48,7 +48,7 @@ All three tell you by themselves when a new version is out.
 
 Search Help (F1 by default) for topics, commands and your current shortcuts.
 
-**New in 3.9.1** · Stop playback to see the original lines on the current frame. PNG and JPEG use this view. GIF and animated WebP keep the wobble. To recolor a drawing and keep its soft edges, turn on **Lock transparent pixels** in the Layers panel. See [changes and file compatibility](release-notes/3.9.1.en.md).
+**New in 3.9.2** · Ctrl-click (⌘-click on Mac) to select a painted layer without switching drawing tools. Choose shadow and highlight colors in **Layer color** to recolor it while preserving the original pixels and transparency. Files saved with this effect enabled cannot be opened in 3.9.1 or earlier. See the [release notes](release-notes/3.9.2.en.md).
 
 **For smoother lines**, select the brush, open Tool settings with F5 and raise **Stabilization**. Turn on **Adjust by speed** if the brush lags behind on fast strokes.
 

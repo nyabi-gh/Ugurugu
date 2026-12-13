@@ -9,7 +9,9 @@
 
 use ugu_platform::clock::{self, Ticks};
 use ugu_platform::pointer::{Buttons, PointerEvent, PointerId, PointerKind, PointerSample};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event::{
+    DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+};
 
 const MOUSE: PointerId = PointerId(0);
 
@@ -19,6 +21,9 @@ pub struct WinitPointer {
     position: Option<[f64; 2]>,
     buttons: Buttons,
     frame: u32,
+    /// Slot i owns pointer i + 1 until lift or cancellation. A native touch
+    /// ID is 64 bits and only identifies a finger on its own device.
+    touches: Vec<Option<(DeviceId, u64)>>,
     /// Suppresses the mouse events the OS makes of a pen read natively: while
     /// a `zwp_tablet_v2` or `XInput2` stylus is in proximity, and on macOS
     /// while winit's events come from the pen's.
@@ -130,9 +135,24 @@ impl WinitPointer {
                 None => Vec::new(),
             },
             WindowEvent::Touch(touch) => {
-                // Ids are the OS's, unique among the fingers down; 0 is the
-                // mouse's, so map into 1..=u32::MAX without overflow.
-                let pointer = PointerId(1 + (touch.id % u64::from(u32::MAX)) as u32);
+                let contact = (touch.device_id, touch.id);
+                let slot = match self.touches.iter().position(|&id| id == Some(contact)) {
+                    Some(slot) => slot,
+                    None if touch.phase == TouchPhase::Started => {
+                        if let Some(slot) = self.touches.iter().position(Option::is_none) {
+                            self.touches[slot] = Some(contact);
+                            slot
+                        } else {
+                            self.touches.push(Some(contact));
+                            self.touches.len() - 1
+                        }
+                    }
+                    None => return Some(Vec::new()),
+                };
+                let pointer = PointerId(u32::try_from(slot + 1).expect("one pointer per finger"));
+                if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    self.touches[slot] = None;
+                }
                 if touch.phase == TouchPhase::Cancelled {
                     return Some(vec![PointerEvent::CaptureLost { pointer }]);
                 }
@@ -205,7 +225,6 @@ fn buttons_of(button: MouseButton) -> Option<Buttons> {
 #[cfg(test)]
 mod tests {
     use winit::dpi::PhysicalPosition;
-    use winit::event::DeviceId;
 
     use super::*;
 
@@ -417,6 +436,40 @@ mod tests {
             mouse_samples(pointer.translate_at(&moved(60.0, 70.0), Ticks(4)).unwrap()),
             [([60.0, 70.0], Buttons::empty())]
         );
+    }
+
+    #[test]
+    fn concurrent_touches_keep_distinct_pointers_until_lift_or_cancellation() {
+        let mut pointer = WinitPointer::default();
+        let mut send = |id, phase| {
+            let touch = WindowEvent::Touch(winit::event::Touch {
+                device_id: DeviceId::dummy(),
+                phase,
+                location: PhysicalPosition::new(10.0, 20.0),
+                force: None,
+                id,
+            });
+            let events = pointer.translate_at(&touch, Ticks(1)).unwrap();
+            match events.as_slice() {
+                [PointerEvent::Samples { pointer, .. }] if phase != TouchPhase::Cancelled => {
+                    *pointer
+                }
+                [PointerEvent::CaptureLost { pointer }] if phase == TouchPhase::Cancelled => {
+                    *pointer
+                }
+                _ => panic!("unexpected touch events: {events:?}"),
+            }
+        };
+        let high = 1_u64 << 32;
+        let first = send(1, TouchPhase::Started);
+        let second = send(high, TouchPhase::Started);
+        assert_ne!(first, second);
+        assert_eq!(send(1, TouchPhase::Cancelled), first);
+        assert_eq!(send(3, TouchPhase::Started), first);
+        assert_eq!(send(high, TouchPhase::Moved), second);
+        assert_eq!(send(high, TouchPhase::Ended), second);
+        assert_eq!(send(3, TouchPhase::Ended), first);
+        assert!(pointer.touches.iter().all(Option::is_none));
     }
 
     #[test]

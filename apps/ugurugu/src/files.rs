@@ -445,9 +445,8 @@ pub struct Files {
     saving: Vec<(u64, u64, PathBuf)>,
     /// How many documents are being read to open.
     opening: u32,
-    /// Tabs whose changes were dropped while closing the window, by
-    /// generation, not to be asked about again.
-    discarded: Vec<u64>,
+    /// Only the exact (tab generation, revision) the user discarded.
+    discarded: Vec<(u64, u64)>,
     busy_dialog: bool,
     /// The default save folder from the settings, `None` for Documents.
     default_save_folder: Option<PathBuf>,
@@ -990,14 +989,21 @@ impl Files {
                 );
             }
             Action::Open => self.pick(Purpose::Open, Dialog::Open(open_type())),
-            // Asked about, saved or dropped: on to the next tab. Only a tab
-            // whose unsaved edits were dropped is skipped on future checks; a
-            // saved tab edited again while another saves is still asked about.
             Action::Close | Action::Update => {
+                let generation = canvas.generation();
                 if canvas.session().is_dirty() {
-                    self.discarded.push(canvas.generation());
+                    self.discarded
+                        .push((generation, canvas.session().revision()));
                 }
                 self.close_next(action, canvas);
+                // Switching tabs commits pending text or transforms as part
+                // of the edit the user just chose to discard.
+                if let Some((last, revision)) = self.discarded.last_mut()
+                    && *last == generation
+                    && let Some((session, _)) = canvas.hidden_tab(generation)
+                {
+                    *revision = session.revision();
+                }
             }
             Action::CloseTab => {
                 canvas.close_tab(canvas.tab_position(), Self::new_canvas());
@@ -3818,6 +3824,34 @@ mod tests {
         files.save(&mut canvas);
         files.handle(next(&events), &mut canvas);
         // Tab 0's new unsaved edit must still be asked about instead of silently closing.
+        assert!(!files.should_close());
+        assert_eq!(canvas.tab_position(), 0);
+        assert_eq!(files.confirm, Some(Action::Close));
+        files.end();
+    }
+
+    #[test]
+    fn discarded_tab_edited_again_during_close_is_not_skipped() {
+        let (mut files, mut canvas, events) = setup();
+        let dir = folder("discarded-then-re-edited");
+        canvas.file_mut().path = Some(dir.join("first.ugurugu"));
+        canvas.edit(Session::add_layer).unwrap();
+        canvas.open_tab(Document::new([8, 8]), true).unwrap();
+        canvas.file_mut().path = Some(dir.join("second.ugurugu"));
+        canvas.edit(Session::add_layer).unwrap();
+        assert!(canvas.show_tab(0));
+        files.request(Action::Close, &mut canvas);
+        assert_eq!(files.confirm.take(), Some(Action::Close));
+        files.proceed(Action::Close, &mut canvas);
+        assert_eq!(canvas.tab_position(), 1);
+        assert_eq!(files.confirm.take(), Some(Action::Close));
+        files.after_save = Some((None, Action::Close));
+        files.save(&mut canvas);
+        assert!(!files.asking());
+        assert!(canvas.show_tab(0));
+        canvas.edit(Session::add_layer).unwrap();
+        assert!(canvas.show_tab(1));
+        files.handle(next(&events), &mut canvas);
         assert!(!files.should_close());
         assert_eq!(canvas.tab_position(), 0);
         assert_eq!(files.confirm, Some(Action::Close));

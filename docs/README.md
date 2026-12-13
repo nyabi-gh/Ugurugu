@@ -2,11 +2,11 @@
 
 [한국어 사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 단축키 대조](manual/ko/shortcuts.md) · [3.8.4 사용자 안내 검토 기록](manual-review.md)
 
-## 3.9.1 정식판
+## 3.9.2 정식판
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.1) · [단축키가 바뀌었을 때](manual/ko/README.md#단축키) · [그리기와 변형 문제 해결](manual/ko/README.md#문제-해결) · [출시 검증 기록](rust/evidence-log.md#391-출시-확인)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.2) · [단축키가 바뀌었을 때](manual/ko/README.md#단축키) · [그리기와 변형 문제 해결](manual/ko/README.md#문제-해결) · [3.9.1 출시 검증 기록](rust/evidence-log.md#391-출시-확인)
 
-- [3.9.1 변경 사항](../release-notes/3.9.1.en.md) · [파일 형식과 호환성](rust/adr-operations-and-format.md) · [Windows 자동 시험 결과](rust/evidence.md#161-선택-변형과-여러-레이어의-채색-2026-12-13)
+- [3.9.2 변경 사항](../release-notes/3.9.2.en.md) · [파일 형식과 호환성](rust/adr-operations-and-format.md) · [Windows 자동 시험 결과](rust/evidence.md#161-선택-변형과-여러-레이어의-채색-2026-12-13)
 
 - Ugurugu 3(Rust, `apps/`, `crates/`)은 3.0.0(2026-10-13)부터 Windows판을 냈고, 3.6.3(2026-11-17)부터 macOS(Apple Silicon)·Linux(x64)판도 함께 낸다. 판마다 바뀐 것은 `release-notes/`와 GitHub 릴리스에 있다. 열린 일은 [backlog.md](rust/backlog.md)에 있고, macOS·Linux의 남은 일은 그 3절에 있다.
 - 2.2.13(C++)과 웹판은 더 고치거나 내지 않는다. 그 소스는 2026-10-13에 저장소에서 지웠고 `v2.2.13` 태그에 있다. 문서의 C++ 경로는 따로 적지 않으면 그 태그 기준이다. `.ugu` fixture 생성기(`tools/FixtureGenerator.cpp`)는 `051a15e^`에 있다.

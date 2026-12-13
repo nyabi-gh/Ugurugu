@@ -226,6 +226,8 @@ struct Tab {
     /// Playback paused for a stroke or a click, to go on once it is over,
     /// as 2.2.13's.
     resume_playback: bool,
+    /// Document coordinates awaiting the layer surfaces for this frame.
+    layer_pick: Option<(Key, [f64; 2])>,
     /// What the wand and the bucket last read, kept for the next click.
     reference: Option<Pixmap>,
     /// Clicks not ended yet, oldest first, and how many references were
@@ -274,6 +276,7 @@ impl Tab {
             display: Pixmap::new(width, height),
             held: None,
             resume_playback: false,
+            layer_pick: None,
             reference: None,
             area_clicks: VecDeque::new(),
             clicks: 0,
@@ -307,6 +310,7 @@ impl Tab {
         self.display = Pixmap::new(width, height);
         self.held = None;
         self.resume_playback = false;
+        self.layer_pick = None;
         self.reference = None;
         self.area_clicks.clear();
         self.clicks = 0;
@@ -747,12 +751,11 @@ impl Canvas {
         })
     }
 
-    /// The first tab, in order, with unsaved changes and not in `skipped`
-    /// (by generation).
-    pub fn dirty_tab(&self, skipped: &[u64]) -> Option<usize> {
+    /// The first unsaved tab whose current revision has not been discarded.
+    pub fn dirty_tab(&self, skipped: &[(u64, u64)]) -> Option<usize> {
         (0..self.tab_count()).find(|&index| {
             let tab = self.tab_at(index);
-            tab.session.is_dirty() && !skipped.contains(&tab.generation)
+            tab.session.is_dirty() && !skipped.contains(&(tab.generation, tab.session.revision()))
         })
     }
 
@@ -1027,6 +1030,7 @@ impl Canvas {
         self.sync_thumbnails();
         self.sync_onion();
         self.end_area_clicks();
+        self.finish_layer_pick();
         let key = self.key();
         if self.tab.playback.is_some() {
             return;
@@ -1194,7 +1198,7 @@ impl Canvas {
         }
         // Playing would end whatever is being dragged, so it waits until
         // that is over, as it does after a stroke that paused it.
-        if !matches!(self.interaction, Interaction::Idle) {
+        if self.tab.layer_pick.is_some() || !matches!(self.interaction, Interaction::Idle) {
             self.tab.resume_playback = true;
             return;
         }
@@ -1234,6 +1238,7 @@ impl Canvas {
         if self.tab.resume_playback
             && matches!(self.interaction, Interaction::Idle)
             && self.tab.area_clicks.is_empty()
+            && self.tab.layer_pick.is_none()
         {
             self.tab.resume_playback = false;
             self.toggle_playback();
@@ -1374,7 +1379,32 @@ impl Canvas {
         self.upload = union(self.upload, Some(rect));
     }
 
+    fn finish_layer_pick(&mut self) {
+        let Some((key, point)) = self.tab.layer_pick else {
+            return;
+        };
+        if key != self.key() {
+            self.tab.layer_pick = None;
+            return;
+        }
+        if !self
+            .tab
+            .split
+            .as_ref()
+            .is_some_and(|(shown, split)| *shown == key && !split.redraw)
+        {
+            return;
+        }
+        self.tab.layer_pick = None;
+        if let Some(hit) = self.layer_at_document_point(point, true) {
+            self.edit_settled(|session| session.select_layer(hit));
+        }
+    }
+
     pub fn apply(&mut self, input: CanvasInput) {
+        if matches!(input, CanvasInput::Begin(..)) {
+            self.tab.layer_pick = None;
+        }
         if let CanvasInput::Begin(_, _, sample)
         | CanvasInput::Extend(sample)
         | CanvasInput::End(sample) = &input
@@ -1414,11 +1444,9 @@ impl Canvas {
                 if self.command_modifier && self.modifiers == (false, false) =>
             {
                 self.sample_count += 1;
-                if let Some(hit) =
-                    self.layer_at_document_point(self.to_document(sample.position), true)
-                {
-                    self.edit_settled(|session| session.select_layer(hit));
-                }
+                self.pause_playback();
+                self.tab.layer_pick = Some((self.key(), self.to_document(sample.position)));
+                self.finish_layer_pick();
             }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Symmetry => {
                 self.sample_count += 1;
@@ -1595,6 +1623,7 @@ impl Canvas {
     /// Ends a drawing, panning or selecting gesture without its result;
     /// returns whether there was one.
     fn cancel_gesture(&mut self) -> bool {
+        self.tab.layer_pick = None;
         match std::mem::replace(&mut self.interaction, Interaction::Idle) {
             Interaction::Drawing { rect, .. } => {
                 self.tab.session.cancel_stroke();
@@ -2932,12 +2961,13 @@ mod tests {
         assert_eq!(canvas.session().document().canvas, [32, 16]);
         canvas.edit(Session::add_layer).unwrap();
         let edited = canvas.generation();
+        let revision = canvas.session().revision();
         assert!(canvas.show_tab(0));
         assert_eq!(canvas.session().document().canvas, [64, 64]);
         assert!(!canvas.session().is_dirty());
         assert_ne!(canvas.generation(), edited);
         assert_eq!(canvas.dirty_tab(&[]), Some(1));
-        assert_eq!(canvas.dirty_tab(&[edited]), None);
+        assert_eq!(canvas.dirty_tab(&[(edited, revision)]), None);
         assert_eq!(canvas.tab_generations()[1], edited);
         assert!(canvas.show_tab(1));
         assert!(canvas.session().is_dirty());
@@ -5588,6 +5618,39 @@ mod tests {
         assert_eq!(canvas.session().current_layer(), ink);
         assert_eq!(canvas.session().revision(), revision);
         assert_eq!(canvas.tool(), tool);
+    }
+
+    #[test]
+    fn command_click_waits_for_the_current_frame_before_picking_a_layer() {
+        for playing in [true, false] {
+            let (mut canvas, renders) = animated_canvas();
+            let ink = canvas.session().current_layer();
+            stroke_through(&mut canvas, &[[20.0, 20.0], [40.0, 20.0]]);
+            canvas.edit(Session::add_layer).unwrap();
+            settle(&mut canvas, &renders);
+            canvas.toggle_playback();
+            if !playing {
+                canvas.toggle_playback();
+            }
+            let [x, y] = canvas.to_client([30.0, 20.0]);
+            canvas.set_command(true);
+            canvas.apply(CanvasInput::Begin(
+                Gesture::Draw,
+                PointerKind::Mouse,
+                press(x, y),
+            ));
+            canvas.apply(CanvasInput::End(press(x, y)));
+            canvas.tick(Instant::now());
+            assert!(!canvas.is_playing());
+            canvas.sync();
+            while canvas.tab.split.is_none() {
+                canvas.adopt(renders.recv_timeout(Duration::from_secs(10)).unwrap());
+            }
+            canvas.sync();
+            assert_eq!(canvas.session().current_layer(), ink);
+            canvas.tick(Instant::now());
+            assert_eq!(canvas.is_playing(), playing);
+        }
     }
 
     #[test]
