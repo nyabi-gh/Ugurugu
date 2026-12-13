@@ -1368,16 +1368,6 @@ impl Canvas {
             self.drawn_at = Some(sample.position);
         }
         match input {
-            CanvasInput::Begin(Gesture::Pan, _, sample)
-                if self.view_key.is_some_and(|(_, g)| g == Gesture::Turn) =>
-            {
-                self.begin_turn_drag(sample.position)
-            }
-            CanvasInput::Begin(Gesture::Pan, _, sample)
-                if self.view_key.is_some_and(|(_, g)| g == Gesture::Zoom) =>
-            {
-                self.begin_zoom_drag(sample.position)
-            }
             CanvasInput::Begin(Gesture::Pan, _, sample) => {
                 self.interaction = Interaction::Panning {
                     last: sample.position,
@@ -1652,11 +1642,11 @@ impl Canvas {
         self.view_key.map(|(key, _)| key)
     }
 
-    pub fn view_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> bool {
+    pub fn view_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> Option<Gesture> {
         if !self.view_key().is_some_and(down) {
             self.view_key = None;
         }
-        self.view_key.is_some()
+        self.view_key.map(|(_, gesture)| gesture)
     }
 
     /// Whether Ctrl (Cmd on macOS) is held, which temporarily flips move-tool

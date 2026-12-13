@@ -695,14 +695,21 @@ impl RenderThread {
             ToRender::Pointer(events) => {
                 let pixels_per_point = egui_winit::pixels_per_point(&self.egui_ctx, &self.window);
                 let canvas = &mut self.canvas;
-                let (modifiers, space, hand) = self.egui_ctx.input(|input| {
+                let (modifiers, space, view) = self.egui_ctx.input(|input| {
                     (
                         input.modifiers,
                         input.key_down(egui::Key::Space),
                         canvas.view_held(|key| input.key_down(key)),
                     )
                 });
-                let pan_held = (space || hand) && !self.egui_ctx.text_edit_focused();
+                let typing = self.egui_ctx.text_edit_focused();
+                let held_view = if typing {
+                    None
+                } else if space {
+                    Some(crate::input::HeldView::Space)
+                } else {
+                    view.map(crate::input::HeldView::Key)
+                };
                 self.canvas.set_modifiers(
                     modifiers.shift,
                     self.canvas.tool_alt(modifiers.ctrl, modifiers.alt),
@@ -723,7 +730,7 @@ impl RenderThread {
                     events,
                     pixels_per_point,
                     modifiers,
-                    pan_held,
+                    held_view,
                     canvas.has_brush_size(),
                     |position| canvas.contains(position) && !under_egui(position),
                 );

@@ -993,7 +993,7 @@ fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
     };
     let held = |window: &mut Window| {
         let ctx = window.ctx.clone();
-        ctx.input(|input| window.canvas.view_held(|key| input.key_down(key)))
+        ctx.input(|input| window.canvas.view_held(|key| input.key_down(key)).is_some())
     };
     let h = |pressed| Event::Key {
         key: Key::H,

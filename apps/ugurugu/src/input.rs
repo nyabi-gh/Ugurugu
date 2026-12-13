@@ -22,6 +22,14 @@ const EGUI_BUTTONS: [(Buttons, egui::PointerButton); 5] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldView {
+    /// Space: pans, turns with Shift, or zooms with Ctrl.
+    Space,
+    /// A held view shortcut (`H`, `R`, `/`): always starts its own gesture.
+    Key(Gesture),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
     Draw,
     Pan,
@@ -133,7 +141,7 @@ impl InputRouter {
         events: Vec<PointerEvent>,
         pixels_per_point: f32,
         modifiers: egui::Modifiers,
-        pan_held: bool,
+        held_view: Option<HeldView>,
         brush_sized: bool,
         starts_on_canvas: impl Fn([f64; 2]) -> bool,
     ) -> Routed {
@@ -216,8 +224,12 @@ impl InputRouter {
                         let gesture = if pressed.contains(Buttons::PRIMARY) {
                             Some((
                                 Buttons::PRIMARY,
-                                match (pan_held, shortcuts::primary(modifiers), modifiers.shift) {
-                                    (false, ..)
+                                match (held_view, shortcuts::primary(modifiers), modifiers.shift) {
+                                    (Some(HeldView::Space), true, _) => Gesture::Zoom,
+                                    (Some(HeldView::Space), false, true) => Gesture::Turn,
+                                    (Some(HeldView::Space), false, false) => Gesture::Pan,
+                                    (Some(HeldView::Key(held)), ..) => held,
+                                    (None, ..)
                                         if brush_sized
                                             && sizes_with_primary(
                                                 modifiers.ctrl,
@@ -226,10 +238,7 @@ impl InputRouter {
                                     {
                                         Gesture::BrushSize
                                     }
-                                    (false, ..) => Gesture::Draw,
-                                    (true, true, _) => Gesture::Zoom,
-                                    (true, false, true) => Gesture::Turn,
-                                    (true, false, false) => Gesture::Pan,
+                                    (None, ..) => Gesture::Draw,
                                 },
                             ))
                         } else if pressed.contains(Buttons::MIDDLE) {
@@ -428,7 +437,7 @@ mod tests {
             events,
             1.0,
             egui::Modifiers::NONE,
-            false,
+            None,
             false,
             |position| position[0] >= 100.0,
         )
@@ -538,7 +547,7 @@ mod tests {
                 vec![samples(1, vec![sample(150.0, Buttons::PRIMARY, 1)])],
                 1.0,
                 modifiers,
-                pan_held,
+                pan_held.then_some(HeldView::Space),
                 false,
                 |_| true,
             );
@@ -564,7 +573,7 @@ mod tests {
             }],
             1.0,
             egui::Modifiers::SHIFT,
-            false,
+            None,
             false,
             |_| true,
         );
@@ -583,7 +592,7 @@ mod tests {
                 ],
                 1.0,
                 modifiers,
-                false,
+                None,
                 brush_sized,
                 |_| true,
             );
@@ -831,7 +840,7 @@ mod tests {
             ],
             2.0,
             egui::Modifiers::NONE,
-            false,
+            None,
             false,
             |position| position[0] >= 100.0,
         );
@@ -909,5 +918,37 @@ mod tests {
         );
         assert_eq!(router.take_oldest_unpresented(), Some(Ticks(7)));
         assert_eq!(router.take_oldest_unpresented(), None);
+    }
+
+    #[test]
+    fn held_view_key_uses_primary_without_hijacking_space_or_middle_pan() {
+        let press = |button: Buttons, held_view: Option<HeldView>| {
+            let mut router = InputRouter::default();
+            let routed = router.route(
+                vec![samples(1, vec![sample(150.0, button, 1)])],
+                1.0,
+                egui::Modifiers::NONE,
+                held_view,
+                false,
+                |_| true,
+            );
+            match routed.canvas[0] {
+                CanvasInput::Begin(gesture, ..) => gesture,
+                _ => panic!("no gesture"),
+            }
+        };
+        assert_eq!(
+            press(Buttons::PRIMARY, Some(HeldView::Key(Gesture::Turn))),
+            Gesture::Turn
+        );
+        assert_eq!(
+            press(Buttons::PRIMARY, Some(HeldView::Key(Gesture::Zoom))),
+            Gesture::Zoom
+        );
+        assert_eq!(
+            press(Buttons::MIDDLE, Some(HeldView::Key(Gesture::Turn))),
+            Gesture::Pan
+        );
+        assert_eq!(press(Buttons::PRIMARY, Some(HeldView::Space)), Gesture::Pan);
     }
 }

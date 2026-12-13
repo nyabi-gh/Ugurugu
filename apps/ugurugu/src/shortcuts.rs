@@ -235,13 +235,24 @@ impl Chord {
 
     fn key_name(self) -> &'static str {
         match self.key {
+            Key::Colon => ":",
             Key::Plus => "+",
             Key::Minus => "-",
             Key::Comma => ",",
             Key::Period => ".",
             Key::Equals => "=",
+            Key::Semicolon => ";",
+            Key::Backslash => "\\",
+            Key::Slash => "/",
+            Key::Pipe => "|",
+            Key::Questionmark => "?",
+            Key::Exclamationmark => "!",
             Key::OpenBracket => "[",
             Key::CloseBracket => "]",
+            Key::OpenCurlyBracket => "{",
+            Key::CloseCurlyBracket => "}",
+            Key::Backtick => "`",
+            Key::Quote => "'",
             Key::Escape => "Esc",
             key => key.name(),
         }
@@ -1297,11 +1308,19 @@ mod tests {
             (ctrl_shift(Key::Tab), "⌃⇧⇥"),
             (plain(Key::Escape), "⎋"),
             (ctrl(Key::Plus), "⌘+"),
+            (ctrl(Key::Semicolon), "⌘;"),
+            (plain(Key::Slash), "/"),
             (plain(Key::F1), "F1"),
             (shift(Key::Comma), "⇧,"),
         ] {
             assert_eq!(chord.mac_text(), text);
         }
+        assert_eq!(ctrl(Key::Semicolon).text(), "Ctrl+;");
+        assert_eq!(plain(Key::Slash).text(), "/");
+        assert_eq!(Chord::parse("Ctrl+;"), Some(ctrl(Key::Semicolon)));
+        assert_eq!(Chord::parse("Ctrl+Semicolon"), Some(ctrl(Key::Semicolon)));
+        assert_eq!(Chord::parse("/"), Some(plain(Key::Slash)));
+        assert_eq!(Chord::parse("Slash"), Some(plain(Key::Slash)));
         let shown = Keymap::default().text(Action::SaveAs);
         if cfg!(target_os = "macos") {
             assert_eq!(shown, "⇧⌘S");
@@ -1325,6 +1344,8 @@ mod tests {
         assert_eq!(plain(Key::Delete).menu_key().key, "\u{f728}");
         assert_eq!(ctrl(Key::Minus).menu_key().key, "-");
         assert_eq!(ctrl(Key::Comma).menu_key().key, ",");
+        assert_eq!(ctrl(Key::Semicolon).menu_key().key, ";");
+        assert_eq!(plain(Key::Slash).menu_key().key, "/");
         assert_eq!(ctrl(Key::Num1).menu_key().key, "1");
     }
 
