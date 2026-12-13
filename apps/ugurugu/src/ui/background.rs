@@ -58,6 +58,8 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         tr("background-title"),
         Some(tr("background-description")),
         |ui| {
+            let editing_id = ui.id().with("background text editing");
+            let was_editing: bool = ui.data(|data| data.get_temp(editing_id)).unwrap_or(false);
             widgets::card(ui, |ui| {
                 ui.add_space(theme::space::M);
                 // Preview the actual opacity in the top swatch over checkers
@@ -77,6 +79,8 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                 );
                 widgets::space_after(ui, theme::space::M);
             });
+            let editing = ui.ctx().text_edit_focused();
+            ui.data_mut(|data| data.insert_temp(editing_id, editing));
             widgets::dialog_buttons(ui, |ui| {
                 let back =
                     widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
@@ -84,8 +88,12 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                     close = true;
                 }
                 let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
-                let enter =
-                    ui.input(|input| input.key_pressed(egui::Key::Enter)) && !back.has_focus();
+                let none_focused = ui.memory(|memory| memory.focused().is_none());
+                let enter = none_focused
+                    && !editing
+                    && !was_editing
+                    && !back.has_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if ok.clicked() || enter {
                     apply = true;
                 }

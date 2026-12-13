@@ -964,29 +964,15 @@ impl LayerDock {
         toggles_hit |= eye_response.hovered()
             || eye_response.clicked()
             || ui.ctx().is_being_dragged(eye_response.id);
-        // Remember the focused active layer row so global F2 aliases yield to
-        // layer renaming. Read focus outside `data_mut`, which locks `Memory`.
-        if active {
-            let row_focused = response.has_focus();
-            ui.ctx().data_mut(|data| {
-                if row_focused {
-                    data.insert_temp(row_focus_id(), response.id);
-                } else {
-                    data.remove::<egui::Id>(row_focus_id());
-                }
-            });
-        }
         // Over the canvas, Space pans instead. Check Space before `clicked()`
         // because egui reports Space on a focused clickable row as a click,
-        // which would collapse a multi-layer selection before toggling it.
+        // which would collapse a multi-layer selection even when panning.
         let over_canvas = ui.ctx().pointer_hover_pos().is_some_and(|pos| {
             let ppp = ui.ctx().pixels_per_point();
             canvas.contains([f64::from(pos.x * ppp), f64::from(pos.y * ppp)])
         });
-        let space_toggle = selected
-            && response.has_focus()
-            && !over_canvas
-            && ui.input(|input| input.key_pressed(egui::Key::Space));
+        let space = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Space));
+        let space_toggle = selected && space && !over_canvas;
         let on_thumbnail = response
             .interact_pointer_pos()
             .is_some_and(|at| thumb.contains(at));
@@ -998,7 +984,8 @@ impl LayerDock {
                 session.update_layers(&ids, "Show or hide layer", |layer| layer.visible = shown)
             });
             canvas.report(result);
-        } else if response.clicked() && !toggles_hit && on_thumbnail && modifiers.command {
+        } else if !space && response.clicked() && !toggles_hit && on_thumbnail && modifiers.command
+        {
             // As in Clip Studio Paint, and the current layer stays.
             let combine = match (modifiers.shift, modifiers.alt) {
                 (true, false) => Combine::Add,
@@ -1006,7 +993,7 @@ impl LayerDock {
                 _ => Combine::Replace,
             };
             canvas.select_drawn(row.id, combine);
-        } else if response.clicked() && !toggles_hit {
+        } else if !space && response.clicked() && !toggles_hit {
             let id = row.id;
             if modifiers.shift {
                 canvas.edit_settled(|session| session.select_layer_range(id, visible_order));
@@ -1017,6 +1004,19 @@ impl LayerDock {
             }
             // egui focuses only text fields on click; F2 and Space need the row.
             response.request_focus();
+        }
+        // Record after click handling so F2 yields to renaming on the very next
+        // event after clicking an unfocused layer row. Read focus outside
+        // `data_mut`, which acquires a write lock on `Memory`.
+        if canvas.session().current_layer() == row.id {
+            let row_focused = response.has_focus();
+            ui.ctx().data_mut(|data| {
+                if row_focused {
+                    data.insert_temp(row_focus_id(), response.id);
+                } else {
+                    data.remove::<egui::Id>(row_focus_id());
+                }
+            });
         }
         if (response.double_clicked() && !toggles_hit)
             || (active

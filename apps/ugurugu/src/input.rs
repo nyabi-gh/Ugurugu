@@ -294,7 +294,14 @@ impl InputRouter {
                 }
                 PointerEvent::Leave { pointer } => {
                     if self.canvas_pointer.map(|(owner, _)| owner) != Some(pointer) {
-                        self.buttons.remove(&pointer);
+                        if self
+                            .buttons
+                            .get(&pointer)
+                            .copied()
+                            .is_some_and(Buttons::is_empty)
+                        {
+                            self.buttons.remove(&pointer);
+                        }
                         routed.egui.push(egui::Event::PointerGone);
                     }
                 }

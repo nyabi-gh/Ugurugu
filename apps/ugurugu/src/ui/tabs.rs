@@ -56,7 +56,9 @@ pub fn tab_bar(ui: &mut Ui, canvas: &mut Canvas, files: &mut Files, panels: &mut
             });
         });
     if let Some(from) = panels.tab_drag {
-        if ui.input(|input| input.pointer.primary_down()) {
+        if from >= rects.len() {
+            panels.tab_drag = None;
+        } else if ui.input(|input| input.pointer.primary_down()) {
             let pointer = ui.input(|input| input.pointer.interact_pos());
             let over = pointer.and_then(|at| {
                 let to = rects

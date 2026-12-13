@@ -742,15 +742,30 @@ pub fn floating(ui: &mut Ui, canvas: &mut Canvas, panels: &mut Panels) {
             panels.docks.drag.as_ref().is_some_and(|drag| {
                 drag.follows && floating.group.panels.contains(&drag.panels[0])
             });
+        let resize_id = id.with("resizing");
+        let was_resizing: bool = ui
+            .ctx()
+            .data(|data| data.get_temp(resize_id))
+            .unwrap_or(false);
+        let resizing = shown.as_ref().is_some_and(|shown| {
+            !following
+                && !canvas.dragging()
+                && ui.input(|input| {
+                    input.pointer.primary_down()
+                        && (was_resizing
+                            || input
+                                .pointer
+                                .press_origin()
+                                .is_some_and(|pos| shown.response.rect.expand(12.0).contains(pos)))
+                })
+        });
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(resize_id, resizing));
+        // Commit on both drag frames and the frame right after release, when
+        // egui::Window applies its final requested resize dimensions.
         if let Some(shown) = shown
             && !following
-            && ui.input(|input| {
-                input.pointer.primary_down()
-                    && input
-                        .pointer
-                        .latest_pos()
-                        .is_some_and(|pos| shown.response.rect.expand(12.0).contains(pos))
-            })
+            && (resizing || was_resizing)
             && let Some(each) = panels.layout.floating.get_mut(index)
         {
             let size: [f32; 2] = shown.response.rect.size().into();

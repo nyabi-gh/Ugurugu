@@ -1567,7 +1567,7 @@ fn selection_launcher(
     use ugu_core::pattern::PATTERNS;
     let session = canvas.session();
     let can_alpha = session.can_change_alpha().is_ok();
-    let can_paint = session.paintable().is_ok();
+    let can_paint = session.can_paint_here();
     let is_paint = matches!(
         session
             .document()

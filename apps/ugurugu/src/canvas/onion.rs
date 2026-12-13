@@ -118,7 +118,7 @@ pub fn tint(frames: &[(&Pixmap, bool)], size: [u32; 2], opacity: u32) -> Pixmap 
     let mut out = Pixmap::new(size[0] as u16, size[1] as u16);
     let width = size[0] as usize;
     let target = out.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
-    let threads = usize::from(crate::cache::worker_threads().min(8));
+    let threads = usize::from(crate::cache::worker_threads().clamp(1, 8));
     let rows = (size[1] as usize).div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         for (index, part) in target.chunks_mut(rows * width).enumerate() {

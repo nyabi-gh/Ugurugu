@@ -631,8 +631,10 @@ impl RenderThread {
 
     #[cfg(target_os = "macos")]
     fn dialog_is_up(&self) -> bool {
-        self.egui_ctx
-            .memory(|memory| memory.top_modal_layer().is_some())
+        self.files.asking()
+            || self
+                .egui_ctx
+                .memory(|memory| memory.top_modal_layer().is_some())
     }
 
     /// Tells the macOS menu bar what this frame shows, when that changed.

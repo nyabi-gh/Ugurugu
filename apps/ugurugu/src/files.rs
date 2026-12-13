@@ -43,8 +43,11 @@ fn args_name(name: String) -> fluent_bundle::FluentArgs<'static> {
 }
 
 fn recovered_name(name: String) -> String {
+    const KNOWN_SUFFIXES: [&str; 4] = ["-recovered", " (복구됨)", "（復元）", "（已恢复）"];
     let suffix = tr_with("recovery-name", &args_name(String::new()));
-    if name.ends_with("-recovered") || (!suffix.is_empty() && name.ends_with(&suffix)) {
+    if KNOWN_SUFFIXES.iter().any(|s| name.ends_with(s))
+        || (!suffix.is_empty() && name.ends_with(&suffix))
+    {
         name
     } else {
         tr_with("recovery-name", &args_name(name))
@@ -672,8 +675,12 @@ impl Files {
             if !session.is_dirty() {
                 tab.unwritten = None;
                 tab.written = None;
-                let tab = std::mem::take(tab);
-                self.forget_recovery(generation, tab);
+                let sequence = tab.sequence;
+                let old = std::mem::take(tab);
+                // Keep sequence monotonic so in-flight replies from before the
+                // save/undo cannot match a clean state or a later write.
+                tab.sequence = sequence;
+                self.forget_recovery(generation, old);
                 continue;
             }
             let mark = if generation == shown {
@@ -2084,7 +2091,7 @@ impl Files {
                 let Some(tab) = recovering.tabs.get_mut(&generation) else {
                     return;
                 };
-                let latest = sequence >= tab.sequence;
+                let latest = tab.writing && sequence == tab.sequence;
                 if latest {
                     tab.writing = false;
                 }

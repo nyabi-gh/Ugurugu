@@ -211,14 +211,18 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
 
     ui.add_space(theme::space::S);
     widgets::panel_heading(ui, tr("pivot"));
+    type PivotDraft = (u64, ugu_core::document::LayerId, [f64; 2], [f32; 2]);
     let pivot = canvas.pivot();
+    let generation = canvas.generation();
     let pivot_draft_id = ui.id().with("pivot draft");
+    let draft: Option<PivotDraft> = ui.data(|data| data.get_temp(pivot_draft_id));
+    if pivot.is_none() && draft.is_some() {
+        ui.data_mut(|data| data.remove::<PivotDraft>(pivot_draft_id));
+    }
     ui.add_enabled_ui(pivot.is_some() && spatial, |ui| {
-        let draft: Option<(ugu_core::document::LayerId, [f64; 2], [f32; 2])> =
-            ui.data(|data| data.get_temp(pivot_draft_id));
         let [mut x, mut y] = match (pivot, draft) {
-            (Some(was), Some((saved_layer, saved_from, saved_value)))
-                if saved_layer == layer && saved_from == was =>
+            (Some(was), Some((saved_gen, saved_layer, saved_from, saved_value)))
+                if saved_gen == generation && saved_layer == layer && saved_from == was =>
             {
                 saved_value
             }
@@ -245,19 +249,19 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
             .any(|field| (field.changed() && !field.dragged()) || field.drag_stopped());
         if let Some(was) = pivot {
             if dragging {
-                ui.data_mut(|data| data.insert_temp(pivot_draft_id, (layer, was, [x, y])));
-            } else if ended {
                 ui.data_mut(|data| {
-                    data.remove::<(ugu_core::document::LayerId, [f64; 2], [f32; 2])>(pivot_draft_id)
+                    data.insert_temp(pivot_draft_id, (generation, layer, was, [x, y]))
                 });
+            } else if ended {
+                ui.data_mut(|data| data.remove::<PivotDraft>(pivot_draft_id));
                 let moved = [f64::from(x), f64::from(y)];
                 if moved != was.map(|value| f64::from(value as f32)) {
                     canvas.set_pivot(moved);
                 }
             } else if draft.is_some() {
-                ui.data_mut(|data| {
-                    data.remove::<(ugu_core::document::LayerId, [f64; 2], [f32; 2])>(pivot_draft_id)
-                });
+                ui.data_mut(|data| data.remove::<PivotDraft>(pivot_draft_id));
+                // Repaint once so an abandoned draft does not remain shown.
+                ui.ctx().request_repaint();
             }
         }
         let centre = canvas.drawing_centre();

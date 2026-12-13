@@ -224,13 +224,6 @@ impl Guide {
             .default_pos(viewport.center())
             .pivot(egui::Align2::CENTER_CENTER)
             .show(ctx, |ui| self.contents(ui, keys));
-        if open
-            && !ctx.text_edit_focused()
-            && ctx.memory(|memory| memory.top_modal_layer().is_none())
-            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
-        {
-            open = false;
-        }
         self.open = open;
     }
 

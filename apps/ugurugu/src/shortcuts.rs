@@ -707,13 +707,15 @@ impl Shortcuts {
     /// another action has as its primary key, returning that action; hardcoded
     /// aliases yield to explicit assignments in `Keymap::new`.
     pub fn assign(&mut self, action: Action, key: Option<Chord>) -> Result<(), Action> {
-        if let Some(key) = key
-            && let Some(holder) = Action::ALL
+        if let Some(key) = key {
+            let keymap = Keymap::new(self);
+            if let Some(holder) = Action::ALL
                 .iter()
                 .copied()
-                .find(|&other| other != action && self.key(other) == Some(key))
-        {
-            return Err(holder);
+                .find(|&other| other != action && keymap.key(other) == Some(key))
+            {
+                return Err(holder);
+            }
         }
         if key == action.default_key(self.set) {
             self.changed.remove(&action);
@@ -1400,5 +1402,27 @@ mod tests {
         assert!(!ctrl(Key::ControlLeft).assignable());
         assert!(!shift(Key::ShiftRight).assignable());
         assert!(plain(Key::F2).assignable());
+    }
+
+    #[test]
+    fn assign_respects_shadowed_default_keys_after_switching_keysets() {
+        let mut shortcuts = Shortcuts::default();
+        shortcuts.choose_set(KeySet::Ugurugu);
+        // Customize MoveLayer to Ctrl+K in Ugurugu, then switch to ClipStudio
+        // where Settings defaults to Ctrl+K (now shadowed by MoveLayer's choice).
+        shortcuts
+            .assign(Action::MoveLayer, Some(ctrl(Key::K)))
+            .unwrap();
+        shortcuts.choose_set(KeySet::ClipStudio);
+        // Re-confirming MoveLayer's own key succeeds; another action conflicts
+        // with MoveLayer (the active holder), not the shadowed Settings default.
+        assert_eq!(
+            shortcuts.assign(Action::MoveLayer, Some(ctrl(Key::K))),
+            Ok(())
+        );
+        assert_eq!(
+            shortcuts.assign(Action::Fit, Some(ctrl(Key::K))),
+            Err(Action::MoveLayer)
+        );
     }
 }

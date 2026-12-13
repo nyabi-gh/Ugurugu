@@ -444,9 +444,7 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         A::Redo => session.redo_label().is_some(),
         A::InvertSelection | A::Deselect => selected,
         A::Copy => selected && is_paint,
-        A::OutlineSelection | A::FillSelection => {
-            selected && (pending || session.paintable().is_ok())
-        }
+        A::OutlineSelection | A::FillSelection => selected && (pending || session.can_paint_here()),
         A::Cut | A::DeleteSelected | A::ClearOutside => {
             selected && (pending || session.can_change_alpha().is_ok())
         }
@@ -801,7 +799,13 @@ pub fn run(
             canvas.apply_pending();
         }
         A::CancelTransform => canvas.cancel_transform(),
-        A::Escape => canvas.escape(),
+        A::Escape => {
+            if panels.help.open && !canvas.dragging() {
+                panels.help.open = false;
+            } else {
+                canvas.escape();
+            }
+        }
         // Held, not run: see `shortcuts`.
         A::Hand | A::RotateView | A::ZoomView => {}
         A::ShortcutSettings => panels.settings = Some(settings::Dialog::shortcuts()),

@@ -520,8 +520,8 @@ pub(super) fn pattern_name(pattern: Option<Pattern>) -> &'static str {
     }
 }
 
-/// `pattern` repeated over `rect` in opaque `color` on the panel's base,
-/// `cell` points to a pixel of it; solid colour for none.
+/// `pattern` repeated over `rect` in opaque `color` over a contrasting
+/// neutral backing, `cell` points to a pixel of it; solid colour for none.
 fn paint_pattern(ui: &Ui, rect: Rect, pattern: Option<Pattern>, color: Rgba8, cell: f32) {
     let [r, g, b, _] = color.0;
     let ink = Color32::from_rgb(r, g, b);

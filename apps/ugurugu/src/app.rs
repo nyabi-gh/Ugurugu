@@ -8,6 +8,7 @@
 //! calls; the render thread reports its exit through the event loop instead.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
@@ -151,18 +152,19 @@ struct Session {
     /// window, so egui's tree updates are sent here from the render thread.
     accessibility: accesskit_winit::Adapter,
     window: Arc<Window>,
+    stopping: Arc<AtomicBool>,
     to_render: Sender<ToRender>,
     render_thread: Option<JoinHandle<()>>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // Ensure the render thread exits and drops GPU surfaces referencing
-        // `window` before `Session`'s window and platform hooks are torn down.
-        if let Some(thread) = self.render_thread.take() {
-            let _ = self.to_render.send(ToRender::Stop);
-            let _ = thread.join();
-        }
+        // Signal the render thread and any in-flight `NeedSurface` request to
+        // exit without blocking this thread: DXGI may send synchronous messages
+        // to the window during swap chain teardown. Normal exit already joins
+        // the finished thread in `UiEvent::RenderStopped`.
+        self.stopping.store(true, Ordering::Release);
+        let _ = self.to_render.send(ToRender::Stop);
     }
 }
 
@@ -381,15 +383,30 @@ impl Session {
             window.theme(),
             None,
         ));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let surface_stopping = Arc::clone(&stopping);
         let surface_proxy = proxy.clone();
         let surface_source: SurfaceSource = Box::new(move || {
+            if surface_stopping.load(Ordering::Acquire) {
+                return Err("the window is closing".to_owned());
+            }
             let (reply, answer) = mpsc::channel();
             surface_proxy
                 .send_event(UiEvent::NeedSurface(reply))
                 .map_err(|_| "the window is closing".to_owned())?;
-            answer
-                .recv()
-                .map_err(|_| "the window closed before it had a new surface".to_owned())?
+            loop {
+                match answer.recv_timeout(std::time::Duration::from_millis(20)) {
+                    Ok(result) => return result,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if surface_stopping.load(Ordering::Acquire) {
+                            return Err("the window is closing".to_owned());
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err("the window closed before it had a new surface".to_owned());
+                    }
+                }
+            }
         });
         let tree_proxy = proxy.clone();
         let tree_sink: TreeSink = Box::new(move |update| {
@@ -521,6 +538,7 @@ impl Session {
             pointer,
             accessibility,
             window,
+            stopping,
             to_render,
             render_thread: Some(render_thread),
         })

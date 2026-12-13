@@ -573,8 +573,9 @@ struct Typing {
 
 /// The number written in `text`, whatever unit is written with it. A comma
 /// or point is the decimal mark, or groups thousands: the last of two kinds
-/// is the mark, more than one of a kind group, and a lone one before three
-/// digits groups them unless only a zero is before it.
+/// is the mark, more than one of a kind group, a lone point is always decimal,
+/// and a lone comma before three digits groups thousands unless only a zero is
+/// before it.
 fn typed_number(text: &str) -> Option<f32> {
     // Full-width forms, as an input method types them, and the minus sign.
     let plain = |each: char| match each {
@@ -1308,8 +1309,9 @@ fn row_with<R>(
     control: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     const PADDING: f32 = theme::space::L;
-    let width = ui.available_width();
-    let text_width = width - control_width - 16.0;
+    let width = ui.available_width().max(1.0);
+    let control_width = control_width.min((width - 64.0).max(0.0));
+    let text_width = (width - control_width - 16.0).max(1.0);
     // Measured as the labels below lay them out, to centre them.
     let measure = |text: &str, size: f32| {
         ui.painter()
@@ -1415,8 +1417,20 @@ pub fn dialog<R>(
                 .id_salt((id, "body"))
                 .max_height(max_body)
                 .show(ui, |ui| {
-                    ui.set_width(dialog_width);
-                    add(ui)
+                    // Leave a small margin so exterior focus rings on trailing
+                    // controls are not clipped by the scroll viewport.
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin {
+                            left: 0,
+                            right: 4,
+                            top: 0,
+                            bottom: 4,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width((dialog_width - 4.0).max(160.0));
+                            add(ui)
+                        })
+                        .inner
                 })
                 .inner
         })

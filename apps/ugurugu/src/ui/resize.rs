@@ -149,7 +149,11 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         tr("image-size-title"),
         Some(tr("image-size-description")),
         |ui| {
-            let can_apply = image_form(ui, dialog, pixel);
+            let popup_id = ui.id().with("resize popup open");
+            let was_popup_open: bool = ui.data(|data| data.get_temp(popup_id)).unwrap_or(false);
+            let (can_apply, field_focused) = image_form(ui, dialog, pixel);
+            let popup_open = egui::Popup::is_any_open(ctx);
+            ui.data_mut(|data| data.insert_temp(popup_id, popup_open));
             widgets::dialog_buttons(ui, |ui| {
                 let back =
                     widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
@@ -158,8 +162,12 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                 }
                 let ok =
                     widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
-                let enter =
-                    ui.input(|input| input.key_pressed(egui::Key::Enter)) && !back.has_focus();
+                let none_focused = ui.memory(|memory| memory.focused().is_none());
+                let enter = !popup_open
+                    && !was_popup_open
+                    && (field_focused || none_focused)
+                    && !back.has_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if ok.clicked() || (enter && can_apply) {
                     apply = true;
                 }
@@ -537,9 +545,9 @@ fn anchors(ui: &mut egui::Ui, dialog: &mut CanvasSize) {
     }
 }
 
-/// The image size form; returns whether it can be applied.
+/// The image size form; returns `(can_apply, field_focused)`.
 /// In pixel mode it always resamples by whole pixels, so there is no choice.
-fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> bool {
+fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> (bool, bool) {
     let [width, height] = dialog.current.map(f64::from);
     let [new_width, new_height] = dialog.size.map(f64::from);
     preview(
@@ -572,6 +580,7 @@ fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> bool {
     }
 
     widgets::section(ui, tr("image-size-section"), false);
+    let mut field_focused = false;
     widgets::card(ui, |ui| {
         let ranges = dialog.ranges();
         for (axis, label, name) in [
@@ -580,9 +589,10 @@ fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> bool {
         ] {
             let mut edge = i64::from(dialog.size[axis]);
             let [low, high] = ranges[axis].map(i64::from);
-            widgets::setting_row(ui, axis == 0, tr(label), None, |ui| {
+            let field = widgets::setting_row(ui, axis == 0, tr(label), None, |ui| {
                 widgets::whole(ui, &mut edge, low..=high, false, tr(name))
             });
+            field_focused |= field.has_focus();
             let edge = clamp_edge(edge);
             if edge != dialog.size[axis] {
                 if axis == 0 {
@@ -611,6 +621,7 @@ fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> bool {
             });
             response
         });
+        field_focused |= response.has_focus();
         if response.on_hover_text(tr("image-size-scale-tip")).changed() {
             dialog.set_percent(percent);
         }
@@ -655,7 +666,7 @@ fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> bool {
             });
         }
     });
-    dialog.size != dialog.current
+    (dialog.size != dialog.current, field_focused)
 }
 
 #[cfg(test)]
