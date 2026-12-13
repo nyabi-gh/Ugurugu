@@ -92,13 +92,15 @@ fn with_file_header(dib: Vec<u8>) -> Option<Vec<u8>> {
     }
     let stride = (u64::from(width.unsigned_abs()) * u64::from(bits)).div_ceil(32) * 4;
     let pixels = stride.checked_mul(u64::from(height.unsigned_abs()))?;
-    // `bV5CSType` sits at byte offset 56 in `BITMAPV5HEADER` (right after `bV5AlphaMask`).
+    // `bV5CSType` sits at byte offset 56 in `BITMAPV5HEADER` (right after `bV5AlphaMask`),
+    // and `bV5ProfileSize` sits at offset 116.
     let profile = field(&dib, 112).filter(|_| {
         header >= 124
             && matches!(
                 field(&dib, 56),
                 Some(PROFILE_EMBEDDED) | Some(PROFILE_LINKED)
             )
+            && field(&dib, 116).is_some_and(|size| size > 0)
     });
     let end = match profile {
         Some(at) if (at as usize) >= header && (at as usize) < dib.len() => at as usize,

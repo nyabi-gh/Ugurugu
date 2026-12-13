@@ -198,17 +198,20 @@ pub fn cells(points: &[Point], pen: &Pen, frame: u32) -> Cells {
         }
         still.clear();
         line(at[index], at[index + 1], &mut still, &mut remaining);
+        let truncated = still.last() != Some(&at[index + 1]);
+        let total = if truncated {
+            apart(at[index], at[index + 1]).max(1) as f64
+        } else {
+            still.len().max(1) as f64
+        };
         for (step, &cell) in still.iter().enumerate() {
-            let along = from + (to - from) * (step + 1) as f64 / still.len() as f64;
+            let along = from + (to - from) * (step + 1) as f64 / total;
             join(
                 &mut path,
                 moved(cell, along),
                 moves.wobbles(),
                 &mut remaining,
             );
-            if remaining == 0 {
-                break;
-            }
         }
     }
     stamp(&mut path);
@@ -686,5 +689,22 @@ mod tests {
         let pen = Pen::new(&line, Wobble::classic(0.0), 8);
         let result = cells(&line.points, &pen, 0);
         assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn exact_max_cells_stroke_keeps_its_final_segment() {
+        // 125 horizontal segments of 4_000 steps each = exactly MAX_CELLS (500_000).
+        let mut points = Vec::with_capacity(126);
+        for index in 0..=125 {
+            let x = if index % 2 == 0 { 0.0 } else { 4_000.0 };
+            points.push([x, index as f32]);
+        }
+        let line = stroke(&points, 1.0);
+        let pen = Pen::new(&line, Wobble::classic(0.0), 8);
+        let result = cells(&line.points, &pen, 0);
+        // Final segment runs from (0, 124) to (4_000, 125).
+        assert!(result.contains(0, 124));
+        assert!(result.contains(3_000, 125));
+        assert!(result.contains(4_000, 125));
     }
 }

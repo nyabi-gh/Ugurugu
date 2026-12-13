@@ -22,6 +22,8 @@ impl Session {
     /// Copies the selected part of the current layer, as shown: a pending
     /// transform is applied first.
     pub fn copy(&mut self) -> Result<Arc<Clip>, FillError> {
+        self.drop_live();
+        self.lasso = None;
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
         let selection = self
@@ -69,7 +71,7 @@ impl Session {
         self.lasso = None;
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
-        let above = self.outermost_folder().unwrap_or(self.layer);
+        let above = self.outside_animation_folders();
         let (parent, index) = self.document().position(above).ok_or(FillError::NoLayer)?;
         if let Some(parent) = parent {
             self.unlocked(parent)?;
@@ -134,9 +136,9 @@ impl Session {
             String,
         ) -> (LayerId, Vec<Change>, Option<Selection>),
     ) -> Result<Outcome, EditError> {
-        self.settle()?;
         self.drop_live();
         self.lasso = None;
+        self.settle()?;
         let (parent, index) = self
             .document()
             .position(self.layer)

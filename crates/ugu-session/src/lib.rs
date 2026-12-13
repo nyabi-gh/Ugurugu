@@ -291,6 +291,9 @@ impl LiveStroke {
     /// replaces the last point when it is close or the stroke is full,
     /// otherwise adds one.
     pub fn finish(&mut self, position: [f64; 2], pressure: f32) {
+        if !position.iter().all(|v| v.is_finite()) {
+            return;
+        }
         let end = point(position, pressure);
         let last = *self.points.last().expect("a stroke starts with a point");
         if self.points.len() >= store::limits::POINTS_PER_STROKE
@@ -645,19 +648,41 @@ impl Session {
 
     /// Whether the current layer can be drawn on.
     fn can_paint(&self) -> Result<(), StrokeRefused> {
+        self.can_paint_layer(self.layer)
+    }
+
+    fn can_paint_layer(&self, id: LayerId) -> Result<(), StrokeRefused> {
         if !matches!(
-            self.document().layer(self.layer).map(|layer| &layer.kind),
+            self.document().layer(id).map(|layer| &layer.kind),
             Some(LayerKind::Paint(_))
         ) {
             return Err(StrokeRefused::NoLayer);
         }
-        if !shown(&self.document().layers, self.layer) {
+        if !shown(&self.document().layers, id) {
             return Err(StrokeRefused::HiddenLayer);
         }
-        if self.document().locked(self.layer) {
+        if self.document().locked(id) {
             return Err(StrokeRefused::LockedLayer);
         }
         Ok(())
+    }
+
+    /// Whether the current layer can be drawn on directly, or through an
+    /// animation folder that targets its exposed cel or auto-creates one.
+    pub fn can_paint_here(&self) -> bool {
+        if self.can_paint().is_ok() {
+            return true;
+        }
+        let Some(folder) = self.folder().filter(|&folder| folder == self.layer) else {
+            return false;
+        };
+        if !shown(&self.document().layers, folder) || self.document().locked(folder) {
+            return false;
+        }
+        match self.exposed(folder) {
+            Some(cel) => self.can_paint_layer(cel).is_ok(),
+            None => true,
+        }
     }
 
     /// Starts a stroke with the current tool of `tools`: the eraser, else
@@ -853,9 +878,11 @@ impl Session {
         if live.points.len() >= store::limits::POINTS_PER_STROKE {
             return false;
         }
-        let position = live
-            .stabilizer
-            .update(into(live.to_layer, input.position), input.time);
+        let local = into(live.to_layer, input.position);
+        if !local.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let position = live.stabilizer.update(local, input.time);
         let last = live.points.last().expect("a stroke starts with a point");
         let step = distance(position, last);
         if !position.iter().all(|v| v.is_finite()) || !step.is_finite() || step < MIN_POINT_DISTANCE
@@ -878,10 +905,14 @@ impl Session {
         };
         let carried = live.last_pressure();
         let end = into(live.to_layer, input.position);
-        live.finish_curve(end, carried);
-        live.finish(end, carried);
+        if end.iter().all(|v| v.is_finite()) {
+            live.finish_curve(end, carried);
+            live.finish(end, carried);
+        }
         let outcome = self.commit(live);
-        if let Ok(Outcome::Committed(_)) = outcome {
+        if let Ok(Outcome::Committed(_)) = outcome
+            && input.position.iter().all(|v| v.is_finite())
+        {
             self.stroke_end = Some(input.position);
         }
         outcome
@@ -993,7 +1024,7 @@ impl Session {
         self.settle()?;
         // A folder shows one cel a frame, so a filter beside the cels would
         // change nothing there.
-        let above = self.outermost_folder().unwrap_or(self.layer);
+        let above = self.outside_animation_folders();
         let document = self.document();
         let (parent, index) = document
             .position(above)

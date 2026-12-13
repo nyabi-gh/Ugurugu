@@ -378,22 +378,21 @@ impl Session {
         document.layer(parent)?.cels().is_some().then_some(parent)
     }
 
-    /// The outermost animation folder containing the current layer, or the
-    /// current layer itself if it is an animation folder.
-    pub(crate) fn outermost_folder(&self) -> Option<LayerId> {
+    /// The layer to insert beside so a new filter or tone layer does not land
+    /// as an unexposed cel directly inside an animation folder. Climbs through
+    /// nested animation folders while staying inside regular multi-layer cel
+    /// groups.
+    pub(crate) fn outside_animation_folders(&self) -> LayerId {
         let document = self.document();
-        let ancestor = document
-            .ancestors(self.layer)?
-            .into_iter()
-            .find(|layer| layer.cels().is_some())
-            .map(|layer| layer.id);
-        ancestor.or_else(|| {
-            document
-                .layer(self.layer)?
-                .cels()
-                .is_some()
-                .then_some(self.layer)
-        })
+        let mut above = self.layer;
+        while let Some((Some(parent), _)) = document.position(above)
+            && document
+                .layer(parent)
+                .is_some_and(|layer| layer.cels().is_some())
+        {
+            above = parent;
+        }
+        above
     }
 
     /// The cel `folder` shows on this frame.

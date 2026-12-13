@@ -4724,9 +4724,36 @@ fn non_finite_input_and_out_of_reach_gradients_and_joins_are_safely_rejected() {
         time: 20.,
     }));
     assert!(matches!(
-        session.end_stroke(at(50., 20., 30.)),
+        session.end_stroke(InputPoint {
+            position: [f64::NAN, 20.],
+            pressure: Some(f32::NAN),
+            time: 30.,
+        }),
         Ok(Outcome::Committed(_))
     ));
+    // Joined stroke from a non-finite position is rejected without leaving live state.
+    assert!(
+        session
+            .begin_joined_stroke(&tools, at(f64::INFINITY, 10., 40.))
+            .is_err()
+    );
+    assert!(session.live().is_none());
+
+    // Single-axis Infinity drag in shape tool must not produce NaN/Inf vertices.
+    let settings = crate::shaping::ShapeSettings {
+        shape: crate::shaping::Shape::Rectangle,
+        ..Tools::default().shape
+    };
+    let points = crate::shaping::outline(
+        settings,
+        [-1e308, 0.0],
+        [1e308, 10.0],
+        crate::shaping::Drag {
+            constrain: false,
+            centred: false,
+        },
+    );
+    assert!(points.is_empty());
 
     // Out-of-reach gradient returns None instead of producing an invalid fill.
     assert!(
@@ -4734,4 +4761,52 @@ fn non_finite_input_and_out_of_reach_gradients_and_joins_are_safely_rejected() {
             .gradient_between(&tools, [0., 0.], [100_000., 0.])
             .is_none()
     );
+}
+
+#[test]
+fn filter_layer_and_tone_stay_inside_multi_layer_cel_group_and_folder_can_paint_here() {
+    let mut session = session();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    let cel = session.current_layer();
+    // Selecting the animation folder itself still allows painting via draw_on_cel.
+    session.select_layer(folder).unwrap();
+    assert!(session.can_paint_here());
+
+    // Wrapping a cel into a multi-layer cel group keeps filters and tones inside it.
+    session.select_layer(cel).unwrap();
+    session.add_group().unwrap();
+    let cel_group = session.document().position(cel).unwrap().0.unwrap();
+    assert_ne!(cel_group, folder);
+    session.select_layer(cel).unwrap();
+    session.add_filter_layer(Effect::new_screentone()).unwrap();
+    let filter_id = session.current_layer();
+    let (filter_parent, _) = session.document().position(filter_id).unwrap();
+    assert_eq!(filter_parent, Some(cel_group));
+
+    session.select_layer(cel).unwrap();
+    session.select_all().unwrap();
+    session
+        .add_tone(ugu_core::pattern::PATTERNS[0].pattern)
+        .unwrap();
+    let tone_id = session.current_layer();
+    let (tone_parent, _) = session.document().position(tone_id).unwrap();
+    assert_eq!(tone_parent, Some(cel_group));
+}
+
+#[test]
+fn extract_selection_during_auto_cel_drops_live_before_capturing_source() {
+    let mut session = session();
+    session.make_animation_folder().unwrap();
+    let folder = session.folder().unwrap();
+    session.set_frame(2).unwrap();
+    session.expose(None).unwrap();
+    assert_eq!(session.current_layer(), folder);
+    session.select_all().unwrap();
+    let tools = Tools::default();
+    // Begins an auto-cel on the empty frame without committing it yet.
+    session.begin_stroke(&tools, at(10., 10., 0.)).unwrap();
+    // Cutting while live drops the uncommitted auto-cel cleanly instead of
+    // trying to clear a retracted LayerId.
+    assert_eq!(session.extract_selection(true), Err(FillError::NoLayer));
 }

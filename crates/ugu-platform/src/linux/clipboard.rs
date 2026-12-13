@@ -69,14 +69,14 @@ pub fn pixel_sha256(image: &Image) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// The size of the image in `png_bytes` and the SHA-256 [`pixel_sha256`]
-/// gives its pixels, read row by row so that only one scanline is allocated.
-/// It survives the zlib re-compression of X11 clipboard managers and KDE
-/// Klipper. `None` for what is not a PNG of RGBA8 rows.
 /// Matches `ugu_io::import::ALLOCATION` so a crafted small PNG bomb cannot
 /// stream gigabytes of decompressed rows on the clipboard worker thread.
 const MAX_PNG_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// The size of the image in `png_bytes` and the SHA-256 [`pixel_sha256`]
+/// gives its pixels, read row by row so that only one scanline is allocated.
+/// It survives the zlib re-compression of X11 clipboard managers and KDE
+/// Klipper. `None` for what is not a PNG of RGBA8 rows.
 pub fn png_pixels(png_bytes: &[u8]) -> Option<([u32; 2], [u8; 32])> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);

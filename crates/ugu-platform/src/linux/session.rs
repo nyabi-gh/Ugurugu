@@ -112,21 +112,74 @@ impl Drop for Listening {
 }
 
 /// What the logind watcher and the session-end thread share.
-struct Logind {
-    /// Signalled when `shutting_down` changes.
-    changed: OwnedFd,
+struct LogindState {
     /// The last `PrepareForShutdown`: a shutdown is under way, or it was
     /// called off.
-    shutting_down: AtomicBool,
-    inhibitor: Mutex<Option<zbus::zvariant::OwnedFd>>,
+    shutting_down: bool,
+    generation: u64,
+    inhibitor: Option<zbus::zvariant::OwnedFd>,
+}
+
+struct Logind {
+    /// Signalled when `state.shutting_down` changes.
+    changed: OwnedFd,
+    state: Mutex<LogindState>,
     stopped: AtomicBool,
 }
 
 impl Logind {
-    fn release(&self) {
-        if let Ok(mut guard) = self.inhibitor.lock() {
-            let _ = guard.take();
+    fn new(changed: OwnedFd) -> Self {
+        Self {
+            changed,
+            state: Mutex::new(LogindState {
+                shutting_down: false,
+                generation: 0,
+                inhibitor: None,
+            }),
+            stopped: AtomicBool::new(false),
         }
+    }
+
+    fn set_inhibitor(&self, fd: zbus::zvariant::OwnedFd) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.inhibitor = Some(fd);
+        }
+    }
+
+    fn set_shutting_down(&self, starting: bool, fresh_inhibitor: Option<zbus::zvariant::OwnedFd>) {
+        if let Ok(mut guard) = self.state.lock() {
+            if let Some(fd) = fresh_inhibitor {
+                guard.inhibitor = Some(fd);
+            }
+            if guard.shutting_down != starting {
+                guard.shutting_down = starting;
+                guard.generation = guard.generation.wrapping_add(1);
+            }
+        }
+        signal_eventfd(self.changed.as_raw_fd());
+    }
+
+    fn snapshot(&self) -> (bool, u64) {
+        self.state
+            .lock()
+            .map_or((false, 0), |guard| (guard.shutting_down, guard.generation))
+    }
+
+    fn release(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            let _ = guard.inhibitor.take();
+        }
+    }
+
+    fn release_if_generation(&self, expected: u64) -> bool {
+        if let Ok(mut guard) = self.state.lock()
+            && guard.shutting_down
+            && guard.generation == expected
+        {
+            let _ = guard.inhibitor.take();
+            return true;
+        }
+        false
     }
 }
 
@@ -162,12 +215,7 @@ impl SessionEnd {
         LAST_SIGNAL.store(0, Ordering::SeqCst);
 
         let stop_efd = Arc::new(new_eventfd()?);
-        let logind = Arc::new(Logind {
-            changed: new_eventfd()?,
-            shutting_down: AtomicBool::new(false),
-            inhibitor: Mutex::new(None),
-            stopped: AtomicBool::new(false),
-        });
+        let logind = Arc::new(Logind::new(new_eventfd()?));
 
         if watch_logind {
             let logind = logind.clone();
@@ -233,17 +281,17 @@ fn wait_for_the_end(sig_fd: i32, stop: &OwnedFd, logind: &Logind, mut ending: im
         }
         if fds[1].revents & libc::POLLIN != 0 {
             drain_eventfd(logind.changed.as_raw_fd());
-            if logind.shutting_down.load(Ordering::SeqCst) {
+            let (shutting_down, generation) = logind.snapshot();
+            if shutting_down {
                 if !ran_ending {
                     ran_ending = true;
                     ending();
                 }
-                // Only release the delay inhibitor if shutdown is still active:
-                // if `PrepareForShutdown(false)` arrived during `ending()`, the
-                // watcher already acquired a fresh inhibitor for the next shutdown.
-                if logind.shutting_down.load(Ordering::SeqCst) {
-                    logind.release();
-                } else {
+                // Release the delay inhibitor atomically only if this shutdown
+                // generation is still active; a cancellation (or second
+                // shutdown) arriving during `ending()` already installed a
+                // fresh inhibitor and bumped the generation.
+                if !logind.release_if_generation(generation) {
                     ran_ending = false;
                 }
             } else {
@@ -351,15 +399,10 @@ fn watch_logind_shutdown(logind: &Logind) -> Result<(), zbus::Error> {
             .build();
         let mut stream = zbus::MessageStream::for_match_rule(rule, &conn, Some(8)).await?;
 
-        let mut lock_fd = Some(inhibit_shutdown(&conn).await?);
+        logind.set_inhibitor(inhibit_shutdown(&conn).await?);
         loop {
             if logind.stopped.load(Ordering::SeqCst) {
                 break;
-            }
-            if let Some(lock_fd) = lock_fd.take()
-                && let Ok(mut guard) = logind.inhibitor.lock()
-            {
-                *guard = Some(lock_fd);
             }
             let Some(msg) = stream.next().await else {
                 break;
@@ -367,13 +410,14 @@ fn watch_logind_shutdown(logind: &Logind) -> Result<(), zbus::Error> {
             let Ok(starting) = msg.and_then(|msg| msg.body().deserialize::<bool>()) else {
                 continue;
             };
-            if !starting {
+            let fresh = if !starting {
                 // The lock was given up when the shutdown began; without a
                 // new one the next shutdown would not wait for the recovery.
-                lock_fd = inhibit_shutdown(&conn).await.ok();
-            }
-            logind.shutting_down.store(starting, Ordering::SeqCst);
-            signal_eventfd(logind.changed.as_raw_fd());
+                inhibit_shutdown(&conn).await.ok()
+            } else {
+                None
+            };
+            logind.set_shutting_down(starting, fresh);
         }
         Ok(())
     })
@@ -511,12 +555,7 @@ mod tests {
     }
 
     fn logind() -> Logind {
-        Logind {
-            changed: new_eventfd().unwrap(),
-            shutting_down: AtomicBool::new(false),
-            inhibitor: Mutex::new(None),
-            stopped: AtomicBool::new(false),
-        }
+        Logind::new(new_eventfd().unwrap())
     }
 
     #[test]
@@ -534,8 +573,7 @@ mod tests {
                 });
             });
             let prepare = |starting: bool| {
-                logind.shutting_down.store(starting, Ordering::SeqCst);
-                signal_eventfd(logind.changed.as_raw_fd());
+                logind.set_shutting_down(starting, None);
             };
             prepare(true);
             assert!(written.recv_timeout(wait).is_ok());

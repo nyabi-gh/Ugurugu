@@ -11,7 +11,7 @@ pub struct Bar {
 
 impl Bar {
     /// Whether `other` has the same menus and entries in the same order, so
-    /// that only titles, states and keys differ.
+    /// that only action titles, states and keys differ.
     pub fn same_shape(&self, other: &Self) -> bool {
         self.menus.len() == other.menus.len()
             && self.menus.iter().zip(&other.menus).all(|(one, two)| {
@@ -145,5 +145,17 @@ mod tests {
         assert!(!one.same_shape(&bar(vec![action(2, "Undo", true), Entry::Gap])));
         assert!(!one.same_shape(&bar(vec![action(1, "Undo", true)])));
         assert!(!one.same_shape(&bar(vec![Entry::Gap, action(1, "Undo", true)])));
+        let mut renamed_menu = one.clone();
+        renamed_menu.menus[0].title = "편집".to_owned();
+        assert!(!one.same_shape(&renamed_menu));
+        let sys_en = bar(vec![Entry::System {
+            item: SystemItem::Hide,
+            title: "Hide".to_owned(),
+        }]);
+        let sys_ko = bar(vec![Entry::System {
+            item: SystemItem::Hide,
+            title: "가리기".to_owned(),
+        }]);
+        assert!(!sys_en.same_shape(&sys_ko));
     }
 }

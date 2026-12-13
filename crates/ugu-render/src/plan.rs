@@ -276,12 +276,19 @@ impl RenderPlan {
             let clipped = layer.clip_to_below();
             let filter = matches!(layer.kind, LayerKind::Filter(_));
             if !self.shown(layer, document, references) {
-                if layer.visible && layer.opacity() > 0.0 && !layer.keys().is_empty() {
+                let own = !matches!(layer.kind, LayerKind::Group(_));
+                if layer.visible
+                    && layer.opacity() > 0.0
+                    && !(self.purpose == Purpose::Export && layer.reference)
+                    && !(references && own && !layer.reference)
+                    && !layer.keys().is_empty()
+                {
                     self.animated = true;
                     if let LayerKind::Group(group) = &layer.kind {
-                        collect_folders(&group.children, &mut self.animated, &mut self.cels);
                         if group.is_folder() {
                             collect_paint(&group.children, &mut self.cels);
+                        } else {
+                            collect_folders(&group.children, &mut self.animated, &mut self.cels);
                         }
                     }
                 }
@@ -878,5 +885,29 @@ mod tests {
         assert!(hidden.animated);
         let visible = RenderPlan::new(&document, Purpose::Display, 4);
         assert_eq!(visible.layers.len(), 2);
+    }
+
+    #[test]
+    fn keyframed_reference_layer_does_not_mark_export_as_animated() {
+        let static_art = paint(1);
+        let mut reference = paint(2);
+        reference.reference = true;
+        reference.keys_mut().set(ugu_core::keys::Key {
+            frame: 0,
+            pose: ugu_core::keys::Pose::REST,
+            ease: ugu_core::keys::Ease::Linear,
+        });
+        reference.keys_mut().set(ugu_core::keys::Key {
+            frame: 4,
+            pose: ugu_core::keys::Pose {
+                offset: [10.0, 0.0],
+                ..ugu_core::keys::Pose::REST
+            },
+            ease: ugu_core::keys::Ease::Linear,
+        });
+        let document = document(vec![static_art, reference]);
+        let exported = RenderPlan::new(&document, Purpose::Export, 0);
+        assert!(!exported.animated);
+        assert_eq!(exported.layers.len(), 1);
     }
 }

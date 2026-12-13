@@ -542,8 +542,6 @@ pub mod file {
 
         #[test]
         fn replacing_a_read_only_target_succeeds_and_keeps_mode() {
-            use std::os::unix::fs::PermissionsExt;
-
             let folder = Folder::new("readonly");
             let (target, new) = (folder.0.join("ro.ugurugu"), folder.0.join("ro.tmp"));
             std::fs::write(&target, "old").unwrap();

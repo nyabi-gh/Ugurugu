@@ -531,17 +531,17 @@ unsafe fn client_position(hwnd: HWND, info: &POINTER_INFO) -> Option<[f64; 2]> {
         let mut display = RECT::default();
         // SAFETY: valid out pointers.
         if unsafe { GetPointerDeviceRects(info.sourceDevice, &mut device, &mut display) } != 0 {
-            let device_width = (device.right - device.left) as f64;
-            let device_height = (device.bottom - device.top) as f64;
+            let device_width = f64::from(device.right) - f64::from(device.left);
+            let device_height = f64::from(device.bottom) - f64::from(device.top);
             if device_width > 0.0 && device_height > 0.0 {
                 screen = [
-                    display.left as f64
-                        + (info.ptHimetricLocation.x - device.left) as f64
-                            * (display.right - display.left) as f64
+                    f64::from(display.left)
+                        + (f64::from(info.ptHimetricLocation.x) - f64::from(device.left))
+                            * (f64::from(display.right) - f64::from(display.left))
                             / device_width,
-                    display.top as f64
-                        + (info.ptHimetricLocation.y - device.top) as f64
-                            * (display.bottom - display.top) as f64
+                    f64::from(display.top)
+                        + (f64::from(info.ptHimetricLocation.y) - f64::from(device.top))
+                            * (f64::from(display.bottom) - f64::from(display.top))
                             / device_height,
                 ];
             }

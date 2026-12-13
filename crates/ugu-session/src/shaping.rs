@@ -178,7 +178,7 @@ pub fn outline(
     };
     let width = high[0] - low[0];
     let height = high[1] - low[1];
-    if (!width.is_finite() || width < 1.0) && (!height.is_finite() || height < 1.0) {
+    if !width.is_finite() || !height.is_finite() || (width < 1.0 && height < 1.0) {
         return Vec::new();
     }
     let corners: Vec<[f64; 2]> = match settings.shape {

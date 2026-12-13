@@ -63,6 +63,9 @@ impl Stabilizer {
             return self.filtered;
         }
         if self.stage_seconds == 0. {
+            self.filtered = position;
+            self.lead = position;
+            self.raw = position;
             return position;
         }
         let interval = if time.is_finite() && time > self.time {
@@ -78,11 +81,15 @@ impl Stabilizer {
             let weight = interval / (SPEED_SECONDS + interval);
             for (axis, value) in self.velocity.iter_mut().enumerate() {
                 let velocity = (position[axis] - self.raw[axis]) / interval;
-                *value += weight * (velocity - *value);
+                if velocity.is_finite() {
+                    *value += weight * (velocity - *value);
+                }
             }
             self.raw = position;
             let speed = self.velocity[0].hypot(self.velocity[1]);
-            tau *= 0.5 + 0.5 * SPEED_SCALE / (SPEED_SCALE + speed);
+            if speed.is_finite() {
+                tau *= 0.5 + 0.5 * SPEED_SCALE / (SPEED_SCALE + speed);
+            }
         }
         // Match the variance of each continuous stage: (1-alpha)/alpha² = (tau/dt)².
         let ratio = tau / interval;

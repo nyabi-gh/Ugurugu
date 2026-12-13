@@ -17,15 +17,17 @@ pub fn sequence() -> u32 {
 
 /// Puts `image` on the pasteboard; returns the change count after it.
 pub fn write_image(Image { size, straight }: Image) -> Result<u32, String> {
-    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
-    clipboard
-        .set_image(arboard::ImageData {
-            width: size[0] as usize,
-            height: size[1] as usize,
-            bytes: straight.into(),
-        })
-        .map_err(|error| error.to_string())?;
-    Ok(sequence())
+    autoreleasepool(|_| {
+        let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+        clipboard
+            .set_image(arboard::ImageData {
+                width: size[0] as usize,
+                height: size[1] as usize,
+                bytes: straight.into(),
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(sequence())
+    })
 }
 
 /// The image on the pasteboard, PNG first, else TIFF, which is what most

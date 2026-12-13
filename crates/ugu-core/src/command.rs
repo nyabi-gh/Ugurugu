@@ -93,8 +93,8 @@ fn collect_sources(
         }
         match &layer.kind {
             LayerKind::Group(group) => {
-                if !marked || has_marked_base(doc, group, frame) {
-                    has_base |= !clipped;
+                if !clipped {
+                    has_base = !marked || has_marked_base(doc, group, frame);
                 }
                 let children: Vec<&Layer> = group
                     .children
@@ -2063,6 +2063,21 @@ mod tests {
         assert!(
             out.is_empty(),
             "invisible clipped ink must not be tracked: {out:?}"
+        );
+
+        // Even when a marked base sits below the unmarked group, the unclipped
+        // unmarked group replaces the clipping base with transparency.
+        let (below_base, add_below) = add_paint_layer(&document, None, 0, "Below".to_owned());
+        commit(&mut document, add_below).unwrap();
+        let mut below = document.layer(below_base).unwrap().clone();
+        below.reference = true;
+        commit(&mut document, vec![Change::ReplaceLayer(below)]).unwrap();
+        let mut out = Vec::new();
+        let top: Vec<&Layer> = document.layers.iter().collect();
+        collect_sources(&document, &top, LayerId(1), true, 0, &mut out);
+        assert!(
+            out.is_empty(),
+            "unclipped unmarked group must clear has_base: {out:?}"
         );
     }
 }

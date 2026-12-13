@@ -24,13 +24,13 @@ impl Session {
     /// Gives what the selection touches on the current layer `style`, as
     /// one undo step.
     pub fn restyle_selected(&mut self, style: Style) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
         self.restylable()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
         let selection = self
             .in_layer(&selection)
             .ok_or(FillError::OutsideSelection)?;
-        self.drop_live();
-        self.lasso = None;
         let layer = self.layer;
         Ok(self.history.group("Edit stroke properties", |group| {
             let changes = restyle::restyle(group.document(), layer, &selection, style)?;

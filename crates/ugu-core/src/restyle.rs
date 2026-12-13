@@ -146,9 +146,9 @@ pub fn restyle(
     // stay stored.
     let mut kept = HashSet::new();
     for other in &document.layers {
-        strokes_of(other, layer, &mut kept);
+        strokes_of(other, Some(layer), &mut kept);
     }
-    strokes_of(&replaced, LayerId(u32::MAX), &mut kept);
+    strokes_of(&replaced, None, &mut kept);
     let mut changes = inserted;
     changes.push(Change::ReplaceLayer(replaced));
     changes.extend(
@@ -168,7 +168,7 @@ fn paint(document: &Document, layer: LayerId) -> Option<&crate::ops::PaintLayer>
 }
 
 /// The strokes drawn in `layer` and the layers in it, but not in `except`.
-fn strokes_of(layer: &Layer, except: LayerId, out: &mut HashSet<StrokeId>) {
+fn strokes_of(layer: &Layer, except: Option<LayerId>, out: &mut HashSet<StrokeId>) {
     fn ops_strokes(ops: &[Op], out: &mut HashSet<StrokeId>) {
         for op in ops {
             match op {
@@ -180,7 +180,7 @@ fn strokes_of(layer: &Layer, except: LayerId, out: &mut HashSet<StrokeId>) {
             }
         }
     }
-    if layer.id == except {
+    if except == Some(layer.id) {
         return;
     }
     match &layer.kind {
