@@ -257,6 +257,33 @@ impl LiveStroke {
             .pressure
     }
 
+    /// Continue along the filtered tangent, bending toward the actual lift
+    /// without delaying the commit or modifying the previewed points.
+    fn finish_curve(&mut self, end: [f64; 2], pressure: f32) {
+        let Some(control) = self.stabilizer.lift_control() else {
+            return;
+        };
+        let last = self.points.last().expect("a stroke starts with a point");
+        let start = [f64::from(last.x), f64::from(last.y)];
+        let longest = distance(control, last).max((end[0] - control[0]).hypot(end[1] - control[1]));
+        // The maximum derivative of a quadratic is twice the longer control edge.
+        let steps = (2. * longest / 4.).ceil() as usize;
+        let steps = steps
+            .min(32)
+            .min(store::limits::POINTS_PER_STROKE - self.points.len());
+        for step in 1..steps {
+            let t = step as f64 / steps as f64;
+            let u = 1. - t;
+            let pos = std::array::from_fn(|i| {
+                u * u * start[i] + 2. * u * t * control[i] + t * t * end[i]
+            });
+            if distance(pos, self.points.last().unwrap()) >= MIN_POINT_DISTANCE {
+                self.points.push(point(pos, pressure));
+                self.copy_last();
+            }
+        }
+    }
+
     /// Puts the end on the raw lift position rather than the smoothed one:
     /// replaces the last point when it is close or the stroke is full,
     /// otherwise adds one.
@@ -779,7 +806,8 @@ impl Session {
             replaced_last: false,
             clip,
             to_layer,
-            stabilizer: Stabilizer::new(settings.stabilizer, position, input.time),
+            stabilizer: Stabilizer::new(settings.stabilizer, position, input.time)
+                .adjust_by_speed(tools.stabilize_by_speed),
             uses_pressure: tools.uses_pressure,
             shaping: None,
             outlined: true,
@@ -832,15 +860,12 @@ impl Session {
     /// Ends the stroke where the pen lifted and commits it. The lift reports
     /// no useful pressure, so the last sampled one carries on.
     pub fn end_stroke(&mut self, input: InputPoint) -> Result<Outcome, EditError> {
-        let Some(carried) = self.live.as_ref().map(LiveStroke::last_pressure) else {
+        let Some(mut live) = self.live.take() else {
             return Ok(Outcome::NoChange);
         };
-        self.extend_stroke(InputPoint {
-            pressure: Some(carried),
-            ..input
-        });
-        let mut live = self.live.take().expect("still drawing");
+        let carried = live.last_pressure();
         let end = into(live.to_layer, input.position);
+        live.finish_curve(end, carried);
         live.finish(end, carried);
         let outcome = self.commit(live);
         if let Ok(Outcome::Committed(_)) = outcome {

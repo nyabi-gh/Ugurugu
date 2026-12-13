@@ -585,8 +585,16 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
             0.0..=100.0,
             "%",
             0,
-        );
+        )
+        .on_hover_text(tr("stabilization-tip"));
         settings.stabilizer = stabilization / 100.0;
+        widgets::check_row(
+            ui,
+            tr("stabilization-speed"),
+            tr("stabilization-speed"),
+            &mut canvas.tools_mut().stabilize_by_speed,
+        )
+        .on_hover_text(tr("stabilization-speed-tip"));
     }
     // A pixel brush never antialiases, nor a soft or image tip. Unlike
     // 2.2.13's, whose erasers always antialias, an eraser has the choice

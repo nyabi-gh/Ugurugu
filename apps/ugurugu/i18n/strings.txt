@@ -273,6 +273,9 @@ eraser-opacity | Eraser opacity | 지우개 불투명도 | 消しゴムの不透
 pen-pressure-use | Use tablet pressure | 필압 반영 | タブレットの筆圧を反映 | 使用数位板压感
 pen-pressure-tip | Vary stroke size and opacity with tablet pressure | 필압에 따라 선의 크기와 불투명도를 바꿉니다 | タブレットの筆圧に応じて線のサイズと不透明度を変えます | 根据数位板压感改变笔触大小和不透明度
 stabilization | Stabilization | 손떨림 보정 | 手ぶれ補正 | 防抖
+stabilization-tip | Higher values smooth more shake but trail the pointer. Set to 0 for raw input. | 높일수록 선이 매끄러워지고 펜을 조금 늦게 따라옵니다. 0이면 보정하지 않습니다. | 値を上げるほど線が滑らかになり、ペンに少し遅れて追従します。0で補正をオフにします。 | 数值越高，线条越平滑，跟笔延迟越明显。设为 0 可关闭防抖。
+stabilization-speed | Adjust by speed | 속도에 따라 조절 | 速度による調整 | 根据速度调整
+stabilization-speed-tip | Reduce stabilization on fast strokes to limit lag. Applies to all brushes and erasers. | 빠르게 그을 때 보정을 줄여 펜을 더 빨리 따라갑니다. 모든 브러시와 지우개에 적용합니다. | 速いストロークでは補正を弱めて遅れを抑えます。すべてのブラシと消しゴムに適用されます。 | 快速绘制时降低防抖强度以减少延迟。适用于所有画笔和橡皮擦。
 stabilization-name | Stroke stabilization | 손떨림 보정 | 手ぶれ補正 | 笔触防抖
 stroke-fade | Fade | 페이드 | フェード | 渐隐
 stroke-fade-name | Stroke fade length | 획 페이드 길이 | ストロークのフェードの長さ | 笔触渐隐长度

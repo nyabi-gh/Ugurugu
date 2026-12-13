@@ -107,6 +107,49 @@ fn smoothing_lags_behind_but_the_stroke_still_ends_at_the_lift() {
     let stroke = session.document().store.strokes.values().next().unwrap();
     let last = stroke.points.last().unwrap();
     assert_eq!([last.x, last.y], [160.0, 53.0]);
+    let previous = &stroke.points[stroke.points.len() - 2];
+    assert!(
+        (last.x - previous.x).hypot(last.y - previous.y) <= 5.0,
+        "long straight jump at lift"
+    );
+}
+
+#[test]
+fn smoothing_finishes_the_same_curve_after_a_pause_without_losing_pressure() {
+    let draw = |lift| {
+        let mut session = session();
+        let mut tools = Tools::default();
+        tools.plain.pen.stabilizer = 1.;
+        let pressed = |x, time| InputPoint {
+            pressure: Some(0.6),
+            ..at(x, 20., time)
+        };
+        session.begin_stroke(&tools, pressed(10., 0.)).unwrap();
+        for step in 1..=30 {
+            let f = f64::from(step);
+            session.extend_stroke(pressed(10. + 4. * f, 8. * f));
+        }
+        let count = session.live().unwrap().points.len();
+        session.end_stroke(at(130., 29., lift)).unwrap();
+        let points = session
+            .document()
+            .store
+            .strokes
+            .values()
+            .next()
+            .unwrap()
+            .points
+            .clone();
+        let tail = &points[count - 1..];
+        assert!(tail.iter().all(|p| p.pressure == 0.6));
+        assert!(
+            tail.windows(2)
+                .all(|ab| (ab[1].x - ab[0].x).hypot(ab[1].y - ab[0].y) < 5.)
+        );
+        assert_eq!(session.stroke_end(), Some([130., 29.]));
+        points
+    };
+    assert_eq!(draw(248.), draw(500.));
 }
 
 #[test]

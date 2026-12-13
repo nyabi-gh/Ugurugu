@@ -384,6 +384,18 @@ fn the_edit_menu_sets_a_transparent_background_as_one_step() {
 }
 
 #[test]
+fn speed_adjustment_switch_is_shared_between_pen_and_eraser() {
+    let mut window = Window::new();
+    assert!(!window.canvas.tools().stabilize_by_speed);
+    window.click_named(tr("stabilization-speed"));
+    assert!(window.canvas.tools().stabilize_by_speed);
+    window.key(NONE, Key::E);
+    window.frame(Vec::new());
+    window.click_named(tr("stabilization-speed"));
+    assert!(!window.canvas.tools().stabilize_by_speed);
+}
+
+#[test]
 fn the_layer_brush_size_and_colour_keys_act() {
     let mut window = Window::new();
     let layers = |window: &Window| window.canvas.session().document().layers.len();

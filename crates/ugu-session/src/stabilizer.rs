@@ -1,33 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
-//! Hand-shake smoothing: the 1 Euro filter (Casiez, Roussel and Vogel, CHI
-//! 2012), a low-pass whose cutoff rises with speed, so slow movement is
-//! smoothed heavily and fast movement keeps little lag. One strength from 0
-//! to 1 moves its minimum cutoff and speed coefficient between the weakest
-//! and strongest ends together. The constants are 2.2.13's.
+//! Two cascaded low-pass stages. A time-based response keeps the same
+//! strength across input devices, independently of stroke speed by default.
 
 const DEFAULT_INTERVAL: f64 = 1.0 / 120.0;
 const MIN_INTERVAL: f64 = 1.0 / 1000.0;
 const MAX_INTERVAL: f64 = 0.1;
-const DERIVATIVE_CUTOFF: f64 = 1.0;
-const WEAKEST_MIN_CUTOFF: f64 = 18.0;
-const STRONGEST_MIN_CUTOFF: f64 = 0.75;
-const WEAKEST_SPEED_COEFFICIENT: f64 = 0.08;
-const STRONGEST_SPEED_COEFFICIENT: f64 = 0.008;
-
-fn low_pass_alpha(cutoff: f64, interval: f64) -> f64 {
-    let time_constant = 1.0 / (2.0 * std::f64::consts::PI * cutoff);
-    1.0 / (1.0 + time_constant / interval)
-}
-
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
-}
+const MAX_STAGE_SECONDS: f64 = 0.030;
+const SPEED_SECONDS: f64 = 0.050;
+const SPEED_SCALE: f64 = 600.0;
 
 #[derive(Clone, Debug)]
 pub struct Stabilizer {
-    strength: f64,
+    stage_seconds: f64,
+    adjust_by_speed: bool,
+    lead: [f64; 2],
     raw: [f64; 2],
     filtered: [f64; 2],
     velocity: [f64; 2],
@@ -39,7 +27,9 @@ impl Stabilizer {
     /// Starts a stroke at `position`.
     pub fn new(strength: f32, position: [f64; 2], time: f64) -> Self {
         Self {
-            strength: f64::from(strength).clamp(0.0, 1.0),
+            stage_seconds: MAX_STAGE_SECONDS * f64::from(strength).clamp(0.0, 1.0),
+            adjust_by_speed: false,
+            lead: position,
             raw: position,
             filtered: position,
             velocity: [0.0; 2],
@@ -47,36 +37,45 @@ impl Stabilizer {
         }
     }
 
+    pub fn adjust_by_speed(mut self, enabled: bool) -> Self {
+        self.adjust_by_speed = enabled;
+        self
+    }
+
+    /// The first stage lies on the incoming tangent of the second stage.
+    pub(crate) fn lift_control(&self) -> Option<[f64; 2]> {
+        (self.stage_seconds > 0.).then_some(self.lead)
+    }
+
     /// The smoothed position for the next raw one, at `time` milliseconds.
     pub fn update(&mut self, position: [f64; 2], time: f64) -> [f64; 2] {
+        if self.stage_seconds == 0. {
+            return position;
+        }
         let interval = if time > self.time {
             ((time - self.time) / 1000.0).clamp(MIN_INTERVAL, MAX_INTERVAL)
         } else {
             DEFAULT_INTERVAL
         };
-        let velocity_alpha = low_pass_alpha(DERIVATIVE_CUTOFF, interval);
-        self.velocity = std::array::from_fn(|axis| {
-            let raw_velocity = (position[axis] - self.raw[axis]) / interval;
-            self.velocity[axis] + (raw_velocity - self.velocity[axis]) * velocity_alpha
-        });
-        self.raw = position;
         self.time = time;
-        if self.strength == 0.0 {
-            self.filtered = position;
-            return position;
+        let mut tau = self.stage_seconds;
+        if self.adjust_by_speed {
+            let weight = interval / (SPEED_SECONDS + interval);
+            for (axis, value) in self.velocity.iter_mut().enumerate() {
+                let velocity = (position[axis] - self.raw[axis]) / interval;
+                *value += weight * (velocity - *value);
+            }
+            self.raw = position;
+            let speed = self.velocity[0].hypot(self.velocity[1]);
+            tau *= 0.5 + 0.5 * SPEED_SCALE / (SPEED_SCALE + speed);
         }
-        let min_cutoff = lerp(WEAKEST_MIN_CUTOFF, STRONGEST_MIN_CUTOFF, self.strength);
-        let coefficient = lerp(
-            WEAKEST_SPEED_COEFFICIENT,
-            STRONGEST_SPEED_COEFFICIENT,
-            self.strength,
-        );
-        let speed = self.velocity[0].hypot(self.velocity[1]);
-        let adaptive = low_pass_alpha(min_cutoff + coefficient * speed, interval);
-        let alpha = lerp(1.0, adaptive, self.strength);
-        self.filtered = std::array::from_fn(|axis| {
-            self.filtered[axis] + (position[axis] - self.filtered[axis]) * alpha
-        });
+        // Match the variance of each continuous stage: (1-alpha)/alpha² = (tau/dt)².
+        let ratio = tau / interval;
+        let alpha = 2. / (1. + (1. + 4. * ratio * ratio).sqrt());
+        for (axis, input) in position.into_iter().enumerate() {
+            self.lead[axis] += alpha * (input - self.lead[axis]);
+            self.filtered[axis] += alpha * (self.lead[axis] - self.filtered[axis]);
+        }
         self.filtered
     }
 }
@@ -108,6 +107,46 @@ mod tests {
         };
         assert!(jitter(1.0) < jitter(0.5));
         assert!(jitter(0.5) < jitter(0.0));
+    }
+
+    #[test]
+    fn stabilization_reduces_tremor_across_speeds_and_sample_rates() {
+        for hz in [60., 120., 240.] {
+            for speed in [100., 500., 1500.] {
+                let jitter = |strength| {
+                    let mut filter = Stabilizer::new(strength, [0., 0.], 0.);
+                    let mut energy = 0.;
+                    for i in 1..=hz as usize * 2 {
+                        let t = i as f64 / hz;
+                        let y = 6. * (std::f64::consts::TAU * 10. * t).sin();
+                        let out = filter.update([speed * t, y], t * 1000.);
+                        if t > 1. {
+                            energy += out[1] * out[1];
+                        }
+                    }
+                    (energy / hz).sqrt()
+                };
+                let raw = jitter(0.);
+                assert!(jitter(0.5) < raw * 0.65, "{hz} Hz, {speed} px/s");
+                assert!(jitter(1.) < raw * 0.30, "{hz} Hz, {speed} px/s");
+            }
+        }
+    }
+
+    #[test]
+    fn speed_adjustment_reduces_lag_more_on_fast_strokes() {
+        let lag = |speed, enabled| {
+            let mut filter = Stabilizer::new(1., [0., 0.], 0.).adjust_by_speed(enabled);
+            let mut out = [0.; 2];
+            for step in 1..=100 {
+                let t = f64::from(step) / 100.;
+                out = filter.update([speed * t, 0.], t * 1000.);
+            }
+            (speed - out[0]) / speed
+        };
+        assert!(lag(1500., true) < lag(100., true));
+        assert!(lag(100., true) < lag(100., false));
+        assert!((lag(100., false) - lag(1500., false)).abs() < 1e-9);
     }
 
     #[test]

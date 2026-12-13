@@ -336,6 +336,7 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     }
     if let Some(tablet) = object(value, "tablet") {
         boolean(tablet, "pressure", &mut tools.uses_pressure);
+        boolean(tablet, "stabilizeBySpeed", &mut tools.stabilize_by_speed);
     }
     if let Some(fill) = object(value, "fill") {
         named(fill, "reads", &READS, &mut tools.fill.reads);
@@ -556,7 +557,7 @@ pub(super) fn to_json(tools: &Tools) -> Value {
             "inner": tools.shape.inner,
             "paint": name(&SHAPE_PAINTS, tools.shape.paint),
         },
-        "tablet": { "pressure": tools.uses_pressure },
+        "tablet": { "pressure": tools.uses_pressure, "stabilizeBySpeed": tools.stabilize_by_speed },
         "fill": {
             "reads": name(&READS, tools.fill.reads),
             "byColour": tools.fill.by_colour,
@@ -660,6 +661,7 @@ mod tests {
                 paint: ShapePaint::Both,
             },
             uses_pressure: false,
+            stabilize_by_speed: true,
             transform_sampling: Sampling::Nearest,
             ..Tools::default()
         };
@@ -816,6 +818,7 @@ mod tests {
         assert!(tools.plain.remembered.is_empty());
         assert_eq!(tools.transform_sampling, Sampling::Nearest);
         assert!(tools.uses_pressure);
+        assert!(!tools.stabilize_by_speed);
         assert_eq!(tools.fill.tolerance, 255);
         assert_eq!(tools.fill.reads, Reads::Marked);
         assert_eq!(tools.fill.gap, FillSettings::WIDEST_GAP);
