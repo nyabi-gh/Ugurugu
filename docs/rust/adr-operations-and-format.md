@@ -130,7 +130,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 획 `brush` | `fade` | 3.6.0 | 시작부터 가늘어져 끝나는 길이, 0 초과 2000 이하 px. 0이면 쓰지 않는다 |
 | 획 `brush` | `tip`의 `{"image": {"image", "angle", "follow"}}` | 3.7.2 | 이미지 팁(decisions.md 6절). `image`는 `images`의 한 항목(SHA-256)이고, 그 항목은 이 팁만 쓰여도 저장한다. `angle`은 시계 방향 0 이상 360 미만 도, `follow`는 획 방향을 더할지. `airbrush` 엔진에만 있고, 없는 이미지를 가리키면 읽지 않는다. 이 획이 있으면 manifest `required`에 `"image-tip"`을 넣는다(8절) |
 | 획 `brush` | `engine`(`line`·`airbrush`·`spray`·`pixel`), `tip`(`round`·`square`), `opacity`, `flow`, `hardness`, `spacing`, `scatter`, `particle_size`, `density`, `opacity_dynamics`, `size_jitter`, `animated_jitter`, `antialias` | M4-6 | 2.2.13 `BrushSettings`의 모든 필드. `pixel`은 M5-16 픽셀 연필 |
-| 문서·레이어·`isolated`의 `wobble` | `amount`, `style`(`classic`·`smooth`·`stepped`), `poses`, 선택 `classic_poses`(1~240, 없으면 매 프레임), `detail`, `linked`, `randomness`, `broken`, `break_amount`, `break_range` | M2(`style`), M4-7(나머지) | 2.2.13 `MotionSettings`. `poses`는 1~60을 그대로 두고 렌더할 때 프레임 수로 줄인다 |
+| 문서·레이어·`isolated`의 `wobble` | `amount`, `style`(`classic`·`smooth`·`stepped`), `poses`, 선택 `classic_poses`(1~240, 없으면 매 프레임), `detail`, `linked`, `randomness`, `broken`, `break_amount`, `break_range` | M2(`style`), 3.9.1(`classic_poses`), M4-7(나머지) | 2.2.13 `MotionSettings`. `poses`는 1~60을 그대로 두고 렌더할 때 프레임 수로 줄인다 |
 | 문서 | `pixel` | M6-17 | 문서 단위 픽셀 모드(decisions.md 픽셀 모드). 꺼져 있으면 쓰지 않으므로 그 파일의 바이트는 전과 같다. render revision은 그대로 |
 | `ops`의 연산 | `{"op": "gradient", "shape", "from", "to", "stops", "quantize", "dither", "clip"}` | 3.8.1 | `shape`는 `linear`·`radial`, `from`·`to`는 1/256 px 정수 [x, y]로 각각 ±2^23 안, `stops`·`quantize`는 필터의 `gradient_map`과 같고, `dither`는 그 아홉에 `floyd_steinberg`·`atkinson`을 더한 것. `clip`은 마스크 id 또는 `null`. 이름은 manifest `required`의 `"gradient-op"`(8절) |
 | 획, `ops`의 `fill` | `pattern`: `{"width", "height", "rows"}` | 3.8.1 | 펜 획과 채우기가 칠하는 1비트 타일(decisions.md 4절). `width`·`height`는 1~8, `rows`는 `height`개의 행이고 행마다 왼쪽 화소가 최상위 비트이며 `width` 밖 비트는 0이다. 없으면 쓰지 않는다 |
@@ -156,7 +156,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `paint`·`group`·`filter` | `keys` | `"keys"` | `pivot`(문서 px [x, y]), `keys`(프레임 순): `frame`(0 ≤ frame < 문서 프레임 수, 프레임마다 하나), `offset`(px, ±32767), `rotation`(도, 시계 방향, ±3600), `scale`(0.05~20), `flip`(켜졌을 때만 씀), `opacity`(0~1, 레이어 불투명도에 곱함, 1이면 쓰지 않음, 3.3.0), `ease`(`linear`·`smooth`·`hold`, 이 키에서 다음 키까지) |
 | `group` | `cels` | `"cels"` | 애니메이션 폴더의 노출표(프레임 순): `frame`, `cel`(그 그룹의 바로 아래 자식 id, `null`은 빈 프레임). 다음 노출 전까지 유지, 첫 노출 전 프레임은 마지막 노출 |
 
-3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip`·`filter-layer`·`gradient-op`·`pattern`·`classic-poses`·`moving-fill`·`alpha-lock` 열다섯이다.
+3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 지금 `FEATURES`는 `keys`·`cels`·`frames`·`key-opacity`·`fill-behind`·`brush-fade`·`layer-outline`·`layer-lock`·`image-tip`·`filter-layer`·`gradient-op`·`pattern`·`classic-poses`·`moving-fill`·`alpha-lock` 열다섯이다.
 
 | `required` | 넣는 때 | 그 이름을 모르는 판이 읽으면(`format.rs` 주석) |
 |---|---|---|

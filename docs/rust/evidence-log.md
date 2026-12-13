@@ -2,6 +2,14 @@
 
 지난 출시, 뒤에 바뀐 시제품·중간 상태, PR·Windows Sandbox 확인 기록을 [evidence.md](evidence.md)에서 나눴다. 원래 `## N.` 절 번호는 그대로다. 여기서 말하는 공통 환경과 측정 방법은 evidence.md에 있다. 전체 문서의 길잡이는 [문서 안내](../README.md)다.
 
+## 3.9.1 출시 확인
+
+2026-12-13에 [3.9.0 출시 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49065266907)가 철회된 `owned_ttf_parser 0.25.1`을 찾아 패키지 생성 전에 중단됐다. 로컬 검사는 통과했지만 GitHub에서 같은 결과가 나오지 않았다. 태그는 그대로 두었다.
+
+[PR #285](https://github.com/nyabi-gh/Ugurugu/pull/285)에서 파서를 0.25.3으로 올리자 [Linux 빌드](https://github.com/nyabi-gh/Ugurugu/actions/runs/49065845536)에서 `ab_glyph 0.2.32`가 비공개 필드에 접근했다. 함께 쓰는 `ab_glyph`를 0.2.33으로 올린 뒤 [PR 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49066338304)와 [main 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49067369450), 새 Cargo 홈에서의 보안 권고 검사가 통과했다.
+
+`v3.9.1`은 `28c18e59`를 가리킨다. [출시 작업](https://github.com/nyabi-gh/Ugurugu/actions/runs/49068560694)이 끝난 뒤 [정식 릴리스](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.1)의 Windows x64 설치 파일, macOS arm64 디스크 이미지, Linux x64 AppImage를 확인했다. 각 플랫폼의 업데이트 목록에 있는 3.9.1 전체 패키지 이름도 `updates`에 게시된 파일과 대조했다. 설치된 앱에서 업데이트를 직접 적용하는 시험은 이 확인에 포함하지 않았다.
+
 ## 31. 패키지
 
 macOS·Linux 패키지는 evidence.md 129절, Linux AppImage의 라이브러리는 evidence.md 156절에 있다.

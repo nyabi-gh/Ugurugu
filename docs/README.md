@@ -1,8 +1,10 @@
 # 문서 안내
 
-[한국어 사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 단축키 대조](manual/ko/shortcuts.md) · [사용자 안내 검토 보고서](manual-review.md)
+[한국어 사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 단축키 대조](manual/ko/shortcuts.md) · [3.8.4 사용자 안내 검토 기록](manual-review.md)
 
-## 지금 상태
+## 3.9.1 정식판
+
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.1) · [단축키가 바뀌었을 때](manual/ko/README.md#단축키) · [그리기와 변형 문제 해결](manual/ko/README.md#문제-해결) · [출시 검증 기록](rust/evidence-log.md#391-출시-확인)
 
 - [3.9.1 변경 사항](../release-notes/3.9.1.en.md) · [파일 형식과 호환성](rust/adr-operations-and-format.md) · [Windows 자동 시험 결과](rust/evidence.md#161-선택-변형과-여러-레이어의-채색-2026-12-13)
 

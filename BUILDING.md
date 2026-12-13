@@ -119,10 +119,25 @@ updates in the folder `UGURUGU_UPDATE_FEED` names instead of GitHub.
 Pushing a `v3.*` tag builds and publishes a release with
 `.github/workflows/release-3.yml`, once main's CI has succeeded on that
 commit and no advisory is open; the release workflow runs no `cargo test`
-of its own, only the package trials on each OS. Run `cargo deny --locked
-check advisories` on the commit before pushing its tag: a `v3.*` tag cannot
-be moved, so a release that stops at an advisory can only go out under the
-next version, as 3.7.0 did.
+of its own, only the package trials on each OS. Before pushing the tag, run `cargo deny --locked check advisories` on
+the exact commit with a fresh Cargo registry index. A cached index can
+miss a withdrawn crate. In PowerShell, use a temporary Cargo home for
+this check and restore the previous setting even if the check fails.
+
+```powershell
+$previousCargoHome = $env:CARGO_HOME
+try {
+    $env:CARGO_HOME = Join-Path $PWD "target/release-check-$([guid]::NewGuid())"
+    cargo deny --locked check advisories
+    if ($LASTEXITCODE) { throw "Release dependency check failed" }
+} finally {
+    $env:CARGO_HOME = $previousCargoHome
+}
+```
+
+Keep the tag in place if release verification fails. A `v3.*` tag cannot
+be moved. Fix the dependency on a branch and release the next version
+after CI passes on all platforms. See the [3.9.1 release record](docs/rust/evidence-log.md#391-출시-확인).
 
 ## Ugurugu 3 (macOS)
 

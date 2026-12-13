@@ -50,6 +50,8 @@ Search Help (F1 by default) for topics, commands and your current shortcuts.
 
 **New in 3.9.1** · Stop playback to see the original lines on the current frame. PNG and JPEG use this view. GIF and animated WebP keep the wobble. To recolor a drawing and keep its soft edges, turn on **Lock transparent pixels** in the Layers panel. See [changes and file compatibility](release-notes/3.9.1.en.md).
 
+**For smoother lines**, select the brush, open Tool settings with F5 and raise **Stabilization**. Turn on **Adjust by speed** if the brush lags behind on fast strokes.
+
 ## What you can do
 
 - **Wobble** — choose how strongly and how your drawing moves, and let each layer move or stay still.
@@ -62,17 +64,17 @@ Search Help (F1 by default) for topics, commands and your current shortcuts.
 
 Settings are under **Edit → Settings** (`Ctrl+K`); on macOS they are in the app menu (`⌘K`).
 
-## Handy shortcuts (Ugurugu defaults)
+## Handy shortcuts (default preset, Like Clip Studio Paint)
 
 | Key | Action |
 | --- | --- |
 | `B` · `P` / `E` | Brush / Eraser |
-| `M` / `Ctrl+T` | Select / Transform |
+| `M` / `Ctrl+T` | Select / Transform the selection or, with no selection, all artwork on the active paint layer |
 | `Space` + drag, scroll | Move the canvas, zoom |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | `I` or `Alt` + click | Pick a color |
 
-Choose a preset or customize keys in **Settings → Shortcuts**. Space is reserved for panning. In the Clip Studio Paint preset, P selects the brush. Use the play button or assign a playback key.
+P selects the brush by default. Use the play button or assign a playback key in **Settings → Shortcuts**. To play with P as before, choose the **Ugurugu** preset. Your custom shortcuts take precedence.
 
 ## If something goes wrong
 
