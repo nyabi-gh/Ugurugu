@@ -254,11 +254,11 @@ impl RenderPlan {
             .map(|(_, moves)| *moves)
     }
 
-    fn shown(&self, layer: &Layer, references: bool) -> bool {
+    fn shown(&self, layer: &Layer, document: &Document, references: bool) -> bool {
         // A tool reading the marked layers reads filters only when marked.
         let own = !matches!(layer.kind, LayerKind::Group(_));
         layer.visible
-            && layer.opacity() > 0.0
+            && layer.opacity_at(self.frame, document.frames) > 0.0
             && !(self.purpose == Purpose::Export && layer.reference)
             && !(references && own && !layer.reference)
     }
@@ -275,7 +275,16 @@ impl RenderPlan {
         for layer in layers {
             let clipped = layer.clip_to_below();
             let filter = matches!(layer.kind, LayerKind::Filter(_));
-            if !self.shown(layer, references) {
+            if !self.shown(layer, document, references) {
+                if layer.visible && layer.opacity() > 0.0 && !layer.keys().is_empty() {
+                    self.animated = true;
+                    if let LayerKind::Group(group) = &layer.kind {
+                        collect_folders(&group.children, &mut self.animated, &mut self.cels);
+                        if group.is_folder() {
+                            collect_paint(&group.children, &mut self.cels);
+                        }
+                    }
+                }
                 if !clipped && !filter {
                     has_base = false;
                 }
@@ -351,6 +360,19 @@ fn collect_paint(layers: &[Layer], out: &mut Vec<LayerId>) {
             LayerKind::Paint(_) => out.push(layer.id),
             LayerKind::Group(group) => collect_paint(&group.children, out),
             LayerKind::Filter(_) => {}
+        }
+    }
+}
+
+fn collect_folders(layers: &[Layer], animated: &mut bool, cels: &mut Vec<LayerId>) {
+    for layer in layers {
+        if let LayerKind::Group(group) = &layer.kind {
+            if group.is_folder() {
+                *animated = true;
+                collect_paint(&group.children, cels);
+            } else {
+                collect_folders(&group.children, animated, cels);
+            }
         }
     }
 }
@@ -828,5 +850,33 @@ mod tests {
                 .layers
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn keyframed_zero_opacity_omits_layer_and_clipped_stack_while_staying_animated() {
+        let mut base = paint(1);
+        base.keys_mut().set(ugu_core::keys::Key {
+            frame: 0,
+            pose: ugu_core::keys::Pose {
+                opacity: 0.0,
+                ..ugu_core::keys::Pose::REST
+            },
+            ease: ugu_core::keys::Ease::Hold,
+        });
+        base.keys_mut().set(ugu_core::keys::Key {
+            frame: 4,
+            pose: ugu_core::keys::Pose::REST,
+            ease: ugu_core::keys::Ease::Hold,
+        });
+        let mut clipped = paint(2);
+        if let LayerKind::Paint(paint) = &mut clipped.kind {
+            paint.clip_to_below = true;
+        }
+        let document = document(vec![base, clipped]);
+        let hidden = RenderPlan::new(&document, Purpose::Display, 0);
+        assert!(hidden.layers.is_empty());
+        assert!(hidden.animated);
+        let visible = RenderPlan::new(&document, Purpose::Display, 4);
+        assert_eq!(visible.layers.len(), 2);
     }
 }

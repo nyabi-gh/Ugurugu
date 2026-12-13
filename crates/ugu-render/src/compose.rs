@@ -210,8 +210,9 @@ impl Split {
         let read = |y: usize, left: usize, row: &mut [[u8; 4]]| {
             source.parts_into(y, left, row);
             for painting in &paintings {
+                let locked = self.alpha_locked && !painting.is_erase();
                 for (index, pixel) in row.iter_mut().enumerate() {
-                    recolor(pixel, self.alpha_locked, |pixel| {
+                    recolor(pixel, locked, |pixel| {
                         painting.apply(left + index, y, pixel)
                     });
                 }
@@ -891,9 +892,8 @@ pub fn composite(split: &Split, live: &[&LiveStroke], rect: PixelRect, out: &mut
         Some(source) if !paintings.is_empty() && !split.has_outline() => {
             let apply = |x: usize, y: usize, pixel: &mut [u8; 4]| {
                 for painting in &paintings {
-                    recolor(pixel, split.alpha_locked, |pixel| {
-                        painting.apply(x, y, pixel)
-                    });
+                    let locked = split.alpha_locked && !painting.is_erase();
+                    recolor(pixel, locked, |pixel| painting.apply(x, y, pixel));
                 }
             };
             let overlay = Overlay {

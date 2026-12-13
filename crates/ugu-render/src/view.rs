@@ -9,7 +9,7 @@
 //! `GRID_SCALE` up, a grid can mark the document pixels (decisions.md M5-17).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use vello_cpu::Pixmap;
 
@@ -192,10 +192,14 @@ const STAGED_LEAST: u64 = 1 << 20;
 /// A buffer large uploads are copied through, kept for the next one: the
 /// device takes small memory blocks, so each large upload would otherwise
 /// get fresh memory, which costs as much again as the copy (16MiB: 1.5ms).
+const STAGING_PENDING: u8 = 0;
+const STAGING_MAPPED: u8 = 1;
+const STAGING_FAILED: u8 = 2;
+
 struct Staging {
     buffer: wgpu::Buffer,
-    /// Mapped again after the last copy from it, so it can be written.
-    mapped: Arc<AtomicBool>,
+    /// Mapping state after the last copy from it.
+    state: Arc<AtomicU8>,
 }
 
 impl DocumentView {
@@ -380,17 +384,19 @@ impl DocumentView {
         let Some([left, top, right, bottom]) = rect else {
             return;
         };
+        if left >= right || top >= bottom {
+            return;
+        }
         let row = width * 4;
         let staged_row = ((right - left) * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let staged = u64::from(staged_row) * u64::from(bottom - top);
         if staged >= STAGED_LEAST {
             // Takes the map callback of the last staged upload, if it is done.
             let _ = device.poll(wgpu::PollType::Poll);
-            if self
-                .staging
-                .as_ref()
-                .is_some_and(|staging| staging.buffer.size() < staged)
-            {
+            if self.staging.as_ref().is_some_and(|staging| {
+                staging.buffer.size() < staged
+                    || staging.state.load(Ordering::Acquire) == STAGING_FAILED
+            }) {
                 self.staging = None;
             }
             let staging = self.staging.get_or_insert_with(|| Staging {
@@ -400,11 +406,11 @@ impl DocumentView {
                     usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
                 }),
-                mapped: Arc::new(AtomicBool::new(true)),
+                state: Arc::new(AtomicU8::new(STAGING_MAPPED)),
             });
             // Still being copied from: the rare upload right after another
             // takes fresh memory instead of waiting.
-            if staging.mapped.load(Ordering::Acquire)
+            if staging.state.load(Ordering::Acquire) == STAGING_MAPPED
                 && let Ok(mut view) = staging.buffer.slice(..staged).get_mapped_range_mut()
             {
                 let pixels = document.data_as_u8_slice();
@@ -417,7 +423,7 @@ impl DocumentView {
                 }
                 drop(view);
                 staging.buffer.unmap();
-                staging.mapped.store(false, Ordering::Release);
+                staging.state.store(STAGING_PENDING, Ordering::Release);
                 let mut encoder =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encoder.copy_buffer_to_texture(
@@ -446,12 +452,19 @@ impl DocumentView {
                     },
                 );
                 queue.submit([encoder.finish()]);
-                let mapped = staging.mapped.clone();
+                let state = staging.state.clone();
                 staging
                     .buffer
                     .slice(..)
                     .map_async(wgpu::MapMode::Write, move |result| {
-                        mapped.store(result.is_ok(), Ordering::Release);
+                        state.store(
+                            if result.is_ok() {
+                                STAGING_MAPPED
+                            } else {
+                                STAGING_FAILED
+                            },
+                            Ordering::Release,
+                        );
                     });
                 return;
             }

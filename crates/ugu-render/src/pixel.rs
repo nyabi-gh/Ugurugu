@@ -140,6 +140,10 @@ fn minus(a: &[[i32; 3]], b: &[[i32; 3]]) -> Vec<[i32; 3]> {
     out
 }
 
+/// Caps pixel-stroke expansion so an adversarial stroke alternating between
+/// coordinate limits cannot stall or exhaust memory.
+const MAX_CELLS: usize = 500_000;
+
 /// The pixels of a stroke through `points` on `frame`.
 pub fn cells(points: &[Point], pen: &Pen, frame: u32) -> Cells {
     if points.is_empty() {
@@ -179,7 +183,11 @@ pub fn cells(points: &[Point], pen: &Pen, frame: u32) -> Cells {
         path.push(moved(at[0], 0.0));
     }
     let mut still = Vec::new();
+    let mut remaining = MAX_CELLS;
     for index in 0..points.len().saturating_sub(1) {
+        if remaining == 0 {
+            break;
+        }
         let (from, to) = (arcs[index], arcs[index + 1]);
         if !moves.shows((from + to) / 2.0) {
             stamp(&mut path);
@@ -189,10 +197,18 @@ pub fn cells(points: &[Point], pen: &Pen, frame: u32) -> Cells {
             path.push(moved(at[index], from));
         }
         still.clear();
-        line(at[index], at[index + 1], &mut still);
+        line(at[index], at[index + 1], &mut still, &mut remaining);
         for (step, &cell) in still.iter().enumerate() {
             let along = from + (to - from) * (step + 1) as f64 / still.len() as f64;
-            join(&mut path, moved(cell, along), moves.wobbles());
+            join(
+                &mut path,
+                moved(cell, along),
+                moves.wobbles(),
+                &mut remaining,
+            );
+            if remaining == 0 {
+                break;
+            }
         }
     }
     stamp(&mut path);
@@ -245,12 +261,13 @@ impl Gather {
 
 /// Appends the pixels after `from` to `to` on Bresenham's line, leaving out
 /// a pixel that only turns an L corner.
-fn line(from: [i32; 2], to: [i32; 2], path: &mut Vec<[i32; 2]>) {
+fn line(from: [i32; 2], to: [i32; 2], path: &mut Vec<[i32; 2]>, remaining: &mut usize) {
     let (dx, dy) = ((to[0] - from[0]).abs(), -(to[1] - from[1]).abs());
     let (sx, sy) = ((to[0] - from[0]).signum(), (to[1] - from[1]).signum());
     let mut error = dx + dy;
     let [mut x, mut y] = from;
-    while [x, y] != to {
+    while [x, y] != to && *remaining > 0 {
+        *remaining -= 1;
         let twice = 2 * error;
         if twice >= dy {
             error += dy;
@@ -269,10 +286,10 @@ fn line(from: [i32; 2], to: [i32; 2], path: &mut Vec<[i32; 2]>) {
 /// the path touch each other is left out too: a move that steps aside and
 /// back makes such a bump, which the L corner rule does not catch. A still
 /// line keeps them, as the hand drew them.
-fn join(path: &mut Vec<[i32; 2]>, cell: [i32; 2], wobbles: bool) {
+fn join(path: &mut Vec<[i32; 2]>, cell: [i32; 2], wobbles: bool, remaining: &mut usize) {
     match path.last() {
         Some(&last) if last == cell => return,
-        Some(&last) if apart(last, cell) > 1 => line(last, cell, path),
+        Some(&last) if apart(last, cell) > 1 => line(last, cell, path, remaining),
         _ => push_perfect(path, cell),
     }
     while wobbles
@@ -656,5 +673,18 @@ mod tests {
         assert_eq!(only_b, [[0, 10, 12], [2, 0, 1]]);
         assert!(a.contains(9, 0) && !a.contains(10, 0) && a.contains(3, 1));
         assert_eq!(a.bounds(), Some([0, 0, 10, 4]));
+    }
+
+    #[test]
+    fn extreme_pixel_strokes_stay_bounded() {
+        let mut points = Vec::with_capacity(200);
+        for index in 0..200 {
+            let edge = if index % 2 == 0 { -32_000.0 } else { 32_000.0 };
+            points.push([edge, edge]);
+        }
+        let line = stroke(&points, 1.0);
+        let pen = Pen::new(&line, Wobble::classic(0.0), 8);
+        let result = cells(&line.points, &pen, 0);
+        assert!(!result.is_empty());
     }
 }

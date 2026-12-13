@@ -218,6 +218,12 @@ impl Overview {
     /// Draws the overview pixels over `changed`, a rectangle of `shown`'s
     /// texture, or over all of it. That texture holds `part` of the canvas;
     /// overview pixels it does not reach stay as they were.
+    /// Releases the cached source texture reference (for example when the
+    /// navigator panel is hidden).
+    pub fn clear_source(&mut self) {
+        self.source = None;
+    }
+
     pub fn draw(
         &mut self,
         device: &wgpu::Device,

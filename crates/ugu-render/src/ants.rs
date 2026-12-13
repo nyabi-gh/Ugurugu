@@ -278,10 +278,10 @@ impl Ants {
         .map(|value| value as f32);
         let bits = values.map(f32::to_bits);
         if self.uploaded != Some(bits) {
-            let bytes: Vec<u8> = values
-                .iter()
-                .flat_map(|value| value.to_ne_bytes())
-                .collect();
+            let mut bytes = [0u8; 64];
+            for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+                chunk.copy_from_slice(&value.to_ne_bytes());
+            }
             queue.write_buffer(&self.uniform, 0, &bytes);
             self.uploaded = Some(bits);
         }

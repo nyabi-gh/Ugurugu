@@ -421,6 +421,11 @@ impl DocumentRenderer {
             .get_mut()
             .expect("no panic while holding it")
             .clear();
+        self.masks
+            .gradients
+            .get_mut()
+            .expect("no panic while holding it")
+            .clear();
     }
 
     pub fn timings(&self) -> Timings {
@@ -542,6 +547,7 @@ impl DocumentRenderer {
             group.opacity = 1.0;
             group.blend = ops::Blend::Normal;
             group.clip_to_below = false;
+            group.keys = ugu_core::keys::Keys::default();
         }
         let alone = Document {
             layers: vec![root],

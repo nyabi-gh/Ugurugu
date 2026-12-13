@@ -193,6 +193,23 @@ impl Split {
         let selected = aligned(clamp(moving.bounds, size)?, shrink, size)?;
         let count = usize::from(threads.max(1));
         let [left, right] = [rect[0], rect[2]];
+        let mut moved_by_source = vec![None; self.sources.len()];
+        let mut source_index = 0;
+        for put in &self.puts {
+            match put {
+                Put::Over(composite) => {
+                    if let Some(slot) = moved_by_source.get_mut(source_index) {
+                        *slot = composite.moved;
+                    }
+                    source_index += 1;
+                }
+                Put::Backdrop | Put::Base(_) => source_index += 1,
+                Put::Begin | Put::End(_) | Put::Filter(..) => {}
+            }
+        }
+        if moved_by_source[edited].is_some() {
+            return None;
+        }
         let (original, runs) = (&moving.original, &moving.runs);
         let sources = self
             .sources
@@ -202,13 +219,32 @@ impl Split {
                 if index == edited {
                     return Pixmap::new(1, 1);
                 }
-                reduce(rect, shrink, count, |y, line| match held {
-                    Held::Tiles(surface) => tiles_row(surface, y, left, line),
-                    Held::Whole(pixmap) => {
-                        let width = usize::from(pixmap.width());
-                        let from = y as usize * width + left as usize;
-                        let pixels = pixmap.data_as_u8_slice().as_chunks::<4>().0;
-                        line.copy_from_slice(&pixels[from..from + (right - left) as usize]);
+                let moved = moved_by_source[index];
+                reduce(rect, shrink, count, |y, line| {
+                    if let Some(moved) = moved {
+                        let source = match held {
+                            Held::Tiles(surface) => Source::Tiles(surface),
+                            Held::Whole(pixmap) => Source::Whole(pixmap),
+                        };
+                        let row = crate::transform::row(
+                            source,
+                            &moved,
+                            y as usize,
+                            left as usize,
+                            right as usize,
+                            None,
+                        );
+                        line.copy_from_slice(&row);
+                        return;
+                    }
+                    match held {
+                        Held::Tiles(surface) => tiles_row(surface, y, left, line),
+                        Held::Whole(pixmap) => {
+                            let width = usize::from(pixmap.width());
+                            let from = y as usize * width + left as usize;
+                            let pixels = pixmap.data_as_u8_slice().as_chunks::<4>().0;
+                            line.copy_from_slice(&pixels[from..from + (right - left) as usize]);
+                        }
                     }
                 })
             })
@@ -232,6 +268,10 @@ impl Split {
             .puts
             .iter()
             .map(|put| match put {
+                Put::Over(composite) => Put::Over(crate::plan::Composite {
+                    moved: None,
+                    ..*composite
+                }),
                 Put::Filter(kernel, composite) => {
                     Put::Filter(Arc::new(kernel.shrunk(shrink)), *composite)
                 }

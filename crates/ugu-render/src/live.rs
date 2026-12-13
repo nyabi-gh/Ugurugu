@@ -511,6 +511,10 @@ impl Painting<'_> {
         })
     }
 
+    pub(crate) fn is_erase(&self) -> bool {
+        self.erase
+    }
+
     fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
         let (x32, y32) = (x as u32, y as u32);
         let (pixels, at) = match self.tail {
