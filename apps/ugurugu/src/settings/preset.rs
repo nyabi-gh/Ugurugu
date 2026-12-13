@@ -103,9 +103,11 @@ pub fn read(bytes: &[u8], tools: Tools, wobble: Wobble) -> Result<(Tools, Wobble
             let mut found = found.clone();
             tools::leave_out_mine(&mut found);
             let uses_pressure = tools.uses_pressure;
+            let stabilize_by_speed = tools.stabilize_by_speed;
             let read = tools::read(&found, tools);
             Tools {
                 uses_pressure,
+                stabilize_by_speed,
                 // `write` names a pattern only when there is one, and 3.7
                 // wrote none: a preset that names none paints without one.
                 pattern: found.as_object().map_or(read.pattern, |object| {
@@ -329,10 +331,11 @@ mod tests {
         let edited = json!({
             "format": FORMAT,
             "version": VERSION,
-            "tools": { "tablet": { "pressure": false } },
+            "tools": { "tablet": { "pressure": false, "stabilizeBySpeed": true } },
         });
         let (read, _) = super::read(edited.to_string().as_bytes(), mine, wobble()).unwrap();
         assert!(read.uses_pressure);
+        assert!(!read.stabilize_by_speed);
     }
 
     #[test]

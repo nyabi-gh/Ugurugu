@@ -725,6 +725,8 @@ pub fn floating(ui: &mut Ui, canvas: &mut Canvas, panels: &mut Panels) {
                     .shadow(ui.style().visuals.window_shadow),
             )
             .show(ui.ctx(), |ui| {
+                let max_room = (ui.ctx().content_rect().height() - 48.0).max(80.0);
+                let room = ui.available_height().min(max_room).max(80.0);
                 group_ui(
                     ui,
                     Holder::Floating,
@@ -733,7 +735,7 @@ pub fn floating(ui: &mut Ui, canvas: &mut Canvas, panels: &mut Panels) {
                     front,
                     canvas,
                     panels,
-                    None,
+                    Some(room),
                 );
             });
         let following =
@@ -742,10 +744,19 @@ pub fn floating(ui: &mut Ui, canvas: &mut Canvas, panels: &mut Panels) {
             });
         if let Some(shown) = shown
             && !following
-            && ui.input(|input| input.pointer.primary_down())
+            && ui.input(|input| {
+                input.pointer.primary_down()
+                    && input
+                        .pointer
+                        .latest_pos()
+                        .is_some_and(|pos| shown.response.rect.expand(12.0).contains(pos))
+            })
             && let Some(each) = panels.layout.floating.get_mut(index)
         {
-            each.size = shown.response.rect.size().into();
+            let size: [f32; 2] = shown.response.rect.size().into();
+            if (size[0] - each.size[0]).abs() > 0.5 || (size[1] - each.size[1]).abs() > 0.5 {
+                each.size = size;
+            }
         }
     }
     finish(ui, panels);

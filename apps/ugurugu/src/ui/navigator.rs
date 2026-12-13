@@ -165,7 +165,7 @@ fn picture(ui: &mut Ui, canvas: &mut Canvas, navigator: &mut Navigator, size: Ve
                 ]);
             }
         }
-        widgets::focus_ring(&painter, rect.shrink(1.0), 0);
+        widgets::focus_ring(ui.painter(), rect, 0);
     }
     response.on_hover_text(tr("navigator-picture"));
 }

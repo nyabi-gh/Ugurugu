@@ -196,9 +196,10 @@ impl Canvas {
         if let Some((key, split)) = &self.tab.split
             && *key == self.key()
             && !split.redraw
-            && let Some(bounds) = split.painted(layer)
+            && split.layer == layer
+            && split.edited_size().is_some()
         {
-            return Some(bounds);
+            return split.painted(layer);
         }
         // Ctrl+T can arrive before the render worker returns the last stroke.
         let doc = session.document();
@@ -439,8 +440,7 @@ impl Canvas {
             return;
         };
         let view = view.filter(|_| split.moved.is_none() && !split.has_outline());
-        let threads =
-            std::thread::available_parallelism().map_or(1, |count| count.get().min(8)) as u16;
+        let threads = crate::cache::worker_threads().min(8);
         if self.tab.preview.is_none() {
             let Some(moving) = split.begin_move(selection.mask(), threads) else {
                 return;

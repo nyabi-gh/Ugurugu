@@ -243,7 +243,7 @@ pub fn show(
                             ui.set_max_width(content - f32::from(GUTTER));
                             shortcuts_header(ui, dialog, canvas, &mut settings, typed);
                         });
-                        height -= ui.cursor().top() - top;
+                        height = (height - (ui.cursor().top() - top)).max(80.0);
                     }
                     egui::ScrollArea::vertical()
                         .id_salt(("settings tab", dialog.tab))
@@ -500,13 +500,20 @@ fn drawing(ui: &mut egui::Ui, settings: &mut Settings) {
     });
 }
 
+fn default_documents_folder() -> Option<&'static std::path::Path> {
+    static DOCUMENTS: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    DOCUMENTS
+        .get_or_init(ugu_platform::folder::documents)
+        .as_deref()
+}
+
 fn save_folder(ui: &mut egui::Ui, files: &mut Files, settings: &mut Settings) {
     // The configured folder, or what "system default" means; checking that
     // the folder still exists is left to the dialogs.
     let shown = settings
         .default_save_folder
-        .clone()
-        .or_else(ugu_platform::folder::documents)
+        .as_deref()
+        .or(default_documents_folder())
         .map(|folder| folder.display().to_string())
         .unwrap_or_default();
     widgets::card(ui, |ui| {
@@ -797,7 +804,7 @@ fn shortcut_row(
 /// The key of an action as a field to click: outlined in the accent while
 /// it waits for a new key, muted when there is none.
 fn key_field(ui: &mut egui::Ui, text: &str, capturing: bool, assigned: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(160.0, 28.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(184.0, 28.0), egui::Sense::click());
     let painter = ui.painter();
     let edge = if capturing {
         egui::Stroke::new(1.5, theme::accent_ink())
@@ -826,7 +833,12 @@ fn key_field(ui: &mut egui::Ui, text: &str, capturing: bool, assigned: bool) -> 
     } else {
         egui::FontId::proportional(theme::BODY)
     };
-    let galley = painter.layout_no_wrap(text.to_owned(), font, ink);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+    job.wrap = egui::text::TextWrapping::from_wrap_mode_and_width(
+        egui::TextWrapMode::Truncate,
+        (rect.width() - 12.0).max(1.0),
+    );
+    let galley = painter.layout_job(job);
     painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
     response
 }

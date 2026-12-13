@@ -67,7 +67,7 @@ pub fn notice(error: &TipError) -> String {
     match error {
         TipError::Empty => crate::i18n::tr("brush-tip-empty").to_owned(),
         TipError::Image(error) => failed(error.to_string()),
-        TipError::Edit(error) => failed(error.to_string()),
+        TipError::Edit(error) => failed(super::edit_reason(error).to_owned()),
     }
 }
 

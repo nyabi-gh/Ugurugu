@@ -135,13 +135,18 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
         .exact_size(48.0)
         .frame(bar(theme::chrome(), 4, 8))
         .show(ui, |ui| {
-            super::rail(
-                ui,
-                canvas,
-                &panels.keys,
-                panels.layout.animation_tools,
-                panels.native_menu,
-            )
+            egui::ScrollArea::vertical()
+                .id_salt("tool rail scroll")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    super::rail(
+                        ui,
+                        canvas,
+                        &panels.keys,
+                        panels.layout.animation_tools,
+                        panels.native_menu,
+                    )
+                });
         });
     super::dock_areas(ui, canvas, panels, probe);
     if panels.layout.animation_bar {

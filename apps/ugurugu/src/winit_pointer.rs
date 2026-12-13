@@ -131,8 +131,8 @@ impl WinitPointer {
             },
             WindowEvent::Touch(touch) => {
                 // Ids are the OS's, unique among the fingers down; 0 is the
-                // mouse's.
-                let pointer = PointerId(1 + touch.id as u32);
+                // mouse's, so map into 1..=u32::MAX without overflow.
+                let pointer = PointerId(1 + (touch.id % u64::from(u32::MAX)) as u32);
                 if touch.phase == TouchPhase::Cancelled {
                     return Some(vec![PointerEvent::CaptureLost { pointer }]);
                 }
@@ -417,5 +417,22 @@ mod tests {
             mouse_samples(pointer.translate_at(&moved(60.0, 70.0), Ticks(4)).unwrap()),
             [([60.0, 70.0], Buttons::empty())]
         );
+    }
+
+    #[test]
+    fn touch_id_at_u32_max_does_not_overflow_or_collide_with_mouse() {
+        let mut pointer = WinitPointer::default();
+        let touch = WindowEvent::Touch(winit::event::Touch {
+            device_id: DeviceId::dummy(),
+            phase: TouchPhase::Started,
+            location: winit::dpi::PhysicalPosition::new(10.0, 20.0),
+            force: None,
+            id: u64::from(u32::MAX),
+        });
+        let events = pointer.translate_at(&touch, Ticks(1)).unwrap();
+        let [PointerEvent::Samples { pointer: id, .. }] = events.as_slice() else {
+            panic!("expected touch samples");
+        };
+        assert_ne!(*id, MOUSE);
     }
 }

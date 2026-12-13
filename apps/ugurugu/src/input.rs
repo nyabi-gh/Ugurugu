@@ -192,15 +192,23 @@ impl InputRouter {
                             self.touches_changed(&mut routed.canvas);
                             continue;
                         }
-                        let fingers_down = !self.touches.is_empty() && !self.touch_ignored;
-                        if fingers_down && pressed.contains(Buttons::PRIMARY) {
-                            match kind {
-                                PointerKind::Pen => {
-                                    self.touch_ignored = true;
-                                    self.touches_changed(&mut routed.canvas);
+                        let mut fingers_down = !self.touches.is_empty() && !self.touch_ignored;
+                        if fingers_down {
+                            if pressed.contains(Buttons::PRIMARY) {
+                                match kind {
+                                    PointerKind::Pen => {
+                                        self.touch_ignored = true;
+                                        self.touches_changed(&mut routed.canvas);
+                                        fingers_down = false;
+                                    }
+                                    _ if starts_on_canvas(sample.position) => continue,
+                                    _ => {}
                                 }
-                                _ if starts_on_canvas(sample.position) => continue,
-                                _ => {}
+                            } else if (pressed.contains(Buttons::MIDDLE)
+                                || pressed.contains(Buttons::SECONDARY))
+                                && starts_on_canvas(sample.position)
+                            {
+                                continue;
                             }
                         }
 
@@ -252,6 +260,7 @@ impl InputRouter {
                             None
                         };
                         if let Some((button, gesture)) = gesture
+                            && !fingers_down
                             && self.canvas_pointer.is_none()
                             && starts_on_canvas(sample.position)
                         {
@@ -285,6 +294,7 @@ impl InputRouter {
                 }
                 PointerEvent::Leave { pointer } => {
                     if self.canvas_pointer.map(|(owner, _)| owner) != Some(pointer) {
+                        self.buttons.remove(&pointer);
                         routed.egui.push(egui::Event::PointerGone);
                     }
                 }

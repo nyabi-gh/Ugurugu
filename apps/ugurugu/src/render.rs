@@ -56,6 +56,8 @@ pub enum ToRender {
     /// The OS is ending the session; the sender hears once unsaved work is
     /// on disk for recovery.
     SessionEnding(std::sync::mpsc::Sender<()>),
+    /// Ends the render thread immediately (used on abnormal shutdown).
+    Stop,
 }
 
 /// How long to sleep when nothing is scheduled; any message wakes it earlier.
@@ -242,6 +244,7 @@ struct Shown {
     document: Placement,
     canvas_size: [u32; 2],
     pixel_grid: bool,
+    has_ants: bool,
 }
 
 impl Display {
@@ -663,6 +666,7 @@ impl RenderThread {
             ToRender::SessionEnding(written) => {
                 self.files.keep_for_session_end(&mut self.canvas, written);
             }
+            ToRender::Stop => return false,
             ToRender::Open(path) => {
                 tracing::info!("opening a document handed over from outside");
                 self.files.open_path(path, &mut self.canvas);
@@ -695,9 +699,12 @@ impl RenderThread {
             ToRender::Pointer(events) => {
                 let pixels_per_point = egui_winit::pixels_per_point(&self.egui_ctx, &self.window);
                 let canvas = &mut self.canvas;
-                let (modifiers, space, view) = self.egui_ctx.input(|input| {
+                // Use the live `ModifiersChanged` state rather than egui's
+                // previous-frame modifiers so chords pressed in the same frame
+                // as a pointer sample are never stale by one frame.
+                let modifiers = egui_modifiers(self.modifiers);
+                let (space, view) = self.egui_ctx.input(|input| {
                     (
-                        input.modifiers,
                         input.key_down(egui::Key::Space),
                         canvas.view_held(|key| input.key_down(key)),
                     )
@@ -805,7 +812,14 @@ impl RenderThread {
                                 });
                         }
                     }
-                    WindowEvent::Focused(false) => self.alt_tap.cancel(),
+                    WindowEvent::Focused(false) => {
+                        self.alt_tap.cancel();
+                        self.modifiers = winit::keyboard::ModifiersState::empty();
+                        self.canvas.set_modifiers(false, false);
+                        self.canvas.set_command(false);
+                        self.canvas.clear_view_key();
+                        self.needs_frame = true;
+                    }
                     WindowEvent::Occluded(occluded) => {
                         self.occluded = *occluded;
                         self.needs_frame = true;
@@ -970,6 +984,7 @@ impl RenderThread {
                 [u32::from(display.width()), u32::from(display.height())]
             },
             pixel_grid: self.settings.get().pixel_grid,
+            has_ants: shown_ants.is_some(),
         };
         let same_picture = upload.is_none()
             && shown_ants.is_none()
@@ -1064,6 +1079,9 @@ impl RenderThread {
                 None => {
                     if let Some(id) = overview_texture.take() {
                         egui_renderer.free_texture(&id);
+                    }
+                    if let Some(made) = overview.as_mut() {
+                        made.clear_source();
                     }
                     None
                 }
@@ -1270,4 +1288,20 @@ fn winit_cursor(icon: egui::CursorIcon) -> Option<winit::window::CursorIcon> {
         E::ZoomIn => W::ZoomIn,
         E::ZoomOut => W::ZoomOut,
     })
+}
+
+fn egui_modifiers(state: winit::keyboard::ModifiersState) -> egui::Modifiers {
+    let mac_cmd = cfg!(target_os = "macos") && state.super_key();
+    let ctrl = state.control_key();
+    egui::Modifiers {
+        alt: state.alt_key(),
+        ctrl,
+        shift: state.shift_key(),
+        mac_cmd,
+        command: if cfg!(target_os = "macos") {
+            mac_cmd
+        } else {
+            ctrl
+        },
+    }
 }

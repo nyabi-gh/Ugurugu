@@ -42,6 +42,15 @@ fn args_name(name: String) -> fluent_bundle::FluentArgs<'static> {
     args
 }
 
+fn recovered_name(name: String) -> String {
+    let suffix = tr_with("recovery-name", &args_name(String::new()));
+    if name.ends_with("-recovered") || (!suffix.is_empty() && name.ends_with(&suffix)) {
+        name
+    } else {
+        tr_with("recovery-name", &args_name(name))
+    }
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
@@ -180,7 +189,7 @@ pub enum FileEvent {
     ToolsWritten(PathBuf, Result<(), String>),
     /// This window's recovery folder is locked, and the folders of windows
     /// no longer running were found.
-    RecoveryBegun(Result<(File, Vec<Found>), String>),
+    RecoveryBegun(Result<Vec<Found>, String>),
     /// How tab `.0`'s recovery write numbered `.1` ended.
     RecoveryWritten(u64, u64, Result<(), String>),
     /// Work read back from a folder found at start.
@@ -206,23 +215,31 @@ pub struct Recovered {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Open,
-    SaveAs,
-    ExportImage,
-    ExportAnimation,
-    InsertImage,
+    SaveAs(u64),
+    ExportImage(u64),
+    ExportAnimation(u64),
+    InsertImage(u64),
     ImportTools,
-    ExportTools,
+    ExportTools(u64),
     /// The default save folder, for the settings.
     SaveFolder,
 }
 
 /// The animation export options being chosen.
 struct AnimationDialog {
+    generation: u64,
     format: Animation,
     /// Into `export::sizes` of the document.
     size: usize,
     keep_transparency: bool,
     budget: u64,
+}
+
+/// The image export size being chosen for a pixel art document.
+struct ImageDialog {
+    generation: u64,
+    /// Into `export::sizes` of the document.
+    size: usize,
 }
 
 /// What becomes of work left by a window no longer running.
@@ -287,10 +304,7 @@ enum Job {
     ReadRecovery(Box<Found>),
     DiscardRecovery(Box<Found>),
     /// Removes this window's folder as it closes.
-    EndRecovery {
-        folder: PathBuf,
-        lock: File,
-    },
+    EndRecovery,
     /// Answered once the jobs before it are done.
     Flush(Sender<()>),
     /// Ends the file thread once the jobs before it are done.
@@ -336,8 +350,6 @@ impl Mark {
 /// This window's automatic recovery.
 struct Recovering {
     folder: PathBuf,
-    /// Held from when the folder is made until the window closes.
-    lock: Option<File>,
     /// Whether the last write failed, so the failure is said once.
     failing: bool,
     /// Each tab's, by its document's generation.
@@ -462,9 +474,8 @@ pub struct Files {
     exporting: Option<Exporting>,
     /// The animation export options asked for, while they are.
     animation_dialog: Option<AnimationDialog>,
-    /// Into `export::sizes` of a pixel art document whose image export size
-    /// is asked for, while it is.
-    image_dialog: Option<usize>,
+    /// The pixel art image export size asked for, while it is.
+    image_dialog: Option<ImageDialog>,
     /// The new document's size, while it is asked for.
     new_document: Option<[i64; 2]>,
     /// Whether the new document asked for is in pixel mode.
@@ -526,11 +537,15 @@ impl Files {
         let worker = std::thread::Builder::new()
             .name("files".to_owned())
             .spawn(move || {
+                // Kept on the file thread so `EndRecovery` always unlocks and
+                // removes the folder even if `Files::end` runs before the
+                // render thread handles `RecoveryBegun`.
+                let mut active_recovery: Option<(PathBuf, File)> = None;
                 for job in jobs {
                     if let Job::Stop = job {
                         break;
                     }
-                    if let Some(event) = run_answering(job, run) {
+                    if let Some(event) = run_answering(job, |job| run(job, &mut active_recovery)) {
                         let recent = recent_document(&event);
                         worker_events(event);
                         // After the answer: the shell can take long for a
@@ -602,7 +617,6 @@ impl Files {
         });
         self.recovery = Some(Recovering {
             folder,
-            lock: None,
             failing: false,
             tabs: HashMap::new(),
         });
@@ -775,13 +789,8 @@ impl Files {
     /// Removes this window's recovery folder and waits for the file thread
     /// to finish, as the window closes normally.
     pub fn end(&mut self) {
-        if let Some(Recovering {
-            folder,
-            lock: Some(lock),
-            ..
-        }) = self.recovery.take()
-        {
-            let _ = self.to_worker.send(Job::EndRecovery { folder, lock });
+        if self.recovery.take().is_some() {
+            let _ = self.to_worker.send(Job::EndRecovery);
         }
         // Left for the next start.
         self.found.clear();
@@ -974,9 +983,13 @@ impl Files {
                 );
             }
             Action::Open => self.pick(Purpose::Open, Dialog::Open(open_type())),
-            // Asked about, saved or dropped: on to the next tab.
+            // Asked about, saved or dropped: on to the next tab. Only a tab
+            // whose unsaved edits were dropped is skipped on future checks; a
+            // saved tab edited again while another saves is still asked about.
             Action::Close | Action::Update => {
-                self.discarded.push(canvas.generation());
+                if canvas.session().is_dirty() {
+                    self.discarded.push(canvas.generation());
+                }
                 self.close_next(action, canvas);
             }
             Action::CloseTab => {
@@ -1009,11 +1022,27 @@ impl Files {
         })
     }
 
+    /// The tab currently saving to `path`, if it is still open.
+    fn tab_saving_path(&self, path: &Path, canvas: &Canvas) -> Option<usize> {
+        let generation = self
+            .saving
+            .iter()
+            .find(|(_, _, target)| crate::canvas::same_file(target, path))
+            .map(|(_, generation, _)| *generation)?;
+        canvas
+            .tab_generations()
+            .iter()
+            .position(|&open| open == generation)
+    }
+
     /// Shows a document read.
     fn show_opened(&mut self, path: PathBuf, opened: Opened, canvas: &mut Canvas) {
-        // Asked for twice, as by two starts, before the first was read.
+        // Asked for twice, as by two starts, before the first was read, or
+        // while another tab is already saving to the same file.
         if matches!(opened, Opened::Document(..))
-            && let Some(index) = canvas.tab_with_path(&path)
+            && let Some(index) = canvas
+                .tab_with_path(&path)
+                .or_else(|| self.tab_saving_path(&path, canvas))
         {
             let _ = canvas.show_tab(index);
             return;
@@ -1116,7 +1145,10 @@ impl Files {
             self.held.push_back(Held::Path(path));
             return;
         }
-        if let Some(index) = canvas.tab_with_path(&path) {
+        if let Some(index) = canvas
+            .tab_with_path(&path)
+            .or_else(|| self.tab_saving_path(&path, canvas))
+        {
             let _ = canvas.show_tab(index);
             return;
         }
@@ -1169,7 +1201,11 @@ impl Files {
     }
 
     pub fn save_as(&mut self, canvas: &Canvas) {
-        self.pick_save(canvas.file(), Purpose::SaveAs, vec![document_type()]);
+        self.pick_save(
+            canvas.file(),
+            Purpose::SaveAs(canvas.generation()),
+            vec![document_type()],
+        );
     }
 
     /// Where new documents are first saved and exported, from the settings.
@@ -1262,12 +1298,18 @@ impl Files {
         if let Err(error) = started {
             tracing::error!(%error, "cannot start the dialog thread");
             self.busy_dialog = false;
+            self.forget_after_save();
+            self.animation_job = None;
+            self.image_times = None;
             self.fail(tr("dialog-failed").to_owned());
         }
     }
 
-    pub fn insert_image(&mut self) {
-        self.pick(Purpose::InsertImage, Dialog::Open(image_type()));
+    pub fn insert_image(&mut self, canvas: &Canvas) {
+        self.pick(
+            Purpose::InsertImage(canvas.generation()),
+            Dialog::Open(image_type()),
+        );
     }
 
     /// Asks which tool preset to take the tools and wobble from.
@@ -1277,7 +1319,11 @@ impl Files {
 
     /// Asks where to write the tools and wobble as a preset.
     pub fn export_tools(&mut self, canvas: &Canvas) {
-        self.pick_save(canvas.file(), Purpose::ExportTools, vec![tools_type()]);
+        self.pick_save(
+            canvas.file(),
+            Purpose::ExportTools(canvas.generation()),
+            vec![tools_type()],
+        );
     }
 
     /// Asks where to export the frame shown, one export at a time; for pixel
@@ -1289,13 +1335,16 @@ impl Files {
         let document = canvas.session().document();
         if document.pixel {
             let sizes = export::sizes(document.canvas);
-            self.image_dialog = Some(export::pixel_choice(
-                document.canvas,
-                &sizes,
-                self.pixel_export_times,
-            ));
+            self.image_dialog = Some(ImageDialog {
+                generation: canvas.generation(),
+                size: export::pixel_choice(document.canvas, &sizes, self.pixel_export_times),
+            });
         } else {
-            self.pick_save(canvas.file(), Purpose::ExportImage, still_types());
+            self.pick_save(
+                canvas.file(),
+                Purpose::ExportImage(canvas.generation()),
+                still_types(),
+            );
         }
     }
 
@@ -1331,6 +1380,7 @@ impl Files {
             })
             .unwrap_or(sizes.len() - 1);
         self.animation_dialog = Some(AnimationDialog {
+            generation: canvas.generation(),
             format,
             size,
             keep_transparency: true,
@@ -1392,15 +1442,18 @@ impl Files {
         let mut chosen = None;
         let mut cancel = false;
         let modal = widgets::dialog(ctx, "new document", 380.0, tr("new-title"), None, |ui| {
-            // Enter presses OK, unless it presses another focused button.
-            let mut button_focused = false;
+            // Enter confirms from the size fields or with no control focused,
+            // never while a preset button, switch, segment, or Cancel has focus.
+            let mut field_focused = false;
             widgets::card(ui, |ui| {
                 for (index, (axis, name)) in [(0, "size-width"), (1, "size-height")]
                     .into_iter()
                     .enumerate()
                 {
                     widgets::setting_row(ui, index == 0, tr(name), None, |ui| {
-                        widgets::whole(ui, &mut size[axis], edges.clone(), false, tr(name));
+                        let field =
+                            widgets::whole(ui, &mut size[axis], edges.clone(), false, tr(name));
+                        field_focused |= field.has_focus();
                     });
                 }
                 ui.add_space(theme::space::XS);
@@ -1409,7 +1462,6 @@ impl Files {
                     for edge in [16, 32, 64, 128] {
                         let text = format!("{edge} × {edge}");
                         let button = widgets::button(ui, &text, widgets::Emphasis::Secondary, true);
-                        button_focused |= button.has_focus();
                         if button.clicked() {
                             *size = [edge, edge];
                         }
@@ -1475,12 +1527,12 @@ impl Files {
                 let back =
                     widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
                 let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
-                button_focused |= back.has_focus();
                 if back.clicked() {
                     cancel = true;
                 }
-                let enter =
-                    ui.input(|input| input.key_pressed(egui::Key::Enter)) && !button_focused;
+                let none_focused = ui.memory(|memory| memory.focused().is_none());
+                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    && (field_focused || none_focused);
                 if ok.clicked() || enter {
                     chosen = Some(size.map(|edge| edge.clamp(*edges.start(), *edges.end()) as u32));
                 }
@@ -1499,9 +1551,14 @@ impl Files {
         let Some(dialog) = self.animation_dialog.as_mut() else {
             return;
         };
+        if dialog.generation != canvas.generation() {
+            self.animation_dialog = None;
+            return;
+        }
         let document = canvas.session().document();
         let transparent = document.background.0[3] < 255;
         let sizes = export::sizes(document.canvas);
+        dialog.size = dialog.size.min(sizes.len().saturating_sub(1));
         let threads = export::threads_within(
             dialog.format,
             document.canvas,
@@ -1625,7 +1682,11 @@ impl Files {
                     Animation::Gif => vec![file_type("type-gif", &["gif"])],
                     Animation::WebP => vec![file_type("type-webp", &["webp"])],
                 };
-                self.pick_save(canvas.file(), Purpose::ExportAnimation, types);
+                self.pick_save(
+                    canvas.file(),
+                    Purpose::ExportAnimation(canvas.generation()),
+                    types,
+                );
             }
             Some(false) => self.animation_dialog = None,
             None => {}
@@ -1634,13 +1695,18 @@ impl Files {
 
     /// The size of a pixel art image export, while it is asked for.
     pub fn ask_image(&mut self, ctx: &egui::Context, canvas: &Canvas) {
-        let Some(size) = self.image_dialog.as_mut() else {
+        let Some(dialog) = self.image_dialog.as_mut() else {
             return;
         };
+        if dialog.generation != canvas.generation() {
+            self.image_dialog = None;
+            return;
+        }
         let document = canvas.session().document();
         let all = export::sizes(document.canvas);
         // An image is not shrunk: a smaller one is a smaller canvas.
         let sizes = &all[..=export::original(document.canvas, &all)];
+        dialog.size = dialog.size.min(sizes.len().saturating_sub(1));
         let mut choice = None;
         let modal = widgets::dialog(
             ctx,
@@ -1650,7 +1716,7 @@ impl Files {
             None,
             |ui| {
                 widgets::card(ui, |ui| {
-                    size_row(ui, "image size", document.canvas, sizes, size);
+                    size_row(ui, "image size", document.canvas, sizes, &mut dialog.size);
                 });
                 ui.add_space(theme::space::L);
                 pixel_blocks_note(ui);
@@ -1673,11 +1739,15 @@ impl Files {
         }
         match choice {
             Some(true) => {
-                let times = export::times(document.canvas, sizes[*size]).unwrap_or(1);
+                let times = export::times(document.canvas, sizes[dialog.size]).unwrap_or(1);
                 self.chosen_pixel_export_times = Some(times);
                 self.image_times = Some(times);
                 self.image_dialog = None;
-                self.pick_save(canvas.file(), Purpose::ExportImage, still_types());
+                self.pick_save(
+                    canvas.file(),
+                    Purpose::ExportImage(canvas.generation()),
+                    still_types(),
+                );
             }
             Some(false) => self.image_dialog = None,
             None => {}
@@ -1803,7 +1873,21 @@ impl Files {
                 };
                 match purpose {
                     Purpose::Open => self.open_path(path, canvas),
-                    Purpose::SaveAs => {
+                    Purpose::SaveAs(generation)
+                    | Purpose::ExportImage(generation)
+                    | Purpose::ExportAnimation(generation)
+                    | Purpose::InsertImage(generation)
+                    | Purpose::ExportTools(generation)
+                        if generation != canvas.generation() =>
+                    {
+                        // The active tab changed while the native dialog was
+                        // open; drop the stale answer rather than acting on a
+                        // different document.
+                        self.forget_after_save();
+                        self.animation_job = None;
+                        self.image_times = None;
+                    }
+                    Purpose::SaveAs(_) => {
                         let elsewhere = canvas
                             .tab_with_path(&path)
                             .is_some_and(|index| index != canvas.tab_position())
@@ -1818,19 +1902,19 @@ impl Files {
                             self.start_save(path, canvas);
                         }
                     }
-                    Purpose::ExportImage => {
+                    Purpose::ExportImage(_) => {
                         let times = self.image_times.take().unwrap_or(1);
                         let frame = canvas.session().frame();
                         self.start_export(path, canvas, ExportJob::Still { frame, times });
                     }
-                    Purpose::ExportAnimation => {
+                    Purpose::ExportAnimation(_) => {
                         if let Some(job) = self.animation_job.take() {
                             self.start_export(path, canvas, job);
                         }
                     }
-                    Purpose::InsertImage => self.insert_from(path, canvas),
+                    Purpose::InsertImage(_) => self.insert_from(path, canvas),
                     Purpose::ImportTools => self.import_tools_from(path),
-                    Purpose::ExportTools => {
+                    Purpose::ExportTools(_) => {
                         let wobble = canvas.session().document().wobble;
                         let bytes = preset::write(canvas.tools(), wobble);
                         let _ = self.to_worker.send(Job::WriteTools { path, bytes });
@@ -1856,7 +1940,7 @@ impl Files {
                             Ok(_) => {
                                 self.say(tr_with("preset-imported", &args_name(file_name(&path))));
                             }
-                            Err(error) => self.fail(failed(&format!("{error:?}"))),
+                            Err(error) => self.fail(failed(crate::canvas::edit_reason(&error))),
                         }
                     }
                     Err(PresetError::Unreadable(error)) => self.fail(failed(&error)),
@@ -1910,8 +1994,18 @@ impl Files {
                 }
                 self.exporting = None;
                 match outcome {
-                    Outcome::Done => self.say(exported(&path, opaque)),
-                    Outcome::Cancelled => self.say(tr("export-canceled").to_owned()),
+                    Outcome::Done => {
+                        self.say(exported(&path, opaque));
+                        if let Some(action) = self.export_question.take() {
+                            self.closing = Some((action, false));
+                        }
+                    }
+                    Outcome::Cancelled => {
+                        self.say(tr("export-canceled").to_owned());
+                        if let Some(action) = self.export_question.take() {
+                            self.forget(action);
+                        }
+                    }
                     Outcome::Failed(error) => {
                         self.fail(format!("{}: {error}", tr("export-failed")));
                         // Left open to say so and to export again, also
@@ -1973,10 +2067,7 @@ impl Files {
                 }
             }
             FileEvent::RecoveryBegun(result) => match result {
-                Ok((lock, found)) => {
-                    if let Some(recovering) = self.recovery.as_mut() {
-                        recovering.lock = Some(lock);
-                    }
+                Ok(found) => {
                     self.found = found.into();
                 }
                 Err(error) => {
@@ -1993,11 +2084,16 @@ impl Files {
                 let Some(tab) = recovering.tabs.get_mut(&generation) else {
                     return;
                 };
-                tab.writing = false;
+                let latest = sequence >= tab.sequence;
+                if latest {
+                    tab.writing = false;
+                }
                 match result {
                     Ok(()) => {
-                        recovering.failing = false;
-                        tab.failed = None;
+                        if latest {
+                            recovering.failing = false;
+                            tab.failed = None;
+                        }
                         if tab
                             .handoff
                             .as_ref()
@@ -2009,11 +2105,13 @@ impl Files {
                     }
                     Err(error) => {
                         tracing::error!(%error, "cannot write the work for recovery");
-                        if let Some(mark) = tab.written.take() {
-                            tab.failed = Some((mark, Instant::now()));
-                        }
-                        if !std::mem::replace(&mut recovering.failing, true) {
-                            self.fail(tr("recovery-not-saving").to_owned());
+                        if latest {
+                            if let Some(mark) = tab.written.take() {
+                                tab.failed = Some((mark, Instant::now()));
+                            }
+                            if !std::mem::replace(&mut recovering.failing, true) {
+                                self.fail(tr("recovery-not-saving").to_owned());
+                            }
                         }
                     }
                 }
@@ -2043,11 +2141,7 @@ impl Files {
                         *canvas.file_mut() = DocumentFile {
                             path: None,
                             id,
-                            unsaved_name: Some(if meta.name.ends_with("-recovered") {
-                                meta.name
-                            } else {
-                                format!("{}-recovered", meta.name)
-                            }),
+                            unsaved_name: Some(recovered_name(meta.name)),
                             unsaved_from: meta.path,
                         };
                         self.say(tr("recovery-done").to_owned());
@@ -2108,7 +2202,14 @@ impl Files {
     /// The question about work left by a window no longer running, while
     /// there is some and nothing else is asked.
     pub fn ask_recovery(&mut self, ctx: &egui::Context, canvas: &mut Canvas) {
-        if self.confirm.is_some() || self.reading_found || self.busy() {
+        if self.confirm.is_some()
+            || self.export_question.is_some()
+            || self.reading_found
+            || self.busy()
+            || self.new_document.is_some()
+            || self.animation_dialog.is_some()
+            || self.image_dialog.is_some()
+        {
             return;
         }
         let Some(found) = self.found.front() else {
@@ -2424,7 +2525,7 @@ fn failure(job: &Job) -> Option<Box<dyn FnOnce(String) -> FileEvent + Send>> {
         Job::ReadRecovery(_) => Box::new(|error| FileEvent::Recovered(Err(error))),
         Job::ForgetRecovery(_)
         | Job::DiscardRecovery(_)
-        | Job::EndRecovery { .. }
+        | Job::EndRecovery
         | Job::Flush(_)
         | Job::Stop => {
             return None;
@@ -2432,7 +2533,7 @@ fn failure(job: &Job) -> Option<Box<dyn FnOnce(String) -> FileEvent + Send>> {
     })
 }
 
-fn run(job: Job) -> Option<FileEvent> {
+fn run(job: Job, active_recovery: &mut Option<(PathBuf, File)>) -> Option<FileEvent> {
     Some(match job {
         Job::Save {
             number,
@@ -2507,7 +2608,12 @@ fn run(job: Job) -> Option<FileEvent> {
             FileEvent::Opened(path, result)
         }
         Job::BeginRecovery { root, folder } => FileEvent::RecoveryBegun(
-            recovery::begin(&root, &folder).map_err(|error| error.to_string()),
+            recovery::begin(&root, &folder)
+                .map(|(lock, found)| {
+                    *active_recovery = Some((folder, lock));
+                    found
+                })
+                .map_err(|error| error.to_string()),
         ),
         Job::WriteRecovery {
             folder,
@@ -2553,8 +2659,10 @@ fn run(job: Job) -> Option<FileEvent> {
             }
             return None;
         }
-        Job::EndRecovery { folder, lock } => {
-            if let Err(error) = recovery::end(&folder, lock) {
+        Job::EndRecovery => {
+            if let Some((folder, lock)) = active_recovery.take()
+                && let Err(error) = recovery::end(&folder, lock)
+            {
                 tracing::warn!(%error, "cannot remove the recovery folder");
             }
             return None;
@@ -2935,7 +3043,10 @@ mod tests {
             session.set_animation(frames, speed, wobble).unwrap();
         });
         files.handle(
-            FileEvent::Picked(Purpose::ExportTools, Some(path.clone())),
+            FileEvent::Picked(
+                Purpose::ExportTools(canvas.generation()),
+                Some(path.clone()),
+            ),
             &mut canvas,
         );
         files.handle(next(&events), &mut canvas);
@@ -2990,7 +3101,7 @@ mod tests {
         )
         .unwrap();
         files.handle(
-            FileEvent::Picked(Purpose::InsertImage, Some(path)),
+            FileEvent::Picked(Purpose::InsertImage(canvas.generation()), Some(path)),
             &mut canvas,
         );
         files.handle(next(&events), &mut canvas);
@@ -3014,7 +3125,7 @@ mod tests {
         let broken = folder.join("broken.png");
         std::fs::write(&broken, b"not an image").unwrap();
         files.handle(
-            FileEvent::Picked(Purpose::InsertImage, Some(broken)),
+            FileEvent::Picked(Purpose::InsertImage(canvas.generation()), Some(broken)),
             &mut canvas,
         );
         files.handle(next(&events), &mut canvas);
@@ -3259,7 +3370,7 @@ mod tests {
         canvas.file_mut().path = Some(path.clone());
         canvas.open_tab(Document::new([8, 8]), true).unwrap();
         files.handle(
-            FileEvent::Picked(Purpose::SaveAs, Some(path.clone())),
+            FileEvent::Picked(Purpose::SaveAs(canvas.generation()), Some(path.clone())),
             &mut canvas,
         );
         assert!(files.failing());
@@ -3273,12 +3384,12 @@ mod tests {
         let folder = folder("saving-elsewhere");
         let path = folder.join("both.ugurugu");
         files.handle(
-            FileEvent::Picked(Purpose::SaveAs, Some(path.clone())),
+            FileEvent::Picked(Purpose::SaveAs(canvas.generation()), Some(path.clone())),
             &mut canvas,
         );
         canvas.open_tab(Document::new([8, 8]), true).unwrap();
         files.handle(
-            FileEvent::Picked(Purpose::SaveAs, Some(path.clone())),
+            FileEvent::Picked(Purpose::SaveAs(canvas.generation()), Some(path.clone())),
             &mut canvas,
         );
         assert!(files.failing());
@@ -3460,7 +3571,10 @@ mod tests {
         canvas.replace(transparent, true);
         let path = folder.join("frame.jpg");
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(path.clone())),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(path.clone()),
+            ),
             &mut canvas,
         );
         // Another tab, on an opaque background, is shown when it is done.
@@ -3482,7 +3596,10 @@ mod tests {
         let folder = folder("export-flow");
         let first = folder.join("frame.jpg");
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(first.clone())),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(first.clone()),
+            ),
             &mut canvas,
         );
         assert_eq!(files.export_status().as_deref(), Some(tr("export-running")));
@@ -3490,7 +3607,10 @@ mod tests {
         files.export_image(&canvas);
         assert!(!files.busy_dialog);
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(folder.join("other.png"))),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(folder.join("other.png")),
+            ),
             &mut canvas,
         );
         files.handle(next(&events), &mut canvas);
@@ -3506,7 +3626,10 @@ mod tests {
         // if the file was put in place first, so what is said matches.
         let second = folder.join("second.png");
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(second.clone())),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(second.clone()),
+            ),
             &mut canvas,
         );
         files.cancel_export();
@@ -3547,7 +3670,10 @@ mod tests {
         let folder = folder("export-close");
         let first = folder.join("first.png");
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(first.clone())),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(first.clone()),
+            ),
             &mut canvas,
         );
         files.request(Action::Close, &mut canvas);
@@ -3572,7 +3698,10 @@ mod tests {
         // Stop it: closes at once.
         files.close = false;
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(folder.join("second.png"))),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(folder.join("second.png")),
+            ),
             &mut canvas,
         );
         files.request(Action::Update, &mut canvas);
@@ -3588,7 +3717,10 @@ mod tests {
         let (mut files, mut canvas, _events) = setup();
         let folder = folder("export-close-failed");
         files.handle(
-            FileEvent::Picked(Purpose::ExportImage, Some(folder.join("first.png"))),
+            FileEvent::Picked(
+                Purpose::ExportImage(canvas.generation()),
+                Some(folder.join("first.png")),
+            ),
             &mut canvas,
         );
         files.request(Action::Close, &mut canvas);
@@ -3634,6 +3766,99 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a[6] >> 4, 4);
         assert_eq!(a[8] >> 6, 0b10);
+    }
+
+    #[test]
+    fn saved_tab_edited_again_during_close_is_not_skipped() {
+        let (mut files, mut canvas, events) = setup();
+        let dir = folder("saved-then-re-edited");
+        canvas.file_mut().path = Some(dir.join("first.ugurugu"));
+        canvas.edit(Session::add_layer).unwrap();
+        canvas.open_tab(Document::new([8, 8]), true).unwrap();
+        canvas.file_mut().path = Some(dir.join("second.ugurugu"));
+        canvas.edit(Session::add_layer).unwrap();
+        assert!(canvas.show_tab(0));
+
+        // Begin closing: Tab 0 is asked first and saved.
+        files.request(Action::Close, &mut canvas);
+        assert_eq!(files.confirm, Some(Action::Close));
+        files.confirm = None;
+        files.after_save = Some((None, Action::Close));
+        files.save(&mut canvas);
+        files.handle(next(&events), &mut canvas);
+        // Tab 0 is clean so it must not be recorded in `discarded`; closing now asks about Tab 1.
+        assert_eq!(canvas.tab_position(), 1);
+        assert_eq!(files.confirm, Some(Action::Close));
+
+        // Edit Tab 0 again before Tab 1 finishes saving, then save Tab 1.
+        assert!(canvas.show_tab(0));
+        canvas.edit(Session::add_layer).unwrap();
+        assert!(canvas.show_tab(1));
+        files.confirm = None;
+        files.after_save = Some((None, Action::Close));
+        files.save(&mut canvas);
+        files.handle(next(&events), &mut canvas);
+        // Tab 0's new unsaved edit must still be asked about instead of silently closing.
+        assert!(!files.should_close());
+        assert_eq!(canvas.tab_position(), 0);
+        assert_eq!(files.confirm, Some(Action::Close));
+        files.end();
+    }
+
+    #[test]
+    fn stale_dialog_answer_for_another_tab_is_ignored() {
+        let (mut files, mut canvas, _events) = setup();
+        let dir = folder("stale-dialog");
+        let first_gen = canvas.generation();
+        canvas.open_tab(Document::new([16, 16]), true).unwrap();
+        let second_gen = canvas.generation();
+        assert_ne!(first_gen, second_gen);
+
+        let path = dir.join("wrong-tab.ugurugu");
+        files.handle(
+            FileEvent::Picked(Purpose::SaveAs(first_gen), Some(path.clone())),
+            &mut canvas,
+        );
+        assert!(!files.busy());
+        assert_eq!(canvas.file().path, None);
+        assert!(!path.exists());
+        files.end();
+    }
+
+    #[test]
+    fn closing_before_recovery_begun_still_removes_folder() {
+        let dir = folder("early-end-recovery");
+        let (mut files, _canvas, _events) = setup();
+        files.start_recovery(Some(dir.clone()));
+        let own = files.recovery.as_ref().unwrap().folder.clone();
+        // End immediately without processing `FileEvent::RecoveryBegun`.
+        files.end();
+        assert!(!own.exists());
+    }
+
+    #[test]
+    fn stale_recovery_write_completion_does_not_clear_newer_write() {
+        let dir = folder("stale-recovery-write");
+        let (mut files, mut canvas, _events) = setup();
+        files.start_recovery(Some(dir));
+        canvas.edit(Session::add_layer).unwrap();
+        let generation = canvas.generation();
+        files.write_recovery(&mut canvas, generation);
+        files.write_recovery(&mut canvas, generation);
+        assert_eq!(
+            files.recovery.as_ref().unwrap().tabs[&generation].sequence,
+            2
+        );
+        // Stale failure for sequence 1 must not wipe sequence 2's in-flight state.
+        files.handle(
+            FileEvent::RecoveryWritten(generation, 1, Err("disk hiccup".to_owned())),
+            &mut canvas,
+        );
+        let tab = &files.recovery.as_ref().unwrap().tabs[&generation];
+        assert!(tab.writing);
+        assert!(tab.written.is_some());
+        assert!(tab.failed.is_none());
+        files.end();
     }
 }
 

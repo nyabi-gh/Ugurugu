@@ -55,12 +55,16 @@ fn row(ui: &mut egui::Ui, name: &str, track: egui::Rangef) -> egui::Rect {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::hover());
     let label = egui::Rect::from_x_y_ranges(rect.left()..=track.min - 8.0, rect.y_range());
-    let galley = ui.painter().layout(
+    let mut job = egui::text::LayoutJob::simple_singleline(
         name.to_owned(),
         egui::FontId::proportional(theme::SMALL),
         theme::muted(),
+    );
+    job.wrap = egui::text::TextWrapping::from_wrap_mode_and_width(
+        egui::TextWrapMode::Truncate,
         label.width().max(1.0),
     );
+    let galley = ui.painter().layout_job(job);
     ui.painter().with_clip_rect(label).galley(
         egui::pos2(
             label.right() - galley.size().x.min(label.width()),
@@ -191,7 +195,7 @@ fn keys_row(ui: &mut egui::Ui, canvas: &mut Canvas, id: LayerId, track: egui::Ra
             centre + egui::vec2(-radius, 0.0),
         ];
         let fill = if frame == current {
-            theme::accent()
+            theme::accent_ink()
         } else {
             theme::text()
         };
@@ -200,13 +204,17 @@ fn keys_row(ui: &mut egui::Ui, canvas: &mut Canvas, id: LayerId, track: egui::Ra
             fill,
             egui::Stroke::NONE,
         ));
-        // A held key shows a bar to the next.
+        // A held key shows a bar to the next, kept inside the track.
         if ease == Ease::Hold {
-            painter.hline(
-                centre.x + radius..=centre.x + radius + slots.width() / 2.0,
-                centre.y,
-                egui::Stroke::new(1.5, theme::muted()),
-            );
+            let start = centre.x + radius;
+            let end = (start + slots.width() / 2.0).min(slots.track.right());
+            if end > start {
+                painter.hline(
+                    start..=end,
+                    centre.y,
+                    egui::Stroke::new(1.5, theme::muted()),
+                );
+            }
         }
     }
     let key_under = |x: f32| {

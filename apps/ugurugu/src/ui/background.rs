@@ -59,7 +59,12 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         Some(tr("background-description")),
         |ui| {
             widgets::card(ui, |ui| {
-                super::picker::show(ui, &mut dialog.color, super::picker::Alpha::Opaque);
+                ui.add_space(theme::space::M);
+                // Preview the actual opacity in the top swatch over checkers
+                // while keeping the single opacity slider below it.
+                let mut preview = dialog.color();
+                super::picker::show(ui, &mut preview, super::picker::Alpha::Preview);
+                dialog.color = [preview[0], preview[1], preview[2], u8::MAX];
                 ui.add_space(theme::space::XS);
                 super::slider_row(
                     ui,
@@ -70,15 +75,17 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                     "%",
                     0,
                 );
+                widgets::space_after(ui, theme::space::M);
             });
             widgets::dialog_buttons(ui, |ui| {
-                if widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
-                    .clicked()
-                {
+                let back =
+                    widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
+                if back.clicked() {
                     close = true;
                 }
                 let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
-                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let enter =
+                    ui.input(|input| input.key_pressed(egui::Key::Enter)) && !back.has_focus();
                 if ok.clicked() || enter {
                     apply = true;
                 }

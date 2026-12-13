@@ -467,7 +467,7 @@ impl Updates {
                     ui.label(tr("update-ask"));
                     crate::widgets::dialog_buttons(ui, |ui| {
                         use crate::widgets::{Emphasis, button};
-                        if button(ui, tr("unsaved-cancel"), Emphasis::Secondary, true).clicked() {
+                        if button(ui, tr("dialog-cancel"), Emphasis::Secondary, true).clicked() {
                             answer = Some(false);
                         }
                         let install = button(ui, tr("update-install"), Emphasis::Primary, true);

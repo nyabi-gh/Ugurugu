@@ -78,7 +78,7 @@ pub struct LayerDock {
     outline_width: Option<Draft<f32>>,
     /// Outline colour being picked, committed when the pointer lets go.
     outline_color: Option<Draft<[u8; 4]>>,
-    outline_picking: bool,
+    outline_picking: Option<LayerId>,
     /// A filter's effect being changed, committed when the pointer lets go.
     effect: Option<Draft<Effect>>,
     /// The filter controls' choices for the layer they were last shown for.
@@ -513,7 +513,7 @@ impl LayerDock {
         self.opacity = None;
         self.outline_width = None;
         self.outline_color = None;
-        self.outline_picking = false;
+        self.outline_picking = None;
         self.effect = None;
         self.dragging = None;
         self.thumbnails.clear();
@@ -684,11 +684,15 @@ impl LayerDock {
         };
 
         // Fold toggle for groups, then the thumbnail, indented by depth.
+        let mut toggles_hit = false;
         let left = card.left() + 13.0 + row.depth as f32 * INDENT;
         if let Some(folded) = row.folded {
             let fold =
                 Rect::from_center_size(egui::pos2(left + 2.0, card.center().y), Vec2::splat(14.0));
             let fold_response = ui.interact(fold, response.id.with("fold"), Sense::click());
+            toggles_hit |= fold_response.hovered()
+                || fold_response.clicked()
+                || ui.ctx().is_being_dragged(fold_response.id);
             let glyph = if folded {
                 Glyph::MoveDown
             } else {
@@ -736,7 +740,7 @@ impl LayerDock {
             Stroke::new(1.0, theme::border()),
             egui::StrokeKind::Inside,
         );
-        if row.folded.is_none() {
+        if row.wobbles.is_some() {
             ui.interact(thumb, response.id.with("thumbnail"), Sense::hover())
                 .on_hover_text(tr("layer-select-drawn-tip"));
         }
@@ -786,6 +790,9 @@ impl LayerDock {
                 response.id.with("wobble"),
                 Sense::click(),
             );
+            toggles_hit |= wobble_response.hovered()
+                || wobble_response.clicked()
+                || ui.ctx().is_being_dragged(wobble_response.id);
             icons::paint(
                 &painter,
                 wobble,
@@ -834,9 +841,9 @@ impl LayerDock {
         for (shown, glyph, name, color) in [
             (
                 row.alpha_locked,
-                Glyph::Lock,
+                Glyph::AlphaLock,
                 tr("alpha-lock"),
-                theme::accent(),
+                theme::accent_ink(),
             ),
             (row.locked, Glyph::Lock, tr("layer-locked"), theme::muted()),
             (
@@ -954,12 +961,44 @@ impl LayerDock {
             painter.galley(egui::pos2(x, name_pos.y), galley, name_color);
         }
 
-        let toggles_hit = eye_response.hovered() || ui.ctx().is_being_dragged(eye_response.id);
+        toggles_hit |= eye_response.hovered()
+            || eye_response.clicked()
+            || ui.ctx().is_being_dragged(eye_response.id);
+        // Remember the focused active layer row so global F2 aliases yield to
+        // layer renaming. Read focus outside `data_mut`, which locks `Memory`.
+        if active {
+            let row_focused = response.has_focus();
+            ui.ctx().data_mut(|data| {
+                if row_focused {
+                    data.insert_temp(row_focus_id(), response.id);
+                } else {
+                    data.remove::<egui::Id>(row_focus_id());
+                }
+            });
+        }
+        // Over the canvas, Space pans instead. Check Space before `clicked()`
+        // because egui reports Space on a focused clickable row as a click,
+        // which would collapse a multi-layer selection before toggling it.
+        let over_canvas = ui.ctx().pointer_hover_pos().is_some_and(|pos| {
+            let ppp = ui.ctx().pixels_per_point();
+            canvas.contains([f64::from(pos.x * ppp), f64::from(pos.y * ppp)])
+        });
+        let space_toggle = selected
+            && response.has_focus()
+            && !over_canvas
+            && ui.input(|input| input.key_pressed(egui::Key::Space));
         let on_thumbnail = response
             .interact_pointer_pos()
             .is_some_and(|at| thumb.contains(at));
         let modifiers = click_modifiers(ui);
-        if response.clicked() && !toggles_hit && on_thumbnail && modifiers.command {
+        if space_toggle {
+            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
+            let shown = !row.visible;
+            let result = canvas.edit(|session| {
+                session.update_layers(&ids, "Show or hide layer", |layer| layer.visible = shown)
+            });
+            canvas.report(result);
+        } else if response.clicked() && !toggles_hit && on_thumbnail && modifiers.command {
             // As in Clip Studio Paint, and the current layer stays.
             let combine = match (modifiers.shift, modifiers.alt) {
                 (true, false) => Combine::Add,
@@ -979,29 +1018,12 @@ impl LayerDock {
             // egui focuses only text fields on click; F2 and Space need the row.
             response.request_focus();
         }
-        if response.double_clicked()
+        if (response.double_clicked() && !toggles_hit)
             || (active
                 && response.has_focus()
                 && ui.input(|input| input.key_pressed(egui::Key::F2)))
         {
             self.renaming = Some((row.id, row.name.clone()));
-        }
-        // Over the canvas, Space pans instead.
-        let over_canvas = ui.ctx().pointer_hover_pos().is_some_and(|pos| {
-            let ppp = ui.ctx().pixels_per_point();
-            canvas.contains([f64::from(pos.x * ppp), f64::from(pos.y * ppp)])
-        });
-        if selected
-            && response.has_focus()
-            && !over_canvas
-            && ui.input(|input| input.key_pressed(egui::Key::Space))
-        {
-            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
-            let shown = !row.visible;
-            let result = canvas.edit(|session| {
-                session.update_layers(&ids, "Show or hide layer", |layer| layer.visible = shown)
-            });
-            canvas.report(result);
         }
 
         // Dragging: where the pointer is in the row decides the drop.
@@ -1121,7 +1143,7 @@ impl LayerDock {
                 16.0,
                 tr("layer-merge"),
                 merge_refused.unwrap_or(tr("layer-merge")),
-                merge_refused.is_none(),
+                able(LayerAction::MergeDown),
             );
             if merge.clicked() {
                 chosen = Some(LayerAction::MergeDown);
@@ -1397,7 +1419,7 @@ impl LayerDock {
             .changed()
         {
             set(canvas, on.then_some(line.unwrap_or(NEW_OUTLINE)));
-            self.outline_picking = false;
+            self.outline_picking = None;
         }
         let Some(line) = line else {
             return;
@@ -1427,15 +1449,15 @@ impl LayerDock {
         let shown = draft(&mut self.outline_color, current, line.color.0);
         let [r, g, b, a] = *shown;
         let color = Color32::from_rgba_unmultiplied(r, g, b, a);
+        let picking = self.outline_picking == Some(current);
         widgets::form_row(ui, tr("layer-outline-color"), |ui| {
-            let swatch =
-                widgets::color_swatch(ui, color, tr("layer-outline-color"), self.outline_picking)
-                    .on_hover_text(tr("layer-outline-choose-color"));
+            let swatch = widgets::color_swatch(ui, color, tr("layer-outline-color"), picking)
+                .on_hover_text(tr("layer-outline-choose-color"));
             if swatch.clicked() {
-                self.outline_picking = !self.outline_picking;
+                self.outline_picking = (!picking).then_some(current);
             }
         });
-        if self.outline_picking {
+        if picking {
             super::picker::show(ui, shown, super::picker::Alpha::Shown);
         }
         let picked = *shown;
@@ -1451,6 +1473,16 @@ impl LayerDock {
             self.outline_color = None;
         }
     }
+}
+
+fn row_focus_id() -> egui::Id {
+    egui::Id::new("focused layer row")
+}
+
+/// Whether the active layer row currently holds keyboard focus.
+pub fn is_row_focused(ctx: &egui::Context) -> bool {
+    let remembered: Option<egui::Id> = ctx.data(|data| data.get_temp(row_focus_id()));
+    remembered.is_some() && ctx.memory(|memory| memory.focused()) == remembered
 }
 
 /// `text` on one line `width` wide at most, cut short with an ellipsis.

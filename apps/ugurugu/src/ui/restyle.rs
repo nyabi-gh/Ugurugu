@@ -54,10 +54,14 @@ pub fn open(canvas: &mut Canvas, panels: &mut Panels) {
     panels.restyle = canvas.touched().map(Dialog::new);
 }
 
-/// Whether the dialog can open now: with a selection and nothing pending.
+/// Whether the dialog can open now: with a selection, nothing pending, and
+/// an editable paint layer.
 pub fn available(canvas: &Canvas) -> bool {
     let session = canvas.session();
-    session.selection().is_some() && session.pending().is_none() && session.placed_text().is_none()
+    session.selection().is_some()
+        && session.pending().is_none()
+        && session.placed_text().is_none()
+        && session.paintable().is_ok()
 }
 
 /// Shows the open dialog and applies it when confirmed.
@@ -74,6 +78,7 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         tr("restyle-title"),
         Some(tr("restyle-description")),
         |ui| {
+            let mut field_focused = false;
             widgets::card(ui, |ui| {
                 widgets::setting_row(ui, true, tr("restyle-color"), None, |ui| {
                     ui.add_enabled_ui(dialog.colorable, |ui| {
@@ -112,6 +117,7 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                                 .fixed_decimals(2)
                                 .suffix(" px"),
                         );
+                        field_focused |= width.has_focus();
                         let shown = f64::from(dialog.width);
                         width.widget_info(|| {
                             let mut info = egui::WidgetInfo::drag_value(dialog.sizable, shown);
@@ -134,7 +140,9 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
                 }
                 let ok =
                     widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
-                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let none_focused = ui.memory(|memory| memory.focused().is_none());
+                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    && (field_focused || none_focused);
                 if ok.clicked() || (enter && can_apply) {
                     apply = true;
                 }

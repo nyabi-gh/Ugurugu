@@ -99,6 +99,8 @@ fn shift_is_part_of_key(key: Key) -> bool {
             | Key::Exclamationmark
             | Key::OpenCurlyBracket
             | Key::CloseCurlyBracket
+            | Key::Slash
+            | Key::Semicolon
     )
 }
 
@@ -702,11 +704,14 @@ impl Shortcuts {
     }
 
     /// Gives `action` the key `key`, or nothing for `None`. Refuses a key
-    /// another action answers to, returning that action, as 2.2.13 does.
+    /// another action has as its primary key, returning that action; hardcoded
+    /// aliases yield to explicit assignments in `Keymap::new`.
     pub fn assign(&mut self, action: Action, key: Option<Chord>) -> Result<(), Action> {
         if let Some(key) = key
-            && let Some(holder) = Keymap::new(self).action(key)
-            && holder != action
+            && let Some(holder) = Action::ALL
+                .iter()
+                .copied()
+                .find(|&other| other != action && self.key(other) == Some(key))
         {
             return Err(holder);
         }
@@ -1086,12 +1091,20 @@ mod tests {
             shortcuts.assign(Action::Fit, Some(ctrl(Key::N))),
             Err(Action::New)
         );
-        // An alias counts too, as in 2.2.13.
+        assert_eq!(shortcuts, Shortcuts::default());
+        // An alias yields to an explicit assignment so users can bind keys
+        // such as P or F2 without being blocked by uneditable aliases.
         assert_eq!(
             shortcuts.assign(Action::Fit, Some(ctrl(Key::Equals))),
-            Err(Action::ZoomIn)
+            Ok(())
         );
-        assert_eq!(shortcuts, Shortcuts::default());
+        assert_eq!(
+            Keymap::new(&shortcuts).action(ctrl(Key::Equals)),
+            Some(Action::Fit)
+        );
+        shortcuts
+            .assign(Action::Fit, Action::Fit.default_key(shortcuts.set()))
+            .unwrap();
         // Its own key and alias are not a conflict.
         assert_eq!(
             shortcuts.assign(Action::ZoomIn, Some(ctrl(Key::Equals))),
@@ -1117,12 +1130,27 @@ mod tests {
         assert_eq!(keymap.action(ctrl_shift(Key::Z)), Some(Action::Animate));
         assert_eq!(keymap.bindings(Action::Redo), ctrl(Key::Y).shown());
         assert_eq!(keymap.action(ctrl(Key::Y)), Some(Action::Redo));
-        // A cleared key leaves the aliases, as in 2.2.13.
-        let mut shortcuts = Shortcuts::in_set(KeySet::Ugurugu);
-        shortcuts.assign(Action::Undo, None).unwrap();
+        // Assigning an alias key directly also succeeds and wins over the alias.
+        let mut shortcuts = Shortcuts::in_set(KeySet::ClipStudio);
+        shortcuts
+            .assign(Action::Animate, Some(plain(Key::P)))
+            .unwrap();
         assert_eq!(
-            shortcuts.assign(Action::Fit, Some(alt(Key::Backspace))),
-            Err(Action::Undo)
+            Keymap::new(&shortcuts).action(plain(Key::P)),
+            Some(Action::Animate)
+        );
+        // ISO keyboards where `/` or `;` require Shift still match their chords.
+        let keymap = Keymap::new(&Shortcuts::in_set(KeySet::ClipStudio));
+        assert_eq!(
+            keymap.action(Chord::new(egui::Modifiers::SHIFT, Key::Slash)),
+            Some(Action::ZoomView)
+        );
+        assert_eq!(
+            keymap.action(Chord::new(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::Semicolon
+            )),
+            Some(Action::ZoomIn)
         );
     }
 

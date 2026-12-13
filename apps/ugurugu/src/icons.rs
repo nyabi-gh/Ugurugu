@@ -79,6 +79,8 @@ pub enum Glyph {
     CopyPaste,
     Tone,
     LauncherSettings,
+    /// Alpha lock: checkerboard transparency with a small lock.
+    AlphaLock,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -606,6 +608,24 @@ fn shapes(glyph: Glyph) -> Shapes {
                 lines.push(vec![[4.4, y], [19.6, y]]);
                 shapes.fills.push(circle([knob, y], 2.2, 12));
             }
+        }
+        Glyph::AlphaLock => {
+            // 2x2 transparency checkerboard in the top-left, paired with a
+            // small lock in the bottom-right so it reads apart from Layer Lock
+            // even without colour.
+            shapes.fills.push(square(6.0, 6.0, 2.8));
+            shapes.fills.push(square(11.6, 11.6, 2.8));
+            lines.push(vec![[3.2, 14.4], [3.2, 3.2], [14.4, 3.2], [14.4, 8.8]]);
+            let mut shackle = vec![[13.4, 15.0]];
+            shackle.extend((0..=10).map(|step| {
+                let angle = PI + PI * f64::from(step) / 10.0;
+                [16.2 + 2.8 * angle.cos(), 13.4 + 2.8 * angle.sin()]
+            }));
+            shackle.push([19.0, 15.0]);
+            lines.push(shackle);
+            shapes
+                .fills
+                .push(vec![[11.6, 15.0], [20.8, 15.0], [20.8, 21.2], [11.6, 21.2]]);
         }
         Glyph::Lock => {
             let mut shackle = vec![[8.4, 11.0]];

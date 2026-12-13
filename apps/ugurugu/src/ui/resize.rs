@@ -151,14 +151,15 @@ pub fn show(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
         |ui| {
             let can_apply = image_form(ui, dialog, pixel);
             widgets::dialog_buttons(ui, |ui| {
-                if widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
-                    .clicked()
-                {
+                let back =
+                    widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
+                if back.clicked() {
                     close = true;
                 }
                 let ok =
                     widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply);
-                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let enter =
+                    ui.input(|input| input.key_pressed(egui::Key::Enter)) && !back.has_focus();
                 if ok.clicked() || (enter && can_apply) {
                     apply = true;
                 }
@@ -202,29 +203,44 @@ pub fn sizing_window(ctx: &egui::Context, canvas_area: egui::Rect, canvas: &mut 
         ))
         .constrain_to(ctx.content_rect())
         .show(ctx, |ui| {
-            ui.set_width(SIZING_WIDTH);
-            let Some(dialog) = canvas.sizing_mut() else {
-                return;
-            };
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(tr("canvas-size-drag-hint"))
-                        .size(theme::SMALL)
-                        .color(theme::muted()),
-                )
-                .wrap(),
-            );
-            ui.add_space(theme::space::S);
-            summary(ui, dialog.current, dialog.size);
-            quiet(ui, tr(dialog.hint()));
-            let can_apply = canvas_form(ui, dialog);
-            widgets::dialog_buttons(ui, |ui| {
-                cancel =
-                    widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
+            let max_body = (ctx.content_rect().height() - 120.0).max(120.0);
+            egui::ScrollArea::vertical()
+                .id_salt("canvas size body")
+                .max_height(max_body)
+                .show(ui, |ui| {
+                    ui.set_width(SIZING_WIDTH);
+                    let Some(dialog) = canvas.sizing_mut() else {
+                        return;
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tr("canvas-size-drag-hint"))
+                                .size(theme::SMALL)
+                                .color(theme::muted()),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(theme::space::S);
+                    summary(ui, dialog.current, dialog.size);
+                    quiet(ui, tr(dialog.hint()));
+                    let can_apply = canvas_form(ui, dialog);
+                    widgets::dialog_buttons(ui, |ui| {
+                        cancel = widgets::button(
+                            ui,
+                            tr("dialog-cancel"),
+                            widgets::Emphasis::Secondary,
+                            true,
+                        )
                         .clicked();
-                apply = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, can_apply)
-                    .clicked();
-            });
+                        apply = widgets::button(
+                            ui,
+                            tr("dialog-ok"),
+                            widgets::Emphasis::Primary,
+                            can_apply,
+                        )
+                        .clicked();
+                    });
+                });
         });
     if let Some(shown) = shown {
         let ppp = ctx.pixels_per_point();
@@ -585,7 +601,7 @@ fn image_form(ui: &mut egui::Ui, dialog: &mut ImageSize, pixel: bool) -> bool {
                     .range(low..=high)
                     .speed(1.0)
                     .max_decimals(1)
-                    .suffix(" %"),
+                    .suffix("%"),
             );
             let shown = percent;
             response.widget_info(|| {

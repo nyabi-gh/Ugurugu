@@ -196,14 +196,18 @@ fn work_left_by_a_crash_is_recovered_under_a_new_name() {
     assert!(canvas.tab_infos()[0].dirty);
     assert_eq!(canvas.session().document().layers.len(), 2);
     assert!(canvas.session().is_dirty());
-    assert_eq!(files.title(&canvas), "Cat-recovered* - Ugurugu");
+    let expected = crate::i18n::tr_with(
+        "recovery-name",
+        &crate::i18n::args([("name", "Cat".to_owned())]),
+    );
+    assert_eq!(files.title(&canvas), format!("{expected}* - Ugurugu"));
     assert_eq!(canvas.file().id, [3; 16]);
     // Kept in this window's folder, and then the crashed one is gone.
     assert_eq!(written(&mut files, &mut canvas, &events), [1]);
     written(&mut files, &mut canvas, &events);
     assert!(!crashed.exists());
     // Saving offers the new name, never the old file.
-    assert_eq!(canvas.file().display_name(), "Cat-recovered");
+    assert_eq!(canvas.file().display_name(), expected);
     files.end();
 }
 

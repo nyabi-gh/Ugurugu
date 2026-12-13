@@ -390,6 +390,15 @@ impl ColorDock {
                     tr_with("color-pair", &super::args(names)),
                 )
             });
+            // When transparent mode is active, clicking the front swatch
+            // returns to painting with the current colour.
+            let front_response = canvas.tools().transparent.then(|| {
+                let response = ui.interact(front, ui.id().with("current colour"), Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("color-current"))
+                });
+                response
+            });
             let painter = ui.painter();
             painter.rect(
                 back,
@@ -411,10 +420,19 @@ impl ColorDock {
                 front_ring,
                 egui::StrokeKind::Inside,
             );
+            if front_response
+                .as_ref()
+                .is_some_and(egui::Response::has_focus)
+            {
+                crate::widgets::focus_ring(painter, front, theme::radius::CONTROL);
+            }
             if back_response.has_focus() {
                 crate::widgets::focus_ring(painter, back, theme::radius::CONTROL);
             }
-            if back_response.clicked() && !under_front(back_response.interact_pointer_pos()) {
+            if front_response.is_some_and(|response| response.clicked()) {
+                canvas.tools_mut().transparent = false;
+            } else if back_response.clicked() && !under_front(back_response.interact_pointer_pos())
+            {
                 self.swap(canvas);
             }
             ui.vertical(|ui| {
@@ -512,7 +530,15 @@ fn paint_pattern(ui: &Ui, rect: Rect, pattern: Option<Pattern>, color: Rgba8, ce
         painter.rect_filled(rect, CornerRadius::ZERO, ink);
         return;
     };
-    painter.rect_filled(rect, CornerRadius::ZERO, theme::base());
+    // Contrast backing against the ink colour so light patterns stay visible
+    // in Light theme and dark patterns stay visible in Dark theme.
+    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    let backing = if luma > 140.0 {
+        Color32::from_gray(42)
+    } else {
+        Color32::from_gray(236)
+    };
+    painter.rect_filled(rect, CornerRadius::ZERO, backing);
     let [columns, rows] = [rect.width(), rect.height()].map(|edge| (edge / cell).ceil() as i32);
     for y in 0..rows {
         for x in 0..columns {

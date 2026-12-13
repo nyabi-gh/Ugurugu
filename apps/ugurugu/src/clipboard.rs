@@ -276,7 +276,9 @@ fn run(job: Job) -> ClipboardEvent {
         } => {
             let encoded = read_system();
             #[cfg(target_os = "linux")]
-            if expected == Some(held(&encoded)) {
+            if let Some(expected) = expected
+                && expected == held(&encoded)
+            {
                 tracing::debug!(
                     ms = started.elapsed().as_secs_f64() * 1000.0,
                     "clipboard holds our copy"

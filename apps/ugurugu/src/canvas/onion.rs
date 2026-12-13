@@ -118,7 +118,7 @@ pub fn tint(frames: &[(&Pixmap, bool)], size: [u32; 2], opacity: u32) -> Pixmap 
     let mut out = Pixmap::new(size[0] as u16, size[1] as u16);
     let width = size[0] as usize;
     let target = out.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
-    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    let threads = usize::from(crate::cache::worker_threads().min(8));
     let rows = (size[1] as usize).div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         for (index, part) in target.chunks_mut(rows * width).enumerate() {
@@ -245,11 +245,25 @@ impl Canvas {
     }
 
     /// Puts the whole display back together from the split, with the
-    /// stroke being drawn and the onion skin.
+    /// stroke or gradient being drawn and the onion skin.
     fn redisplay(&mut self) {
-        let Some((_, split)) = &self.tab.split else {
+        if self.tab.playback.is_some()
+            || self.tab.held.is_some()
+            || self
+                .tab
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.glance().is_some())
+        {
+            return;
+        }
+        let expected = self.key();
+        let Some((key, split)) = &self.tab.split else {
             return;
         };
+        if *key != expected {
+            return;
+        }
         let [width, height] = self.tab.session.document().canvas;
         if [
             u32::from(self.tab.display.width()),
@@ -259,8 +273,7 @@ impl Canvas {
             return;
         }
         let whole = [0, 0, width, height];
-        let drawn = super::drawn(&self.interaction);
-        ugu_render::compose::composite(split, &drawn, whole, &mut self.tab.display);
+        super::shown_while(&self.interaction, split, whole, &mut self.tab.display);
         self.tab.onion.cover(&mut self.tab.display, whole);
         self.upload_all();
     }

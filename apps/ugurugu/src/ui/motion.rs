@@ -51,8 +51,13 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     let shown = session.pose(layer);
     let key = session.key_here(layer);
     // The session refuses these edits too; disabled, the panel says so
-    // before a value is typed.
+    // before a value is typed. Filter layers only animate opacity, not
+    // spatial transforms or pivot.
     let locked = session.document().locked(layer);
+    let is_filter = matches!(
+        session.document().layer(layer).map(|l| &l.kind),
+        Some(ugu_core::document::LayerKind::Filter(_))
+    );
     // As tall either way, so that what follows holds still while playing
     // through frames with and without keys.
     let width = ui.available_width();
@@ -93,24 +98,39 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     let mut opacity = pose.opacity as f32 * 100.0;
     let mut flip = pose.flip;
     let mut fields = Vec::new();
+    let spatial = !locked && !is_filter;
     let flipped = ui
         .add_enabled_ui(!locked, |ui| {
             let mut row = |ui: &mut egui::Ui,
+                           enabled: bool,
                            label: &str,
                            value: &mut f32,
                            range: std::ops::RangeInclusive<f32>,
                            suffix: &str| {
                 widgets::form_row(ui, label, |ui| {
-                    fields.push(widgets::number(ui, value, range, suffix, 1, 96.0, label));
+                    let response = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            widgets::number(ui, value, range, suffix, 1, 96.0, label)
+                        })
+                        .inner;
+                    fields.push(response);
                 });
             };
-            row(ui, tr("motion-x"), &mut x, -offset..=offset, " px");
-            row(ui, tr("motion-y"), &mut y, -offset..=offset, " px");
+            row(ui, spatial, tr("motion-x"), &mut x, -offset..=offset, " px");
+            row(ui, spatial, tr("motion-y"), &mut y, -offset..=offset, " px");
             let turn = limits::ROTATION as f32;
-            row(ui, tr("motion-rotation"), &mut rotation, -turn..=turn, "°");
+            row(
+                ui,
+                spatial,
+                tr("motion-rotation"),
+                &mut rotation,
+                -turn..=turn,
+                "°",
+            );
             let (low, high) = (*limits::SCALE.start() as f32, *limits::SCALE.end() as f32);
             row(
                 ui,
+                spatial,
                 tr("motion-scale"),
                 &mut scale,
                 low * 100.0..=high * 100.0,
@@ -129,7 +149,10 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
                     tr("motion-opacity-name"),
                 ));
             });
-            widgets::check_row(ui, tr("motion-flip"), tr("motion-flip"), &mut flip)
+            ui.add_enabled_ui(spatial, |ui| {
+                widgets::check_row(ui, tr("motion-flip"), tr("motion-flip"), &mut flip)
+            })
+            .inner
         })
         .inner;
     // Only what was edited here is taken back: the fields hold f32, and a
@@ -189,8 +212,18 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     ui.add_space(theme::space::S);
     widgets::panel_heading(ui, tr("pivot"));
     let pivot = canvas.pivot();
-    ui.add_enabled_ui(pivot.is_some() && !locked, |ui| {
-        let [mut x, mut y] = pivot.unwrap_or_default().map(|value| value as f32);
+    let pivot_draft_id = ui.id().with("pivot draft");
+    ui.add_enabled_ui(pivot.is_some() && spatial, |ui| {
+        let draft: Option<(ugu_core::document::LayerId, [f64; 2], [f32; 2])> =
+            ui.data(|data| data.get_temp(pivot_draft_id));
+        let [mut x, mut y] = match (pivot, draft) {
+            (Some(was), Some((saved_layer, saved_from, saved_value)))
+                if saved_layer == layer && saved_from == was =>
+            {
+                saved_value
+            }
+            _ => pivot.unwrap_or_default().map(|value| value as f32),
+        };
         let offset = limits::OFFSET as f32;
         let mut fields = Vec::new();
         for (label, value) in [(tr("pivot-x"), &mut x), (tr("pivot-y"), &mut y)] {
@@ -206,13 +239,25 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
                 ));
             });
         }
+        let dragging = fields.iter().any(egui::Response::dragged);
         let ended = fields
             .iter()
-            .any(|field| field.changed() && !field.dragged() || field.drag_stopped());
-        if ended && let Some(was) = pivot {
-            let moved = [f64::from(x), f64::from(y)];
-            if moved != was.map(|value| f64::from(value as f32)) {
-                canvas.set_pivot(moved);
+            .any(|field| (field.changed() && !field.dragged()) || field.drag_stopped());
+        if let Some(was) = pivot {
+            if dragging {
+                ui.data_mut(|data| data.insert_temp(pivot_draft_id, (layer, was, [x, y])));
+            } else if ended {
+                ui.data_mut(|data| {
+                    data.remove::<(ugu_core::document::LayerId, [f64; 2], [f32; 2])>(pivot_draft_id)
+                });
+                let moved = [f64::from(x), f64::from(y)];
+                if moved != was.map(|value| f64::from(value as f32)) {
+                    canvas.set_pivot(moved);
+                }
+            } else if draft.is_some() {
+                ui.data_mut(|data| {
+                    data.remove::<(ugu_core::document::LayerId, [f64; 2], [f32; 2])>(pivot_draft_id)
+                });
             }
         }
         let centre = canvas.drawing_centre();

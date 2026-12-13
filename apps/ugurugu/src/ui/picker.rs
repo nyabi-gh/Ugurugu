@@ -27,6 +27,9 @@ const FIELD_LEAST: f32 = 40.0;
 pub enum Alpha {
     /// The alpha is left as it is and has no control.
     Opaque,
+    /// The alpha is shown in the preview swatch over checkers, without an
+    /// extra opacity slider when the caller renders its own.
+    Preview,
     Shown,
 }
 
@@ -54,7 +57,7 @@ pub fn show(ui: &mut Ui, color: &mut [u8; 4], alpha: Alpha) -> bool {
         channels(ui, color, alpha, width);
         // Painted last, with what the parts under it made of the colour.
         let [r, g, b, a] = *color;
-        let a = if alpha == Alpha::Shown { a } else { u8::MAX };
+        let a = if alpha == Alpha::Opaque { u8::MAX } else { a };
         let painter = ui.painter();
         checkers(painter, sample.0);
         painter.rect_filled(
@@ -96,6 +99,9 @@ fn hsv_of(rgb: [u8; 3], remembered: Option<[f32; 3]>) -> [f32; 3] {
 /// and up less down. A press gives it the focus, which egui leaves where it
 /// was, so that the keys go on from where the pointer let go.
 fn arrows(ui: &Ui, response: &Response) -> [f32; 2] {
+    if !ui.is_enabled() {
+        return [0.0; 2];
+    }
     if response.is_pointer_button_down_on() {
         response.request_focus();
     }
@@ -157,9 +163,11 @@ fn plane(ui: &mut Ui, hsv: &mut [f32; 3], width: f32) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, PLANE_HEIGHT), Sense::click_and_drag());
     widgets::keep_arrows(ui.ctx(), response.id, true, true);
-    if let Some(pointer) = response.interact_pointer_pos() {
-        hsv[1] = ((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        hsv[2] = (1.0 - (pointer.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+    if ui.is_enabled()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        hsv[1] = ((pointer.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        hsv[2] = (1.0 - (pointer.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
     }
     let [across, up] = arrows(ui, &response);
     hsv[1] = (hsv[1] + across * KEY_STEP).clamp(0.0, 1.0);
@@ -206,9 +214,10 @@ fn plane(ui: &mut Ui, hsv: &mut [f32; 3], width: f32) {
     }
     let percent = |part: f32| (part * 100.0).round();
     let value = format!("{}%, {}%", percent(hsv[1]), percent(hsv[2]));
+    let enabled = ui.is_enabled();
     response.widget_info(|| {
         let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, tr("picker-plane"));
+            egui::WidgetInfo::labeled(egui::WidgetType::Slider, enabled, tr("picker-plane"));
         info.current_text_value = Some(value.clone());
         info
     });
@@ -227,9 +236,11 @@ fn bar(
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, BAR_HEIGHT), Sense::click_and_drag());
     widgets::keep_arrows(ui.ctx(), response.id, true, false);
-    let pressed = response
-        .interact_pointer_pos()
-        .map(|pointer| ((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
+    let pressed = ui
+        .is_enabled()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .map(|pointer| ((pointer.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0));
     let [across, _] = arrows(ui, &response);
 
     // The six pure hues fall on steps, so each is painted exactly.
@@ -280,8 +291,9 @@ fn hue(ui: &mut Ui, hsv: &mut [f32; 3], width: f32) {
         hsv[0] = pressed;
     }
     hsv[0] = (hsv[0] + across / 360.0).clamp(0.0, 1.0);
+    let enabled = ui.is_enabled();
     let degrees = f64::from((hsv[0] * 360.0).round());
-    response.widget_info(|| egui::WidgetInfo::slider(true, degrees, tr("picker-hue")));
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, degrees, tr("picker-hue")));
 }
 
 fn opacity(ui: &mut Ui, color: &mut [u8; 4], width: f32) {
@@ -296,8 +308,9 @@ fn opacity(ui: &mut Ui, color: &mut [u8; 4], width: f32) {
     if across != 0.0 {
         color[3] = ((percent(color[3]) + across).clamp(0.0, 100.0) * 2.55).round() as u8;
     }
+    let enabled = ui.is_enabled();
     let shown = f64::from(percent(color[3]));
-    response.widget_info(|| egui::WidgetInfo::slider(true, shown, tr("opacity")));
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, shown, tr("opacity")));
 }
 
 fn channels(ui: &mut Ui, color: &mut [u8; 4], alpha: Alpha, width: f32) {

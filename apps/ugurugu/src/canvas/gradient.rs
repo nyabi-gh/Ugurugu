@@ -68,7 +68,7 @@ impl Canvas {
         let fill = session.gradient_between(&self.tools, from, to)?;
         let clip = session.gradient_clip().ok()?;
         let size = self.tab.split.as_ref()?.1.edited_size()?;
-        let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+        let threads = usize::from(crate::cache::worker_threads().min(8));
         Some(GradientPreview::new(
             &fill,
             clip.as_deref().map(|selection| selection.mask()),

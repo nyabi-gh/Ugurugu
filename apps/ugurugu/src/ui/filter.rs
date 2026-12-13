@@ -327,7 +327,7 @@ impl Editor {
             });
             let [r, g, b, a] = stop.color.0;
             let edge = if chosen {
-                theme::accent()
+                theme::accent_ink()
             } else {
                 theme::border()
             };

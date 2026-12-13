@@ -155,6 +155,17 @@ struct Session {
     render_thread: Option<JoinHandle<()>>,
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Ensure the render thread exits and drops GPU surfaces referencing
+        // `window` before `Session`'s window and platform hooks are torn down.
+        if let Some(thread) = self.render_thread.take() {
+            let _ = self.to_render.send(ToRender::Stop);
+            let _ = thread.join();
+        }
+    }
+}
+
 impl App {
     pub fn new(
         proxy: EventLoopProxy<UiEvent>,

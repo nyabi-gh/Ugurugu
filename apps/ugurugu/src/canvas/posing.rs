@@ -629,7 +629,8 @@ fn compute_drag_poses(
             }
             Grip::Rotate => {
                 let angle = |[x, y]: [f64; 2]| (y - centre[1]).atan2(x - centre[0]).to_degrees();
-                let mut rotation = target.base.rotation + angle(to) - angle(from);
+                let delta = (angle(to) - angle(from) + 180.0).rem_euclid(360.0) - 180.0;
+                let mut rotation = target.base.rotation + delta;
                 if shift {
                     rotation = (rotation / SNAP).round() * SNAP;
                 }
@@ -674,7 +675,8 @@ fn compute_drag_poses(
         Grip::Rotate => {
             let angle =
                 |[x, y]: [f64; 2]| (y - drag.centre[1]).atan2(x - drag.centre[0]).to_degrees();
-            let mut delta_deg = angle(now_doc) - angle(drag.start_doc);
+            let mut delta_deg =
+                (angle(now_doc) - angle(drag.start_doc) + 180.0).rem_euclid(360.0) - 180.0;
             if shift {
                 delta_deg = (delta_deg / SNAP).round() * SNAP;
             }
@@ -1000,4 +1002,40 @@ fn hit_in_list(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotating_across_branch_cut_does_not_jump_360_degrees() {
+        let target = PoseTarget {
+            layer: LayerId(1),
+            base: Pose::REST,
+            pivot: [50.0, 50.0],
+            outer: Affine::IDENTITY,
+            outer_inv: Affine::IDENTITY,
+            outer_det_sign: 1.0,
+        };
+        // Start just above the -x ray (~175°), drag just below it (~-175°):
+        // shortest rotation is +10°, not -350°.
+        let drag = PoseDrag {
+            grip: Grip::Rotate,
+            start_client: [0.0, 54.0],
+            start_doc: [0.0, 54.0],
+            targets: vec![target],
+            centre: [50.0, 50.0],
+            moved: true,
+            click_reach: 0.0,
+            click_select: None,
+        };
+        let posed = compute_drag_poses(&drag, [0.0, 46.0], false, false);
+        assert_eq!(posed.len(), 1);
+        let deg = posed[0].pose.rotation;
+        assert!(
+            deg > 0.0 && deg < 20.0,
+            "expected small positive rotation, got {deg}"
+        );
+    }
 }

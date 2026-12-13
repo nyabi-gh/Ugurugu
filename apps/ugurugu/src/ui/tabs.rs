@@ -58,9 +58,24 @@ pub fn tab_bar(ui: &mut Ui, canvas: &mut Canvas, files: &mut Files, panels: &mut
     if let Some(from) = panels.tab_drag {
         if ui.input(|input| input.pointer.primary_down()) {
             let pointer = ui.input(|input| input.pointer.interact_pos());
-            let over =
-                pointer.and_then(|at| rects.iter().position(|rect| rect.x_range().contains(at.x)));
-            if let Some(to) = over.filter(|&to| to != from) {
+            let over = pointer.and_then(|at| {
+                let to = rects
+                    .iter()
+                    .position(|rect| rect.x_range().contains(at.x))?;
+                if to == from {
+                    return None;
+                }
+                // Hysteresis sized to the narrower tab prevents rapid
+                // back-and-forth swapping when tabs have different widths.
+                let half = rects[from].width().min(rects[to].width()) * 0.5;
+                let crossed = if to > from {
+                    at.x >= rects[to].right() - half
+                } else {
+                    at.x <= rects[to].left() + half
+                };
+                crossed.then_some(to)
+            });
+            if let Some(to) = over {
                 canvas.move_tab(from, to);
                 panels.tab_drag = Some(to);
             }

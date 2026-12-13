@@ -10,6 +10,13 @@ use egui::{Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, StrokeK
 use crate::icons::{self, Glyph};
 use crate::theme;
 
+/// Whether controls in `ui` are enabled. egui temporarily disables `ui`
+/// during a new `Area`/`Modal`'s first-frame sizing pass, so treat sizing
+/// passes as enabled to keep AccessKit click actions intact on frame 1.
+fn ui_enabled(ui: &Ui) -> bool {
+    ui.is_enabled() || ui.is_sizing_pass()
+}
+
 /// A tool rail button: the glyph alone, filled with the accent while it is
 /// the current tool; `name` and `shortcut` show on hover.
 pub fn tool_button(
@@ -153,6 +160,7 @@ pub fn icon_button_tip(
     tip: &str,
     enabled: bool,
 ) -> Response {
+    let enabled = enabled && ui_enabled(ui);
     let side = glyph_size + 8.0;
     let sense = if enabled {
         Sense::click()
@@ -195,15 +203,33 @@ pub fn icon_toggle(
     tip: &str,
     checked: bool,
 ) -> Response {
+    let enabled = ui_enabled(ui);
     let side = glyph_size + 8.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, checked, name));
-    let (fill, ink) = match (checked, response.hovered()) {
-        (true, true) => (theme::accent_pressed(), theme::accent_text()),
-        (true, false) => (theme::accent(), theme::accent_text()),
-        (false, true) => (theme::hover(), theme::text()),
-        (false, false) => (Color32::TRANSPARENT, theme::text()),
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, checked, name)
+    });
+    let (fill, ink) = if !enabled {
+        (
+            if checked {
+                theme::control()
+            } else {
+                Color32::TRANSPARENT
+            },
+            theme::disabled(),
+        )
+    } else {
+        match (checked, response.hovered()) {
+            (true, true) => (theme::accent_pressed(), theme::accent_text()),
+            (true, false) => (theme::accent(), theme::accent_text()),
+            (false, true) => (theme::hover(), theme::text()),
+            (false, false) => (Color32::TRANSPARENT, theme::text()),
+        }
     };
     ui.painter()
         .rect_filled(rect, CornerRadius::same(theme::radius::CONTROL), fill);
@@ -249,17 +275,26 @@ pub fn text_icon_button_as_wide(
         .iter()
         .map(|other| measure(other))
         .fold(0.0, f32::max);
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        FontId::proportional(theme::BODY),
-        theme::text(),
-    );
+    let enabled = ui_enabled(ui);
+    let ink = if enabled {
+        theme::text()
+    } else {
+        theme::disabled()
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), FontId::proportional(theme::BODY), ink);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(6.0 + 16.0 + 4.0 + galley.size().x.max(widest) + 6.0, 24.0),
-        Sense::click(),
+        sense,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
-    if response.hovered() {
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    if enabled && response.hovered() {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(theme::radius::CONTROL),
@@ -270,11 +305,11 @@ pub fn text_icon_button_as_wide(
         egui::pos2(rect.left() + 6.0 + 8.0, rect.center().y),
         Vec2::splat(16.0),
     );
-    icons::paint(ui.painter(), icon, glyph, theme::text(), 0.0);
+    icons::paint(ui.painter(), icon, glyph, ink, 0.0);
     ui.painter().galley(
         egui::pos2(icon.right() + 4.0, rect.center().y - galley.size().y / 2.0),
         galley,
-        theme::text(),
+        ink,
     );
     if response.has_focus() {
         focus_ring(ui.painter(), rect, theme::radius::CONTROL);
@@ -409,6 +444,7 @@ pub fn slider_scaled(
     name: &str,
     width: f32,
 ) -> Response {
+    let enabled = ui_enabled(ui);
     let height = 18.0;
     let (rect, mut response) =
         ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
@@ -416,7 +452,7 @@ pub fn slider_scaled(
     let handle = 8.0;
     let left = rect.left() + handle;
     let span = (rect.width() - 2.0 * handle).max(1.0);
-    if let Some(pointer) = response.interact_pointer_pos() {
+    if enabled && let Some(pointer) = response.interact_pointer_pos() {
         let t = ((pointer.x - left) / span).clamp(0.0, 1.0);
         let new = scale.value(t, low, high);
         if new != *value {
@@ -425,7 +461,7 @@ pub fn slider_scaled(
         }
     }
     keep_arrows(ui.ctx(), response.id, true, false);
-    if response.has_focus() {
+    if enabled && response.has_focus() {
         let delta = ui.input(|input| {
             i8::from(input.key_pressed(egui::Key::ArrowRight))
                 - i8::from(input.key_pressed(egui::Key::ArrowLeft))
@@ -444,12 +480,22 @@ pub fn slider_scaled(
     );
     painter.rect_filled(groove, CornerRadius::same(2), theme::border());
     let filled = Rect::from_min_max(groove.min, egui::pos2(x, groove.max.y));
-    painter.rect_filled(filled, CornerRadius::same(2), theme::accent());
-    let hot = response.hovered() || response.dragged();
+    painter.rect_filled(
+        filled,
+        CornerRadius::same(2),
+        if enabled {
+            theme::accent()
+        } else {
+            theme::disabled()
+        },
+    );
+    let hot = enabled && (response.hovered() || response.dragged());
     painter.circle(
         egui::pos2(x, rect.center().y),
         handle,
-        if hot {
+        if !enabled {
+            theme::disabled()
+        } else if hot {
             theme::accent_ink()
         } else {
             theme::text()
@@ -463,7 +509,7 @@ pub fn slider_scaled(
             },
         ),
     );
-    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(*value), name));
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(*value), name));
     response
 }
 
@@ -565,8 +611,13 @@ fn decimal_mark(text: &str, separator: char) -> Option<char> {
     let mut parts = text.split(separator);
     let before = parts.next().unwrap_or_default();
     let after: Vec<&str> = parts.collect();
+    // Multiple separators always group thousands. A lone `,` before three
+    // digits groups thousands ("1,000"); a lone `.` is always a decimal point
+    // so values such as "1.250" are not multiplied by 1000.
     let grouping = after.len() > 1
-        || (after[0].len() == 3 && !matches!(before.trim_start_matches('-'), "" | "0"));
+        || (separator == ','
+            && after[0].len() == 3
+            && !matches!(before.trim_start_matches('-'), "" | "0"));
     (!grouping).then_some(separator)
 }
 
@@ -704,17 +755,18 @@ impl ValueBar<'_> {
                 .interact_pointer_pos()
                 .filter(|_| response.dragged());
             match pointer {
-                Some(pointer) => {
+                Some(pointer) if enabled => {
+                    let bar_width = rect.width().max(1.0);
                     let along = if ui.input(|input| input.modifiers.shift) {
                         let from: Option<f32> = ui.data(|data| data.get_temp(slow));
                         let along = from.unwrap_or_else(|| scale.along(*value, low, high))
-                            + response.drag_delta().x * 0.1 / rect.width();
+                            + response.drag_delta().x * 0.1 / bar_width;
                         let along = along.clamp(0.0, 1.0);
                         ui.data_mut(|data| data.insert_temp(slow, along));
                         along
                     } else {
                         ui.data_mut(|data| data.remove::<f32>(slow));
-                        ((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0)
+                        ((pointer.x - rect.left()) / bar_width).clamp(0.0, 1.0)
                     };
                     let new = scale.value(along, low, high);
                     if new != *value {
@@ -722,10 +774,10 @@ impl ValueBar<'_> {
                         response.mark_changed();
                     }
                 }
-                None => ui.data_mut(|data| data.remove::<f32>(slow)),
+                _ => ui.data_mut(|data| data.remove::<f32>(slow)),
             }
             keep_arrows(ui.ctx(), response.id, true, false);
-            if response.has_focus() {
+            if enabled && response.has_focus() {
                 let delta = ui.input(|input| {
                     i8::from(input.key_pressed(egui::Key::ArrowRight))
                         - i8::from(input.key_pressed(egui::Key::ArrowLeft))
@@ -839,16 +891,24 @@ impl ValueBar<'_> {
 /// A square check box with a tick and an edge in the accent when checked,
 /// followed by `text` if there is any.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
+    let enabled = ui_enabled(ui);
+    let ink = if enabled {
+        theme::text()
+    } else {
+        theme::disabled()
+    };
     let galley = (!text.is_empty()).then(|| {
-        ui.painter().layout_no_wrap(
-            text.to_owned(),
-            FontId::proportional(theme::BODY),
-            theme::text(),
-        )
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), FontId::proportional(theme::BODY), ink)
     });
     let width = 16.0 + galley.as_ref().map_or(0.0, |galley| 6.0 + galley.size().x);
-    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::click());
-    if response.clicked() {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, 20.0), sense);
+    if enabled && response.clicked() {
         *checked = !*checked;
         response.mark_changed();
     }
@@ -856,7 +916,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Checkbox,
-            true,
+            enabled,
             *checked,
             name.unwrap_or_default(),
         )
@@ -866,10 +926,14 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
         Vec2::splat(16.0),
     );
     let painter = ui.painter();
-    let (fill, edge) = match (*checked, response.hovered()) {
-        (true, _) => (theme::control(), theme::accent_ink()),
-        (false, true) => (theme::control(), theme::disabled()),
-        (false, false) => (theme::base(), theme::border()),
+    let (fill, edge) = if !enabled {
+        (theme::base(), theme::border())
+    } else {
+        match (*checked, response.hovered()) {
+            (true, _) => (theme::control(), theme::accent_ink()),
+            (false, true) => (theme::control(), theme::disabled()),
+            (false, false) => (theme::base(), theme::border()),
+        }
     };
     painter.rect(
         square,
@@ -882,7 +946,14 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
         let at = |x: f32, y: f32| square.min + egui::vec2(x, y);
         painter.add(egui::Shape::line(
             vec![at(4.0, 8.4), at(7.0, 11.4), at(12.2, 5.2)],
-            Stroke::new(2.0, theme::accent_ink()),
+            Stroke::new(
+                2.0,
+                if enabled {
+                    theme::accent_ink()
+                } else {
+                    theme::disabled()
+                },
+            ),
         ));
     }
     if response.has_focus() {
@@ -895,7 +966,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
                 rect.center().y - galley.size().y / 2.0,
             ),
             galley,
-            theme::text(),
+            ink,
         );
     }
     response
@@ -950,7 +1021,7 @@ pub fn whole(
 /// only on a pointer click, and left it open after Space or Enter.
 pub fn choice<T: PartialEq>(ui: &mut Ui, current: &mut T, value: T, text: &str) -> Response {
     let width = menu_item_width(ui, text, "").max(ui.available_width());
-    let mut response = menu_item(ui, width, text, "", Some(*current == value), true);
+    let mut response = menu_item(ui, width, text, "", Some(*current == value), ui_enabled(ui));
     if response.clicked() {
         if *current != value {
             *current = value;
@@ -1044,7 +1115,7 @@ pub fn segmented<T: PartialEq + Copy>(
                 Stroke::new(1.0, edge),
                 StrokeKind::Inside,
             );
-        } else if each.hovered() {
+        } else if enabled && each.hovered() {
             painter.rect_filled(segment, radius, theme::hover());
         }
         if each.has_focus() {
@@ -1067,6 +1138,7 @@ pub enum Emphasis {
 
 /// A text button, 28 points tall, in the dialogs' style.
 pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Response {
+    let enabled = enabled && ui_enabled(ui);
     // Drawn in whatever colour the state below gives it.
     let galley = ui.painter().layout_no_wrap(
         text.to_owned(),
@@ -1112,15 +1184,23 @@ pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Res
 /// An on-off switch named `name` for screen readers; the row beside it
 /// says what it turns on.
 pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), Sense::click());
-    if response.clicked() {
+    let enabled = ui_enabled(ui);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), sense);
+    if enabled && response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
     response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, name));
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, name));
     let shift = ui.ctx().animate_bool(response.id, *on);
-    let (track, edge, knob) = if *on {
+    let (track, edge, knob) = if !enabled {
+        (theme::base(), theme::border(), theme::disabled())
+    } else if *on {
         (theme::accent(), theme::accent_ink(), theme::accent_text())
     } else if response.hovered() {
         (theme::control(), theme::disabled(), theme::text())
@@ -1310,10 +1390,14 @@ pub fn dialog<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> egui::ModalResponse<R> {
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(DIALOG_MARGIN);
+    let viewport = ctx.content_rect();
+    let max_width = (viewport.width() - 2.0 * f32::from(DIALOG_MARGIN) - 24.0).max(200.0);
+    let dialog_width = width.min(max_width);
+    let max_body = (viewport.height() - 120.0).max(120.0);
     egui::Modal::new(egui::Id::new(id))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(width);
+            ui.set_width(dialog_width);
             ui.label(
                 egui::RichText::new(title)
                     .size(theme::TITLE)
@@ -1327,7 +1411,14 @@ pub fn dialog<R>(
                 );
             }
             space_after(ui, theme::space::XL);
-            add(ui)
+            egui::ScrollArea::vertical()
+                .id_salt((id, "body"))
+                .max_height(max_body)
+                .show(ui, |ui| {
+                    ui.set_width(dialog_width);
+                    add(ui)
+                })
+                .inner
         })
 }
 
@@ -1487,9 +1578,14 @@ pub fn menu_item(
     let label = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), ink);
+    let key_ink = if enabled {
+        theme::muted()
+    } else {
+        theme::disabled()
+    };
     let key = (!shortcut.is_empty()).then(|| {
         ui.painter()
-            .layout_no_wrap(shortcut.to_owned(), font, theme::muted())
+            .layout_no_wrap(shortcut.to_owned(), font, key_ink)
     });
     let sense = if enabled {
         Sense::click()
@@ -1522,7 +1618,7 @@ pub fn menu_item(
     painter.galley(egui::pos2(rect.left() + PADDING + CHECK, y), label, ink);
     if let Some(key) = key {
         let at = egui::pos2(rect.right() - PADDING * 1.5 - key.size().x, y);
-        painter.galley(at, key, theme::muted());
+        painter.galley(at, key, key_ink);
     }
     response
 }
@@ -1841,6 +1937,8 @@ mod tests {
         assert_eq!(typed_number("1,50"), Some(1.5));
         assert_eq!(typed_number("0,125"), Some(0.125));
         assert_eq!(typed_number("1.5"), Some(1.5));
+        assert_eq!(typed_number("1.250"), Some(1.25));
+        assert_eq!(typed_number("1.000"), Some(1.0));
         // As an input method types them.
         assert_eq!(typed_number("５０"), Some(50.0));
         assert_eq!(typed_number("１，５"), Some(1.5));

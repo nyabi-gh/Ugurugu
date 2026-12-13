@@ -39,6 +39,7 @@ const TOPICS: &[Topic] = &[
             "help-start-size",
             "help-start-fade",
             "help-shapes",
+            "help-symmetry",
         ],
         &[
             A::ToolSettings,
@@ -49,19 +50,29 @@ const TOPICS: &[Topic] = &[
             A::Brush,
             A::Eraser,
             A::Shape,
+            A::SymmetryRuler,
+            A::Symmetry,
             A::Eyedropper,
             A::TransparentColor,
         ],
     ),
     topic(
         "help-selection",
-        &["help-select", "help-fill"],
+        &[
+            "help-select",
+            "help-selection-launcher",
+            "help-selection-border",
+            "help-fill",
+            "help-moving-fills",
+        ],
         &[
             A::Select,
             A::Wand,
             A::MultipleReference,
             A::ClearOutside,
             A::Fill,
+            A::FillSelection,
+            A::OutlineSelection,
             A::Transform,
             A::ApplyTransform,
             A::Deselect,
@@ -69,7 +80,12 @@ const TOPICS: &[Topic] = &[
     ),
     topic(
         "help-stack",
-        &["help-multi", "help-clip", "help-start-outline"],
+        &[
+            "help-multi",
+            "help-alpha-lock",
+            "help-clip",
+            "help-start-outline",
+        ],
         &[
             A::Layers,
             A::AddLayer,
@@ -197,15 +213,24 @@ impl Guide {
             return;
         }
         let mut open = true;
+        let viewport = ctx.content_rect();
         egui::Window::new(tr("help-title"))
             .id(egui::Id::new("help window"))
             .open(&mut open)
             .collapsible(false)
             .default_size([620.0, 460.0])
-            .max_width(ctx.content_rect().width() - 24.0)
-            .default_pos(ctx.content_rect().center())
+            .max_width((viewport.width() - 24.0).max(260.0))
+            .max_height((viewport.height() - 24.0).max(200.0))
+            .default_pos(viewport.center())
             .pivot(egui::Align2::CENTER_CENTER)
             .show(ctx, |ui| self.contents(ui, keys));
+        if open
+            && !ctx.text_edit_focused()
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            open = false;
+        }
         self.open = open;
     }
 
@@ -214,8 +239,18 @@ impl Guide {
             let label = ui.label(tr("help-search"));
             ui.text_edit_singleline(&mut self.query)
                 .labelled_by(label.id);
-            if !self.query.is_empty() && ui.button("×").clicked() {
-                self.query.clear();
+            if !self.query.is_empty() {
+                let clear = ui.button("×").on_hover_text(tr("help-search-clear"));
+                clear.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        tr("help-search-clear"),
+                    )
+                });
+                if clear.clicked() {
+                    self.query.clear();
+                }
             }
         });
         let query = self.query.trim().to_lowercase();
@@ -317,9 +352,14 @@ mod tests {
         assert_eq!(keys.bindings(A::Brush), "B / P");
         assert!(keys.bindings(A::Animate).is_empty());
         assert!(shortcut(&keys, A::Animate).ends_with(tr("settings-shortcut-none")));
+        // A primary key of another action is refused, whereas an alias yields
+        // to an explicit assignment.
+        settings
+            .assign(A::Animate, A::Brush.default_key(KeySet::ClipStudio))
+            .unwrap_err();
         settings
             .assign(A::Animate, A::Animate.default_key(KeySet::Ugurugu))
-            .unwrap_err();
+            .unwrap();
         settings
             .assign(A::Animate, A::OnionSkin.default_key(KeySet::Ugurugu))
             .unwrap();

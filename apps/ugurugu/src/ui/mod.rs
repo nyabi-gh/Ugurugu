@@ -290,10 +290,12 @@ fn selection_border(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panel
         ctx,
         "selection border",
         380.0,
-        tr("edit-outline-selection"),
+        tr("selection-border-title"),
         Some(tr("selection-border-tip")),
         |ui| {
+            let mut field_focused = false;
             widgets::card(ui, |ui| {
+                ui.add_space(theme::space::M);
                 widgets::segmented(
                     ui,
                     &mut border.position,
@@ -315,19 +317,23 @@ fn selection_border(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panel
                         80.0,
                         tr("layer-outline-width"),
                     );
+                    field_focused |= response.has_focus();
                     if response.changed() {
                         border.width = width.round() as u16;
                     }
                 });
                 widgets::checkbox(ui, &mut border.round, tr("selection-border-round"));
+                widgets::space_after(ui, theme::space::M);
             });
             widgets::dialog_buttons(ui, |ui| {
-                cancel =
-                    widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true)
-                        .clicked();
-                apply = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true)
-                    .clicked()
-                    || ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let back =
+                    widgets::button(ui, tr("dialog-cancel"), widgets::Emphasis::Secondary, true);
+                let ok = widgets::button(ui, tr("dialog-ok"), widgets::Emphasis::Primary, true);
+                cancel = back.clicked();
+                let none_focused = ui.memory(|memory| memory.focused().is_none());
+                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    && (field_focused || none_focused);
+                apply = ok.clicked() || enter;
             });
         },
     );
@@ -1009,10 +1015,12 @@ pub fn selection_overlay(
 
 /// A crosshair over the canvas while a press would pick a colour.
 pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
-    let (alt, pointer) = ui.input(|input| {
+    let (alt, pointer, view_held) = ui.input(|input| {
+        let hand = canvas.view_key().is_some_and(|key| input.key_down(key));
         (
             canvas.tool_alt(input.modifiers.ctrl, input.modifiers.alt),
             input.pointer.hover_pos(),
+            input.key_down(egui::Key::Space) || hand,
         )
     });
     let over = pointer.is_some_and(|pointer| {
@@ -1022,7 +1030,7 @@ pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
                 .layer_id_at(pointer)
                 .is_none_or(|layer| layer.order == egui::Order::Background)
     });
-    if over && canvas.picks_with(alt) {
+    if over && !view_held && canvas.picks_with(alt) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
 }
@@ -1340,7 +1348,13 @@ pub fn ruler_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
     let ppp = ui.ctx().pixels_per_point();
     let Some(pointer) = ui
         .input(|input| input.pointer.hover_pos())
-        .filter(|pointer| ui.max_rect().contains(*pointer))
+        .filter(|pointer| {
+            ui.max_rect().contains(*pointer)
+                && ui
+                    .ctx()
+                    .layer_id_at(*pointer)
+                    .is_none_or(|layer| layer.order == egui::Order::Background)
+        })
     else {
         return;
     };
@@ -1360,7 +1374,13 @@ pub fn pose_overlay(ui: &mut egui::Ui, canvas: &Canvas) {
     let ppp = ui.ctx().pixels_per_point();
     if let Some(pointer) = ui
         .input(|input| input.pointer.hover_pos())
-        .filter(|pointer| ui.max_rect().contains(*pointer))
+        .filter(|pointer| {
+            ui.max_rect().contains(*pointer)
+                && ui
+                    .ctx()
+                    .layer_id_at(*pointer)
+                    .is_none_or(|layer| layer.order == egui::Order::Background)
+        })
         && let Some(hover) =
             canvas.pose_hover_box([f64::from(pointer.x * ppp), f64::from(pointer.y * ppp)])
     {
@@ -1432,7 +1452,13 @@ fn transform_box(
     let ppp = ui.ctx().pixels_per_point();
     let Some(pointer) = ui
         .input(|input| input.pointer.hover_pos())
-        .filter(|pointer| ui.max_rect().contains(*pointer))
+        .filter(|pointer| {
+            ui.max_rect().contains(*pointer)
+                && ui
+                    .ctx()
+                    .layer_id_at(*pointer)
+                    .is_none_or(|layer| layer.order == egui::Order::Background)
+        })
     else {
         return;
     };
@@ -1539,9 +1565,19 @@ fn selection_launcher(
     can_restyle: bool,
 ) {
     use ugu_core::pattern::PATTERNS;
+    let session = canvas.session();
+    let can_alpha = session.can_change_alpha().is_ok();
+    let can_paint = session.paintable().is_ok();
+    let is_paint = matches!(
+        session
+            .document()
+            .layer(session.current_layer())
+            .map(|layer| &layer.kind),
+        Some(ugu_core::document::LayerKind::Paint(_))
+    );
     let keys = &panels.keys;
     let prefs = &mut panels.launcher;
-    let button = |ui: &mut egui::Ui, glyph, label, action: Option<Action>| {
+    let button = |ui: &mut egui::Ui, glyph, label, action: Option<Action>, enabled: bool| {
         let key = action.map(|a| keys.text(a)).unwrap_or_default();
         let name = tr(label);
         let tip = match glyph {
@@ -1552,56 +1588,76 @@ fn selection_launcher(
             ),
             _ => widgets::with_key(name, &key),
         };
-        widgets::icon_button_tip(ui, glyph, 20., name, &tip, true)
+        widgets::icon_button_tip(ui, glyph, 20., name, &tip, enabled)
     };
-    let keyed = |ui: &mut egui::Ui, action, label| {
-        button(ui, actions::button_glyph(action), label, Some(action)).clicked()
+    let keyed = |ui: &mut egui::Ui, action, label, enabled| {
+        button(
+            ui,
+            actions::button_glyph(action),
+            label,
+            Some(action),
+            enabled,
+        )
+        .clicked()
     };
-    let plain = |ui: &mut egui::Ui, glyph, label| button(ui, glyph, label, None).clicked();
-    if keyed(ui, Action::Deselect, "edit-deselect") {
+    let plain = |ui: &mut egui::Ui, glyph, label, enabled| {
+        button(ui, glyph, label, None, enabled).clicked()
+    };
+    if keyed(ui, Action::Deselect, "edit-deselect", true) {
         canvas.edit_settled(Session::deselect);
     }
-    if plain(ui, Glyph::Crop, "selection-crop") {
+    if plain(ui, Glyph::Crop, "selection-crop", true) {
         canvas.selection_edit(|s| Ok(s.crop_selection()?));
     }
-    if keyed(ui, Action::InvertSelection, "edit-invert-selection") {
+    if keyed(ui, Action::InvertSelection, "edit-invert-selection", true) {
         canvas.edit_settled(Session::invert_selection);
     }
     for (expand, glyph, label) in [
         (true, Glyph::Expand, "selection-expand"),
         (false, Glyph::Shrink, "selection-shrink"),
     ] {
-        if plain(ui, glyph, label) {
+        if plain(ui, glyph, label, true) {
             canvas.edit_settled(|s| s.resize_selection(expand, prefs.width));
         }
     }
     ui.separator();
-    if keyed(ui, Action::DeleteSelected, "delete-selected") {
+    if keyed(ui, Action::DeleteSelected, "delete-selected", can_alpha) {
         canvas.delete_selected();
     }
-    if keyed(ui, Action::ClearOutside, "selection-clear-outside") {
+    if keyed(
+        ui,
+        Action::ClearOutside,
+        "selection-clear-outside",
+        can_alpha,
+    ) {
         canvas.selection_edit(Session::clear_outside);
     }
     ui.separator();
-    for (cut, glyph, label) in [
-        (true, Glyph::CutPaste, "selection-cut-paste"),
-        (false, Glyph::CopyPaste, "selection-copy-paste"),
+    for (cut, glyph, label, enabled) in [
+        (true, Glyph::CutPaste, "selection-cut-paste", can_alpha),
+        (false, Glyph::CopyPaste, "selection-copy-paste", is_paint),
     ] {
-        if plain(ui, glyph, label) {
+        if plain(ui, glyph, label, enabled) {
             canvas.selection_edit(|s| s.extract_selection(cut));
         }
     }
-    if keyed(ui, Action::Transform, "transform-selection") {
+    if keyed(ui, Action::Transform, "transform-selection", can_alpha) {
         canvas.begin_transform();
     }
-    if keyed(ui, Action::FillSelection, "edit-fill-selection") {
+    if keyed(ui, Action::FillSelection, "edit-fill-selection", can_paint) {
         canvas.fill_selection();
     }
-    if plain(ui, Glyph::Tone, "selection-tone") {
+    if plain(ui, Glyph::Tone, "selection-tone", true) {
         canvas.selection_edit(|s| s.add_tone(PATTERNS[prefs.tone].pattern));
     }
     ui.separator();
-    let settings = button(ui, Glyph::LauncherSettings, "selection-settings", None);
+    let settings = button(
+        ui,
+        Glyph::LauncherSettings,
+        "selection-settings",
+        None,
+        true,
+    );
     let mut restyle = false;
     egui::Popup::menu(&settings).show(|ui| {
         ui.vertical(|ui| {
@@ -1625,7 +1681,10 @@ fn selection_launcher(
                 (Action::FlipVertical, "flip-vertical", false),
             ] {
                 if ui
-                    .button(widgets::with_key(tr(name), &keys.text(action)))
+                    .add_enabled(
+                        can_alpha,
+                        egui::Button::new(widgets::with_key(tr(name), &keys.text(action))),
+                    )
                     .clicked()
                 {
                     canvas.flip(horizontal);
@@ -1696,7 +1755,7 @@ fn action_buttons(
     }
     let toggled = widgets::icon_toggle(
         ui,
-        Glyph::CopyPaste,
+        Glyph::Duplicate,
         20.0,
         tr("transform-duplicate"),
         tr("transform-duplicate-tip"),
@@ -2103,16 +2162,35 @@ fn animation_controls(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panel
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let playing = canvas.is_playing();
-        let (rect, play) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
-        let fill = match (playing, play.hovered()) {
-            (true, true) => theme::accent_pressed(),
-            (true, false) => theme::accent(),
-            (false, true) => theme::hover(),
-            (false, false) => theme::control(),
+        let enabled = ui.is_enabled();
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, play) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), sense);
+        let fill = if !enabled {
+            theme::control()
+        } else {
+            match (playing, play.hovered()) {
+                (true, true) => theme::accent_pressed(),
+                (true, false) => theme::accent(),
+                (false, true) => theme::hover(),
+                (false, false) => theme::control(),
+            }
         };
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(theme::radius::CONTROL), fill);
-        let (glyph, ink) = if playing {
+        let (glyph, ink) = if !enabled {
+            (
+                if playing {
+                    Glyph::Pause
+                } else {
+                    actions::button_glyph(Action::Animate)
+                },
+                theme::disabled(),
+            )
+        } else if playing {
             (Glyph::Pause, theme::accent_text())
         } else {
             (actions::button_glyph(Action::Animate), theme::text())
@@ -2128,15 +2206,16 @@ fn animation_controls(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panel
             widgets::focus_ring(ui.painter(), rect, theme::radius::CONTROL);
         }
         play.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, playing, tr("play"))
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, playing, tr("play"))
         });
-        if play
-            .on_hover_text(widgets::with_key(
-                tr("play-tip"),
-                &panels.keys.bindings(Action::Animate),
-            ))
-            .on_disabled_hover_text(tr("help-disabled"))
-            .clicked()
+        if enabled
+            && play
+                .on_hover_text(widgets::with_key(
+                    tr("play-tip"),
+                    &panels.keys.bindings(Action::Animate),
+                ))
+                .on_disabled_hover_text(tr("help-disabled"))
+                .clicked()
         {
             canvas.toggle_playback();
         }
@@ -2287,7 +2366,7 @@ fn animation_buttons(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         20.0,
         tr("animation-folder-make"),
         &tip,
-        canvas.session().pending().is_none(),
+        actions::can_make_animation_folder(canvas),
     );
     if folder.clicked() {
         let result = canvas.edit(Session::make_animation_folder);
@@ -2311,10 +2390,11 @@ fn scrubber(
     playing: bool,
     width: f32,
 ) -> (Option<u32>, egui::Rangef) {
+    let enabled = ui.is_enabled();
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click_and_drag());
     let track = rect.shrink2(egui::vec2(0.0, 2.5));
-    let slot = track.width() / frames.max(1) as f32;
+    let slot = (track.width() / frames.max(1) as f32).max(1.0);
     let slot_at = |x: f32| {
         (((x - track.left()) / slot).floor() as i64).clamp(0, i64::from(frames) - 1) as u32
     };
@@ -2326,7 +2406,7 @@ fn scrubber(
         theme::status(),
         egui::Stroke::new(
             1.0,
-            if focused {
+            if enabled && focused {
                 theme::accent_ink()
             } else {
                 theme::border()
@@ -2341,7 +2421,7 @@ fn scrubber(
         )
         .shrink(2.0)
     };
-    if let Some(hover) = response.hover_pos() {
+    if enabled && let Some(hover) = response.hover_pos() {
         painter.rect_filled(
             slot_rect(slot_at(hover.x)),
             egui::CornerRadius::same(theme::radius::SMALL),
@@ -2352,12 +2432,17 @@ fn scrubber(
         painter.circle_filled(slot_rect(index).center(), 1.4, theme::disabled());
     }
     let head = slot_rect(current);
+    let head_color = if enabled {
+        theme::accent()
+    } else {
+        theme::disabled()
+    };
     if playing {
         let bar = egui::Rect::from_min_max(egui::pos2(head.left(), head.bottom() - 3.0), head.max);
         painter.rect_filled(
             bar,
             egui::CornerRadius::same(1),
-            theme::accent().gamma_multiply(0.55),
+            head_color.gamma_multiply(0.55),
         );
     } else {
         let head = egui::Rect::from_center_size(
@@ -2367,7 +2452,7 @@ fn scrubber(
         painter.rect_filled(
             head,
             egui::CornerRadius::same(theme::radius::SMALL),
-            theme::accent(),
+            head_color,
         );
     }
     let name = tr_with(
@@ -2377,12 +2462,13 @@ fn scrubber(
             ("count", frames.to_string()),
         ]),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, &name));
-    let mut chosen = response
-        .interact_pointer_pos()
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Slider, enabled, &name));
+    let mut chosen = enabled
+        .then(|| response.interact_pointer_pos())
+        .flatten()
         .map(|pointer| slot_at(pointer.x));
     widgets::keep_arrows(ui.ctx(), response.id, true, false);
-    if focused {
+    if enabled && focused {
         let step = ui.input(|input| {
             i64::from(input.key_pressed(egui::Key::ArrowRight))
                 - i64::from(input.key_pressed(egui::Key::ArrowLeft))

@@ -137,19 +137,9 @@ pub fn to_json(mine: &[MyBrush]) -> Value {
     )
 }
 
-/// Writes the tips of `mine` into `folder`, and removes those the brushes
-/// in `base`, the settings as last written, named and `written`, the
-/// settings as they are being written, no longer name. A tip no brush here
-/// ever named stays: an unreadable settings file kept beside, another
-/// settings file in the same folder or another window may name it. Called
-/// with the settings locked, so another window's tips are named in
-/// `written` by then.
-pub fn sync_tips(
-    folder: &Path,
-    base: &Map<String, Value>,
-    written: &Map<String, Value>,
-    mine: &[MyBrush],
-) -> std::io::Result<()> {
+/// Writes the tips of `mine` into `folder`. Call before writing the settings
+/// file so the file never names a missing tip.
+pub fn write_tips(folder: &Path, mine: &[MyBrush]) -> std::io::Result<()> {
     for brush in mine {
         let Some(id) = brush.preset.brush.tip_image() else {
             continue;
@@ -168,8 +158,15 @@ pub fn sync_tips(
             .map_err(std::io::Error::other)?;
         }
     }
-    // A tip left behind only takes space, so it does not keep the settings
-    // from being written.
+    Ok(())
+}
+
+/// Removes tip files that `base`, the settings as last written, named and
+/// `written`, the settings now on disk, no longer name. Call after the
+/// settings file is replaced so a failed write never deletes live tips, and
+/// with the settings locked so another window's tips are named in `written`.
+pub fn prune_tips(folder: &Path, base: &Map<String, Value>, written: &Map<String, Value>) {
+    // A tip left behind only takes space, so removal errors are only logged.
     let kept = named(written);
     for name in named(base) {
         if !kept.contains(&name) {
@@ -181,7 +178,6 @@ pub fn sync_tips(
             }
         }
     }
-    Ok(())
 }
 
 /// The tip files the brushes in `settings` name.
@@ -263,11 +259,13 @@ mod tests {
         let other = folder.join(format!("{}.png", "ab".repeat(32)));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&other, b"old").unwrap();
-        sync_tips(&folder, &Map::new(), &written, &mine).unwrap();
+        write_tips(&folder, &mine).unwrap();
+        prune_tips(&folder, &Map::new(), &written);
         let file = tip_file(&folder, &mine[0].preset.brush.tip_image().unwrap());
         assert_eq!(std::fs::read(&file).unwrap(), mine[0].tip.png.to_vec());
         assert!(other.exists());
-        sync_tips(&folder, &written, &Map::new(), &[]).unwrap();
+        write_tips(&folder, &[]).unwrap();
+        prune_tips(&folder, &written, &Map::new());
         assert!(!file.exists());
         assert!(other.exists());
         std::fs::remove_dir_all(&folder).unwrap();
@@ -281,7 +279,7 @@ mod tests {
         let file = tip_file(&folder, &mine[0].preset.brush.tip_image().unwrap());
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&file, &mine[0].tip.png[..8]).unwrap();
-        sync_tips(&folder, &Map::new(), &Map::new(), &mine).unwrap();
+        write_tips(&folder, &mine).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), mine[0].tip.png.to_vec());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
@@ -297,7 +295,7 @@ mod tests {
         // A folder where the tip was: removing it as a file fails.
         let stuck = tip_file(&folder, &mine[0].preset.brush.tip_image().unwrap());
         std::fs::create_dir_all(&stuck).unwrap();
-        sync_tips(&folder, &base, &Map::new(), &[]).unwrap();
+        prune_tips(&folder, &base, &Map::new());
         assert!(stuck.exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }

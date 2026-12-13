@@ -531,18 +531,14 @@ fn write_changes_over(
         Err(error) => return Err(error),
     };
     // One that cannot be read is kept beside it and replaced, as at start;
-    // left in place, and not written over, if it cannot be moved.
+    // left in place, and not written over, if it cannot be moved. Keep old
+    // tip files because the set-aside file may still name them.
     let Some(mut merged) = on_disk else {
         if path.exists() {
             let kept = set_aside(path)?;
             tracing::warn!(?kept, "the settings file had become unreadable; it is kept");
         }
-        mine::sync_tips(
-            &mine::tip_folder(path),
-            base,
-            &current,
-            &settings.tools.mine,
-        )?;
+        mine::write_tips(&mine::tip_folder(path), &settings.tools.mine)?;
         return write_text(path, &to_text(current));
     };
     for key in base.keys().chain(current.keys()) {
@@ -553,8 +549,11 @@ fn write_changes_over(
             };
         }
     }
-    mine::sync_tips(&mine::tip_folder(path), base, &merged, &settings.tools.mine)?;
-    write_text(path, &to_text(merged))
+    let tips = mine::tip_folder(path);
+    mine::write_tips(&tips, &settings.tools.mine)?;
+    write_text(path, &to_text(merged.clone()))?;
+    mine::prune_tips(&tips, base, &merged);
+    Ok(())
 }
 
 /// Held while the file is read and written, so windows take turns; removed
@@ -562,6 +561,7 @@ fn write_changes_over(
 #[cfg(windows)]
 fn lock(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_SHARING_VIOLATION: i32 = 32;
     const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
     let mut name = path.file_name().unwrap_or_default().to_owned();
@@ -577,9 +577,13 @@ fn lock(path: &Path) -> std::io::Result<std::fs::File> {
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
             .open(&lock)
         {
+            // `FILE_FLAG_DELETE_ON_CLOSE` briefly returns `ERROR_ACCESS_DENIED`
+            // (STATUS_DELETE_PENDING) while the prior holder closes its handle.
             Err(error)
-                if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
-                    && started.elapsed() < Duration::from_secs(2) =>
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
+                ) && started.elapsed() < Duration::from_secs(2) =>
             {
                 std::thread::sleep(Duration::from_millis(10));
             }

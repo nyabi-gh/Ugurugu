@@ -300,18 +300,25 @@ impl Tab {
         self.session = open_session(document, saved);
         self.generation = generation;
         self.split = None;
+        self.outline_changed = None;
         self.preview = None;
         self.text_preview = None;
         self.requested = None;
         self.display = Pixmap::new(width, height);
         self.held = None;
         self.resume_playback = false;
+        self.reference = None;
+        self.area_clicks.clear();
+        self.clicks = 0;
         self.playback = None;
         self.snapshot = None;
         self.onion = onion::Onion::default();
         self.thumbnails.clear();
         self.thumbnails_asked = false;
+        self.left_area = None;
+        self.posed = 0;
         self.placed = false;
+        self.cache.drop_frames();
     }
 }
 
@@ -846,10 +853,15 @@ impl Canvas {
             // The split is of the canvas before; what it shows stays until
             // the split of the new one arrives.
             self.tab.split = None;
+            self.tab.outline_changed = None;
+            self.tab.reference = None;
             self.spare_coverage.clear();
             self.fit();
         } else if let Some((_, split)) = self.tab.split.as_mut() {
             split.set_alpha_locked(self.tab.session.document().alpha_locked(split.layer));
+        }
+        if self.key() != key {
+            self.tab.area_clicks.clear();
         }
         self.follow_transform(key);
         result
@@ -977,9 +989,11 @@ impl Canvas {
             return;
         }
         let revisions = self.tab.session.layer_revisions();
+        let frames = self.tab.session.document().frames;
         let mut stale = Vec::new();
         thumbnail_keys(
             &self.tab.session.document().layers,
+            frames,
             revisions,
             &mut |id, key| {
                 if self
@@ -1642,6 +1656,10 @@ impl Canvas {
         self.view_key.map(|(key, _)| key)
     }
 
+    pub fn clear_view_key(&mut self) {
+        self.view_key = None;
+    }
+
     pub fn view_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> Option<Gesture> {
         if !self.view_key().is_some_and(down) {
             self.view_key = None;
@@ -1678,9 +1696,12 @@ impl Canvas {
         let started = Instant::now();
         self.notice = None;
         self.pause_playback();
-        // The area is read from the document as the fill will see it.
-        if let Err(error) = self.tab.session.settle() {
-            return self.fill_notice(&FillError::Edit(error));
+        // The area is read from the document as the fill will see it; apply
+        // any pending transform/text through `Canvas` so `split` stays in sync.
+        if (self.tab.session.pending().is_some() || self.tab.session.placed_text().is_some())
+            && !self.apply_pending()
+        {
+            return;
         }
         self.tab.area_clicks.push_back(AreaClick {
             number: 0,
@@ -1709,8 +1730,10 @@ impl Canvas {
             return;
         }
         self.pause_playback();
-        if let Err(error) = self.tab.session.settle() {
-            return self.fill_notice(&FillError::Edit(error));
+        if (self.tab.session.pending().is_some() || self.tab.session.placed_text().is_some())
+            && !self.apply_pending()
+        {
+            return;
         }
         self.tab.area_clicks.push_back(AreaClick {
             number: 0,
@@ -1840,7 +1863,7 @@ impl Canvas {
         };
         let mut pixels = pixels;
         let key = self.key();
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads = usize::from(crate::cache::worker_threads());
         let from_split = self.tab.split.as_ref().is_some_and(|(shown, split)| {
             *shown == key && split.reference(&plan, &mut pixels, threads)
         });
@@ -2226,8 +2249,7 @@ impl Canvas {
             Some((key, split)) if *key == before && after.layer == before.layer => {
                 let wobble = ugu_core::ops::Wobble::classic(0.0);
                 // The symmetry ruler's strokes are drawn side by side.
-                let threads =
-                    std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+                let threads = usize::from(crate::cache::worker_threads().min(8));
                 let mut changed = None;
                 let mut strokes = Vec::new();
                 let ops = layer_ops(document, after.layer)
@@ -2578,6 +2600,7 @@ fn op_fill<'a>(document: &'a Document, op: &Op) -> Option<FillParts<'a>> {
 /// draws its effect itself, and the renderer makes no thumbnail of it.
 fn thumbnail_keys(
     layers: &[ugu_core::document::Layer],
+    frames: u32,
     revisions: &ugu_core::history::LayerRevisions,
     each: &mut impl FnMut(LayerId, u64),
 ) -> u64 {
@@ -2585,17 +2608,35 @@ fn thumbnail_keys(
     let mut all = std::collections::hash_map::DefaultHasher::new();
     for layer in layers {
         let key = match &layer.kind {
-            LayerKind::Paint(_) | LayerKind::Filter(_) => revisions.of(layer.id),
+            LayerKind::Paint(paint) => {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                revisions.of(layer.id).hash(&mut hasher);
+                paint
+                    .outline
+                    .map(|outline| (outline.width.to_bits(), outline.color.0))
+                    .hash(&mut hasher);
+                hasher.finish()
+            }
+            LayerKind::Filter(_) => revisions.of(layer.id),
             LayerKind::Group(group) => {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                thumbnail_keys(&group.children, revisions, each).hash(&mut hasher);
+                thumbnail_keys(&group.children, frames, revisions, each).hash(&mut hasher);
+                group
+                    .cels
+                    .as_deref()
+                    .map(|cels| ugu_core::keys::exposed(cels, 0).map(|id| id.0))
+                    .hash(&mut hasher);
                 hasher.finish()
             }
         };
         if !matches!(layer.kind, LayerKind::Filter(_)) {
             each(layer.id, key);
         }
-        let (opacity, blend, clip) = (layer.opacity(), layer.blend(), layer.clip_to_below());
+        let (opacity, blend, clip) = (
+            layer.opacity_at(0, frames),
+            layer.blend(),
+            layer.clip_to_below(),
+        );
         (
             layer.id.0,
             key,

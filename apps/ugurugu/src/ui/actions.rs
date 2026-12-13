@@ -319,7 +319,7 @@ pub fn run_native(
     let Some(&action) = Action::ALL.get(id as usize) else {
         return;
     };
-    if !modal && enabled(action, canvas, &panels.layout) {
+    if !modal && !files.asking() && enabled(action, canvas, &panels.layout) {
         tracing::debug!("menu bar {}", action.id());
         run(action, canvas, files, clipboard, panels);
     }
@@ -424,6 +424,13 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
     let session = canvas.session();
     let selected = session.selection().is_some();
     let pending = session.pending().is_some();
+    let is_paint = matches!(
+        session
+            .document()
+            .layer(session.current_layer())
+            .map(|layer| &layer.kind),
+        Some(ugu_core::document::LayerKind::Paint(_))
+    );
     match action {
         A::SmallerBrush | A::LargerBrush => canvas.has_brush_size(),
         A::LessOpacity | A::MoreOpacity => {
@@ -435,15 +442,17 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         A::ClipBelow | A::SelectAbove | A::SelectBelow => has_layer(canvas),
         A::Undo => session.undo_label().is_some(),
         A::Redo => session.redo_label().is_some(),
-        A::Cut
-        | A::Copy
-        | A::InvertSelection
-        | A::Deselect
-        | A::OutlineSelection
-        | A::FillSelection
-        | A::DeleteSelected
-        | A::ClearOutside => selected,
-        A::FlipHorizontal | A::FlipVertical => selected || pending,
+        A::InvertSelection | A::Deselect => selected,
+        A::Copy => selected && is_paint,
+        A::OutlineSelection | A::FillSelection => {
+            selected && (pending || session.paintable().is_ok())
+        }
+        A::Cut | A::DeleteSelected | A::ClearOutside => {
+            selected && (pending || session.can_change_alpha().is_ok())
+        }
+        A::FlipHorizontal | A::FlipVertical => {
+            pending || (selected && session.can_change_alpha().is_ok())
+        }
         A::Restyle => restyle::available(canvas),
         // Pixel mode draws with its pixel brushes alone.
         A::RegisterBrushTip => canvas.tip_source().is_some() && !session.pixel_mode(),
@@ -459,11 +468,7 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         A::ToggleKey => can_toggle_key(canvas),
         A::NewCel => can_add_cel(canvas),
         // It wraps the current layer as a group does.
-        A::AnimationFolder => {
-            has_layer(canvas)
-                && layers::can(LayerAction::AddGroup, canvas)
-                && session.pending().is_none()
-        }
+        A::AnimationFolder => can_make_animation_folder(canvas),
         // A drawing that moves keeps them on, so it can be seen why.
         A::AnimationTools => !animated(canvas),
         _ => true,
@@ -506,6 +511,13 @@ pub fn can_toggle_key(canvas: &Canvas) -> bool {
     has_layer(canvas) && !session.document().locked(session.current_layer())
 }
 
+/// Whether the current layer can be wrapped in a new animation folder.
+pub fn can_make_animation_folder(canvas: &Canvas) -> bool {
+    has_layer(canvas)
+        && layers::can(LayerAction::AddGroup, canvas)
+        && canvas.session().pending().is_none()
+}
+
 /// Whether the current animation folder can take a new cel.
 pub fn can_add_cel(canvas: &Canvas) -> bool {
     let session = canvas.session();
@@ -535,6 +547,16 @@ fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
             .document()
             .layer(canvas.session().current_layer())
             .map(|layer| layer.clip_to_below()),
+        A::ShowLayer => canvas
+            .session()
+            .document()
+            .layer(canvas.session().current_layer())
+            .map(|layer| layer.visible),
+        A::LockLayer => canvas
+            .session()
+            .document()
+            .layer(canvas.session().current_layer())
+            .map(|layer| layer.locked),
         A::MultipleReference => Some(canvas.tools().fill.reads != ugu_session::Reads::Current),
         _ => None,
     }
@@ -712,7 +734,7 @@ pub fn run(
         A::Open => files.request(files::Action::Open, canvas),
         A::Save => files.save(canvas),
         A::SaveAs => files.save_as(canvas),
-        A::InsertImage => files.insert_image(),
+        A::InsertImage => files.insert_image(canvas),
         A::Export => files.export_image(canvas),
         A::ExportGif => files.export_animation(canvas, Animation::Gif),
         A::ExportWebP => files.export_animation(canvas, Animation::WebP),
@@ -967,6 +989,7 @@ fn take_pressed(
     // A whole chord can arrive within one frame, so each key is matched with
     // the modifiers it was pressed with, not the frame's last state.
     let focused = ctx.memory(|memory| memory.focused().is_some());
+    let renaming_row_focused = super::layers::is_row_focused(ctx);
     let mut pressed = Vec::new();
     ctx.input_mut(|input| {
         input.events.retain(|event| {
@@ -980,6 +1003,11 @@ fn take_pressed(
                 return true;
             };
             let chord = Chord::new(modifiers, key);
+            // F2 renames the focused layer row even when a keyset aliases F2
+            // to Cut (Clip Studio Paint).
+            if renaming_row_focused && chord == Chord::new(egui::Modifiers::NONE, egui::Key::F2) {
+                return true;
+            }
             // A drag often holds a modifier of its own (Alt to size the
             // brush), and Esc pressed with it still ends the drag.
             let ends_drag =
@@ -990,7 +1018,35 @@ fn take_pressed(
                 keys.action(chord).filter(|&action| {
                     !matches!(event, egui::Event::Key { repeat: true, .. })
                         || !(keys.cycles_fill(chord)
-                            || matches!(action, A::ClipBelow | A::MultipleReference))
+                            || matches!(
+                                action,
+                                A::New
+                                    | A::Open
+                                    | A::CloseTab
+                                    | A::Quit
+                                    | A::AddLayer
+                                    | A::AddGroup
+                                    | A::AddGradientMap
+                                    | A::AddScreentone
+                                    | A::DuplicateLayer
+                                    | A::DeleteLayer
+                                    | A::AnimationFolder
+                                    | A::NewCel
+                                    | A::ToggleKey
+                                    | A::OnionSkin
+                                    | A::Animate
+                                    | A::Mirror
+                                    | A::Symmetry
+                                    | A::PixelMode
+                                    | A::TransparentColor
+                                    | A::ShowLayer
+                                    | A::LockLayer
+                                    | A::ClipBelow
+                                    | A::MultipleReference
+                                    | A::FlipHorizontal
+                                    | A::FlipVertical
+                                    | A::InvertSelection
+                            ))
                 })
             })
             .filter(|&action| enabled(action, canvas, layout))
