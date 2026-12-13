@@ -62,8 +62,8 @@ fn text() -> &'static Text {
     })
 }
 
-/// As 2.2.13's Qt translator picks a catalogue: the first preferred
-/// language that has one, else the English source, which has none.
+/// Picks the first preferred language that matches a supported catalogue
+/// (including English), falling back to English when none match.
 fn language_for(preferred: &[String]) -> &'static str {
     preferred
         .iter()
@@ -84,7 +84,7 @@ fn catalogue(name: &str) -> Option<&'static str> {
     }
     LANGUAGES
         .iter()
-        .find(|(code, _)| *code != "en" && *code == primary)
+        .find(|(code, _)| *code == primary)
         .map(|(code, _)| *code)
 }
 
@@ -244,7 +244,8 @@ mod tests {
         };
         assert_eq!(language_for(&names(&["ko-KR", "en-US"])), "ko");
         assert_eq!(language_for(&names(&["fr-FR", "ja-JP"])), "ja");
-        assert_eq!(language_for(&names(&["en-US", "ko-KR"])), "ko");
+        assert_eq!(language_for(&names(&["en-US", "ko-KR"])), "en");
+        assert_eq!(language_for(&names(&["de-DE", "ko-KR"])), "ko");
         assert_eq!(language_for(&names(&["de-DE"])), "en");
         for simplified in ["zh-CN", "zh-Hans-CN", "zh-SG", "zh", "zh-Hans"] {
             assert_eq!(
@@ -257,6 +258,11 @@ mod tests {
             assert_eq!(
                 language_for(&names(&[traditional, "ja-JP"])),
                 "ja",
+                "{traditional}"
+            );
+            assert_eq!(
+                language_for(&names(&[traditional, "en-US"])),
+                "en",
                 "{traditional}"
             );
         }
@@ -287,13 +293,58 @@ mod tests {
     }
 
     #[test]
-    fn missing_messages_fall_back_to_english() {
-        let text = load("ko");
+    fn every_language_formats_every_message_cleanly() {
         let english = load("en");
-        for (id, value) in &english.plain {
-            assert!(!value.contains('{'), "{id}");
-            assert!(text.plain.contains_key(id), "{id}");
-            assert!(!value.is_empty(), "{id}");
+        let en_source = LANGUAGES[0].1;
+        let mut expected_vars: HashMap<&str, Vec<&str>> = HashMap::new();
+        for line in en_source.lines() {
+            let Some((id, value)) = line.split_once(" = ") else {
+                continue;
+            };
+            let mut vars = Vec::new();
+            let mut rest = value;
+            while let Some(after) = rest.split_once("{ $").map(|(_, r)| r) {
+                if let Some((var, tail)) = after.split_once(" }") {
+                    if !vars.contains(&var) {
+                        vars.push(var);
+                    }
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+            if !vars.is_empty() {
+                expected_vars.insert(id, vars);
+            }
+        }
+        for (code, _) in LANGUAGES {
+            let text = load(code);
+            for (id, value) in &english.plain {
+                assert!(!value.contains('{'), "en {id}");
+                let localized = text.plain.get(id).copied().unwrap_or_else(|| {
+                    panic!("{code}: missing plain message {id}");
+                });
+                assert!(!localized.is_empty(), "{code} {id}");
+                assert!(!localized.contains('{'), "{code} {id}: {localized}");
+            }
+            let (lang_bundle, _) = bundle(code);
+            for (id, vars) in &expected_vars {
+                let mut fargs = FluentArgs::new();
+                for var in vars {
+                    fargs.set(*var, "42");
+                }
+                let pattern = lang_bundle
+                    .get_message(id)
+                    .and_then(|msg| msg.value())
+                    .unwrap_or_else(|| panic!("{code}: missing parameterized message {id}"));
+                let mut errors = Vec::new();
+                let rendered = lang_bundle.format_pattern(pattern, Some(&fargs), &mut errors);
+                assert!(
+                    errors.is_empty(),
+                    "{code} {id} formatted with errors: {errors:?}"
+                );
+                assert!(!rendered.is_empty(), "{code} {id}");
+            }
         }
     }
 }

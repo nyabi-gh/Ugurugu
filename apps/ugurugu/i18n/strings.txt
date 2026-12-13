@@ -31,7 +31,7 @@ export-gif-title | Export animated GIF | 움직이는 GIF 내보내기 | アニ�
 export-webp | Export animated &WebP… | 움직이는 WebP 내보내기(&W)… | アニメーションWebPを書き出す(&W)… | 导出动画 WebP(&W)…
 export-webp-title | Export animated WebP | 움직이는 WebP 내보내기 | アニメーションWebPを書き出す | 导出动画 WebP
 export-image-title | Export image | 이미지로 내보내기 | 画像で書き出す | 导出为图像
-export-pixel-blocks | Enlarged sizes make each pixel a square block, so pixel art keeps its look at 100%. | 확대한 크기는 화소 하나하나가 네모난 블록이 되어, 100%로 보아도 픽셀 그림 모양 그대로입니다. | 拡大したサイズでは 1 画素ずつ四角いブロックになり、100% で見てもピクセルアートの見た目のままです。 | 放大后的尺寸会让每个像素成为方块，像素画在 100% 下看也保持原样。
+export-pixel-blocks | Enlarged sizes make each pixel a square block, so pixel art keeps its look at 100%. | 확대한 크기는 픽셀 하나하나가 네모난 블록이 되어, 100%로 보아도 픽셀 그림 모양 그대로입니다. | 拡大したサイズでは 1 画素ずつ四角いブロックになり、100% で見てもピクセルアートの見た目のままです。 | 放大后的尺寸会让每个像素成为方块，像素画在 100% 下看也保持原样。
 export-confirm | Export | 내보내기 | 書き出し | 导出
 export-size | Size | 크기 | サイズ | 尺寸
 export-size-original | Original size | 원본 크기 | 元のサイズ | 原始尺寸
@@ -40,7 +40,7 @@ export-opaque-background | The canvas background is opaque, so there is nothing 
 export-estimate | %1 frames, about %2 MiB while encoding. | %1프레임, 인코딩 중 약 %2 MiB를 사용합니다. | %1フレーム、エンコード中に約 %2 MiB を使用します。 | %1 帧，编码时约使用 %2 MiB。 | args=frames,mebibytes
 export-over-budget | This size needs about %1 MiB while encoding, which is more than the export budget. Choose a smaller size. | 이 크기는 인코딩 중 약 %1 MiB가 필요해 내보내기 한도를 넘습니다. 더 작은 크기를 선택하세요. | このサイズはエンコード中に約 %1 MiB が必要で、書き出しの上限を超えます。より小さいサイズを選んでください。 | 此尺寸编码时约需 %1 MiB，超过导出上限。请选择更小的尺寸。 | args=mebibytes
 export-length | Plays for %1 s at %2 frames per second. | 초당 %2프레임으로 %1초 재생됩니다. | 毎秒 %2 フレームで %1 秒再生されます。 | 以每秒 %2 帧播放 %1 秒。 | args=seconds,fps
-export-gif-edges | GIF has no partial transparency: pixels less than half opaque are left out and soft edges become hard. WebP keeps them. | GIF는 반투명을 담지 못해, 절반보다 투명한 화소는 빠지고 부드러운 가장자리는 딱딱해집니다. WebP는 그대로 둡니다. | GIF は半透明を保てないため、半分より透明な画素は抜け、柔らかい縁は硬くなります。WebP はそのまま保ちます。 | GIF 无法保留半透明：透明度超过一半的像素会被去掉，柔和的边缘会变硬。WebP 会保留它们。
+export-gif-edges | GIF has no partial transparency: pixels less than half opaque are left out and soft edges become hard. WebP keeps them. | GIF는 반투명을 담지 못해, 절반보다 투명한 픽셀은 빠지고 부드러운 가장자리는 딱딱해집니다. WebP는 그대로 둡니다. | GIF は半透明を保てないため、半分より透明な画素は抜け、柔らかい縁は硬くなります。WebP はそのまま保ちます。 | GIF 无法保留半透明：透明度超过一半的像素会被去掉，柔和的边缘会变硬。WebP 会保留它们。
 export-cancel | Cancel | 취소 | キャンセル | 取消
 export-canceled | Export canceled | 내보내기를 취소했습니다 | 書き出しをキャンセルしました | 已取消导出
 export-done | Exported %1 | %1 내보냄 | %1 を書き出しました | 已导出 %1 | args=path
@@ -72,11 +72,12 @@ recovery-discard | Discard | 버리기 | 破棄 | 丢弃
 recovery-later | Later | 나중에 | 後で | 稍后
 recovery-done | Recovered unsaved work. | 저장하지 않은 작업을 복구했습니다. | 未保存の作業を復元しました。 | 已恢复未保存的工作。
 recovery-failed | Recovery failed | 복구 실패 | 復元に失敗しました | 恢复失败
+recovery-name | %1-recovered | %1 (복구됨) | %1（復元） | %1（已恢复） | args=name
 
 # Opening a 2.2.13 project
 legacy-imported | Imported %1 as a new, unsaved document. | %1을(를) 저장되지 않은 새 문서로 가져왔습니다. | %1 を未保存の新しいドキュメントとして読み込みました。 | 已将 %1 导入为未保存的新文档。 | args=name
 legacy-damaged | This is not an Ugurugu 2.2.13 project, or it is damaged. | Ugurugu 2.2.13 프로젝트가 아니거나 손상되었습니다. | Ugurugu 2.2.13 のプロジェクトではないか、破損しています。 | 这不是 Ugurugu 2.2.13 的项目，或者已损坏。
-legacy-older | This project is from before Ugurugu 2.2.13. Open it in 2.2.13 and save it, then open it here. | Ugurugu 2.2.13 이전의 프로젝트입니다. 2.2.13에서 열어 저장한 뒤 여기서 여세요. | Ugurugu 2.2.13 より前のプロジェクトです。2.2.13 で開いて保存してから、ここで開いてください。 | 此项目来自 Ugurugu 2.2.13 之前的版本。请先在 2.2.13 中打开并保存，再在这里打开。
+legacy-older | This project is from before Ugurugu 2.1.0. Open it in 2.2.13 and save it, then open it here. | Ugurugu 2.1.0 이전의 프로젝트입니다. 2.2.13에서 열어 저장한 뒤 여기서 여세요. | Ugurugu 2.1.0 より前のプロジェクトです。2.2.13 で開いて保存してから、ここで開いてください。 | 此项目来自 Ugurugu 2.1.0 之前的版本。请先在 2.2.13 中打开并保存，再在这里打开。
 legacy-newer | This project is from a version newer than Ugurugu 2.2.13. | Ugurugu 2.2.13보다 새 버전의 프로젝트입니다. | Ugurugu 2.2.13 より新しいバージョンのプロジェクトです。 | 此项目来自比 Ugurugu 2.2.13 更新的版本。
 legacy-too-much | This project holds more data than a document can. | 문서가 담을 수 있는 것보다 데이터가 많습니다. | ドキュメントに入るよりも多くのデータがあります。 | 此项目包含的数据超过文档能容纳的量。
 legacy-procedural-fill | This project has a fill that is redrawn on every frame, which cannot be shown the same way. | 프레임마다 다시 칠하는 채우기가 있어 같은 모습으로 보일 수 없습니다. | フレームごとに塗り直す塗りつぶしがあり、同じ見た目で表示できません。 | 此项目有每帧重新绘制的填充，无法以相同方式显示。
@@ -89,7 +90,7 @@ edit-redo | &Redo | 다시 실행(&R) | やり直す(&R) | 重做(&R)
 view-zoom-in | Zoom &in | 확대(&I) | 拡大(&I) | 放大(&I)
 view-zoom-out | Zoom &out | 축소(&O) | 縮小(&O) | 缩小(&O)
 view-actual-pixels | Actual &pixels | 실제 픽셀(&P) | 実ピクセル(&P) | 实际像素(&P)
-view-fit | &Fit canvas | 캔버스 맞추기(&F) | キャンバスを画面に合わせる(&F) | 适应画布(&F)
+view-fit | &Fit canvas | 캔버스 맞추기(&F) | キャンバスを画面に合わせる(&F) | 适应窗口(&F)
 view-turn-left | Rotate canvas &left | 캔버스 왼쪽 회전(&L) | キャンバスを左に回転(&L) | 向左旋转画布(&L)
 view-turn-left-tip | Rotate the canvas view 5° counterclockwise | 캔버스 보기를 반시계 방향으로 5° 회전 | キャンバス表示を反時計回りに5°回転 | 将画布视图逆时针旋转 5°
 view-turn-right | Rotate canvas &right | 캔버스 오른쪽 회전(&R) | キャンバスを右に回転(&R) | 向右旋转画布(&R)
@@ -99,7 +100,7 @@ view-turn-reset-tip | Reset the canvas view to 0° without changing zoom or mirr
 view-mirror | Flip canvas horizontally | 캔버스 좌우 반전 | キャンバスを左右反転 | 水平翻转画布
 view-mirror-tip | Temporarily flip the canvas horizontally | 캔버스를 임시로 좌우 반전 | キャンバスを一時的に左右反転 | 暂时水平翻转画布
 view-symmetry | Symmetry ruler | 대칭자 | 対称定規 | 对称尺
-view-symmetry-tip | Draw each brush and eraser stroke again, mirrored and turned around a center | 브러시와 지우개 획을 중심을 두고 뒤집고 돌려 함께 그립니다 | ブラシと消しゴムのストロークを、中心のまわりで反転・回転してもう一度描きます | 将每一笔画笔和橡皮擦笔触围绕中心镜像、旋转后再画一次
+view-symmetry-tip | Draw each brush and eraser stroke again, mirrored and turned around a center | 브러시와 지우개 선을 중심을 두고 뒤집고 돌려 함께 그립니다 | ブラシと消しゴムのストロークを、中心のまわりで反転・回転してもう一度描きます | 将每一笔画笔和橡皮擦笔触围绕中心镜像、旋转后再画一次
 canvas-rotation | Canvas rotation angle | 캔버스 회전 각도 | キャンバスの回転角度 | 画布旋转角度
 view-animate | &Animate preview | 미리보기 재생(&A) | プレビューを再生(&A) | 播放预览(&A)
 view-animation-tools | Animation tool&s | 애니메이션 도구(&S) | アニメーションツール(&S) | 动画工具(&S)
@@ -130,6 +131,7 @@ gradient-linear | Linear | 선형 | 線形 | 线性
 gradient-radial | Radial | 방사형 | 円形 | 径向
 gradient-hint | Drag on the canvas from where the gradient starts to where it ends. Shift turns the line in 15° steps; Esc cancels. With a selection, only the selection is painted. | 캔버스에서 그라데이션이 시작할 곳부터 끝날 곳까지 끕니다. Shift를 누르면 선이 15°씩 돌고, Esc는 취소합니다. 선택 영역이 있으면 그 안에만 칠합니다. | キャンバスでグラデーションの始点から終点までドラッグします。Shift で線が 15° ずつ回り、Esc でキャンセルします。選択範囲があればその中だけを塗ります。 | 在画布上从渐变起点拖到终点。按住 Shift 时线条以 15° 为单位旋转，Esc 取消。有选区时只在选区内绘制。
 edit-outline-selection | Outline selection… | 선택 영역 테두리 그리기… | 選択範囲をフチ取り… | 选区描边…
+selection-border-title | Outline selection | 선택 영역 테두리 그리기 | 選択範囲をフチ取り | 选区描边
 selection-border-tip | Draw a border using the current color and fill settings. | 현재 색과 채우기 설정으로 선택 영역을 따라 테두리를 그립니다. | 現在の色と塗りつぶし設定で選択範囲をフチ取ります。 | 使用当前颜色和填充设置为选区描边。
 selection-border-inside | Inside | 안쪽 | 内側 | 内侧
 selection-border-center | Center | 경계 중앙 | 境界線上 | 居中
@@ -139,21 +141,21 @@ edit-fill-selection | Fill selection | 선택 영역 채우기 | 選択範囲を
 edit-fill-selection-tip | Fill the selected area with the brush color | 브러시 색상으로 선택 영역 채우기 | ブラシの色で選択範囲を塗りつぶす | 用画笔颜色填充选区
 lasso-mode | Mode | 모드 | モード | 模式
 lasso-select | Select | 선택 | 選択 | 选择
-lasso-paint | Paint | 그리기 | 塗る | 涂色
+lasso-paint | Paint | 칠하기 | 塗る | 涂色
 transform-method | Transform method | 변형 방식 | 変形方式 | 变换方式
 sampling-smooth | Smooth | 부드럽게 | 滑らか | 平滑
 sampling-smooth-tip | Interpolate neighboring pixels during selection transforms | 선택 영역을 변형할 때 인접한 픽셀을 보간합니다 | 選択範囲の変形時に隣接するピクセルを補間します | 变换选区时插值相邻像素
 sampling-pixels | Pixel-based | 픽셀 단위 | ピクセル単位 | 按像素
 sampling-pixels-tip | Skip interpolation without removing existing transparency; edges may look stepped | 기존 투명도를 유지한 채 보간을 생략합니다. 가장자리가 계단처럼 보일 수 있습니다 | 既存の透明度を維持したまま補間を省略します。縁が階段状に見えることがあります | 不插值，也不改变已有的透明度；边缘可能呈阶梯状
 selection-crop | Crop canvas to selection | 선택 영역에 맞춰 캔버스 자르기 | 選択範囲でキャンバスを切り抜く | 将画布裁剪到选区
-selection-expand | Expand selection | 선택 범위 확대 | 選択範囲を拡張 | 扩大选区
-selection-shrink | Shrink selection | 선택 범위 축소 | 選択範囲を縮小 | 收缩选区
-selection-clear-outside | Clear outside selection | 선택 범위 밖 지우기 | 選択範囲外を消去 | 清除选区外部
+selection-expand | Expand selection | 선택 영역 확대 | 選択範囲を拡張 | 扩大选区
+selection-shrink | Shrink selection | 선택 영역 축소 | 選択範囲を縮小 | 收缩选区
+selection-clear-outside | Clear outside selection | 선택 영역 밖 지우기 | 選択範囲外を消去 | 清除选区外部
 selection-cut-paste | Cut and paste to a new layer | 잘라내어 새 레이어에 붙여넣기 | 切り取って新規レイヤーに貼り付け | 剪切并粘贴到新图层
 selection-copy-paste | Copy and paste to a new layer | 복사하여 새 레이어에 붙여넣기 | コピーして新規レイヤーに貼り付け | 复制并粘贴到新图层
-selection-tone | New dot tone layer | 새 망점 레이어 | 新規網点レイヤー | 新建网点图层
-selection-settings | Selection launcher settings and more actions | 선택 범위 런처 설정 및 추가 작업 | 選択範囲ランチャーの設定とその他の操作 | 选区启动器设置和更多操作
-selection-width | Expand or shrink by | 선택 범위 확대·축소 폭 | 拡張・縮小幅 | 扩大或收缩宽度
+selection-tone | New dot tone layer | 새 망점 레이어 | 新規網点レイヤー | 新建点阵网点图层
+selection-settings | Selection launcher settings and more actions | 선택 영역 런처 설정 및 추가 작업 | 選択範囲ランチャーの設定とその他の操作 | 选区启动器设置和更多操作
+selection-width | Expand or shrink by | 선택 영역 확대·축소 폭 | 拡張・縮小幅 | 扩大或收缩宽度
 transform-selection | Move, scale or rotate | 이동·크기 조절·회전 | 移動・拡大縮小・回転 | 移动、缩放或旋转
 transform-empty | There is no drawing on this layer to transform. | 이 레이어에 변형할 그림이 없습니다. | このレイヤーに変形する絵がありません。 | 此图层上没有可变换的内容。
 flip-horizontal | Flip selection horizontally | 선택 영역 좌우 반전 | 選択範囲を左右反転 | 水平翻转选区
@@ -187,7 +189,7 @@ fill-tolerance | Tolerance | 허용 범위 | 許容範囲 | 容差
 fill-antialias | Antialias fill edge | 채우기 가장자리 안티앨리어싱 | 塗りつぶし境界をアンチエイリアス | 填充边缘抗锯齿
 fill-gap | Close gaps | 틈 닫기 | 隙間閉じ | 闭合间隙
 fill-gap-tip | Do not pass through breaks in the lines up to this wide. 0 passes through every break. | 선이 이만큼까지 끊긴 곳으로는 새어 나가지 않습니다. 0이면 끊긴 곳을 모두 지나갑니다. | 線がこの幅まで途切れた所からは漏れません。0 ではすべての途切れを通ります。 | 线条断开不超过此宽度时不会漏出。设为 0 时会穿过所有断口。
-fill-no-reference | Set a visible paint layer as a reference layer first. | 먼저 표시된 페인트 레이어를 참조 레이어로 설정하세요. | 先に表示中のペイントレイヤーを参照レイヤーに設定してください。 | 请先将一个可见的绘画图层设为参照图层。
+fill-no-reference | Set a visible paint layer as a reference layer first. | 표시된 페인트 레이어를 먼저 참조 레이어로 설정하세요. | 先に表示中のペイントレイヤーを参照レイヤーに設定してください。 | 请先将一个可见的绘画图层设为参照图层。
 wand-nothing | Click an empty area surrounded by lines to select it. | 선으로 둘러싸인 빈 영역을 클릭하면 선택됩니다. | 線で囲まれた空白部分をクリックすると選択できます。 | 点击被线条围住的空白区域即可选择。
 fill-outside | Click inside the selected area to fill it. | 선택 영역 안을 클릭해 채우세요. | 選択範囲の内側をクリックすると塗りつぶします。 | 点击选区内部即可填充。
 fill-nothing | No fillable area was found. | 채울 수 있는 영역을 찾지 못했습니다. | 塗りつぶせる領域が見つかりませんでした。 | 没有找到可填充的区域。
@@ -203,7 +205,7 @@ brush-delete | Delete brush | 브러시 삭제 | ブラシを削除 | 删除画�
 brush-delete-confirm | Delete it for good | 정말 삭제 | 削除する | 确认删除
 brush-mine-empty | Make one with Edit > Register as brush tip. | 편집 > 브러시 팁으로 등록에서 만들 수 있습니다. | 編集 > ブラシ先端として登録 で作ります。 | 用“编辑 > 注册为笔尖”来创建。
 ink-pen | Ink Pen | 잉크 펜 | インクペン | 墨水笔
-g-pen | G-Pen | G펜 | Gペン | G 笔
+g-pen | G-Pen | G펜 | Gペン | G笔
 round-pen | Round Pen | 둥근 펜 | 丸ペン | 圆笔
 monoline | Monoline | 모노라인 | モノライン | 单线笔
 bold-ink | Bold Ink | 굵은 잉크 | 太インク | 粗墨水
@@ -218,12 +220,12 @@ pixel-spray | Pixel Spray | 픽셀 스프레이 | ピクセルスプレー | 像
 rough-spray | Rough Spray | 거친 스프레이 | ラフスプレー | 粗糙喷雾
 dust-spray | Dust Spray | 먼지 스프레이 | ダストスプレー | 尘点喷雾
 droplet-spray | Droplet Spray | 물방울 스프레이 | しずくスプレー | 水滴喷雾
-wobble-spray | Wobble Spray | 우글 스프레이 | ウォブルスプレー | 抖动喷雾
+wobble-spray | Wobble Spray | 우글 스프레이 | ゆらぎスプレー | 抖动喷雾
 pixel-pencil | Pixel Pencil | 픽셀 연필 | ピクセル鉛筆 | 像素铅笔
 round-pixel-pencil | Round Pixel Pencil | 둥근 픽셀 연필 | 丸ピクセル鉛筆 | 圆形像素铅笔
 hard-eraser | Hard | 딱딱함 | ハード | 硬
 soft-eraser | Soft | 부드러움 | ソフト | 柔和
-kneaded-eraser | Kneaded | 반죽 | 練り消し | 可塑橡皮
+kneaded-eraser | Kneaded | 떡지우개 | 練り消し | 可塑橡皮
 pixel-eraser | Pixel | 픽셀 | ピクセル | 像素
 round-pixel-eraser | Round Pixel | 둥근 픽셀 | 丸ピクセル | 圆形像素
 tools-rail | Tools | 도구 | ツール | 工具
@@ -277,9 +279,9 @@ stabilization-tip | Higher values smooth more shake but trail the pointer. Set t
 stabilization-speed | Adjust by speed | 속도에 따라 조절 | 速度による調整 | 根据速度调整
 stabilization-speed-tip | Reduce stabilization on fast strokes to limit lag. Applies to all brushes and erasers. | 빠르게 그을 때 보정을 줄여 펜을 더 빨리 따라갑니다. 모든 브러시와 지우개에 적용합니다. | 速いストロークでは補正を弱めて遅れを抑えます。すべてのブラシと消しゴムに適用されます。 | 快速绘制时降低防抖强度以减少延迟。适用于所有画笔和橡皮擦。
 stabilization-name | Stroke stabilization | 손떨림 보정 | 手ぶれ補正 | 笔触防抖
-stroke-fade | Fade | 페이드 | フェード | 渐隐
-stroke-fade-name | Stroke fade length | 획 페이드 길이 | ストロークのフェードの長さ | 笔触渐隐长度
-stroke-fade-tip | The stroke narrows over this length from where it starts, and ends there. 0 turns it off. | 획이 시작점부터 이 길이에 걸쳐 가늘어지다가 거기서 끝납니다. 0이면 꺼집니다. | ストロークは始点からこの長さをかけて細くなり、そこで終わります。0でオフになります。 | 笔触从起点开始在此长度内逐渐变细，并在此结束。设为 0 即关闭。
+stroke-fade | Fade | 페이드 | フェード | 渐细
+stroke-fade-name | Stroke fade length | 선 페이드 길이 | ストロークのフェードの長さ | 笔触渐细长度
+stroke-fade-tip | The stroke narrows over this length from where it starts, and ends there. 0 turns it off. | 선이 시작점부터 이 길이에 걸쳐 가늘어지다가 거기서 끝납니다. 0이면 꺼집니다. | ストロークは始点からこの長さをかけて細くなり、そこで終わります。0でオフになります。 | 笔触从起点开始在此长度内逐渐变细，并在此结束。设为 0 即关闭。
 antialiasing | Anti-aliasing | 안티앨리어싱 | アンチエイリアス | 抗锯齿
 antialiasing-name | Anti-aliasing | 안티앨리어싱 | アンチエイリアス | 抗锯齿
 antialiasing-tip | Smooth stroke edges | 선 가장자리를 부드럽게 | 線の縁を滑らかにします | 让笔触边缘平滑
@@ -305,15 +307,15 @@ wobble-whole | Whole drawing | 전체 그림 | 全体 | 整个画作
 wobble-layer | Active layer | 활성 레이어 | 編集中のレイヤー | 当前图层
 wobble-follow | Follow drawing settings | 전체 그림 설정 따르기 | 全体の設定に従う | 跟随画作设置
 wobble-follow-tip | Remove this layer's override and use the whole drawing settings. | 이 레이어의 개별 설정을 제거하고 전체 그림 설정을 사용합니다. | このレイヤーの個別設定を解除し、全体の設定を使用します。 | 取消此图层的单独设置，使用整个画作的设置。
-wobble | Wobble | 우글거림 | ウォブル | 抖动
+wobble | Wobble | 우글거림 | ゆらぎ | 抖动
 wobble-scope | Wobble applies to | 우글거림 적용 대상 | ゆらぎの適用先 | 抖动应用于
-wobble-preview | Wobble preview | 우글거림 미리보기 | ウォブルプレビュー | 抖动预览
-wobble-preview-tip | Live preview of the wobble strength | 현재 우글거림 강도를 실시간으로 보여줍니다 | 現在のウォブルの強さをリアルタイムで表示します | 实时预览抖动强度
+wobble-preview | Wobble preview | 우글거림 미리보기 | ゆらぎプレビュー | 抖动预览
+wobble-preview-tip | Live preview of the wobble strength | 현재 우글거림 강도를 실시간으로 보여줍니다 | 現在のゆらぎの強さをリアルタイムで表示します | 实时预览抖动强度
 motion-style | Line motion | 선 움직임 | 線の動き | 线条动态
 motion-classic | Classic | 클래식 | クラシック | 经典
 motion-smooth | Smooth | 부드럽게 | 滑らか | 平滑
 motion-stepped | Stepped | 단계별 | ステップ | 阶梯
-motion-poses | Line shapes | 선 모양 수 | 線の形の数 | 线形数量
+motion-poses | Line shapes | 선 모양 수 | 線の形の数 | 线条形态数
 motion-poses-tip | How many shapes the line takes in one loop. With 12 frames and 4 shapes, Classic holds each shape for 3 frames. Set it to 1 to keep the line still. | 한 번 반복할 때 쓸 선 모양의 개수입니다. 클래식에서 12프레임에 4로 맞추면 3프레임마다 모양이 바뀝니다. 1로 맞추면 선이 멈춥니다. | 1周で使う線の形の数です。クラシックで12フレームに対して4にすると、3フレームごとに形が変わります。1にすると線が止まります。 | 每轮循环使用的线条形状数量。经典模式下，12 帧设为 4 时，每 3 帧换一次形状。设为 1 时线条静止。
 motion-detail | Bend density | 굴곡 촘촘함 | うねりの密度 | 弯曲密度
 motion-detail-tip | Lower values make long, gentle curves. Higher values put small bends closer together. | 낮추면 선이 길고 완만하게 휘고, 높이면 작은 굴곡이 촘촘해집니다. | 下げると大きく緩やかに曲がり、上げると細かく波打ちます。 | 调低时线条弯曲平缓，调高时小弯曲更密集。
@@ -321,9 +323,9 @@ motion-linked | Move together | 함께 흔들기 | 一緒に揺らす | 一起�
 motion-linked-tip | Raise this to make nearby lines move together. Lower it to let each stroke move independently. | 높이면 주변 선들이 함께 흔들리고, 낮추면 각자 따로 움직입니다. | 上げると近くの線が一緒に揺れ、下げると別々に動きます。 | 调高时相邻的线条一起抖动，调低时各自移动。
 motion-randomness | Roughness | 선 거칠기 | 線の粗さ | 线条粗糙度
 motion-randomness-tip | Raise this to make the line more jagged. Lower it for a smoother line. | 높이면 선이 들쭉날쭉해지고, 낮추면 매끈해집니다. | 上げると線がギザギザになり、下げると滑らかになります。 | 调高时线条更参差，调低时更平滑。
-motion-broken | Broken line | 끊어진 선 | 途切れ線 | 断线
-motion-break-amount | Break amount | 빈 부분 비율 | 途切れ量 | 断开量
-motion-break-range | Break range | 조각 길이 | 途切れ範囲 | 断开范围
+motion-broken | Broken line | 끊어진 선 | 途切れ線 | 断续线条
+motion-break-amount | Break amount | 빈 부분 비율 | 途切れ量 | 断口比例
+motion-break-range | Break range | 조각 길이 | 途切れ範囲 | 断口长度
 
 # Colour
 color-dock | Color | 색상 | 色 | 颜色
@@ -350,7 +352,7 @@ layer-add-group | Add group containing the selected layer | 선택한 레이어�
 layer-ungroup | Ungroup the selected group | 선택한 그룹 해제 | 選択したグループを解除 | 取消所选组的编组
 layer-add-filter | Add filter layer | 필터 레이어 추가 | フィルターレイヤーを追加 | 添加滤镜图层
 layer-add-gradient-map | Add gradient map layer | 그라데이션 맵 레이어 추가 | グラデーションマップレイヤーを追加 | 添加渐变映射图层
-layer-add-screentone | Add screentone layer | 스크린톤 레이어 추가 | スクリーントーンレイヤーを追加 | 添加网点图层
+layer-add-screentone | Add screentone layer | 스크린톤 레이어 추가 | スクリーントーンレイヤーを追加 | 添加网屏滤镜图层
 filter-gradient | Gradient | 그라데이션 | グラデーション | 渐变
 filter-stop | Stop %1 | 정지점 %1 | ストップ %1 | 色标 %1 | args=number
 filter-stop-color | Stop color | 정지점 색 | ストップの色 | 色标颜色
@@ -364,7 +366,7 @@ filter-banding-overall | Across the gradient | 그라데이션 전체 | グラ�
 filter-banding-segment | Between each pair of stops | 정지점 사이마다 | ストップの間ごと | 每对色标之间
 filter-levels | Levels | 단계 수 | 階調数 | 色阶数
 filter-steps | Steps between stops | 정지점 사이 단계 | ストップ間の段階 | 色标间步数
-filter-dither | Dither | 디더 | ディザ | 抖动
+filter-dither | Dither | 디더 | ディザ | 仿色
 gradient-preset | Preset | 프리셋 | プリセット | 预设
 gradient-preset-custom | Custom | 사용자 지정 | カスタム | 自定义
 gradient-preset-save | Save as preset | 프리셋으로 저장 | プリセットとして保存 | 存为预设
@@ -376,7 +378,7 @@ gradient-preset-green-screen | Four greens | 녹색 4단계 | 緑の4階調 | �
 gradient-preset-sepia | Sepia | 세피아 | セピア | 棕褐色
 gradient-preset-sunset | Sunset | 노을 | 夕焼け | 晚霞
 gradient-preset-neon | Neon | 네온 | ネオン | 霓虹
-gradient-preset-heat | Heat | 열 | 熱 | 热度
+gradient-preset-heat | Heat | 열화상 | ヒートマップ | 热力图
 dither-none | None | 없음 | なし | 无
 dither-checker | Checker | 체커 | チェッカー | 棋盘格
 dither-lines | Horizontal lines | 가로줄 | 横線 | 横线
@@ -401,9 +403,9 @@ layer-copy-name | %1 copy | %1 사본 | %1のコピー | %1 副本 | args=name
 layer-name | Layer %1 | 레이어 %1 | レイヤー %1 | 图层 %1 | args=number
 group-name | Group %1 | 그룹 %1 | グループ %1 | 组 %1 | args=number
 animation-folder-name | Animation %1 | 애니메이션 %1 | アニメーション %1 | 动画 %1 | args=number
-cel-name | Cel %1 | 셀 %1 | セル %1 | 单元格 %1 | args=number
+cel-name | Cel %1 | 셀 %1 | セル %1 | 赛璐珞 %1 | args=number
 gradient-map-name | Gradient map %1 | 그라데이션 맵 %1 | グラデーションマップ %1 | 渐变映射 %1 | args=number
-screentone-name | Screentone %1 | 스크린톤 %1 | スクリーントーン %1 | 网点 %1 | args=number
+screentone-name | Screentone %1 | 스크린톤 %1 | スクリーントーン %1 | 网屏 %1 | args=number
 layer-merge | Merge with layer below | 아래 레이어와 병합 | 下のレイヤーと結合 | 向下合并
 layer-delete | Delete layer | 레이어 삭제 | レイヤーを削除 | 删除图层
 layer-lock-unlock | Lock or unlock layer | 레이어 잠금 또는 풀기 | レイヤーのロック・解除 | 锁定或解锁图层
@@ -414,12 +416,12 @@ color-swap | Swap current and previous color | 현재 색상과 이전 색상 �
 color-transparent | Transparent color | 투명색 | 透明色 | 透明色
 color-transparent-tip | Draw with the transparent color: the brush and the shape tool erase in their own shapes. Choosing a color ends it. | 투명색으로 그립니다. 브러시와 도형 도구가 제 모양대로 지웁니다. 색상을 고르면 끝납니다. | 透明色で描きます。ブラシと図形ツールがそれぞれの形で消します。色を選ぶと終わります。 | 用透明色绘制：画笔和形状工具按各自的形状擦除。选择颜色后结束。
 pattern-button | Pattern: %1 | 패턴: %1 | パターン: %1 | 图案：%1 | args=name
-pattern-tip | The pen and fills paint only the pattern's pixels, which stay put on the canvas. The eraser and shapes ignore it. | 펜과 채우기는 캔버스에 고정된 패턴의 화소만 칠합니다. 지우개와 도형에는 적용되지 않습니다. | ペンと塗りつぶしは、キャンバスに固定されたパターンの画素だけを塗ります。消しゴムと図形には適用されません。 | 画笔和填充只绘制固定在画布上的图案像素。橡皮擦和形状不受影响。
+pattern-tip | The brush and fills paint only the pattern's pixels, which stay put on the canvas. The eraser and shapes ignore it. | 브러시와 채우기는 캔버스에 고정된 패턴의 픽셀만 칠합니다. 지우개와 도형에는 적용되지 않습니다. | ブラシと塗りつぶしは、キャンバスに固定されたパターンのピクセルだけを塗ります。消しゴムと図形には適用されません。 | 画笔和填充只绘制固定在画布上的图案像素。橡皮擦和形状不受影响。
 pattern-none | Solid | 단색 | 単色 | 纯色
 pattern-other | Custom | 사용자 지정 | カスタム | 自定义
 pattern-dither-12 | 12% dots | 12% 점 | 12% の点 | 12% 点
 pattern-dither-25 | 25% dots | 25% 점 | 25% の点 | 25% 点
-pattern-checker-50 | Checker | 체크 | 市松模様 | 棋盘格
+pattern-checker-50 | Checker | 체커 | 市松模様 | 棋盘格
 pattern-dither-75 | 75% dots | 75% 점 | 75% の点 | 75% 点
 pattern-dither-87 | 87% dots | 87% 점 | 87% の点 | 87% 点
 pattern-horizontal-2 | Horizontal lines | 가로줄 | 横線 | 横线
@@ -438,10 +440,10 @@ layer-down | Move layer down | 레이어 아래로 이동 | レイヤーを下�
 layer-move | Move layer | 레이어 이동 | レイヤーの移動 | 移动图层
 merge-select-paint | Select a paint layer to merge | 병합할 페인트 레이어를 선택하세요 | 結合するペイントレイヤーを選択してください | 请选择要合并的绘画图层
 merge-no-paint-below | No paint layer is directly below | 바로 아래에 페인트 레이어가 없습니다 | 直下にペイントレイヤーがありません | 正下方没有绘画图层
-merge-properties | Both layers must use matching safe properties, and no clipping layer may rest on this one | 두 레이어가 동일한 안전 속성을 사용해야 하며, 이 레이어 위에 클리핑 레이어가 없어야 합니다 | 両方のレイヤーで一致する安全なプロパティが必要で、このレイヤーの上にクリッピングレイヤーがあってはいけません | 两个图层的安全属性必须一致，并且此图层上方不能有剪贴图层
+merge-properties | Both layers must have Normal blend mode, no clipping or outline, and matching visibility and reference settings, with no layer clipped to this one | 두 레이어 모두 합성 모드가 일반이고 클리핑과 외곽선이 꺼져 있어야 하며 표시·참조 설정이 같고 이 레이어에 클리핑된 레이어가 없어야 합니다 | 両方のレイヤーが通常ブレンドでクリッピングと輪郭線がオフ、表示と参照の設定が一致し、このレイヤーにクリッピングされたレイヤーがない必要があります | 两个图层都必须为正常混合模式、未开启剪贴和描边、可见性与参照设置一致，且上方没有剪贴到此图层的图层
 merge-canvas-change | This layer resizes the canvas or erased merged artwork, so merging would change the picture | 이 레이어는 캔버스 크기를 바꾸거나 합쳐진 그림을 지운 적이 있어 병합하면 그림이 달라집니다 | このレイヤーはキャンバスサイズを変更するか、結合済みの絵を消したことがあるため、結合すると絵が変わります | 此图层改变过画布大小或擦除过已合并的图像，合并会改变画面
 merge-epoch | The layers use incompatible canvas histories | 레이어의 캔버스 기록이 서로 호환되지 않습니다 | レイヤーのキャンバス履歴に互換性がありません | 这些图层的画布历史不兼容
-merge-animated | Layers that move from frame to frame, and cels of an animation folder, are not merged | 프레임마다 움직이는 레이어와 애니메이션 폴더의 셀은 병합하지 않습니다 | フレームごとに動くレイヤーとアニメーションフォルダーのセルは結合しません | 不合并逐帧移动的图层和动画文件夹中的单元格
+merge-animated | Layers that move from frame to frame, and cels of an animation folder, are not merged | 프레임마다 움직이는 레이어와 애니메이션 폴더의 셀은 병합하지 않습니다 | フレームごとに動くレイヤーとアニメーションフォルダーのセルは結合しません | 不合并逐帧移动的图层和动画文件夹中的赛璐珞
 merge-limit | The merged layer would exceed the stroke limit | 병합한 레이어가 선 개수 한도를 초과합니다 | 結合後のレイヤーがストローク数の上限を超えます | 合并后的图层会超过笔触数量上限
 blend-mode | Blend mode | 합성 모드 | ブレンドモード | 混合模式
 blend-mode-name | Layer blend mode | 레이어 합성 모드 | レイヤーのブレンドモード | 图层混合模式
@@ -457,7 +459,7 @@ group-none | No group | 그룹 없음 | グループなし | 无组
 clip | Clip to layer below | 아래 레이어에 클리핑 | 下のレイヤーでクリッピング | 剪贴到下方图层
 clip-tip | Limit this layer to the opacity of the base layer below it | 이 레이어를 아래 기준 레이어의 불투명 영역 안에 표시합니다 | このレイヤーを下の基準レイヤーの不透明領域内に表示します | 仅在下方基础图层的不透明区域内显示此图层
 reference | Reference layer | 참조 레이어 | 参照レイヤー | 参照图层
-reference-tip | Use this layer when a selection tool references marked layers | 표시한 레이어를 참조하는 선택 도구에서 이 레이어 사용 | マークしたレイヤーを参照する選択ツールでこのレイヤーを使用 | 当选择工具参照标记的图层时使用此图层
+reference-tip | Use this layer when selection and paint bucket tools reference marked layers | 표시한 레이어를 참조하는 선택 도구와 페인트 통에서 이 레이어 사용 | マークしたレイヤーを参照する選択ツールや塗りつぶしでこのレイヤーを使用 | 当选择工具和油漆桶参照标记的图层时使用此图层
 alpha-lock | Lock transparent pixels | 투명 픽셀 잠금 | 透明ピクセルをロック | 锁定透明像素
 alpha-lock-tip | Recolor existing marks without changing their opacity. Unlock to erase, delete or move selected pixels. | 그린 부분의 투명도를 유지하면서 색만 바꿉니다. 지우거나 선택한 부분을 삭제·이동하려면 잠금을 풀어 주세요. | 描いた部分の透明度を保って色だけを変えます。消しゴムを使うときや選択範囲を削除・移動するときはロックを解除してください。 | 只改变已绘制部分的颜色，保持透明度不变。擦除、删除或移动选区前请先解锁。
 layer-lock | Lock layer | 레이어 잠금 | レイヤーをロック | 锁定图层
@@ -473,7 +475,7 @@ layer-locked | Layer is locked | 레이어가 잠겨 있습니다 | レイヤー
 layer-locked-by-group | Locked by the group holding it | 이 레이어가 속한 그룹이 잠겨 있습니다 | このレイヤーが入っているグループがロックされています | 此图层所在的组已锁定
 layer-wobbles | Layer wobbles | 레이어가 우글거립니다 | レイヤーはゆらいでいます | 图层会抖动
 layer-select-drawn-tip | Ctrl+click to select what the layer shows. Shift adds to the selection, Alt takes away from it. | Ctrl+클릭하면 레이어에 그려진 부분을 선택합니다. Shift는 선택 영역에 더하고 Alt는 뺍니다. | Ctrl+クリックでレイヤーに描かれた部分を選択します。Shift で選択範囲に追加し、Alt で除きます。 | 按住 Ctrl 单击可选择图层上绘制的部分。Shift 添加到选区，Alt 从选区中减去。
-layer-select-drawn-group | Only what a paint layer shows can be selected this way, not a group. | 이 방법으로는 그룹이 아니라 페인트 레이어에 그려진 부분만 선택할 수 있습니다. | この方法で選択できるのは、グループではなくペイントレイヤーに描かれた部分だけです。 | 此方式只能选择绘画图层上绘制的部分，不能选择组。
+layer-select-drawn-group | Only what a paint layer shows can be selected this way, not a group or filter layer. | 이 방법으로는 그룹이나 필터 레이어가 아니라 페인트 레이어에 그려진 부분만 선택할 수 있습니다. | この方法で選択できるのは、グループやフィルターレイヤーではなくペイントレイヤーに描かれた部分だけです。 | 此方式只能选择绘画图层上绘制的部分，不能选择组或滤镜图层。
 layer-still | Layer holds still | 레이어가 멈춰 있습니다 | レイヤーは静止しています | 图层保持静止
 group-fold | Fold group | 그룹 접기 | グループを折りたたむ | 折叠组
 group-unfold | Unfold group | 그룹 펼치기 | グループを展開 | 展开组
@@ -486,8 +488,8 @@ frame-count | Animation frames | 애니메이션 프레임 수 | アニメーシ
 fps | FPS | FPS | FPS | FPS
 fps-tip | Playback speed (frames per second) | 재생 속도 (초당 프레임 수) | 再生速度（毎秒フレーム数） | 播放速度（每秒帧数）
 fps-name | Playback speed | 재생 속도 | 再生速度 | 播放速度
-bar-hide | Hide | 접기 | 折りたたむ | 隐藏
-bar-hide-tip | Hide animation bar | 애니메이션 바 접기 | アニメーションバーを折りたたむ | 隐藏动画栏
+bar-hide | Hide | 숨기기 | 隠す | 隐藏
+bar-hide-tip | Hide animation bar | 애니메이션 바 숨기기 | アニメーションバーを隠す | 隐藏动画栏
 scrubber | Frame scrubber | 프레임 스크러버 | フレームスクラバー | 帧滑块
 scrubber-frame | Frame %1 of %2 | 총 %2개 중 %1번째 프레임 | 全%2フレーム中%1フレーム目 | 第 %1 帧，共 %2 帧 | args=frame,count
 
@@ -569,7 +571,7 @@ text-filled | Fill the letters | 글자 채우기 | 文字を塗りつぶす | �
 text-place | Place text | 텍스트 배치 | テキストを配置 | 放置文字
 text-cancel | Cancel | 취소 | キャンセル | 取消
 text-hint | Click to place text and drag to move it. Applying turns the letters into outlines. You can no longer edit the wording. | 클릭해 문자를 놓고 끌어 옮기세요. 적용하면 글자가 윤곽선으로 바뀌어 문구를 다시 편집할 수 없습니다. | クリックして文字を置き、ドラッグで移動します。適用すると文字が輪郭になり、文章を編集できなくなります。 | 点击放置文字并拖动定位。应用后文字将转为轮廓，无法再编辑文本。
-text-type-hint | Type in the Text panel to see it here. | 텍스트 패널에 입력하면 여기에 표시됩니다. | テキストパネルに入力すると、ここに表示されます。 | 在文字面板中输入后会显示在这里。
+text-type-hint | Type in Tool settings to see it here. | 도구 설정에 입력하면 여기에 표시됩니다. | ツール設定に入力すると、ここに表示されます。 | 在工具设置中输入后会显示在这里。
 text-drag-hint | Drag to move · Enter applies · Esc cancels | 드래그로 이동 · Enter 적용 · Esc 취소 | ドラッグで移動 · Enter で適用 · Esc でキャンセル | 拖动以移动 · Enter 应用 · Esc 取消
 text-empty | Type some text to place it. | 배치할 텍스트를 먼저 입력하세요. | 配置するテキストを先に入力してください。 | 请先输入要放置的文字。
 
@@ -631,7 +633,7 @@ settings-theme-system | Same as system | 시스템 설정과 같게 | システ�
 settings-theme-color | Theme color | 테마 색상 | テーマカラー | 主题色
 settings-restart | Restart Ugurugu to apply language changes. | 언어 변경 사항을 적용하려면 Ugurugu를 다시 시작하세요. | 言語の変更を適用するには Ugurugu を再起動してください。 | 重新启动 Ugurugu 以应用语言更改。
 settings-drawing | Drawing | 그리기 | 描画 | 绘图
-settings-wobble-animation | Wobble animation | 우글거림 애니메이션 | ウォブルアニメーション | 抖动动画
+settings-wobble-animation | Wobble animation | 우글거림 애니메이션 | ゆらぎアニメーション | 抖动动画
 settings-wobble-animation-tip | When off, the canvas holds still, and the preview and animated GIF and WebP export are off too. | 끄면 캔버스가 움직이지 않고, 미리보기 재생과 움직이는 GIF·WebP 내보내기도 꺼집니다. | オフにするとキャンバスは動かず、プレビューの再生とアニメーションGIF・WebPの書き出しも使えなくなります。 | 关闭后画布保持静止，预览播放和动画 GIF、WebP 导出也会停用。
 settings-pixel-grid | Pixel grid | 픽셀 격자 | ピクセルグリッド | 像素网格
 settings-pixel-grid-tip | Shows each pixel's edges from 800% up. | 800% 이상으로 확대하면 픽셀 경계를 보입니다. | 800%以上に拡大するとピクセルの境界を表示します。 | 放大到 800% 以上时显示每个像素的边界。
@@ -665,7 +667,7 @@ shortcut-zoom | Zoom canvas while held | 누른 채 화면 확대·축소 | 押�
 settings-shortcuts | Shortcuts | 단축키 | ショートカット | 快捷键
 settings-shortcuts-hint | Click a shortcut field, then press the new key combination. | 단축키 입력란을 클릭한 다음 새 키 조합을 누르세요. | ショートカット欄をクリックして、新しいキーの組み合わせを押してください。 | 点击快捷键栏，然后按下新的组合键。
 settings-shortcut-taken | This shortcut is already assigned to %1. | 이 단축키는 이미 %1에 할당되어 있습니다. | このショートカットはすでに %1 に割り当てられています。 | 此快捷键已分配给 %1。 | args=action
-settings-shortcut-press | Press a key… (Esc cancels) | 키를 누르세요… (Esc: 취소) | キーを押してください…(Esc: 取り消し) | 请按键…（Esc 取消）
+settings-shortcut-press | Press a key… (Esc cancels) | 키를 누르세요… (Esc: 취소) | キーを押す… (Escでキャンセル) | 请按键…（Esc 取消）
 settings-shortcut-none | None | 없음 | なし | 无
 settings-shortcut-clear | Clear shortcut | 단축키 지우기 | ショートカットを消去 | 清除快捷键
 settings-shortcut-set | Default shortcuts | 기본 단축키 | 基本のショートカット | 默认快捷键
@@ -685,27 +687,33 @@ help-check-updates | Check for &updates… | 업데이트 확인(&U)… | アッ
 help-about | &About Ugurugu | Ugurugu 정보(&A) | Uguruguについて(&A) | 关于 Ugurugu(&A)
 help-contents | Ugurugu &Help | Ugurugu 도움말(&H) | Ugurugu ヘルプ(&H) | Ugurugu 帮助(&H)
 help-title | Ugurugu Help | Ugurugu 도움말 | Ugurugu ヘルプ | Ugurugu 帮助
-help-keysets | With Like Clip Studio Paint, P selects the brush. Use the play button or assign a key. Hold H to pan. Your custom keys take priority. | 클립 스튜디오 페인트 방식에서는 P가 브러시입니다. 재생 버튼을 누르거나 키를 지정하세요. H를 누른 채 끌면 화면을 옮깁니다. 직접 지정한 키가 우선합니다. | CLIP STUDIO PAINT風では P はブラシです。再生ボタンを使うかキーを割り当てます。H を押しながらドラッグすると画面が移動します。個別の設定が優先されます。 | 使用 Clip Studio Paint 风格时，P 选择画笔。请使用播放按钮或指定快捷键。按住 H 拖动可平移。自定义按键优先。
+help-keysets | With Like Clip Studio Paint, P selects the brush. Use the play button or assign a key. Hold H and drag to pan. Your custom keys take priority. | 클립 스튜디오 페인트 방식에서는 P가 브러시입니다. 재생 버튼을 누르거나 키를 지정하세요. H를 누른 채 끌면 화면을 옮깁니다. 직접 지정한 키가 우선합니다. | CLIP STUDIO PAINT風では P はブラシです。再生ボタンを使うかキーを割り当てます。H を押しながらドラッグすると画面が移動します。個別の設定が優先されます。 | 使用 Clip Studio Paint 风格时，P 选择画笔。请使用播放按钮或指定快捷键。按住 H 拖动可平移。自定义按键优先。
 help-search | Search topics and shortcuts | 본문과 단축키 검색 | 本文とショートカットを検索 | 搜索正文和快捷键
+help-search-clear | Clear search | 검색어 지우기 | 検索をクリア | 清除搜索
 help-empty | No matches. Try a shorter word. | 검색 결과가 없습니다. 더 짧은 단어로 검색해 보세요. | 一致する項目がありません。短い単語で検索してください。 | 没有匹配项，请尝试更短的关键词。
 help-prev | Previous | 이전 | 前へ | 上一节
 help-next | Next | 다음 | 次へ | 下一节
 help-draw | Brushes and shapes | 브러시와 도형 | ブラシと図形 | 画笔和形状
-help-brush | Adjust stabilization in Tool settings. To make a brush, draw on a transparent paint layer, turn off Pixel mode and choose Edit → Register as brush tip. | 도구 설정에서 손떨림 보정을 조절하세요. 투명한 페인트 레이어에 모양을 그리고 픽셀 모드를 끈 뒤 편집 → 브러시 팁으로 등록을 선택하면 내 브러시로 쓸 수 있습니다. | ツール設定で手ブレ補正を調整します。透明なペイントレイヤーに絵を描き、ピクセルモードを切って編集 → ブラシ先端として登録を選びます。 | 在工具设置中调整防抖。在透明绘画图层上绘制形状，关闭像素模式，再选择编辑 → 注册为笔刷笔尖。
-help-shapes | Drag to draw a shape. For a closed shape choose an outline, a fill or both. Use the eyedropper to reuse a colour. | 도형을 고르고 끌어 그립니다. 닫힌 도형은 외곽선과 채우기를 따로 또는 함께 쓸 수 있습니다. 그림의 색을 다시 쓰려면 스포이드로 찍으세요. | ドラッグして図形を描きます。閉じた図形には輪郭、塗り、または両方を選べます。色を再利用するにはスポイトで拾います。 | 拖动绘制形状。闭合形状可选择描边、填充或两者。用吸管拾取已有颜色。
+help-brush | Adjust stabilization and Adjust by speed in Tool settings. To make a brush, draw on a transparent paint layer, turn off Pixel mode and choose Edit → Register as brush tip. | 도구 설정에서 손떨림 보정과 속도에 따라 조절을 설정하세요. 투명한 페인트 레이어에 모양을 그리고 픽셀 모드를 끈 뒤 편집 → 브러시 팁으로 등록을 선택하면 내 브러시로 쓸 수 있습니다. | ツール設定で手ぶれ補正と速度による調整を設定します。透明なペイントレイヤーに絵を描き、ピクセルモードを切って編集 → ブラシ先端として登録を選びます。 | 在工具设置中调整防抖和根据速度调整。在透明绘画图层上绘制形状，关闭像素模式，再选择编辑 → 注册为笔尖。
+help-shapes | Drag to draw a shape. For a closed shape choose an outline, a fill or both. Use the eyedropper to reuse a color. | 도형을 고르고 끌어 그립니다. 닫힌 도형은 외곽선과 채우기를 따로 또는 함께 쓸 수 있습니다. 그림의 색을 다시 쓰려면 스포이드로 찍으세요. | ドラッグして図形を描きます。閉じた図形には輪郭、塗り、または両方を選べます。色を再利用するにはスポイトで拾います。 | 拖动绘制形状。闭合形状可选择轮廓、填充或两者。用吸管拾取已有颜色。
+help-symmetry | Use the Symmetry ruler tool to draw mirrored or radial strokes around a center. Adjust the line count, angle and mirror setting in Tool settings. | 대칭자 도구로 중심을 기준으로 대칭이나 방사형 선을 그릴 수 있습니다. 도구 설정에서 선 수, 각도, 선대칭 여부를 조절하세요. | 対称定規ツールを使うと、中心のまわりに反転・放射状の線を描けます。ツール設定で線の数、角度、線対称を調整できます。 | 使用对称尺工具可以围绕中心绘制镜像或放射状线条。在工具设置中调整线数、角度和镜像开关。
 help-selection | Selection and fill | 선택과 채우기 | 選択と塗りつぶし | 选区和填充
-help-fill | Mark the line art as a reference. On the colour layer set the bucket to read reference layers. If paint leaks, undo and increase Close gaps a little. | 선화 레이어를 참조로 표시하고 밑색 레이어에서 페인트통의 참조를 참조 레이어로 바꾸세요. 색이 새면 실행 취소 후 틈 닫기를 조금 올려 보세요. | 線画を参照レイヤーに指定し、色のレイヤーでバケツの参照先を参照レイヤーにします。色が漏れたら取り消して隙間閉じを少し強くします。 | 将线稿设为参考图层，在上色图层将油漆桶的参考范围设为参考图层。若颜色溢出，撤销后稍微增大闭合间隙的值。
-help-select | Transform moves, scales or rotates the selected area. With no selection it targets the current paint layer. Apply to finish or press Esc to cancel. | 변형으로 선택한 부분을 옮기거나 크기를 바꾸고 회전하세요. 선택이 없으면 현재 그리기 레이어의 그림 전체가 대상입니다. 적용으로 끝내거나 Esc로 취소합니다. | 選択範囲を移動・拡大縮小・回転できます。選択範囲がないときは現在の描画レイヤー全体を変形します。適用で確定、Esc で取り消します。 | 可移动、缩放或旋转选区。没有选区时变换当前绘画图层的全部内容。选择应用以确认，按 Esc 取消。
+help-fill | Mark the line art as a reference. On the color layer set the bucket to read reference layers. If paint leaks, undo and increase Close gaps a little. | 선화 레이어를 참조로 표시하고 밑색 레이어에서 페인트 통의 참조를 참조 레이어로 바꾸세요. 색이 새면 실행 취소 후 틈 닫기를 조금 올려 보세요. | 線画を参照レイヤーに指定し、色のレイヤーで塗りつぶしの参照先を参照レイヤーにします。色が漏れたら元に戻して隙間閉じを少し強くします。 | 将线稿设为参照图层，在上色图层将油漆桶的参照范围设为参照图层。若颜色溢出，撤销后稍微增大闭合间隙的值。
+help-moving-fills | Moving fill areas follow the lines around them when the drawing wobbles, instead of staying fixed in place. | 그림이 우글거릴 때 채우기 영역도 제자리에 멈추지 않고 주변 선을 따라 함께 움직입니다. | 絵がゆらぐとき、塗りつぶした領域も固定されず周りの線に合わせて一緒に動きます。 | 画面抖动时，填充区域不会固定不动，而是会随周围线条一起自然移动。
+help-select | Transform moves, scales or rotates the selected area. With no selection it targets the current paint layer. Apply to finish or press Esc to cancel. | 변형으로 선택한 부분을 옮기거나 크기를 바꾸고 회전하세요. 선택이 없으면 현재 페인트 레이어의 그림 전체가 대상입니다. 적용으로 끝내거나 Esc로 취소합니다. | 選択範囲を移動・拡大縮小・回転できます。選択範囲がないときは現在の描画レイヤー全体を変形します。適用で確定、Esc で取り消します。 | 可移动、缩放或旋转选区。没有选区时变换当前绘画图层的全部内容。选择应用以确认，按 Esc 取消。
+help-selection-launcher | While a selection is active, the floating launcher below it gives quick access to deselect, invert, expand, shrink, fill, outline, transform and tone actions. | 선택 영역이 있으면 아래에 뜨는 런처에서 선택 해제, 반전, 확대·축소, 채우기, 테두리 그리기, 변형, 망점 레이어 만들기를 바로 실행할 수 있습니다. | 選択範囲があると下にランチャーが表示され、選択解除、反転、拡張・縮小、塗りつぶし、フチ取り、変形、網点レイヤー作成をすぐに行えます。 | 存在选区时，下方的浮动启动器可快速执行取消选择、反选、扩大或收缩、填充、描边、变换和新建点阵网点图层等操作。
+help-selection-border | Choose Edit → Outline selection to stroke the inside, center or outside edge of the selection with the current color. | 편집 → 선택 영역 테두리 그리기로 현재 색상을 사용해 선택 영역의 안쪽, 경계 중앙, 바깥쪽을 따라 테두리를 그릴 수 있습니다. | 編集 → 選択範囲をフチ取り で、現在の色を使って選択範囲の内側・境界線上・外側に線を引けます。 | 选择“编辑 → 选区描边”，可用当前颜色沿选区的内侧、居中或外侧边缘描边。
 help-stack | Layers and clipping | 레이어와 클리핑 | レイヤーとクリッピング | 图层和剪贴
-help-multi | Ctrl (⌘ on Mac) + click a thumbnail to select its painted area, or a name to toggle a layer. Shift+click a name to select a range. | Ctrl(macOS는 ⌘)을 누르고 썸네일을 클릭하면 그려진 부분을 선택합니다. 이름을 클릭하면 레이어를 선택 목록에 넣거나 뺍니다. Shift+클릭은 연속된 레이어를 선택합니다. | Ctrl（Mac は⌘）を押しながらサムネイルを押すと描画部分を選択し、名前を押すとレイヤーの選択を切り替えます。Shift+クリックで範囲を選択します。 | 按住 Ctrl（Mac 上为 ⌘）点击缩略图可选中绘制区域，点击名称可切换图层选择。按住 Shift 点击可连续选择。
-help-clip | Add a layer above the base colour and turn on clipping to shade inside the base. A locked group locks its children too. | 밑색 위에 새 레이어를 만들고 클리핑을 켜면 밑색 안쪽에만 그림자를 넣을 수 있습니다. 그룹을 잠그면 안쪽 레이어도 잠깁니다. | 下塗りの上に新規レイヤーを置き、クリッピングを有効にして下塗りの内側に影を描きます。グループのロックは中のレイヤーにも適用されます。 | 在底色上方新建图层并启用剪贴，即可在底色范围内画阴影。锁定组也会锁定其中的图层。
+help-multi | Ctrl (⌘ on Mac) + click a thumbnail to select its painted area, or a name to toggle a layer. Shift+click a name to select a range. | Ctrl(macOS는 ⌘)을 누르고 썸네일을 클릭하면 그려진 부분을 선택하고, 이름을 클릭하면 레이어를 선택 목록에 넣거나 뺍니다. Shift+클릭은 연속된 레이어를 선택합니다. | Ctrl（Mac は⌘）を押しながらサムネイルを押すと描画部分を選択し、名前を押すとレイヤーの選択を切り替えます。Shift+クリックで範囲を選択します。 | 按住 Ctrl（Mac 上为 ⌘）点击缩略图可选中绘制区域，点击名称可切换图层选择。按住 Shift 点击可连续选择。
+help-alpha-lock | Turn on Lock transparent pixels in Layers to recolor existing strokes and fills on that layer while keeping transparent pixels untouched. | 레이어 패널에서 투명 픽셀 잠금을 켜면 투명한 부분은 건드리지 않고 이미 그린 선과 채우기의 색만 바꿀 수 있습니다. | レイヤーパネルで「透明ピクセルをロック」をオンにすると、透明な部分を変えずに描いた線や塗りの色だけを塗り替えられます。 | 在图层面板中开启“锁定透明像素”，可以在不改变透明区域的前提下重新为已有的笔触和填充上色。
+help-clip | Add a layer above the base color and turn on clipping to shade inside the base. A locked group locks its children too. | 밑색 위에 새 레이어를 만들고 클리핑을 켜면 밑색 안쪽에만 그림자를 넣을 수 있습니다. 그룹을 잠그면 안쪽 레이어도 잠깁니다. | 下塗りの上に新規レイヤーを置き、クリッピングを有効にして下塗りの内側に影を描きます。グループのロックは中のレイヤーにも適用されます。 | 在底色上方新建图层并启用剪贴，即可在底色范围内画阴影。锁定组也会锁定其中的图层。
 help-wobble | Wobble by layer | 레이어별 우글거림 | レイヤーごとのゆらぎ | 分层抖动
 help-flower | Draw a pot and a flower on separate layers. Turn off wobble on the pot’s row and play. Only the flower shakes. Turning the pot back on restores the whole drawing’s settings. | 화분과 꽃을 다른 레이어에 그립니다. 화분 레이어 행의 우글거림을 끄고 재생하면 꽃만 흔들립니다. 다시 켜면 화분은 전체 그림 설정을 따릅니다. | 鉢と花を別々のレイヤーに描きます。鉢の行でゆらぎを切って再生すると花だけが揺れます。再び有効にすると鉢は絵全体の設定に戻ります。 | 在不同图层上画花盆和花。关闭花盆图层的抖动再播放，只有花会动。重新开启后花盆会跟随整幅画的设置。
-help-style | In Wobble, select the active paint layer. Reduce Line shapes to slow the changes. Classic and Stepped hold each shape. Smooth blends the shapes. Increase Bend density for more closely spaced bends. | 우글거림에서 활성 레이어를 고르세요. 선 모양 수를 줄이면 선이 천천히 바뀝니다. 클래식과 단계별은 같은 모양을 유지하다 바뀌고, 부드럽게는 모양을 자연스럽게 이어 줍니다. 굴곡 촘촘함을 높이면 작은 굴곡이 더 자주 생깁니다. | ゆらぎで編集中のレイヤーを選びます。線の形の数を減らすと変化が遅くなります。クラシックとステップは各形を保ち、滑らかは形の間をつなぎます。うねりの密度を上げると細かく波打ちます。 | 在抖动面板选择当前图层。减少线形数量可使变化变慢。经典和阶梯模式会保持每个形状，平滑模式会在形状间过渡。提高弯曲密度可使小弯曲更密集。
+help-style | In Wobble, select the active paint layer. Reduce Line shapes to slow the changes. Classic and Stepped hold each shape. Smooth blends the shapes. Increase Bend density for more closely spaced bends. | 우글거림에서 활성 레이어를 고르세요. 선 모양 수를 줄이면 선이 천천히 바뀝니다. 클래식과 단계별은 같은 모양을 유지하다 바뀌고, 부드럽게는 모양을 자연스럽게 이어 줍니다. 굴곡 촘촘함을 높이면 작은 굴곡이 더 자주 생깁니다. | ゆらぎで編集中のレイヤーを選びます。線の形の数を減らすと変化が遅くなります。クラシックとステップは各形を保ち、滑らかは形の間をつなぎます。うねりの密度を上げると細かく波打ちます。 | 在抖动面板选择当前图层。减少线条形态数可使变化变慢。经典和阶梯模式会保持每个形状，平滑模式会在形状间过渡。提高弯曲密度可使小弯曲更密集。
 help-move | Moving and keyframes | 이동과 키프레임 | 移動とキーフレーム | 移动和关键帧
-help-move-box | With Auto-select, click a painted pixel to select its layer without setting a key. Drag inside the box to move, a handle to scale or outside to rotate. Unlock all selected layers first. | 자동 선택을 켜고 그림을 클릭하면 키를 만들지 않고 레이어를 고릅니다. 상자 안을 끌면 이동하고 손잡이는 크기, 바깥은 회전을 바꿉니다. 선택한 레이어의 잠금을 먼저 푸세요. | 自動選択で絵をクリックするとキーを作らずレイヤーを選べます。枠内で移動、ハンドルで拡縮、枠外で回転します。先に選んだレイヤーのロックを解除します。 | 自动选择时点击图画只选图层，不会添加关键帧。拖动框内可移动，拖动手柄可缩放，拖动框外可旋转。请先解锁所选图层。
+help-move-box | With Auto-select layer, click a painted pixel to select its layer without setting a key. Drag inside the box to move, a handle to scale or outside to rotate. Unlock all selected layers first. | 레이어 자동 선택을 켜고 그림을 클릭하면 키를 만들지 않고 레이어를 고릅니다. 상자 안을 끌면 이동하고 손잡이는 크기, 바깥은 회전을 바꿉니다. 선택한 레이어의 잠금을 먼저 푸세요. | レイヤー自動選択で絵をクリックするとキーを作らずレイヤーを選べます。枠内で移動、ハンドルで拡縮、枠外で回転します。先に選んだレイヤーのロックを解除します。 | 自动选择图层时点击图画只选图层，不会添加关键帧。拖动框内可移动，拖动手柄可缩放，拖动框外可旋转。请先解锁所选图层。
 help-effects | Gradients and filters | 그라데이션과 필터 | グラデーションとフィルター | 渐变和滤镜
-help-filter | Drag the Gradient tool to paint the selection. Add a gradient map above a drawing to recolour it by lightness, or a screentone for dots. Filters affect layers below in the same group. | 그라데이션 도구를 끌면 선택 안에 직접 칠합니다. 그림 위에 그라데이션 맵을 추가하면 밝기별로 색이 바뀌고 스크린톤을 추가하면 망점을 넣을 수 있습니다. 필터는 같은 그룹의 아래 레이어에 적용됩니다. | グラデーションをドラッグすると選択範囲に描画します。絵の上にグラデーションマップを加えると明度で色が変わり、スクリーントーンなら網点を付けられます。同じグループの下のレイヤーに作用します。 | 拖动渐变工具直接在选区内绘制。在图画上方添加渐变映射可按亮度重新着色，添加网点可生成点阵。滤镜作用于同组下方图层。
+help-filter | Drag the Gradient tool to paint across the canvas or inside a selection. Add a gradient map above a drawing to recolor it by lightness, or a screentone for dots. Filters affect layers below in the same group. | 그라데이션 도구를 끌면 캔버스 전체나 선택 영역 안에 직접 칠합니다. 그림 위에 그라데이션 맵을 추가하면 밝기별로 색이 바뀌고 스크린톤을 추가하면 망점을 넣을 수 있습니다. 필터는 같은 그룹의 아래 레이어에 적용됩니다. | グラデーションをドラッグするとキャンバス全体や選択範囲内に描画します。絵の上にグラデーションマップを加えると明度で色が変わり、スクリーントーンなら網点を付けられます。同じグループの下のレイヤーに作用します。 | 拖动渐变工具可在整个画布或选区内直接绘制。在图画上方添加渐变映射可按亮度重新着色，添加网屏滤镜图层可生成网点。滤镜作用于同组下方图层。
 help-media | Text and images | 문자와 이미지 | 文字と画像 | 文字和图像
 help-insert | Insert image adds only the first frame of a GIF or WebP. Large images may be scaled down to fit the canvas. | 이미지 삽입은 GIF·WebP의 첫 프레임만 가져옵니다. 큰 이미지는 캔버스에 맞춰 줄어들 수 있습니다. | 画像の挿入では GIF・WebP の最初のフレームだけを読み込みます。大きな画像はキャンバスに合わせて縮小されることがあります。 | 插入图像仅导入 GIF 或 WebP 的第一帧。大图可能会缩小以适应画布。
 help-output | Export and transparency | 내보내기와 투명도 | 書き出しと透明度 | 导出和透明度
@@ -714,9 +722,9 @@ help-disabled | To enable playback and GIF or WebP export, turn on Wobble animat
 help-recover | If recovery data is found at startup, recover the project and save it. Save manually if automatic recovery fails. | 시작할 때 복구 자료가 발견되면 복구한 뒤 저장하세요. 자동 복구 저장이 실패하면 직접 저장하세요. | 起動時に復元データが見つかったら復元して保存します。自動復元用の保存に失敗したら手動で保存してください。 | 启动时如发现恢复数据，请恢复并保存项目。自动恢复保存失败时请手动保存。
 help-start | Getting started | 시작하기 | はじめに | 入门
 help-start-draw | Draw with the brush, choose a motion in Wobble and play. Save the project before exporting. | 브러시로 선을 그리고 우글거림에서 움직임을 골라 재생하세요. 내보내기 전에 프로젝트를 저장하세요. | ブラシで線を描き、ゆらぎで動きを選んで再生します。書き出す前にプロジェクトを保存しましょう。 | 用画笔画线，在抖动面板选择运动并播放。导出前请保存项目。
-help-start-line | With the brush or the eraser, Shift+click draws a straight line from where the last stroke ended. | 브러시나 지우개로 Shift+클릭하면 마지막 획이 끝난 곳부터 직선을 긋습니다. | ブラシや消しゴムで Shift+クリックすると、最後のストロークの終わりから直線を引きます。 | 使用画笔或橡皮擦时，按 Shift+点击会从上一笔的终点画一条直线。
-help-start-size | Ctrl+Alt+drag or Alt+right-drag on the canvas to resize the brush, eraser or shape outline. | 캔버스에서 Ctrl+Alt를 누르고 끌거나 Alt를 누르고 오른쪽 버튼으로 끌면 브러시, 지우개, 도형 외곽선의 굵기가 바뀝니다. | キャンバスで Ctrl+Alt+ドラッグまたは Alt+右ドラッグすると、ブラシ、消しゴム、図形の線の太さが変わります。 | 在画布上按 Ctrl+Alt 拖动或按 Alt 用右键拖动，可调整画笔、橡皮擦或图形轮廓的粗细。
-help-start-fade | Fade in the brush settings narrows each stroke from where it starts until it ends, for hair or long tapered shapes. | 브러시 설정의 페이드는 획을 시작점부터 끝날 때까지 가늘게 줄입니다. 머리카락이나 길게 가늘어지는 모양에 씁니다. | ブラシ設定のフェードは、ストロークを始点から終わりまで細くしていきます。髪の毛や細長く先細る形に使えます。 | 画笔设置中的“渐隐”会让每一笔从起点开始逐渐变细直到结束，适合画头发或细长的尖形。
+help-start-line | With the brush or the eraser, Shift+click draws a straight line from where the last stroke ended. | 브러시나 지우개로 Shift+클릭하면 마지막 선이 끝난 곳부터 직선을 긋습니다. | ブラシや消しゴムで Shift+クリックすると、最後のストロークの終わりから直線を引きます。 | 使用画笔或橡皮擦时，按 Shift+点击会从上一笔的终点画一条直线。
+help-start-size | Ctrl+Alt+drag (Control+Option+drag on Mac) or Alt+right-drag on the canvas to resize the brush, eraser or shape outline. | 캔버스에서 Ctrl+Alt(macOS는 Control+Option)를 누르고 끌거나 Alt를 누르고 오른쪽 버튼으로 끌면 브러시, 지우개, 도형 외곽선의 굵기가 바뀝니다. | キャンバスで Ctrl+Alt+ドラッグ（Mac は Control+Option+ドラッグ）または Alt+右ドラッグすると、ブラシ、消しゴム、図形の線の太さが変わります。 | 在画布上按 Ctrl+Alt 拖动（Mac 上为 Control+Option 拖动）或按 Alt 用右键拖动，可调整画笔、橡皮擦或图形轮廓的粗细。
+help-start-fade | Fade in the brush settings narrows each stroke from where it starts until it ends, for hair or long tapered shapes. | 브러시 설정의 페이드는 선을 시작점부터 끝날 때까지 가늘게 줄입니다. 머리카락이나 길게 가늘어지는 모양에 씁니다. | ブラシ設定のフェードは、ストロークを始点から終わりまで細くしていきます。髪の毛や細長く先細る形に使えます。 | 画笔设置中的“渐细”会让每一笔从起点开始逐渐变细直到结束，适合画头发或细长的尖形。
 help-start-outline | Outline under a paint layer's properties draws a line around everything the layer shows. | 페인트 레이어 속성의 외곽선은 레이어에 보이는 모든 것의 둘레에 선을 그립니다. | ペイントレイヤーのプロパティの輪郭線は、レイヤーに見えているものすべての周りに線を描きます。 | 绘画图层属性中的描边会在图层显示的所有内容周围绘制线条。
 help-start-pixel | For pixel art, turn on Pixel mode in the Edit menu, or when making a new project. | 픽셀 그림을 그리려면 편집 메뉴에서, 또는 새 프로젝트를 만들 때 픽셀 모드를 켜세요. | ピクセルアートを描くときは、編集メニューで、または新しい作業を作るときにピクセルモードをオンにします。 | 要画像素画，请在编辑菜单中或新建项目时打开像素模式。
 help-start-export | Stop playback to see the original lines at the current frame. PNG and JPEG keep that shape. GIF and animated WebP include wobble. | 재생을 멈추면 현재 프레임에서 선이 그린 그대로 보입니다. PNG·JPEG는 이 모양으로 저장되고, GIF·애니메이션 WebP에는 우글거림이 들어갑니다. | 再生を止めると、現在のフレームで線が描いたときの形に戻ります。PNG・JPEG はその形で保存され、GIF・アニメーション WebP にはゆらぎが入ります。 | 停止播放后，当前帧的线条会恢复绘制时的形状。PNG 和 JPEG 保留原形，GIF 和动态 WebP 保留抖动。
@@ -726,7 +734,7 @@ help-files-tabs | Each project opens in a tab above the canvas, and a project op
 help-files-import | Projects saved as .ugu by Ugurugu 2.1.0 or later open as new projects and are saved as .ugurugu. The .ugu file is not changed. | Ugurugu 2.1.0 이후에 저장한 .ugu 파일은 새 프로젝트로 열리고 .ugurugu로 저장됩니다. 원래 .ugu 파일은 바뀌지 않습니다. | Ugurugu 2.1.0 以降で保存した .ugu ファイルは新しい作業として開き、.ugurugu に保存されます。元の .ugu ファイルは変更されません。 | Ugurugu 2.1.0 及以后版本保存的 .ugu 项目会作为新项目打开，并保存为 .ugurugu。原 .ugu 文件不会改变。
 help-files-older | Older .ugu files and .wagle, .wobble and .wawa files open in Ugurugu 2.2.13. Save older .ugu files there again to open them here. | 그보다 오래된 .ugu와 .wagle·.wobble·.wawa 파일은 Ugurugu 2.2.13에서 열 수 있습니다. 오래된 .ugu는 2.2.13에서 다시 저장하면 여기서 열립니다. | それより古い .ugu と .wagle・.wobble・.wawa ファイルは Ugurugu 2.2.13 で開けます。古い .ugu は 2.2.13 で保存し直すとここで開けます。 | 更早的 .ugu 文件以及 .wagle、.wobble、.wawa 文件可在 Ugurugu 2.2.13 中打开。在那里重新保存较旧的 .ugu 文件后即可在这里打开。
 help-install | Installing and updates | 설치와 업데이트 | インストールとアップデート | 安装与更新
-help-install-beside | Ugurugu 3 installs as its own app beside Ugurugu 2, with its own settings and recovery files. Both can stay installed. | Ugurugu 3은 Ugurugu 2와 별개의 앱으로 설치되고 설정과 복구 파일도 따로 씁니다. 둘 다 설치해 두어도 됩니다. | Ugurugu 3 は Ugurugu 2 とは別のアプリとしてインストールされ、設定と復旧ファイルも別です。両方をインストールしたままにできます。 | Ugurugu 3 作为独立应用安装在 Ugurugu 2 旁边，设置和恢复文件也各自独立。两者可以同时保留。
+help-install-beside | Ugurugu 3 installs as its own app beside Ugurugu 2, with its own settings and recovery files. Both can stay installed. | Ugurugu 3은 Ugurugu 2와 별개의 앱으로 설치되고 설정과 복구 파일도 따로 씁니다. 둘 다 설치해 두어도 됩니다. | Ugurugu 3 は Ugurugu 2 とは別のアプリとしてインストールされ、設定と復元ファイルも別です。両方をインストールしたままにできます。 | Ugurugu 3 作为独立应用安装在 Ugurugu 2 旁边，设置和恢复文件也各自独立。两者可以同时保留。
 help-install-smartscreen | The installer is not code-signed, so Windows may say it does not recognize it. Choose More info and then Run anyway, and download the installer only from the project's GitHub Releases page. | 설치 파일에 코드 서명이 없어 Windows가 인식할 수 없는 앱이라고 알릴 수 있습니다. 추가 정보를 누른 뒤 실행을 누르세요. 설치 파일은 프로젝트의 GitHub Releases 페이지에서만 받으세요. | インストーラーにはコード署名がないため、Windows が認識できないアプリと表示することがあります。「詳細情報」から「実行」を選んでください。インストーラーはプロジェクトの GitHub Releases ページからのみ入手してください。 | 安装程序没有代码签名，Windows 可能会提示无法识别。请选择“更多信息”，再选择“仍要运行”，并且只从项目的 GitHub Releases 页面下载安装程序。
 help-install-updates | Ugurugu checks for updates every time it starts and every six hours while it stays open; turn this off in Settings > General. Help > Check for updates… checks now. An update installs once the window closes, after asking to save your changes. | Ugurugu는 시작할 때마다, 켜 둔 동안에는 6시간마다 업데이트를 확인합니다. 설정 > 일반에서 끌 수 있고, 도움말 > 업데이트 확인…으로 바로 확인할 수 있습니다. 업데이트는 저장할지 물은 뒤 창이 닫히면 설치됩니다. | Ugurugu は起動するたびに、また起動中は6時間ごとにアップデートを確認します。設定 > 一般でオフにでき、ヘルプ > アップデートを確認… ですぐに確認できます。アップデートは変更を保存するか確認した後、ウィンドウを閉じるとインストールされます。 | Ugurugu 每次启动时都会检查更新，保持打开时每六小时检查一次；可在“设置 > 常规”中关闭。“帮助 > 检查更新…”会立即检查。更新会在询问是否保存更改后、窗口关闭时安装。
 help-problems | Reporting a problem | 문제 알리기 | 問題の報告 | 报告问题
@@ -738,7 +746,7 @@ update-ask | Download and install it now? | 지금 다운로드하고 설치할�
 update-install | Update | 업데이트 | アップデート | 更新
 update-downloading | Downloading update… | 업데이트 다운로드 중… | アップデートをダウンロード中… | 正在下载更新…
 update-latest-title | You're up to date | 최신 버전입니다 | 最新の状態です | 已是最新
-update-latest | Ugurugu %1 is the latest version. | Ugurugu %1이 최신 버전입니다. | Ugurugu %1 は最新バージョンです。 | Ugurugu %1 是最新版本。 | args=version
+update-latest | Ugurugu %1 is the latest version. | Ugurugu %1 버전이 최신 버전입니다. | Ugurugu %1 は最新バージョンです。 | Ugurugu %1 是最新版本。 | args=version
 update-failed | Update failed | 업데이트 실패 | アップデートに失敗しました | 更新失败
 update-check-failed | Could not check for updates. | 업데이트를 확인할 수 없습니다. | アップデートを確認できませんでした。 | 无法检查更新。
 update-download-failed | Could not download the update. | 업데이트를 다운로드할 수 없습니다. | アップデートをダウンロードできませんでした。 | 无法下载更新。
@@ -823,19 +831,19 @@ onion-before | Frames before | 앞 프레임 | 前のフレーム | 之前的帧
 onion-after | Frames after | 뒤 프레임 | 後のフレーム | 之后的帧
 onion-opacity | Opacity | 불투명도 | 不透明度 | 不透明度
 animation-folder-make | Make animation &folder | 애니메이션 폴더 만들기(&F) | アニメーションフォルダーを作成(&F) | 创建动画文件夹(&F)
-cel-new | New &cel | 새 셀(&C) | 新規セル(&C) | 新建单元格(&C)
+cel-new | New &cel | 새 셀(&C) | 新規セル(&C) | 新建赛璐珞(&C)
 cel-empty | Nothing (empty frame) | 비우기(빈 프레임) | なし（空のフレーム） | 无（空帧）
 pose-failed | The layer could not be moved on this frame. | 이 프레임에서 레이어를 옮기지 못했습니다. | このフレームでレイヤーを移動できませんでした。 | 无法在此帧移动图层。
-draw-out-of-reach | This is too far from where the layer's own pixels can go, as on a layer made much smaller. Move or enlarge the layer to draw here. | 레이어의 원래 화소가 닿을 수 있는 범위를 너무 멀리 벗어났습니다. 레이어를 크게 줄였을 때 생깁니다. 여기에 그리려면 레이어를 옮기거나 키우세요. | レイヤー本来のピクセルが届く範囲から離れすぎています。レイヤーを大きく縮小したときに起こります。ここに描くには、レイヤーを移動するか拡大してください。 | 这里超出了图层自身像素所能到达的范围，常见于图层被大幅缩小时。要在这里绘制，请移动或放大图层。
+draw-out-of-reach | This is too far from where the layer's own pixels can go, as on a layer made much smaller. Move or enlarge the layer to draw here. | 레이어의 원래 픽셀이 닿을 수 있는 범위를 너무 멀리 벗어났습니다. 레이어를 크게 줄였을 때 생깁니다. 여기에 그리려면 레이어를 옮기거나 키우세요. | レイヤー本来のピクセルが届く範囲から離れすぎています。レイヤーを大きく縮小したときに起こります。ここに描くには、レイヤーを移動するか拡大してください。 | 这里超出了图层自身像素所能到达的范围，常见于图层被大幅缩小时。要在这里绘制，请移动或放大图层。
 draw-outside-selection | The selection is outside this layer as it is on this frame. | 선택 영역이 이 프레임에서 이 레이어 밖에 있습니다. | 選択範囲がこのフレームでのこのレイヤーの外にあります。 | 选区在此帧中位于此图层之外。
 timeline-keys-name | Keys of %1: %2 | %1의 키: %2개 | %1のキー：%2個 | %1 的关键帧：%2 个 | args=layer,count
 timeline-no-key | Right-click a key to change it. | 키를 오른쪽 클릭해 바꾸세요. | キーを右クリックして変更します。 | 右键点击关键帧可更改它。
-timeline-cels-name | Cels of %1, %2 on this frame | %1의 셀, 이 프레임은 %2 | %1のセル、このフレームは%2 | %1 的单元格，此帧为 %2 | args=folder,cel
-help-animate | Moving drawings | 움직이게 하기 | 動かす | 让画动起来
+timeline-cels-name | Cels of %1, %2 on this frame | %1의 셀, 이 프레임은 %2 | %1のセル、このフレームは%2 | %1 的赛璐珞，此帧为 %2 | args=folder,cel
+help-animate | Frame-by-frame animation | 프레임별 애니메이션 | フレームアニメーション | 逐帧动画
 help-animate-tools | Keys, animation folders and the onion skin are off at first: turn them on with Animation → Animation tools. A drawing that has them shows them by itself. | 키, 애니메이션 폴더, 어니언 스킨은 처음에 꺼져 있습니다. 애니메이션 → 애니메이션 도구로 켜세요. 이미 그것을 쓴 그림에서는 저절로 보입니다. | キー、アニメーションフォルダー、オニオンスキンは最初はオフです。アニメーション → アニメーションツールでオンにしてください。それらを使った絵では自動で表示されます。 | 关键帧、动画文件夹和洋葱皮默认关闭：请在“动画 → 动画工具”中打开。使用了它们的画作会自动显示它们。
 help-animate-keys | To move a drawing back and forth, choose Move layer and drag the layer on frame 1, go to a later frame and drag it again: each drag keys that frame, and the frames between follow, looping back to the first key. | 그림을 오가게 하려면 레이어 이동을 고르고 1프레임에서 레이어를 끈 뒤, 뒤의 프레임으로 가서 다시 끄세요. 끌 때마다 그 프레임에 키가 생기고 사이 프레임은 따라 움직이며 끝에서 첫 키로 돌아옵니다. | 絵を行き来させるには、レイヤー移動を選んで1フレーム目でレイヤーをドラッグし、後のフレームに移ってもう一度ドラッグします。ドラッグするたびにそのフレームにキーができ、間のフレームはそれに沿って動き、最後は最初のキーに戻ります。 | 要让画来回移动，请选择“移动图层”，在第 1 帧拖动图层，再转到后面的帧再次拖动：每次拖动都会在该帧添加关键帧，中间的帧随之变化，最后回到第一个关键帧。
-help-animate-cels | To draw each frame anew, make an animation folder from the layer (Animation menu). Drawing on a frame without a cel adds one; the timeline under the animation bar shows which cel each frame shows. | 프레임마다 새로 그리려면 레이어로 애니메이션 폴더를 만드세요(애니메이션 메뉴). 셀이 없는 프레임에 그리면 셀이 생기고, 애니메이션 바 아래 타임라인에 프레임마다 보이는 셀이 나옵니다. | フレームごとに描き直すには、レイヤーからアニメーションフォルダーを作ります（アニメーションメニュー）。セルのないフレームに描くとセルができ、アニメーションバーの下のタイムラインに各フレームのセルが表示されます。 | 要逐帧重画，请从图层创建动画文件夹（动画菜单）。在没有单元格的帧上绘画会添加单元格；动画栏下方的时间轴会显示每一帧显示的单元格。
-help-animate-onion | Onion skin shows the frames before and after faintly, red before and blue after, to draw the next pose against. | 어니언 스킨은 앞뒤 프레임을 흐리게, 앞은 붉게 뒤는 푸르게 보여 줍니다. 다음 동작을 그릴 때 참고하세요. | オニオンスキンは前後のフレームを薄く、前を赤く後ろを青く表示します。次のポーズを描くときの目安にします。 | 洋葱皮 会淡淡地显示前后的帧，之前为红色，之后为蓝色，方便对照着画下一个姿态。
+help-animate-cels | To draw each frame anew, make an animation folder from the layer (Animation menu). Drawing on a frame without a cel adds one; the timeline under the animation bar shows which cel each frame shows. | 프레임마다 새로 그리려면 레이어로 애니메이션 폴더를 만드세요(애니메이션 메뉴). 셀이 없는 프레임에 그리면 셀이 생기고, 애니메이션 바 아래 타임라인에 프레임마다 보이는 셀이 나옵니다. | フレームごとに描き直すには、レイヤーからアニメーションフォルダーを作ります（アニメーションメニュー）。セルのないフレームに描くとセルができ、アニメーションバーの下のタイムラインに各フレームのセルが表示されます。 | 要逐帧重画，请从图层创建动画文件夹（动画菜单）。在没有赛璐珞的帧上绘画会添加赛璐珞；动画栏下方的时间轴会显示每一帧显示的赛璐珞。
+help-animate-onion | Onion skin shows the frames before and after faintly, red before and blue after, to draw the next pose against. | 어니언 스킨은 앞뒤 프레임을 흐리게, 앞은 붉게 뒤는 푸르게 보여 줍니다. 다음 동작을 그릴 때 참고하세요. | オニオンスキンは前後のフレームを薄く、前を赤く後ろを青く表示します。次のポーズを描くときの目安にします。 | 洋葱皮会淡淡地显示前后的帧，之前为红色，之后为蓝色，方便对照着画下一个姿态。
 layer-keyed | Moved by keys | 키로 움직임 | キーで動く | 由关键帧移动
 layer-animation-folder | Animation folder | 애니메이션 폴더 | アニメーションフォルダー | 动画文件夹
 

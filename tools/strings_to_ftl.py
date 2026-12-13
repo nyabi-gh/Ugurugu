@@ -27,7 +27,10 @@ OUT = os.path.join(ROOT, "apps", "ugurugu", "i18n")
 def plain(text, args, access=False):
     text = re.sub(r"\(&(\w)\)", r"(\1)" if access else "", text).replace("&&", "\0").replace("&", "").replace("\0", "&")
     for index, name in enumerate(args, 1):
-        text = text.replace(f"%{index}", "\x01" + name + "\x02")
+        token = f"%{index}"
+        if token not in text:
+            raise ValueError(f"missing argument {token} ({name}) in {text!r}")
+        text = text.replace(token, "\x01" + name + "\x02")
     if "%" in re.sub(r"%%", "", text) and re.search(r"%\d", text):
         raise ValueError(f"unnamed Qt argument in {text!r}")
     return text
