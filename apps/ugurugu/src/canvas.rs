@@ -1410,6 +1410,16 @@ impl Canvas {
                 self.sample_count += 1;
                 self.begin_pose_drag(sample.position, kind);
             }
+            CanvasInput::Begin(Gesture::Draw, _, sample)
+                if self.command_modifier && self.modifiers == (false, false) =>
+            {
+                self.sample_count += 1;
+                if let Some(hit) =
+                    self.layer_at_document_point(self.to_document(sample.position), true)
+                {
+                    self.edit_settled(|session| session.select_layer(hit));
+                }
+            }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Symmetry => {
                 self.sample_count += 1;
                 self.begin_ruler_drag(sample.position);
@@ -1667,8 +1677,7 @@ impl Canvas {
         self.view_key.map(|(_, gesture)| gesture)
     }
 
-    /// Whether Ctrl (Cmd on macOS) is held, which temporarily flips move-tool
-    /// auto-select.
+    /// Ctrl (Cmd on macOS) picks a layer or flips move-tool auto-select.
     pub fn set_command(&mut self, command: bool) {
         self.command_modifier = command;
     }
@@ -2611,6 +2620,7 @@ fn thumbnail_keys(
             LayerKind::Paint(paint) => {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 revisions.of(layer.id).hash(&mut hasher);
+                paint.layer_color.hash(&mut hasher);
                 paint
                     .outline
                     .map(|outline| (outline.width.to_bits(), outline.color.0))
@@ -5556,6 +5566,28 @@ mod tests {
 
         let full = full_render(&canvas);
         assert_eq!(canvas.display().data_as_u8_slice(), full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn command_click_picks_ink_without_drawing_or_switching_tools() {
+        let (mut canvas, renders) = animated_canvas();
+        let ink = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[20.0, 20.0], [40.0, 20.0]]);
+        canvas.edit(Session::add_layer).unwrap();
+        settle(&mut canvas, &renders);
+        let revision = canvas.session().revision();
+        let tool = canvas.tool();
+        let [x, y] = canvas.to_client([30.0, 20.0]);
+        canvas.set_command(true);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        canvas.apply(CanvasInput::End(press(x, y)));
+        assert_eq!(canvas.session().current_layer(), ink);
+        assert_eq!(canvas.session().revision(), revision);
+        assert_eq!(canvas.tool(), tool);
     }
 
     #[test]

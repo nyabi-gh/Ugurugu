@@ -285,8 +285,8 @@ impl DocumentRenderer {
         let Some(LayerKind::Paint(paint)) = run.document.layer(id).map(|layer| &layer.kind) else {
             panic!("the plan was made from another document");
         };
-        let shown = match &paint.outline {
-            Some(line) => self.outlined(&own, line, run.shrink),
+        let shown = match crate::outline::Look::of(paint, run.shrink) {
+            Some(look) => self.outlined(&own, &look),
             None => own,
         };
         if let Some(coverage) = run.coverage

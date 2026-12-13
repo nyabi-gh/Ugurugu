@@ -314,11 +314,15 @@ pub struct Outline {
     pub color: Rgba8,
 }
 
+/// Opaque RGB endpoints for black and white, in that order.
+pub type LayerColor = [[u8; 3]; 2];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintLayer {
     pub ops: Vec<Op>,
     /// A line around what the layer shows; see [`Outline`].
     pub outline: Option<Outline>,
+    pub layer_color: Option<LayerColor>,
     pub opacity: f32,
     pub blend: Blend,
     pub clip_to_below: bool,
@@ -371,7 +375,7 @@ pub enum MergeRefusal {
     Blend,
     /// A clipping relation would change what is clipped.
     Clipping,
-    /// An outline goes around one layer's pixels, not the two together.
+    /// A layer colour or outline applies to just one layer.
     Outline,
     /// The upper layer starts on a different canvas than the lower one ends.
     CanvasEpoch,
@@ -428,7 +432,10 @@ pub fn merge_down(
     if below.clip_to_below || above.clip_to_below {
         return Err(MergeRefusal::Clipping);
     }
-    if below.outline.is_some() || above.outline.is_some() {
+    if [below, above]
+        .iter()
+        .any(|p| p.outline.is_some() || p.layer_color.is_some())
+    {
         return Err(MergeRefusal::Outline);
     }
     if below.final_size() != above.initial_size {
@@ -470,6 +477,7 @@ pub fn merge_down(
         ops.push(Op::AlphaLock(true));
     }
     Ok(PaintLayer {
+        layer_color: None,
         outline: None,
         ops,
         opacity: 1.0,

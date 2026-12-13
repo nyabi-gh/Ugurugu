@@ -99,8 +99,6 @@ fn shift_is_part_of_key(key: Key) -> bool {
             | Key::Exclamationmark
             | Key::OpenCurlyBracket
             | Key::CloseCurlyBracket
-            | Key::Slash
-            | Key::Semicolon
     )
 }
 
@@ -868,7 +866,19 @@ impl Keymap {
     }
 
     pub fn action(&self, key: Chord) -> Option<Action> {
-        self.actions.get(&key).copied()
+        self.actions.get(&key).copied().or_else(|| {
+            // Some layouts require Shift to type these symbols.
+            if key.shift && matches!(key.key, Key::Slash | Key::Semicolon) {
+                self.actions
+                    .get(&Chord {
+                        shift: false,
+                        ..key
+                    })
+                    .copied()
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -1402,6 +1412,23 @@ mod tests {
         assert!(!ctrl(Key::ControlLeft).assignable());
         assert!(!shift(Key::ShiftRight).assignable());
         assert!(plain(Key::F2).assignable());
+    }
+
+    #[test]
+    fn explicit_shifted_punctuation_survives_settings_and_wins_over_layout_fallback() {
+        let input = serde_json::json!({"fit":"Shift+/","play":"Ctrl+Shift+;"});
+        let shortcuts = Shortcuts::parse(&input, KeySet::ClipStudio);
+        assert_eq!(shortcuts.to_json(), Some(input));
+        let keys = Keymap::new(&shortcuts);
+        assert_eq!(
+            keys.action(Chord::new(egui::Modifiers::SHIFT, Key::Slash)),
+            Some(Action::Fit)
+        );
+        assert_eq!(
+            keys.action(ctrl_shift(Key::Semicolon)),
+            Some(Action::Animate)
+        );
+        assert_eq!(keys.action(plain(Key::Slash)), Some(Action::ZoomView));
     }
 
     #[test]

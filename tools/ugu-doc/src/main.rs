@@ -2447,6 +2447,7 @@ impl Builder {
         self.layer(
             name,
             LayerKind::Paint(PaintLayer {
+                layer_color: None,
                 outline: None,
                 ops,
                 opacity: 1.0,

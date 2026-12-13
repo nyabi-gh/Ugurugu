@@ -172,6 +172,7 @@ pub(crate) fn sample() -> Document {
                 reference: false,
                 locked: false,
                 kind: LayerKind::Paint(PaintLayer {
+                    layer_color: None,
                     outline: None,
                     ops: vec![Op::Paint {
                         stroke: StrokeId(3),
@@ -1300,6 +1301,17 @@ fn first_paint(document: &mut Document) -> &mut PaintLayer {
             LayerKind::Group(_) | LayerKind::Filter(_) => None,
         })
         .expect("the sample has a paint layer")
+}
+
+#[test]
+fn layer_color_requires_support_and_round_trips() {
+    let mut document = sample();
+    let colors = Some([[2, 45, 200], [250, 234, 198]]);
+    first_paint(&mut document).layer_color = colors;
+    let bytes = written(&document);
+    assert!(manifest_of(&bytes).contains("layer-color"));
+    let mut read = read_bytes(bytes).unwrap().0;
+    assert_eq!(first_paint(&mut read).layer_color, colors);
 }
 
 #[test]

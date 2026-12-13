@@ -197,6 +197,7 @@ pub fn place_image(
             reference: false,
             locked: false,
             kind: LayerKind::Paint(PaintLayer {
+                layer_color: None,
                 outline: None,
                 ops: vec![Op::PlaceImage {
                     asset: id,

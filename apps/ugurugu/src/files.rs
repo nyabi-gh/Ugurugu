@@ -188,7 +188,7 @@ pub enum FileEvent {
     /// An image read to insert into document `.1`, as an asset.
     Inserted(PathBuf, u64, Result<(AssetId, Asset), String>),
     /// A tool preset file read.
-    ToolsRead(PathBuf, Result<Vec<u8>, PresetError>),
+    ToolsRead(PathBuf, u64, Result<Vec<u8>, PresetError>),
     ToolsWritten(PathBuf, Result<(), String>),
     /// This window's recovery folder is locked, and the folders of windows
     /// no longer running were found.
@@ -222,7 +222,7 @@ pub enum Purpose {
     ExportImage(u64),
     ExportAnimation(u64),
     InsertImage(u64),
-    ImportTools,
+    ImportTools(u64),
     ExportTools(u64),
     /// The default save folder, for the settings.
     SaveFolder,
@@ -286,7 +286,7 @@ enum Job {
         fit: [u32; 2],
         generation: u64,
     },
-    ReadTools(PathBuf),
+    ReadTools(PathBuf, u64),
     WriteTools {
         path: PathBuf,
         bytes: Vec<u8>,
@@ -1181,7 +1181,7 @@ impl Files {
         } else if is(image_type()) {
             self.insert_from(path, canvas);
         } else if is(tools_type()) {
-            self.import_tools_from(path);
+            self.import_tools_from(path, canvas.generation());
         } else {
             self.fail(tr_with("drop-unsupported", &args_name(file_name(&path))));
         }
@@ -1196,8 +1196,8 @@ impl Files {
         });
     }
 
-    fn import_tools_from(&mut self, path: PathBuf) {
-        let _ = self.to_worker.send(Job::ReadTools(path));
+    fn import_tools_from(&mut self, path: PathBuf, generation: u64) {
+        let _ = self.to_worker.send(Job::ReadTools(path, generation));
     }
 
     pub fn save(&mut self, canvas: &mut Canvas) {
@@ -1320,8 +1320,11 @@ impl Files {
     }
 
     /// Asks which tool preset to take the tools and wobble from.
-    pub fn import_tools(&mut self) {
-        self.pick(Purpose::ImportTools, Dialog::Open(tools_type()));
+    pub fn import_tools(&mut self, canvas: &Canvas) {
+        self.pick(
+            Purpose::ImportTools(canvas.generation()),
+            Dialog::Open(tools_type()),
+        );
     }
 
     /// Asks where to write the tools and wobble as a preset.
@@ -1885,6 +1888,7 @@ impl Files {
                     | Purpose::ExportAnimation(generation)
                     | Purpose::InsertImage(generation)
                     | Purpose::ExportTools(generation)
+                    | Purpose::ImportTools(generation)
                         if generation != canvas.generation() =>
                     {
                         // The active tab changed while the native dialog was
@@ -1920,7 +1924,7 @@ impl Files {
                         }
                     }
                     Purpose::InsertImage(_) => self.insert_from(path, canvas),
-                    Purpose::ImportTools => self.import_tools_from(path),
+                    Purpose::ImportTools(generation) => self.import_tools_from(path, generation),
                     Purpose::ExportTools(_) => {
                         let wobble = canvas.session().document().wobble;
                         let bytes = preset::write(canvas.tools(), wobble);
@@ -1929,7 +1933,10 @@ impl Files {
                     Purpose::SaveFolder => self.chosen_save_folder = Some(path),
                 }
             }
-            FileEvent::ToolsRead(path, read) => {
+            FileEvent::ToolsRead(path, generation, read) => {
+                if generation != canvas.generation() {
+                    return;
+                }
                 let wobble = canvas.session().document().wobble;
                 let taken =
                     read.and_then(|bytes| preset::read(&bytes, canvas.tools().clone(), wobble));
@@ -2516,9 +2523,11 @@ fn failure(job: &Job) -> Option<Box<dyn FnOnce(String) -> FileEvent + Send>> {
             let (path, generation) = (path.clone(), *generation);
             Box::new(move |error| FileEvent::Inserted(path, generation, Err(error)))
         }
-        Job::ReadTools(path) => {
-            let path = path.clone();
-            Box::new(move |error| FileEvent::ToolsRead(path, Err(PresetError::Unreadable(error))))
+        Job::ReadTools(path, generation) => {
+            let (path, generation) = (path.clone(), *generation);
+            Box::new(move |error| {
+                FileEvent::ToolsRead(path, generation, Err(PresetError::Unreadable(error)))
+            })
         }
         Job::WriteTools { path, .. } => {
             let path = path.clone();
@@ -2569,9 +2578,9 @@ fn run(job: Job, active_recovery: &mut Option<(PathBuf, File)>) -> Option<FileEv
                 result,
             }
         }
-        Job::ReadTools(path) => {
+        Job::ReadTools(path, generation) => {
             let read = preset::load(&path);
-            FileEvent::ToolsRead(path, read)
+            FileEvent::ToolsRead(path, generation, read)
         }
         Job::WriteTools { path, bytes } => {
             let result = ugu_io::save::replace_with(
@@ -3063,7 +3072,10 @@ mod tests {
         let (mut files, mut canvas, events) = setup();
         let before = canvas.session().document().wobble;
         files.handle(
-            FileEvent::Picked(Purpose::ImportTools, Some(path.clone())),
+            FileEvent::Picked(
+                Purpose::ImportTools(canvas.generation()),
+                Some(path.clone()),
+            ),
             &mut canvas,
         );
         files.handle(next(&events), &mut canvas);
@@ -3079,7 +3091,7 @@ mod tests {
 
         std::fs::write(&path, b"{}").unwrap();
         files.handle(
-            FileEvent::Picked(Purpose::ImportTools, Some(path)),
+            FileEvent::Picked(Purpose::ImportTools(canvas.generation()), Some(path)),
             &mut canvas,
         );
         files.handle(next(&events), &mut canvas);
@@ -3810,6 +3822,26 @@ mod tests {
         assert_eq!(canvas.tab_position(), 0);
         assert_eq!(files.confirm, Some(Action::Close));
         files.end();
+    }
+
+    #[test]
+    fn imported_preset_must_not_change_another_tab() {
+        let (mut files, mut canvas, events) = setup();
+        let path = folder("preset-switch").join("test.ugutools");
+        let wobble = ugu_core::ops::Wobble::classic(6.0);
+        std::fs::write(&path, preset::write(canvas.tools(), wobble)).unwrap();
+        files.handle(
+            FileEvent::Picked(Purpose::ImportTools(canvas.generation()), Some(path)),
+            &mut canvas,
+        );
+        let answer = next(&events);
+        let original = canvas.generation();
+        canvas.open_tab(Document::new([16, 16]), true).unwrap();
+        assert_ne!(canvas.generation(), original);
+        let before = canvas.session().document().wobble;
+        assert_ne!(before, wobble);
+        files.handle(answer, &mut canvas);
+        assert_eq!(canvas.session().document().wobble, before);
     }
 
     #[test]

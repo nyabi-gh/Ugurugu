@@ -84,7 +84,7 @@ struct Cached {
     detail: u32,
     surface: Arc<TiledSurface>,
     /// `surface` over this outline, when the layer has one.
-    outlined: Option<(ops::Outline, Arc<TiledSurface>)>,
+    outlined: Option<(outline::Look, Arc<TiledSurface>)>,
 }
 
 impl Cached {
@@ -462,7 +462,8 @@ impl DocumentRenderer {
             let Some(cached) = self.cache.get_mut(id) else {
                 continue;
             };
-            if cached.outlined.as_ref().map(|(outline, _)| outline) == paint.outline.as_ref() {
+            let look = outline::Look::of(paint, shrink);
+            if cached.outlined.as_ref().map(|(look, _)| *look) == look {
                 continue;
             }
             if let Some((_, outlined)) = cached.outlined.take()
@@ -470,29 +471,26 @@ impl DocumentRenderer {
             {
                 self.outline_scratch.give_back(outlined);
             }
-            if let Some(line) = paint.outline {
-                let look = outline::Look::new(&line, shrink);
+            if let Some(look) = look {
                 let drawn = outline::around(
                     &cached.surface,
                     &look,
                     self.threads,
                     &mut self.outline_scratch,
                 );
-                cached.outlined = Some((line, Arc::new(drawn)));
+                cached.outlined = Some((look, Arc::new(drawn)));
             }
         }
         self.outline_scratch.drop_spares();
     }
 
-    /// `surface`, a paint layer's own pixels, over `line`.
+    /// `surface`, a paint layer's own pixels, with its layer effects.
     pub(crate) fn outlined(
         &mut self,
         surface: &TiledSurface,
-        line: &ops::Outline,
-        shrink: u32,
+        look: &outline::Look,
     ) -> TiledSurface {
-        let look = outline::Look::new(line, shrink);
-        outline::around(surface, &look, self.threads, &mut self.outline_scratch)
+        outline::around(surface, look, self.threads, &mut self.outline_scratch)
     }
 
     /// `paint`'s own pixels on a surface of its own, with every thread.
@@ -530,7 +528,13 @@ impl DocumentRenderer {
             .unwrap_or(1)
             .max(1);
         Some(match &layer.kind {
-            LayerKind::Paint(paint) => self.draw_alone(document, None, shrink, paint).to_pixmap(),
+            LayerKind::Paint(paint) => {
+                let own = self.draw_alone(document, None, shrink, paint);
+                match outline::Look::of(paint, shrink) {
+                    Some(look) => self.outlined(&own, &look).to_pixmap(),
+                    None => own.to_pixmap(),
+                }
+            }
             LayerKind::Group(_) => self.group_alone(document, layer, shrink.next_power_of_two()),
             LayerKind::Filter(_) => return None,
         })
@@ -1983,9 +1987,8 @@ pub fn surface_estimate(document: &Document, plan: &RenderPlan, shrink: u32, edg
             }
             let (_, extent) = empty.area(span);
             let own = usize::from(extent[0]) * usize::from(extent[1]) * 4;
-            own + paint.outline.map_or(0, |line| {
-                crate::outline::Look::new(&line, shrink).bytes_around(extent, empty.size())
-            })
+            own + outline::Look::of(paint, shrink)
+                .map_or(0, |look| look.bytes_around(extent, empty.size()))
         })
         .sum()
 }
@@ -2785,6 +2788,7 @@ mod tests {
 
     fn tree_layer(id: u32, ops: Vec<Op>, update: impl FnOnce(&mut PaintLayer)) -> Layer {
         let mut paint = PaintLayer {
+            layer_color: None,
             outline: None,
             ops,
             opacity: 1.0,

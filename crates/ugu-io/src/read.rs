@@ -654,6 +654,7 @@ fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
     let kind = match (&dto.paint, &dto.group, &dto.filter) {
         (Some(paint), None, None) => LayerKind::Paint(PaintLayer {
             ops: paint.ops.iter().map(op).collect::<Result<_, _>>()?,
+            layer_color: paint.layer_color,
             outline: paint.outline.as_ref().map(outline).transpose()?,
             opacity: paint.opacity,
             blend: blend(paint.blend),

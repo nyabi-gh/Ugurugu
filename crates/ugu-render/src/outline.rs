@@ -8,7 +8,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ugu_core::ops::Outline;
+use ugu_core::ops::{LayerColor, Outline, PaintLayer};
 use vello_cpu::Pixmap;
 
 use crate::raster::PixelRect;
@@ -32,6 +32,7 @@ pub struct Look {
     nearby: usize,
     color: [u8; 3],
     opacity: u32,
+    layer_color: Option<LayerColor>,
 }
 
 impl Look {
@@ -44,7 +45,27 @@ impl Look {
             nearby: (NEARBY / shrink as usize).max(1),
             color: [r, g, b],
             opacity: u32::from(a),
+            layer_color: None,
         }
+    }
+
+    pub fn of(paint: &PaintLayer, shrink: u32) -> Option<Self> {
+        let mut look = match paint.outline {
+            Some(line) => Self::new(&line, shrink),
+            None => {
+                paint.layer_color?;
+                Self {
+                    width: 0.,
+                    reach: 0,
+                    nearby: 0,
+                    color: [0; 3],
+                    opacity: 0,
+                    layer_color: None,
+                }
+            }
+        };
+        look.layer_color = paint.layer_color;
+        Some(look)
     }
 
     /// How far a changed pixel can change the outline.
@@ -403,6 +424,18 @@ struct Row {
     z: Vec<f64>,
 }
 
+/// Interpolate directly in premultiplied RGB so partial coverage stays intact.
+fn colorize(row: &mut [Pixel], [dark, light]: LayerColor) {
+    for pixel in row {
+        let [r, g, b, a] = pixel.map(u32::from);
+        let luma = (77 * r + 150 * g + 29 * b + 128) >> 8;
+        for i in 0..3 {
+            pixel[i] =
+                ((u32::from(dark[i]) * (a - luma) + u32::from(light[i]) * luma + 127) / 255) as u8;
+        }
+    }
+}
+
 /// Writes the layer `read` gives, with its outline under it, over `keep` of
 /// `target`. What lies in `area` is all that is looked at.
 fn draw(
@@ -414,6 +447,29 @@ fn draw(
     threads: usize,
     scratch: &mut Scratch,
 ) {
+    if let Some(colors) = look.layer_color
+        && look.reach == 0
+    {
+        let Target {
+            pixels,
+            stride,
+            origin,
+        } = target;
+        let rows = &mut pixels[(keep_top - origin[1]) * stride..(keep_bottom - origin[1]) * stride];
+        each_chunk(
+            rows,
+            stride,
+            threads,
+            || (),
+            |(), index, row| {
+                let out = &mut row[keep_left - origin[0]..keep_right - origin[0]];
+                out.fill([0; 4]);
+                read(index + keep_top, keep_left, out);
+                colorize(out, colors);
+            },
+        );
+        return;
+    }
     let limit = look.reach as u16;
     let (across, down) = (right - left, bottom - top);
     scratch.sized(across * down);
@@ -425,6 +481,9 @@ fn draw(
         |(), y, row| {
             row.fill([0; 4]);
             read(y + top, left, row);
+            if let Some(colors) = look.layer_color {
+                colorize(row, colors);
+            }
         },
     );
     {
@@ -624,6 +683,16 @@ pub fn redraw(
 mod tests {
     use super::*;
     use ugu_core::ops::Rgba8;
+
+    #[test]
+    fn layer_color_maps_premultiplied_endpoints_without_changing_coverage() {
+        let mut row = [[0; 4], [0, 0, 0, 128], [128; 4], [127, 127, 127, 255]];
+        colorize(&mut row, [[0, 0, 255], [255, 255, 255]]);
+        assert_eq!(
+            row,
+            [[0; 4], [0, 0, 128, 128], [128; 4], [127, 127, 255, 255]]
+        );
+    }
 
     fn look(width: f32, color: [u8; 4]) -> Look {
         Look::new(

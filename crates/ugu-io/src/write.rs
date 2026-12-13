@@ -75,7 +75,14 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
                 .any(|id| document.store.strokes[id].brush.fade > 0.0),
             BRUSH_FADE_FEATURE,
         ),
-        (outlines(&document.layers), LAYER_OUTLINE_FEATURE),
+        (
+            paint_has(&document.layers, |p| p.outline.is_some()),
+            LAYER_OUTLINE_FEATURE,
+        ),
+        (
+            paint_has(&document.layers, |p| p.layer_color.is_some()),
+            LAYER_COLOR_FEATURE,
+        ),
         (locks(&document.layers), LAYER_LOCK_FEATURE),
         (
             used.strokes
@@ -124,11 +131,13 @@ fn locks(layers: &[ugu_core::document::Layer]) -> bool {
     })
 }
 
-/// Whether a layer in `layers`, inside groups too, has an outline.
-fn outlines(layers: &[ugu_core::document::Layer]) -> bool {
+fn paint_has(
+    layers: &[ugu_core::document::Layer],
+    has: fn(&ugu_core::ops::PaintLayer) -> bool,
+) -> bool {
     layers.iter().any(|layer| match &layer.kind {
-        LayerKind::Paint(paint) => paint.outline.is_some(),
-        LayerKind::Group(group) => outlines(&group.children),
+        LayerKind::Paint(paint) => has(paint),
+        LayerKind::Group(group) => paint_has(&group.children, has),
         LayerKind::Filter(_) => false,
     })
 }
@@ -506,6 +515,7 @@ fn layer(layer: &Layer) -> LayerDto {
                 initial_size: paint.initial_size,
                 ops: paint.ops.iter().map(op).collect(),
                 keys: keys(&paint.keys),
+                layer_color: paint.layer_color,
                 outline: paint.outline.map(|outline| OutlineDto {
                     width: outline.width,
                     color: color_hex(outline.color.0),

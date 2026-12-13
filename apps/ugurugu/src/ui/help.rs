@@ -82,6 +82,8 @@ const TOPICS: &[Topic] = &[
         "help-stack",
         &[
             "help-multi",
+            "help-layer-pick",
+            "layer-color-tip",
             "help-alpha-lock",
             "help-clip",
             "help-start-outline",

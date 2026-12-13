@@ -79,6 +79,8 @@ pub struct LayerDock {
     /// Outline colour being picked, committed when the pointer lets go.
     outline_color: Option<Draft<[u8; 4]>>,
     outline_picking: Option<LayerId>,
+    layer_color: Option<Draft<ugu_core::ops::LayerColor>>,
+    color_picking: Option<(LayerId, usize)>,
     /// A filter's effect being changed, committed when the pointer lets go.
     effect: Option<Draft<Effect>>,
     /// The filter controls' choices for the layer they were last shown for.
@@ -514,6 +516,8 @@ impl LayerDock {
         self.outline_width = None;
         self.outline_color = None;
         self.outline_picking = None;
+        self.layer_color = None;
+        self.color_picking = None;
         self.effect = None;
         self.dragging = None;
         self.thumbnails.clear();
@@ -1354,6 +1358,7 @@ impl LayerDock {
             canvas.report(result);
             self.opacity = None;
         }
+        self.color_controls(ui, canvas, current);
         self.outline_controls(ui, canvas, current);
         self.filter_controls(ui, canvas, current);
     }
@@ -1389,6 +1394,61 @@ impl LayerDock {
             let result = canvas.edit(|session| session.set_filter_effect(current, next));
             canvas.report(result);
             self.effect = None;
+        }
+    }
+
+    fn color_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
+        let Some(LayerKind::Paint(paint)) =
+            canvas.session().document().layer(current).map(|l| &l.kind)
+        else {
+            return;
+        };
+        let colors = paint.layer_color;
+        let set = |canvas: &mut Canvas, next| {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Layer color", |layer| {
+                    if let LayerKind::Paint(paint) = &mut layer.kind {
+                        paint.layer_color = next;
+                    }
+                })
+            });
+            canvas.report(result);
+        };
+        let mut on = colors.is_some();
+        if widgets::checkbox(ui, &mut on, tr("layer-color"))
+            .on_hover_text(tr("layer-color-tip"))
+            .changed()
+        {
+            set(canvas, on.then_some([[0, 0, 255], [255, 255, 255]]));
+            self.layer_color = None;
+            self.color_picking = None;
+            return;
+        }
+        let Some(colors) = colors else { return };
+        let shown = draft(&mut self.layer_color, current, colors);
+        for (index, label) in [tr("layer-color-dark"), tr("layer-color-light")]
+            .into_iter()
+            .enumerate()
+        {
+            let [r, g, b] = shown[index];
+            let picking = self.color_picking == Some((current, index));
+            widgets::form_row(ui, label, |ui| {
+                if widgets::color_swatch(ui, Color32::from_rgb(r, g, b), label, picking).clicked() {
+                    self.color_picking = (!picking).then_some((current, index));
+                    self.outline_picking = None;
+                }
+            });
+            if picking {
+                let mut rgba = [r, g, b, 255];
+                ui.push_id(("layer-color", index), |ui| {
+                    super::picker::show(ui, &mut rgba, super::picker::Alpha::Opaque)
+                });
+                shown[index].copy_from_slice(&rgba[..3]);
+            }
+        }
+        if *shown != colors && !ui.input(|i| i.pointer.any_down()) {
+            set(canvas, Some(*shown));
+            self.layer_color = None;
         }
     }
 
@@ -1454,6 +1514,7 @@ impl LayerDock {
             let swatch = widgets::color_swatch(ui, color, tr("layer-outline-color"), picking)
                 .on_hover_text(tr("layer-outline-choose-color"));
             if swatch.clicked() {
+                self.color_picking = None;
                 self.outline_picking = (!picking).then_some(current);
             }
         });
@@ -2190,6 +2251,7 @@ mod tests {
                     session.update_layer(current, "Layer", |layer| {
                         if let LayerKind::Paint(paint) = &mut layer.kind {
                             paint.outline = Some(outline);
+                            paint.layer_color = Some([[outline.color.0[0], 0, 255], [255; 3]]);
                             paint.opacity = opacity;
                         }
                     })
@@ -2219,6 +2281,7 @@ mod tests {
             panic!("the layer is a paint layer");
         };
         assert_eq!(paint.outline, Some(first));
+        assert_eq!(paint.layer_color, Some([[10, 0, 255], [255; 3]]));
         assert_eq!(paint.opacity, 1.0);
         assert_eq!(canvas.session().redo_label(), Some("Layer"));
     }

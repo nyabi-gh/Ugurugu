@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 
 use ugu_core::document::{Document, LayerId, LayerKind};
 use ugu_core::history::LayerRevisions;
-use ugu_core::ops::{Outline, Wobble};
+use ugu_core::ops::Wobble;
 use ugu_core::pattern::Pattern;
 use ugu_core::store::{BrushEngine, Mask, Stroke};
 use vello_common::geometry::RectU16;
@@ -716,18 +716,18 @@ impl Split {
     }
 }
 
-/// The outline of paint layer `layer`, if it has one.
-fn line_of(document: &Document, layer: LayerId) -> Option<Outline> {
+/// The colour and outline of paint layer `layer`, if it has one.
+fn look_of(document: &Document, layer: LayerId) -> Option<Look> {
     match &document.layer(layer)?.kind {
-        LayerKind::Paint(paint) => paint.outline,
+        LayerKind::Paint(paint) => Look::of(paint, 1),
         LayerKind::Group(_) | LayerKind::Filter(_) => None,
     }
 }
 
 impl DocumentRenderer {
-    fn edited_outline(&self, line: Outline, surface: TiledSurface) -> EditedOutline {
+    fn edited_outline(&self, look: Look, surface: TiledSurface) -> EditedOutline {
         EditedOutline {
-            look: Look::new(&line, 1),
+            look,
             surface,
             scratch: Scratch::default(),
             threads: self.thread_count(),
@@ -769,13 +769,13 @@ impl DocumentRenderer {
         });
         if self.over_budget(document, &plan, 1) {
             let program = self.reduced(document, &plan, cycle, layer)?;
-            let edited_line = line_of(document, layer);
+            let edited_line = look_of(document, layer);
             let outline = match (program.edited, edited_line) {
                 (Some(at), Some(line)) => {
                     let Held::Tiles(surface) = &program.sources[at] else {
                         unreachable!("a paint layer's pixels are tiles");
                     };
-                    let surface = self.outlined(surface, &line, 1);
+                    let surface = self.outlined(surface, &line);
                     Some(self.edited_outline(line, surface))
                 }
                 _ => None,
@@ -836,7 +836,7 @@ impl DocumentRenderer {
         // The edited layer's pixels change in place from now on, so this
         // renderer does not keep a share of them.
         self.forget(layer);
-        let outline = line_of(document, layer).zip(shown).map(|(line, shown)| {
+        let outline = look_of(document, layer).zip(shown).map(|(line, shown)| {
             let surface = Arc::try_unwrap(shown).unwrap_or_else(|shared| (*shared).clone());
             self.edited_outline(line, surface)
         });
@@ -3251,7 +3251,7 @@ mod tests {
                 .edit("Outline", |document| {
                     command::update_layer(document, layer, |layer| {
                         if let LayerKind::Paint(paint) = &mut layer.kind {
-                            paint.outline = Some(Outline {
+                            paint.outline = Some(ugu_core::ops::Outline {
                                 width: 7.0,
                                 color: Rgba8([255, 0, 0, 200]),
                             });
@@ -3264,6 +3264,39 @@ mod tests {
         history
     }
 
+    fn with_color(mut history: History) -> History {
+        for layer in paint_layers(&history) {
+            history
+                .edit("Layer color", |doc| {
+                    command::update_layer(doc, layer, |layer| {
+                        if let LayerKind::Paint(paint) = &mut layer.kind {
+                            paint.layer_color = Some([[0, 0, 255], [255, 255, 255]]);
+                        }
+                    })
+                    .unwrap()
+                })
+                .unwrap();
+        }
+        history
+    }
+
+    #[test]
+    fn layer_color_changes_display_and_export_but_preserves_original_ink() {
+        let mut history = history();
+        let original = full(history.document(), 0);
+        let n = paint_layers(&history).len();
+        history = with_color(history);
+        let colored = full(history.document(), 0);
+        assert!(colored.data_as_u8_slice() != original.data_as_u8_slice());
+        let mut export = canvas(history.document());
+        DocumentRenderer::new(8).render(history.document(), 0, Purpose::Export, &mut export);
+        assert!(colored.data_as_u8_slice() == export.data_as_u8_slice());
+        for _ in 0..n {
+            assert!(history.undo().unwrap());
+        }
+        assert!(full(history.document(), 0).data_as_u8_slice() == original.data_as_u8_slice());
+    }
+
     fn full(document: &Document, frame: i64) -> Pixmap {
         let mut pixmap = canvas(document);
         DocumentRenderer::new(0).render(document, frame, Purpose::Display, &mut pixmap);
@@ -3272,7 +3305,9 @@ mod tests {
 
     #[test]
     fn an_outlined_layer_is_shown_and_edited_as_a_full_render_draws_it() {
-        let makers: [fn() -> History; 2] = [
+        let makers: [fn() -> History; 4] = [
+            || with_color(history()),
+            || with_color(with_outlines(animated(history()))),
             || with_outlines(history()),
             || with_outlines(animated(history())),
         ];

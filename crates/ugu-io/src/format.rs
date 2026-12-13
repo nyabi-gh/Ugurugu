@@ -21,9 +21,10 @@ pub const KEY_OPACITY_FEATURE: &str = "key-opacity";
 /// Fills laid behind the lines, which 3.2 would draw over them.
 pub const FILL_BEHIND_FEATURE: &str = "fill-behind";
 /// Strokes that fade along their length, which 3.5 would draw whole.
+pub const BRUSH_FADE_FEATURE: &str = "brush-fade";
 /// A line around a layer, which 3.5 would leave out.
 pub const LAYER_OUTLINE_FEATURE: &str = "layer-outline";
-pub const BRUSH_FADE_FEATURE: &str = "brush-fade";
+pub const LAYER_COLOR_FEATURE: &str = "layer-color";
 /// A locked layer, which 3.7.1 would take for a damaged file.
 pub const LAYER_LOCK_FEATURE: &str = "layer-lock";
 /// Strokes drawn with an image tip, which 3.7.1 would take for a damaged
@@ -40,7 +41,7 @@ pub const PATTERN_FEATURE: &str = "pattern";
 pub const CLASSIC_POSES_FEATURE: &str = "classic-poses";
 pub const ALPHA_LOCK_FEATURE: &str = "alpha-lock";
 pub const MOVING_FILL_FEATURE: &str = "moving-fill";
-pub const FEATURES: [&str; 15] = [
+pub const FEATURES: [&str; 16] = [
     ALPHA_LOCK_FEATURE,
     MOVING_FILL_FEATURE,
     CLASSIC_POSES_FEATURE,
@@ -51,6 +52,7 @@ pub const FEATURES: [&str; 15] = [
     FILL_BEHIND_FEATURE,
     BRUSH_FADE_FEATURE,
     LAYER_OUTLINE_FEATURE,
+    LAYER_COLOR_FEATURE,
     LAYER_LOCK_FEATURE,
     IMAGE_TIP_FEATURE,
     FILTER_LAYER_FEATURE,
@@ -269,6 +271,8 @@ pub struct PaintDto {
     /// Left out without an outline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<OutlineDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_color: Option<ugu_core::ops::LayerColor>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

@@ -440,7 +440,7 @@ layer-down | Move layer down | 레이어 아래로 이동 | レイヤーを下�
 layer-move | Move layer | 레이어 이동 | レイヤーの移動 | 移动图层
 merge-select-paint | Select a paint layer to merge | 병합할 페인트 레이어를 선택하세요 | 結合するペイントレイヤーを選択してください | 请选择要合并的绘画图层
 merge-no-paint-below | No paint layer is directly below | 바로 아래에 페인트 레이어가 없습니다 | 直下にペイントレイヤーがありません | 正下方没有绘画图层
-merge-properties | Both layers must have Normal blend mode, no clipping or outline, and matching visibility and reference settings, with no layer clipped to this one | 두 레이어 모두 합성 모드가 일반이고 클리핑과 외곽선이 꺼져 있어야 하며 표시·참조 설정이 같고 이 레이어에 클리핑된 레이어가 없어야 합니다 | 両方のレイヤーが通常ブレンドでクリッピングと輪郭線がオフ、表示と参照の設定が一致し、このレイヤーにクリッピングされたレイヤーがない必要があります | 两个图层都必须为正常混合模式、未开启剪贴和描边、可见性与参照设置一致，且上方没有剪贴到此图层的图层
+merge-properties | Both layers must have Normal blend mode, no clipping, layer color or outline, and matching visibility and reference settings, with no layer clipped to this one | 두 레이어 모두 합성 모드가 일반이고 클리핑, 레이어 컬러, 외곽선이 꺼져 있어야 하며 표시·참조 설정이 같고 이 레이어에 클리핑된 레이어가 없어야 합니다 | 両方のレイヤーが通常ブレンドでクリッピング、レイヤーカラー、輪郭線がオフ、表示と参照の設定が一致し、このレイヤーにクリッピングされたレイヤーがない必要があります | 两个图层都必须为正常混合模式、未开启剪贴、图层颜色和描边、可见性与参照设置一致，且上方没有剪贴到此图层的图层
 merge-canvas-change | This layer resizes the canvas or erased merged artwork, so merging would change the picture | 이 레이어는 캔버스 크기를 바꾸거나 합쳐진 그림을 지운 적이 있어 병합하면 그림이 달라집니다 | このレイヤーはキャンバスサイズを変更するか、結合済みの絵を消したことがあるため、結合すると絵が変わります | 此图层改变过画布大小或擦除过已合并的图像，合并会改变画面
 merge-epoch | The layers use incompatible canvas histories | 레이어의 캔버스 기록이 서로 호환되지 않습니다 | レイヤーのキャンバス履歴に互換性がありません | 这些图层的画布历史不兼容
 merge-animated | Layers that move from frame to frame, and cels of an animation folder, are not merged | 프레임마다 움직이는 레이어와 애니메이션 폴더의 셀은 병합하지 않습니다 | フレームごとに動くレイヤーとアニメーションフォルダーのセルは結合しません | 不合并逐帧移动的图层和动画文件夹中的赛璐珞
@@ -464,6 +464,11 @@ alpha-lock | Lock transparent pixels | 투명 픽셀 잠금 | 透明ピクセル
 alpha-lock-tip | Recolor existing marks without changing their opacity. Unlock to erase, delete or move selected pixels. | 그린 부분의 투명도를 유지하면서 색만 바꿉니다. 지우거나 선택한 부분을 삭제·이동하려면 잠금을 풀어 주세요. | 描いた部分の透明度を保って色だけを変えます。消しゴムを使うときや選択範囲を削除・移動するときはロックを解除してください。 | 只改变已绘制部分的颜色，保持透明度不变。擦除、删除或移动选区前请先解锁。
 layer-lock | Lock layer | 레이어 잠금 | レイヤーをロック | 锁定图层
 layer-lock-tip | Keep what this layer shows, and where, from being changed. In a group, this locks every layer in it. | 이 레이어에 그려진 것과 그 위치가 바뀌지 않게 합니다. 그룹이면 그 안의 레이어를 모두 잠급니다. | このレイヤーに描かれたものとその位置が変わらないようにします。グループでは中のレイヤーをすべてロックします。 | 防止更改此图层绘制的内容及其位置。对于组，会锁定其中的所有图层。
+layer-color | Layer color | 레이어 컬러 | レイヤーカラー | 图层颜色
+layer-color-dark | Shadows | 어두운 색 | 暗部の色 | 暗部颜色
+layer-color-light | Highlights | 밝은 색 | 明部の色 | 亮部颜色
+layer-color-tip | Turn on Layer color to map dark and light areas to two colors. Turn it off to see the original colors. | 레이어 컬러를 켜면 그림의 밝기에 따라 두 색 사이로 바뀝니다. 끄면 원래 색이 보입니다. | レイヤーカラーをオンにすると、明るさに応じて指定した2色の間で色が変わります。オフにすると元の色に戻ります。 | 开启图层颜色后，画面会根据明暗在指定的两种颜色之间过渡。关闭即可显示原色。
+help-layer-pick | While drawing, Ctrl-click (⌘-click on Mac) a painted pixel to select its topmost unlocked layer. | 그리는 중에 Ctrl(macOS는 ⌘)을 누르고 그림을 클릭하면 그 위치에서 잠기지 않은 맨 위 레이어를 선택합니다. | 描画中に Ctrl（Mac は⌘）を押しながら絵をクリックすると、その位置でロックされていない最上位のレイヤーを選択できます。 | 绘画时按住 Ctrl（Mac 上为 ⌘）点击画面，即可选中该处最上方未锁定的绘画图层。
 layer-outline | Outline | 외곽선 | 輪郭線 | 描边
 layer-outline-tip | Draw a line around everything this layer shows | 이 레이어에 보이는 모든 것의 둘레에 선을 그립니다 | このレイヤーに見えているものすべての周りに線を描きます | 在此图层显示的所有内容周围绘制线条
 layer-outline-width | Outline width | 외곽선 굵기 | 輪郭線の太さ | 描边粗细

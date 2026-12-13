@@ -663,6 +663,7 @@ impl<'a> Importer<'a> {
             }
         }
         Ok(PaintLayer {
+            layer_color: None,
             outline: None,
             ops,
             opacity: dto.opacity as f32,

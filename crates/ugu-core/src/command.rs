@@ -296,6 +296,7 @@ pub fn add_paint_layer(
         reference: false,
         locked: false,
         kind: LayerKind::Paint(PaintLayer {
+            layer_color: None,
             outline: None,
             ops: Vec::new(),
             opacity: 1.0,
@@ -1352,6 +1353,7 @@ mod tests {
             reference: false,
             locked: false,
             kind: LayerKind::Paint(PaintLayer {
+                layer_color: None,
                 outline: None,
                 ops: Vec::new(),
                 opacity: 1.0,

@@ -736,7 +736,7 @@ pub fn run(
         A::Export => files.export_image(canvas),
         A::ExportGif => files.export_animation(canvas, Animation::Gif),
         A::ExportWebP => files.export_animation(canvas, Animation::WebP),
-        A::ImportTools => files.import_tools(),
+        A::ImportTools => files.import_tools(canvas),
         A::ExportTools => files.export_tools(canvas),
         A::CloseTab => files.request(files::Action::CloseTab, canvas),
         A::NextTab => {
