@@ -4,6 +4,7 @@
 //! Images on the general pasteboard. Both calls can take a while for a
 //! large image, so callers run them off the UI and render threads.
 
+use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF};
 use objc2_foundation::NSArray;
 use ugu_platform_types::clipboard::{Encoded, Image, ReadError};
@@ -11,7 +12,7 @@ use ugu_platform_types::clipboard::{Encoded, Image, ReadError};
 /// The pasteboard's change count, which changes whenever anything is put
 /// on it, by any app. Only compared for equality, so it is cut to 32 bits.
 pub fn sequence() -> u32 {
-    NSPasteboard::generalPasteboard().changeCount() as u32
+    autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount() as u32)
 }
 
 /// Puts `image` on the pasteboard; returns the change count after it.
@@ -32,25 +33,27 @@ pub fn write_image(Image { size, straight }: Image) -> Result<u32, String> {
 /// no size before the data is read, so one over `limit` is read and then
 /// refused, but never decoded.
 pub fn read_encoded(limit: usize) -> Result<Option<Encoded>, ReadError> {
-    let pasteboard = NSPasteboard::generalPasteboard();
-    // SAFETY: the type names are AppKit's constants, set before any call.
-    let (png, tiff) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
-    let Some(available) = pasteboard.availableTypeFromArray(&NSArray::from_slice(&[png, tiff]))
-    else {
-        return Ok(None);
-    };
-    let wrap: fn(Vec<u8>) -> Encoded = if *available == *png {
-        Encoded::Png
-    } else {
-        Encoded::Tiff
-    };
-    let data = pasteboard
-        .dataForType(&available)
-        .ok_or_else(|| ReadError::System("the pasteboard gave no data".to_owned()))?;
-    if data.len() > limit {
-        return Err(ReadError::TooLarge);
-    }
-    Ok(Some(wrap(data.to_vec())))
+    autoreleasepool(|_| {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        // SAFETY: the type names are AppKit's constants, set before any call.
+        let (png, tiff) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+        let Some(available) = pasteboard.availableTypeFromArray(&NSArray::from_slice(&[png, tiff]))
+        else {
+            return Ok(None);
+        };
+        let wrap: fn(Vec<u8>) -> Encoded = if *available == *png {
+            Encoded::Png
+        } else {
+            Encoded::Tiff
+        };
+        let data = pasteboard
+            .dataForType(&available)
+            .ok_or_else(|| ReadError::System("the pasteboard gave no data".to_owned()))?;
+        if data.len() > limit {
+            return Err(ReadError::TooLarge);
+        }
+        Ok(Some(wrap(data.to_vec())))
+    })
 }
 
 #[cfg(test)]

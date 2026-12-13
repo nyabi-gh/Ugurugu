@@ -73,6 +73,10 @@ pub fn pixel_sha256(image: &Image) -> [u8; 32] {
 /// gives its pixels, read row by row so that only one scanline is allocated.
 /// It survives the zlib re-compression of X11 clipboard managers and KDE
 /// Klipper. `None` for what is not a PNG of RGBA8 rows.
+/// Matches `ugu_io::import::ALLOCATION` so a crafted small PNG bomb cannot
+/// stream gigabytes of decompressed rows on the clipboard worker thread.
+const MAX_PNG_BYTES: u64 = 1024 * 1024 * 1024;
+
 pub fn png_pixels(png_bytes: &[u8]) -> Option<([u32; 2], [u8; 32])> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
@@ -86,6 +90,12 @@ pub fn png_pixels(png_bytes: &[u8]) -> Option<([u32; 2], [u8; 32])> {
         return None;
     }
     let size = [info.width, info.height];
+    let decoded = u64::from(size[0])
+        .checked_mul(u64::from(size[1]))
+        .and_then(|pixels| pixels.checked_mul(4))?;
+    if decoded == 0 || decoded > MAX_PNG_BYTES {
+        return None;
+    }
     let mut hasher = Sha256::new();
     hasher.update(size[0].to_le_bytes());
     hasher.update(size[1].to_le_bytes());
@@ -297,15 +307,17 @@ fn read_x11_incr<C: x11rb::connection::Connection>(
                 && ev.atom == prop
                 && ev.state == Property::NEW_VALUE
             {
+                let remaining = limit.saturating_sub(data.len());
+                let max_words = (remaining.div_ceil(4) + 1).min(u32::MAX as usize / 4) as u32;
                 let chunk = conn
-                    .get_property(true, win, prop, AtomEnum::ANY, 0, u32::MAX / 4)
+                    .get_property(true, win, prop, AtomEnum::ANY, 0, max_words)
                     .map_err(|error| ReadError::System(error.to_string()))?
                     .reply()
                     .map_err(|error| ReadError::System(error.to_string()))?;
-                if chunk.value.is_empty() {
+                if chunk.value.is_empty() && chunk.bytes_after == 0 {
                     return Ok(data);
                 }
-                if data.len().saturating_add(chunk.value.len()) > limit {
+                if chunk.bytes_after > 0 || data.len().saturating_add(chunk.value.len()) > limit {
                     return Err(ReadError::TooLarge);
                 }
                 data.extend_from_slice(&chunk.value);

@@ -111,9 +111,14 @@ impl Target {
             return false;
         };
         let (to, selector) = match self.state_of(&item) {
-            Some(state) if state.edit.is_some() && self.panel_has_keyboard() => {
-                let this: *const Self = self;
-                (this.cast_mut().cast(), sel!(chooseAction:))
+            Some(state)
+                if let Some(edit) = state.edit
+                    && self.panel_has_keyboard() =>
+            {
+                // Dispatch the AppKit edit selector directly up the responder
+                // chain: `menuHasKeyEquivalent` does not pass the matched
+                // `NSMenuItem` to the returned action.
+                (std::ptr::null_mut(), edit)
             }
             Some(_) => return false,
             None => match item.action() {

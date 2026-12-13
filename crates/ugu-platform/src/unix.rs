@@ -150,7 +150,7 @@ pub mod crash {
             text.push_str(" (");
             text.push_str(SIGNALS[index].1);
             text.push_str("), code ");
-            text.push_decimal(code as u64);
+            text.push_signed(i64::from(code));
             text.push_str(", address 0x");
             text.push_hex(address as u64, 16);
             text.push_str("\r\n");
@@ -240,6 +240,13 @@ pub mod crash {
             for shift in (0..digits).rev() {
                 self.push(b"0123456789ABCDEF"[(value >> (shift * 4) & 0xF) as usize]);
             }
+        }
+
+        fn push_signed(&mut self, value: i64) {
+            if value < 0 {
+                self.push(b'-');
+            }
+            self.push_decimal(value.unsigned_abs());
         }
 
         fn push_decimal(&mut self, value: u64) {
@@ -350,9 +357,11 @@ pub mod file {
     pub fn replace_file(replacement: &Path, target: &Path) -> io::Result<()> {
         match std::fs::metadata(target) {
             Ok(old) => {
-                std::fs::set_permissions(replacement, old.permissions())?;
+                // Copy ACLs/xattrs before applying permissions so overwriting a
+                // read-only (0o444) target opens `replacement` while writable.
                 #[cfg(target_os = "macos")]
                 copy_acl_and_attributes(target, replacement)?;
+                std::fs::set_permissions(replacement, old.permissions())?;
                 std::fs::rename(replacement, target)?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -529,6 +538,23 @@ pub mod file {
             let pid = child.id();
             child.wait().unwrap();
             assert!(!running(pid));
+        }
+
+        #[test]
+        fn replacing_a_read_only_target_succeeds_and_keeps_mode() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let folder = Folder::new("readonly");
+            let (target, new) = (folder.0.join("ro.ugurugu"), folder.0.join("ro.tmp"));
+            std::fs::write(&target, "old").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o444)).unwrap();
+            std::fs::write(&new, "new").unwrap();
+            replace_file(&new, &target).unwrap();
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o444);
+            // Restore write bit so `Folder::drop` cleans up cleanly.
+            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644));
         }
     }
 }

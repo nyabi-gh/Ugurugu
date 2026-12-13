@@ -479,9 +479,15 @@ fn run_x11_tablet(window: Window, queue: Arc<PenQueue>, stop_fd: Arc<OwnedFd>) {
     refresh_pen_devices(&conn, window, &atoms, &mut devices, &queue);
 
     let x11_fd = conn.stream().as_raw_fd();
-    loop {
-        while let Ok(Some(event)) = conn.poll_for_event() {
-            handle_x11_event(event, window, &conn, &atoms, &mut devices, &queue);
+    'events: loop {
+        loop {
+            match conn.poll_for_event() {
+                Ok(Some(event)) => {
+                    handle_x11_event(event, window, &conn, &atoms, &mut devices, &queue);
+                }
+                Ok(None) => break,
+                Err(_) => break 'events,
+            }
         }
 
         let mut fds = [

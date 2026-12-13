@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use objc2::rc::autoreleasepool;
 use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
 use ugu_platform_types::clock::Ticks;
 
@@ -27,11 +28,13 @@ pub(crate) fn from_uptime(seconds: f64) -> Ticks {
 /// `since_unix_epoch` as the user's locale writes a short date and a time
 /// without seconds, in local time.
 pub fn local_text(since_unix_epoch: Duration) -> Option<String> {
-    let formatter = NSDateFormatter::new();
-    formatter.setDateStyle(NSDateFormatterStyle::ShortStyle);
-    formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
-    let date = NSDate::dateWithTimeIntervalSince1970(since_unix_epoch.as_secs_f64());
-    Some(formatter.stringFromDate(&date).to_string())
+    autoreleasepool(|_| {
+        let formatter = NSDateFormatter::new();
+        formatter.setDateStyle(NSDateFormatterStyle::ShortStyle);
+        formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
+        let date = NSDate::dateWithTimeIntervalSince1970(since_unix_epoch.as_secs_f64());
+        Some(formatter.stringFromDate(&date).to_string())
+    })
 }
 
 #[cfg(test)]

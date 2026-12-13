@@ -238,9 +238,14 @@ fn wait_for_the_end(sig_fd: i32, stop: &OwnedFd, logind: &Logind, mut ending: im
                     ran_ending = true;
                     ending();
                 }
-                // Closing the delay inhibitor FD tells `logind` that
-                // recovery data is on disk and shutdown may proceed.
-                logind.release();
+                // Only release the delay inhibitor if shutdown is still active:
+                // if `PrepareForShutdown(false)` arrived during `ending()`, the
+                // watcher already acquired a fresh inhibitor for the next shutdown.
+                if logind.shutting_down.load(Ordering::SeqCst) {
+                    logind.release();
+                } else {
+                    ran_ending = false;
+                }
             } else {
                 // Called off: the work done from here on is not in what
                 // `ending` wrote.

@@ -82,6 +82,7 @@ fn with_file_header(dib: Vec<u8>) -> Option<Vec<u8>> {
     const BI_RGB: u32 = 0;
     const BI_BITFIELDS: u32 = 3;
     const PROFILE_EMBEDDED: u32 = u32::from_be_bytes(*b"MBED");
+    const PROFILE_LINKED: u32 = u32::from_be_bytes(*b"LINK");
     let header = field(&dib, 0)? as usize;
     let width = field(&dib, 4)? as i32;
     let height = field(&dib, 8)? as i32;
@@ -91,8 +92,14 @@ fn with_file_header(dib: Vec<u8>) -> Option<Vec<u8>> {
     }
     let stride = (u64::from(width.unsigned_abs()) * u64::from(bits)).div_ceil(32) * 4;
     let pixels = stride.checked_mul(u64::from(height.unsigned_abs()))?;
-    let profile =
-        field(&dib, 112).filter(|_| header >= 124 && field(&dib, 60) == Some(PROFILE_EMBEDDED));
+    // `bV5CSType` sits at byte offset 56 in `BITMAPV5HEADER` (right after `bV5AlphaMask`).
+    let profile = field(&dib, 112).filter(|_| {
+        header >= 124
+            && matches!(
+                field(&dib, 56),
+                Some(PROFILE_EMBEDDED) | Some(PROFILE_LINKED)
+            )
+    });
     let end = match profile {
         Some(at) if (at as usize) >= header && (at as usize) < dib.len() => at as usize,
         _ => dib.len(),
@@ -630,5 +637,34 @@ mod tests {
         bytes.extend_from_slice(&32u16.to_le_bytes());
         bytes.extend_from_slice(&[0; 24]);
         bytes
+    }
+
+    #[test]
+    fn dibv5_with_embedded_icc_profile_reads_pixels_not_profile_bytes() {
+        // 1x1 BI_BITFIELDS BITMAPV5HEADER (124 bytes) + 1 BGRA pixel + 16-byte embedded ICC profile.
+        let mut dib = vec![0u8; 124];
+        dib[0..4].copy_from_slice(&124u32.to_le_bytes()); // bV5Size
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes()); // bV5Width
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes()); // bV5Height
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes()); // bV5Planes
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes()); // bV5BitCount
+        dib[16..20].copy_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+        dib[40..44].copy_from_slice(&0x00ff_0000u32.to_le_bytes()); // R
+        dib[44..48].copy_from_slice(&0x0000_ff00u32.to_le_bytes()); // G
+        dib[48..52].copy_from_slice(&0x0000_00ffu32.to_le_bytes()); // B
+        dib[52..56].copy_from_slice(&0xff00_0000u32.to_le_bytes()); // A
+        dib[56..60].copy_from_slice(&u32::from_be_bytes(*b"MBED").to_le_bytes()); // bV5CSType
+        dib[112..116].copy_from_slice(&128u32.to_le_bytes()); // bV5ProfileData = 124 + 4
+        dib[116..120].copy_from_slice(&16u32.to_le_bytes()); // bV5ProfileSize
+        // Pixel: R=10, G=20, B=30, A=255 (BGRA in LE).
+        dib.extend_from_slice(&[30, 20, 10, 255]);
+        // Trailing ICC profile bytes (must not be read as pixel data).
+        dib.extend_from_slice(&[0xAA; 16]);
+        let (_, asset) = decode_dib(dib, [16, 16]).expect("valid DIBV5 with profile");
+        let decoder = png::Decoder::new(Cursor::new(&asset.png));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(&buf[..info.buffer_size()], &[10, 20, 30, 255]);
     }
 }

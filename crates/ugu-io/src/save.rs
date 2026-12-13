@@ -127,8 +127,13 @@ pub fn replace_with(
 /// process's id. One killed while writing leaves its file behind; the caller
 /// removes those whose process has ended.
 pub fn others_temporaries(target: &Path) -> Vec<(PathBuf, u32)> {
-    let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
         return Vec::new();
+    };
+    let folder = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
     };
     let prefix = format!(".{}.", name.to_string_lossy());
     let Ok(entries) = std::fs::read_dir(folder) else {

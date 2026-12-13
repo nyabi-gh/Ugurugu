@@ -48,6 +48,9 @@ pub fn read_encoded(limit: usize) -> Result<Option<Encoded>, ReadError> {
     }
     let mut bytes = Vec::new();
     clipboard_win::raw::get_vec(format, &mut bytes).map_err(system)?;
+    if bytes.len() > limit {
+        return Err(ReadError::TooLarge);
+    }
     Ok(Some(wrap(bytes)))
 }
 

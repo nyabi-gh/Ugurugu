@@ -5,13 +5,16 @@
 
 use std::path::{Path, PathBuf};
 
+use objc2::rc::autoreleasepool;
 use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
 
 fn user(directory: NSSearchPathDirectory) -> Option<PathBuf> {
-    NSFileManager::defaultManager()
-        .URLsForDirectory_inDomains(directory, NSSearchPathDomainMask::UserDomainMask)
-        .firstObject()?
-        .to_file_path()
+    autoreleasepool(|_| {
+        NSFileManager::defaultManager()
+            .URLsForDirectory_inDomains(directory, NSSearchPathDomainMask::UserDomainMask)
+            .firstObject()?
+            .to_file_path()
+    })
 }
 
 /// `~/Library/Application Support`. macOS has no folder that roams apart

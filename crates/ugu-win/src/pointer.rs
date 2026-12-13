@@ -536,10 +536,12 @@ unsafe fn client_position(hwnd: HWND, info: &POINTER_INFO) -> Option<[f64; 2]> {
             if device_width > 0.0 && device_height > 0.0 {
                 screen = [
                     display.left as f64
-                        + info.ptHimetricLocation.x as f64 * (display.right - display.left) as f64
+                        + (info.ptHimetricLocation.x - device.left) as f64
+                            * (display.right - display.left) as f64
                             / device_width,
                     display.top as f64
-                        + info.ptHimetricLocation.y as f64 * (display.bottom - display.top) as f64
+                        + (info.ptHimetricLocation.y - device.top) as f64
+                            * (display.bottom - display.top) as f64
                             / device_height,
                 ];
             }

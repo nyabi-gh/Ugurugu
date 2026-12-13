@@ -16,6 +16,7 @@ impl Bar {
         self.menus.len() == other.menus.len()
             && self.menus.iter().zip(&other.menus).all(|(one, two)| {
                 one.role == two.role
+                    && one.title == two.title
                     && one.entries.len() == two.entries.len()
                     && one.entries.iter().zip(&two.entries).all(same_entry)
             })
@@ -26,7 +27,16 @@ fn same_entry((one, two): (&Entry, &Entry)) -> bool {
     match (one, two) {
         (Entry::Gap, Entry::Gap) => true,
         (Entry::Action(one), Entry::Action(two)) => one.id == two.id,
-        (Entry::System { item: one, .. }, Entry::System { item: two, .. }) => one == two,
+        (
+            Entry::System {
+                item: one,
+                title: one_title,
+            },
+            Entry::System {
+                item: two,
+                title: two_title,
+            },
+        ) => one == two && one_title == two_title,
         _ => false,
     }
 }

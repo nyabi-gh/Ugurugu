@@ -94,6 +94,8 @@ fn draws_as(png: &[u8], size: [u32; 2]) -> bool {
     };
     let info = reader.info();
     if [info.width, info.height] != size
+        || size[0] > u32::from(u16::MAX)
+        || size[1] > u32::from(u16::MAX)
         || (info.color_type, info.bit_depth) != (png::ColorType::Rgba, png::BitDepth::Eight)
         || info.interlaced
     {

@@ -14,11 +14,9 @@ pub fn now() -> Ticks {
 }
 
 pub fn minus_millis(ticks: Ticks, millis: u32) -> Ticks {
-    Ticks(
-        ticks
-            .0
-            .saturating_sub(u64::from(millis) * frequency() / 1000),
-    )
+    let delta =
+        (u128::from(millis) * u128::from(frequency()) / 1000).min(u128::from(u64::MAX)) as u64;
+    Ticks(ticks.0.saturating_sub(delta))
 }
 
 pub fn seconds_since(ticks: Ticks, earlier: Ticks) -> f64 {

@@ -208,6 +208,8 @@ struct Device {
     eraser: bool,
     /// Whether the app was last told where it is.
     shown: bool,
+    /// Whether the last sample sent to the app had tip or barrel buttons down.
+    held: bool,
 }
 
 impl State {
@@ -229,6 +231,12 @@ impl State {
                     self.devices.entry(device).or_default().eraser = eraser;
                 } else if let Some(gone) = self.devices.get_mut(&device) {
                     let shown = std::mem::take(&mut gone.shown);
+                    let was_held = std::mem::take(&mut gone.held);
+                    if was_held {
+                        self.events.push(PointerEvent::CaptureLost {
+                            pointer: pointer_of(device),
+                        });
+                    }
                     self.leave(device, shown);
                 }
                 false
@@ -247,14 +255,26 @@ impl State {
     fn point(&mut self, point: Point) {
         let device = self.devices.entry(point.device).or_default();
         let shown = device.shown;
+        let was_held = device.held;
         let held = point.tip || point.lower || point.upper;
+        let inverted = device.eraser;
         if !point.inside && !held {
             device.shown = false;
+            device.held = false;
+            if was_held {
+                // Deliver the release sample before Leave so the stroke commits
+                // instead of latching the pointer in InputRouter.
+                self.push_sample(point, inverted);
+            }
             self.leave(point.device, shown);
             return;
         }
         device.shown = true;
-        let inverted = device.eraser;
+        device.held = held;
+        self.push_sample(point, inverted);
+    }
+
+    fn push_sample(&mut self, point: Point, inverted: bool) {
         let (buttons, in_contact) = pen_buttons(point.tip, point.lower, point.upper, inverted);
         self.frame = self.frame.wrapping_add(1);
         let pointer = pointer_of(point.device);
@@ -467,5 +487,35 @@ mod tests {
         };
         assert!(state.take(Reading::Point(bare)));
         assert!(!state.mouse_is_pen, "winit made no mouse event of it");
+    }
+
+    #[test]
+    fn lifting_a_pen_outside_the_view_emits_release_before_leave() {
+        let mut state = State::default();
+        state.take(Reading::Point(Point {
+            inside: true,
+            tip: true,
+            pressure: 0.5,
+            ..point(5, 20.0)
+        }));
+        state.take(Reading::Point(Point {
+            inside: false,
+            tip: true,
+            pressure: 0.5,
+            ..point(5, -10.0)
+        }));
+        state.take(Reading::Point(Point {
+            inside: false,
+            tip: false,
+            pressure: 0.0,
+            ..point(5, -10.0)
+        }));
+        let all = samples(&state.events);
+        assert_eq!(all.len(), 3);
+        assert!(all[0].in_contact && all[1].in_contact && !all[2].in_contact);
+        assert!(matches!(
+            state.events.last(),
+            Some(PointerEvent::Leave { .. })
+        ));
     }
 }

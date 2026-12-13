@@ -530,10 +530,16 @@ impl Quantized {
 
         let minimum_code_size = table_bits.max(2);
         let threads = threads.max(1);
-        let frames = std::mem::take(&mut self.frames);
         let mut pending: Box<dyn Iterator<Item = Frame>> = match self.exact.take() {
-            Some(exact) => Box::new(exact.into_iter().map(Frame::Indices)),
-            None => Box::new(frames.into_iter().map(Frame::Keys)),
+            Some(exact) => {
+                self.frames = Vec::new();
+                Box::new(exact.into_iter().map(Frame::Indices))
+            }
+            None => Box::new(
+                std::mem::take(&mut self.frames)
+                    .into_iter()
+                    .map(Frame::Keys),
+            ),
         };
         let mut coders: Vec<Lzw> = Vec::new();
         let mut written = 0;

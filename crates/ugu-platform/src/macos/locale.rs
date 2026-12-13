@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
+use objc2::rc::autoreleasepool;
 use objc2_foundation::NSLocale;
 
 /// The user's languages in order of preference, such as "ko-KR" or
 /// "zh-Hans-CN", from System Settings.
 pub fn preferred_ui_languages() -> Vec<String> {
-    NSLocale::preferredLanguages()
-        .iter()
-        .map(|name| name.to_string())
-        .collect()
+    autoreleasepool(|_| {
+        NSLocale::preferredLanguages()
+            .iter()
+            .map(|name| name.to_string())
+            .collect()
+    })
 }
 
 /// The macOS version and build, such as `macOS 26.2 (25C56)`.

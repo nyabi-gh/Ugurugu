@@ -93,7 +93,7 @@ unsafe extern "system" fn filter(pointers: *const EXCEPTION_POINTERS) -> i32 {
             text.push_str("\r\nIn ");
             text.push_wide(&name[..length.min(name.len())]);
             text.push_str(" +0x");
-            text.push_hex((address - base as usize) as u64, 8);
+            text.push_hex(address.saturating_sub(base as usize) as u64, 8);
         }
     }
     text.push_str("\r\n");
