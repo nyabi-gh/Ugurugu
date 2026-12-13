@@ -66,18 +66,42 @@ pub fn draw(
 
 fn collect_sources(
     doc: &Document,
-    layers: &[Layer],
+    layers: &[&Layer],
     owner: LayerId,
     marked: bool,
+    frame: u32,
     out: &mut Vec<ops::InkRange>,
 ) {
-    for layer in layers
-        .iter()
-        .filter(|layer| layer.visible && layer.opacity() > 0.)
-    {
+    let mut has_base = false;
+    for &layer in layers {
+        if let LayerKind::Filter(_) = layer.kind {
+            continue;
+        }
+        let clipped = layer.clip_to_below();
+        let own = !matches!(layer.kind, LayerKind::Group(_));
+        let shown = layer.visible
+            && !(marked && own && !layer.reference)
+            && layer.opacity_at(frame, doc.frames) > 0.;
+        if !shown {
+            if !clipped {
+                has_base = false;
+            }
+            continue;
+        }
+        if clipped && !has_base {
+            continue;
+        }
+        has_base |= !clipped;
         match &layer.kind {
-            LayerKind::Group(group) => collect_sources(doc, &group.children, owner, marked, out),
-            LayerKind::Paint(paint) if !marked || layer.reference => {
+            LayerKind::Group(group) => {
+                let children: Vec<&Layer> = group
+                    .children
+                    .iter()
+                    .filter(|child| group.shows(child.id, frame))
+                    .collect();
+                collect_sources(doc, &children, owner, marked, frame, out);
+            }
+            LayerKind::Paint(paint) => {
                 let mut count = 0;
                 let mut last = None;
                 ops::visit_ink(&paint.ops, &mut |id| {
@@ -98,7 +122,7 @@ fn collect_sources(
                     });
                 }
             }
-            _ => {}
+            LayerKind::Filter(_) => {}
         }
     }
 }
@@ -118,7 +142,7 @@ pub fn fill(
     pattern: Option<crate::pattern::Pattern>,
 ) -> Vec<Change> {
     fill_with_motion(
-        document, layer, coverage, color, antialias, clip, behind, pattern, None,
+        document, layer, coverage, color, antialias, clip, behind, pattern, None, 0,
     )
 }
 
@@ -133,6 +157,7 @@ pub fn fill_with_motion(
     behind: bool,
     pattern: Option<crate::pattern::Pattern>,
     follow: Option<crate::ops::FillMotion>,
+    frame: u32,
 ) -> Vec<Change> {
     let index = top_of(document, layer);
     use ops::FillMotion;
@@ -140,7 +165,8 @@ pub fn fill_with_motion(
         Some(mode @ (FillMotion::Visible | FillMotion::Marked)) => {
             let marked = mode == FillMotion::Marked;
             let mut ink = Vec::new();
-            collect_sources(document, &document.layers, layer, marked, &mut ink);
+            let top: Vec<&Layer> = document.layers.iter().collect();
+            collect_sources(document, &top, layer, marked, frame, &mut ink);
             (!ink.is_empty()).then(|| FillMotion::Ranges {
                 marked,
                 ink: ink.into(),

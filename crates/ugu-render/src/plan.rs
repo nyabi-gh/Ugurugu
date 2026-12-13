@@ -192,16 +192,6 @@ impl RenderPlan {
             .reduce(|inner, outer| inner.then(outer));
         // As without its opacity, so without the keys' too.
         plan.add_one(layer, Composite::PLAIN, document, false, outer);
-        if let Some(
-            Step::Paint(_, composite) | Step::End(_, composite) | Step::Filter(_, composite, _),
-        ) = plan
-            .steps
-            .iter_mut()
-            .rev()
-            .find(|step| !matches!(step, Step::Begin(_)))
-        {
-            composite.opacity = 1.0;
-        }
         plan.cels
             .retain(|id| plan.layers.iter().all(|(drawn, _)| drawn != id));
         plan
@@ -283,22 +273,10 @@ impl RenderPlan {
     ) {
         let mut has_base = false;
         for layer in layers {
-            let (blend, opacity, clipped) = (layer.blend(), layer.opacity(), layer.clip_to_below());
-            if let LayerKind::Filter(_) = layer.kind {
-                // No base, so it neither makes one nor loses one.
-                if self.shown(layer, references) && (!clipped || has_base) {
-                    let composite = Composite {
-                        blend,
-                        opacity,
-                        clipped,
-                        moved: None,
-                    };
-                    self.add_one(layer, composite, document, references, outer);
-                }
-                continue;
-            }
+            let clipped = layer.clip_to_below();
+            let filter = matches!(layer.kind, LayerKind::Filter(_));
             if !self.shown(layer, references) {
-                if !clipped {
+                if !clipped && !filter {
                     has_base = false;
                 }
                 continue;
@@ -306,10 +284,11 @@ impl RenderPlan {
             if clipped && !has_base {
                 continue;
             }
-            has_base |= !clipped;
+            // Filters neither create nor remove a clipping base.
+            has_base |= !clipped && !filter;
             let composite = Composite {
-                blend,
-                opacity,
+                blend: layer.blend(),
+                opacity: layer.opacity_at(self.frame, document.frames),
                 clipped,
                 moved: None,
             };
@@ -329,7 +308,6 @@ impl RenderPlan {
     ) {
         let own = layer.keys().at(self.frame, document.frames);
         self.animated |= !layer.keys().is_empty();
-        composite.opacity *= layer.keys().opacity(self.frame, document.frames) as f32;
         let moved = match (own, outer) {
             (Some(own), Some(outer)) => Some(own.then(outer)),
             (own, outer) => own.or(outer),

@@ -163,9 +163,7 @@ impl Ink<'_> {
             for (paint, marked, id, transform) in layers.by_ref() {
                 if matches!(
                     kind,
-                    FillMotion::Marked
-                        | FillMotion::Sources { marked: true, .. }
-                        | FillMotion::Ranges { marked: true, .. }
+                    FillMotion::Marked | FillMotion::Sources { marked: true, .. }
                 ) && !marked
                 {
                     continue;
@@ -216,16 +214,8 @@ impl Ink<'_> {
     }
 
     fn lines<'a>(&self, doc: &'a Document, trace: &Trace<'a>, base: Affine, field: &mut Field<'a>) {
-        let Some(to_layer) = base.inverse() else {
+        if base.inverse().is_none() {
             return;
-        };
-        let first = field.cuts.len();
-        for cut in &trace.cuts {
-            field.cuts.push(Cut {
-                map: to_layer.then(cut.map),
-                size: cut.size,
-                parent: cut.parent.map(|i| first + i),
-            });
         }
         // Visit ink in paint order to keep the same tie break at crossings.
         for &(stroke, clip, wobble, space) in trace.lines.iter().rev() {
@@ -243,6 +233,15 @@ impl Ink<'_> {
             let mut edit = space.edit;
             while let Some(id) = edit {
                 let action = &trace.edits[id];
+                if matches!(action.action, Action::Bounds) {
+                    for part in &mut parts {
+                        let local = part.map.then(action.local);
+                        rules.push(Rule::Limit(part.region, local, action.clone(), true));
+                        part.region = Some(rules.len() - 1);
+                    }
+                    edit = action.next;
+                    continue;
+                }
                 let mut copies = Vec::new();
                 for part in &mut parts {
                     let local = part.map.then(action.local);
@@ -291,7 +290,6 @@ impl Ink<'_> {
                     rules: rules.clone(),
                     inverse,
                     radius,
-                    cut: space.cut.map(|i| first + i),
                 });
                 let mut previous = None;
                 for i in 0..samples.len() {
@@ -369,6 +367,7 @@ fn overlaps([x, y, u, v]: [f64; 4], map: Affine, [left, top, right, bottom]: [f6
 }
 
 enum Action<'a> {
+    Bounds,
     Clear(&'a Mask),
     Move(&'a Mask, Affine, bool),
     Erase(
@@ -389,6 +388,11 @@ struct Edit<'a> {
 impl Edit<'_> {
     fn covers(&self, doc: &Document, p: Point) -> bool {
         match &self.action {
+            Action::Bounds => {
+                let [x, y] = p;
+                let [w, h] = self.size;
+                x >= 0. && y >= 0. && x <= f64::from(w) && y <= f64::from(h)
+            }
             Action::Clear(mask) | Action::Move(mask, ..) => contains(mask, p),
             Action::Erase(stroke, clip, cache) => {
                 let [x, y] = p;
@@ -428,24 +432,16 @@ struct Space {
     edit: Option<usize>,
     may_move: bool,
     map: Affine,
-    cut: Option<usize>,
 }
 
 impl Default for Space {
     fn default() -> Self {
         Self {
             map: Affine::IDENTITY,
-            cut: None,
             edit: None,
             may_move: false,
         }
     }
-}
-
-struct Cut {
-    map: Affine,
-    size: [u32; 2],
-    parent: Option<usize>,
 }
 
 #[derive(Default)]
@@ -455,7 +451,6 @@ struct Trace<'a> {
     ordinal: u32,
     allowed: Option<Vec<std::ops::Range<u32>>>,
     lines: Vec<(&'a Stroke, Option<&'a Mask>, Wobble, Space)>,
-    cuts: Vec<Cut>,
     target: Option<Affine>,
 }
 
@@ -512,13 +507,18 @@ impl<'a> Trace<'a> {
         // A later sibling section may contain the outline of a merged fill.
         let position = target.and_then(|target| ops.iter().position(|op| contains_op(op, target)));
         for (i, op) in ops.iter().enumerate().rev() {
+            let after = position.is_some_and(|at| i > at);
             match op {
                 Op::Crop { offset, .. } => {
-                    self.limit(&mut space, size);
+                    if !after {
+                        self.limit(&mut space, size);
+                    }
                     size = sizes.pop().unwrap();
                     space.map = Affine::translation(f64::from(offset[0]), f64::from(offset[1]))
                         .then(space.map);
-                    self.limit(&mut space, size);
+                    if !after {
+                        self.limit(&mut space, size);
+                    }
                 }
                 Op::Resample { .. } => {
                     let old = sizes.pop().unwrap();
@@ -538,11 +538,15 @@ impl<'a> Trace<'a> {
                     .get(mask)
                     .is_some_and(|m| covers_canvas(m, size)) =>
                 {
-                    self.limit(&mut space, size);
+                    if !after {
+                        self.limit(&mut space, size);
+                    }
                     space.map = transform.then(space.map);
-                    self.limit(&mut space, size);
+                    if !after {
+                        self.limit(&mut space, size);
+                    }
                 }
-                Op::ClearSelection { mask } | Op::TransformSelection { mask, .. } => {
+                Op::ClearSelection { mask } | Op::TransformSelection { mask, .. } if !after => {
                     if let Some(mask) = doc.store.masks.get(mask)
                         && let Some(local) = space.map.inverse()
                     {
@@ -569,7 +573,7 @@ impl<'a> Trace<'a> {
                         space.edit = Some(self.edits.len() - 1);
                     }
                 }
-                Op::Erase { stroke, clip } => {
+                Op::Erase { stroke, clip } if !after => {
                     if let Some(stroke) = doc.store.strokes.get(stroke)
                         && let Some(local) = space.map.inverse()
                     {
@@ -634,15 +638,18 @@ impl<'a> Trace<'a> {
 
     fn limit(&mut self, space: &mut Space, size: [u32; 2]) {
         // A collapsed source has no ink area. Its strokes are skipped by lines().
-        let Some(map) = space.map.inverse() else {
+        let Some(local) = space.map.inverse() else {
             return;
         };
-        self.cuts.push(Cut {
-            map,
+        let [w, h] = size.map(f64::from);
+        self.edits.push(Rc::new(Edit {
+            bounds: [0., 0., w, h],
+            action: Action::Bounds,
+            local,
             size,
-            parent: space.cut,
-        });
-        space.cut = Some(self.cuts.len() - 1);
+            next: space.edit,
+        }));
+        space.edit = Some(self.edits.len() - 1);
     }
 }
 
@@ -669,7 +676,6 @@ struct BrushSpace<'a> {
     rules: Rc<Vec<Rule<'a>>>,
     inverse: Affine,
     radius: f64,
-    cut: Option<usize>,
 }
 
 struct Segment {
@@ -687,7 +693,6 @@ struct Field<'a> {
     cells: HashMap<[i32; 2], Vec<usize>>,
     lines: Vec<Segment>,
     brushes: Vec<BrushSpace<'a>>,
-    cuts: Vec<Cut>,
     moving: bool,
 }
 
@@ -742,18 +747,9 @@ impl Field<'_> {
         let Some(lines) = self.cells.get(&cell(p)) else {
             return p;
         };
-        'segments: for &id in lines {
+        for &id in lines {
             let line = &self.lines[id];
             let brush = &self.brushes[line.brush];
-            let mut cut = brush.cut;
-            while let Some(i) = cut {
-                let edge = &self.cuts[i];
-                let [x, y] = edge.map.apply(p);
-                if x < 0. || y < 0. || x > f64::from(edge.size[0]) || y > f64::from(edge.size[1]) {
-                    continue 'segments;
-                }
-                cut = edge.parent;
-            }
             // A round pen becomes an ellipse under a nonuniform resample.
             // Project in pen space, then allow one pixel in the fill's space.
             let [a, b, _, d, e, _] = brush.inverse.0;

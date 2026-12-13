@@ -1515,3 +1515,11 @@ fn an_image_tip_without_its_image_or_off_the_airbrush_is_refused() {
         Err(ReadError::Invalid(_))
     ));
 }
+
+#[test]
+fn fill_motion_dto_rejects_unknown_fields() {
+    let ranges = r#"{"ranges":{"marked":false,"ink":[[null,0,1,7]],"extra":1}}"#;
+    let sources = r#"{"sources":{"marked":false,"seeds":[7],"extra":1}}"#;
+    assert!(serde_json::from_str::<crate::format::FillMotionDto>(ranges).is_err());
+    assert!(serde_json::from_str::<crate::format::FillMotionDto>(sources).is_err());
+}

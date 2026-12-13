@@ -286,6 +286,11 @@ impl Group {
 }
 
 impl Layer {
+    /// This layer's opacity including animation, before group compositing.
+    pub fn opacity_at(&self, frame: u32, frames: u32) -> f32 {
+        self.opacity() * self.keys().opacity(frame, frames) as f32
+    }
+
     pub fn keys(&self) -> &Keys {
         match &self.kind {
             LayerKind::Paint(paint) => &paint.keys,

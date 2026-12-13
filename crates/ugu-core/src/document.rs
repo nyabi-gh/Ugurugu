@@ -155,6 +155,8 @@ pub enum DocumentError {
     Gradient(LayerId),
     /// A fill's pattern is not one.
     Pattern(LayerId),
+    /// A moving fill's source list is empty-ranged or over the limit.
+    FillMotion(LayerId),
     Store(StoreError),
 }
 
@@ -184,6 +186,9 @@ impl std::fmt::Display for DocumentError {
             Self::Filter(id) => write!(f, "filter layer {} is outside the limits", id.0),
             Self::Gradient(id) => write!(f, "a gradient on layer {} is outside the limits", id.0),
             Self::Pattern(id) => write!(f, "a fill on layer {} has an invalid pattern", id.0),
+            Self::FillMotion(id) => {
+                write!(f, "a moving fill on layer {} is outside the limits", id.0)
+            }
             Self::OutlineWidth(id, width) => {
                 write!(f, "layer {} has outline width {width}", id.0)
             }
@@ -417,12 +422,28 @@ impl Walk<'_> {
                 return Err(DocumentError::Gradient(id));
             }
             if let Op::Fill {
-                pattern: Some(pattern),
-                ..
+                pattern, follow, ..
             } = op
-                && !pattern.is_valid()
             {
-                return Err(DocumentError::Pattern(id));
+                if let Some(pattern) = pattern
+                    && !pattern.is_valid()
+                {
+                    return Err(DocumentError::Pattern(id));
+                }
+                if let Some(follow) = follow {
+                    let valid = match follow {
+                        crate::ops::FillMotion::Ranges { ink, .. } => {
+                            ink.len() <= limits::LAYERS && ink.iter().all(|r| r.start < r.end)
+                        }
+                        crate::ops::FillMotion::Sources { seeds, .. } => {
+                            seeds.len() <= limits::OPERATIONS
+                        }
+                        _ => true,
+                    };
+                    if !valid {
+                        return Err(DocumentError::FillMotion(id));
+                    }
+                }
             }
             if let Op::Isolated(section) = op {
                 let canvas_change = section
@@ -741,6 +762,78 @@ mod tests {
         assert_eq!(
             document.validate(),
             Err(DocumentError::Transform(LayerId(1)))
+        );
+    }
+
+    #[test]
+    fn moving_fill_source_lists_stay_within_limits() {
+        use crate::ops::{FillMotion, InkRange};
+        let mut document = Document::new([64, 64]);
+        document.store.masks.insert(
+            MaskId(1),
+            crate::store::Mask {
+                bounds: [0, 0, 8, 8],
+                bits: vec![0xff; 8].into(),
+            },
+        );
+        let fill = |follow| Op::Fill {
+            coverage: MaskId(1),
+            color: Rgba8([0, 0, 0, 255]),
+            antialias: false,
+            clip: None,
+            behind: false,
+            pattern: None,
+            follow: Some(follow),
+        };
+        let too_many_ranges: Vec<_> = (0..=limits::LAYERS)
+            .map(|i| InkRange {
+                layer: Some(LayerId(i as u32)),
+                start: 0,
+                end: 1,
+                last_seed: 1,
+            })
+            .collect();
+        document.layers = vec![paint_layer(
+            1,
+            vec![fill(FillMotion::Ranges {
+                marked: false,
+                ink: too_many_ranges.into(),
+            })],
+            [64, 64],
+        )];
+        assert_eq!(
+            document.validate(),
+            Err(DocumentError::FillMotion(LayerId(1)))
+        );
+        document.layers = vec![paint_layer(
+            1,
+            vec![fill(FillMotion::Ranges {
+                marked: false,
+                ink: vec![InkRange {
+                    layer: None,
+                    start: 2,
+                    end: 2,
+                    last_seed: 1,
+                }]
+                .into(),
+            })],
+            [64, 64],
+        )];
+        assert_eq!(
+            document.validate(),
+            Err(DocumentError::FillMotion(LayerId(1)))
+        );
+        document.layers = vec![paint_layer(
+            1,
+            vec![fill(FillMotion::Sources {
+                marked: false,
+                seeds: vec![1; limits::OPERATIONS + 1].into(),
+            })],
+            [64, 64],
+        )];
+        assert_eq!(
+            document.validate(),
+            Err(DocumentError::FillMotion(LayerId(1)))
         );
     }
 }

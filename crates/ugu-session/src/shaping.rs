@@ -520,7 +520,8 @@ impl Session {
                 let coverage = selecting::stored_mask(group, area)?;
                 group.apply(|document| {
                     command::fill_with_motion(
-                        document, live.layer, coverage, color, antialias, clip, false, None, follow,
+                        document, live.layer, coverage, color, antialias, clip, false, None,
+                        follow, 0,
                     )
                 })?;
                 match stroke {

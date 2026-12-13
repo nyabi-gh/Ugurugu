@@ -135,6 +135,9 @@ pub fn paste(
         .iter()
         .map(|op| renamed(op, &strokes, &masks))
         .collect();
+    if clip.layer.alpha_locked() {
+        ops.push(Op::AlphaLock(false));
+    }
     let selection = if clip.canvas == document.canvas {
         Some(clip.selection.as_ref().clone())
     } else {

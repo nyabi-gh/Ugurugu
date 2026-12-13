@@ -3329,6 +3329,7 @@ mod tests {
                             false,
                             None,
                             Some(FillMotion::Visible),
+                            0,
                         )
                     })
                     .unwrap();
@@ -3698,6 +3699,7 @@ mod tests {
                     false,
                     None,
                     Some(ugu_core::ops::FillMotion::Visible),
+                    0,
                 ));
                 changes
             })
@@ -3769,6 +3771,458 @@ mod tests {
                 "frame={frame}"
             );
         }
+    }
+
+    #[test]
+    fn moving_fill_tracks_partial_move_after_whole_canvas_move_or_expand() {
+        use ugu_core::ops::{Affine, Sampling};
+        use ugu_core::selection::{Selection, Shape};
+
+        // 1. Whole-canvas move left, then partial selection move right past the old right margin.
+        let mut doc = Document::new([100, 80]);
+        doc.wobble = Wobble::classic(8.);
+        let stroke = box_stroke(&mut doc, [60., 20., 90., 60.], 4., [0, 0, 0, 255], 31);
+        let mut history = ugu_core::history::History::new(doc, false);
+        let (ink, changes) =
+            ugu_core::command::add_paint_layer(history.document(), None, 1, "Ink".into());
+        history.edit("Add", |_| changes).unwrap();
+        history
+            .edit("Ink", |_| {
+                vec![ugu_core::edit::Change::InsertOp {
+                    layer: ink,
+                    index: 0,
+                    op: Op::Paint { stroke, clip: None },
+                }]
+            })
+            .unwrap();
+        history
+            .edit("Whole", |doc| {
+                let all = Selection::all(doc.canvas).unwrap();
+                let mask = MaskId(10);
+                let mut changes =
+                    vec![ugu_core::edit::Change::InsertMask(mask, all.mask().clone())];
+                changes.extend(ugu_core::command::transform_selection(
+                    doc,
+                    ink,
+                    mask,
+                    Affine::translation(-40., 0.),
+                    Sampling::Nearest,
+                    false,
+                ));
+                changes
+            })
+            .unwrap();
+        history
+            .edit("Partial", |doc| {
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([15., 15.], [55., 65.]), doc.canvas)
+                        .unwrap();
+                let mask = MaskId(11);
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::transform_selection(
+                    doc,
+                    ink,
+                    mask,
+                    Affine::translation(45., 0.),
+                    Sampling::Nearest,
+                    false,
+                ));
+                changes
+            })
+            .unwrap();
+        fill_box(&mut history, [65., 20.], [95., 60.]);
+        assert!(
+            fill_changes(history.document()),
+            "partial move after whole-canvas move should keep moving the fill"
+        );
+
+        // 2. Expand canvas left, then move a partial selection into the expanded area.
+        let mut history = visible_fill_with_ink();
+        history
+            .edit("Expand", |doc| {
+                ugu_core::command::crop_canvas(doc, [40, 0], [140, 80])
+            })
+            .unwrap();
+        history
+            .edit("Partial", |doc| {
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([55., 10.], [125., 70.]), doc.canvas)
+                        .unwrap();
+                let mask = MaskId(12);
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::transform_selection(
+                    doc,
+                    LayerId(2),
+                    mask,
+                    Affine::translation(-50., 0.),
+                    Sampling::Nearest,
+                    false,
+                ));
+                changes
+            })
+            .unwrap();
+        fill_box(&mut history, [10., 15.], [70., 65.]);
+        assert!(
+            fill_changes(history.document()),
+            "partial move into left-expanded canvas should keep moving the fill"
+        );
+    }
+
+    #[test]
+    fn post_fill_partial_transform_does_not_detach_same_or_merged_moving_fill() {
+        use ugu_core::ops::{Affine, Sampling};
+        use ugu_core::selection::{Selection, Shape};
+
+        let fill_moves_after = |doc: &Document| {
+            let mut fixed = doc.clone();
+            let LayerKind::Paint(paint) = &mut fixed.layers[0].kind else {
+                unreachable!()
+            };
+            for op in &mut paint.ops {
+                if let Op::Fill { follow, .. } = op {
+                    *follow = None;
+                }
+            }
+            (0..6).any(|frame| {
+                render(doc, frame, 0).data_as_u8_slice()
+                    != render(&fixed, frame, 0).data_as_u8_slice()
+            })
+        };
+
+        // 1. Same layer: ink, Visible fill, then partial move of both.
+        let mut doc = Document::new([100, 140]);
+        doc.wobble = Wobble::classic(8.);
+        let stroke = box_stroke(&mut doc, [20., 15., 80., 65.], 4., [0, 0, 0, 255], 37);
+        let mut history = ugu_core::history::History::new(doc, false);
+        history
+            .edit("Ink", |_| {
+                vec![ugu_core::edit::Change::InsertOp {
+                    layer: LayerId(1),
+                    index: 0,
+                    op: Op::Paint { stroke, clip: None },
+                }]
+            })
+            .unwrap();
+        fill_box(&mut history, [20., 15.], [80., 65.]);
+        history
+            .edit("Move", |doc| {
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([15., 10.], [85., 70.]), doc.canvas)
+                        .unwrap();
+                let mask = MaskId(10);
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::transform_selection(
+                    doc,
+                    LayerId(1),
+                    mask,
+                    Affine::translation(0., 60.),
+                    Sampling::Nearest,
+                    false,
+                ));
+                changes
+            })
+            .unwrap();
+        assert!(
+            fill_moves_after(history.document()),
+            "same-layer fill should keep following ink when both are moved together"
+        );
+
+        // 2. Merged layers: fill on layer 1, ink on layer 2, merge down, then partial move.
+        let mut doc = Document::new([100, 140]);
+        doc.wobble = Wobble::classic(8.);
+        let stroke = box_stroke(&mut doc, [20., 15., 80., 65.], 4., [0, 0, 0, 255], 39);
+        let mut history = ugu_core::history::History::new(doc, false);
+        let (ink, changes) =
+            ugu_core::command::add_paint_layer(history.document(), None, 1, "Ink".into());
+        history.edit("Add", |_| changes).unwrap();
+        history
+            .edit("Ink", |_| {
+                vec![ugu_core::edit::Change::InsertOp {
+                    layer: ink,
+                    index: 0,
+                    op: Op::Paint { stroke, clip: None },
+                }]
+            })
+            .unwrap();
+        fill_box(&mut history, [20., 15.], [80., 65.]);
+        history
+            .edit("Merge", |doc| {
+                ugu_core::command::merge_down(doc, ink).unwrap()
+            })
+            .unwrap();
+        history
+            .edit("Move", |doc| {
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([15., 10.], [85., 70.]), doc.canvas)
+                        .unwrap();
+                let mask = MaskId(11);
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::transform_selection(
+                    doc,
+                    LayerId(1),
+                    mask,
+                    Affine::translation(0., 60.),
+                    Sampling::Nearest,
+                    false,
+                ));
+                changes
+            })
+            .unwrap();
+        assert!(
+            fill_moves_after(history.document()),
+            "merged fill should keep following ink when both are moved together"
+        );
+    }
+
+    #[test]
+    fn marked_moving_fill_keeps_following_after_reference_is_unmarked() {
+        use ugu_core::selection::{Selection, Shape};
+
+        let mut history = visible_fill_with_ink();
+        history
+            .edit("Mark", |doc| {
+                ugu_core::command::update_layer(doc, LayerId(2), |layer| layer.reference = true)
+                    .unwrap()
+            })
+            .unwrap();
+        history
+            .edit("Fill", |doc| {
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([20., 15.], [80., 65.]), doc.canvas)
+                        .unwrap();
+                let mask = MaskId(1);
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::fill_with_motion(
+                    doc,
+                    LayerId(1),
+                    mask,
+                    Rgba8(BLUE),
+                    false,
+                    None,
+                    false,
+                    None,
+                    Some(ugu_core::ops::FillMotion::Marked),
+                    0,
+                ));
+                changes
+            })
+            .unwrap();
+        history
+            .edit("Unmark", |doc| {
+                ugu_core::command::update_layer(doc, LayerId(2), |layer| layer.reference = false)
+                    .unwrap()
+            })
+            .unwrap();
+        assert!(
+            fill_changes(history.document()),
+            "unmarking the reference layer should not freeze fills made from it"
+        );
+    }
+
+    #[test]
+    fn moving_fill_ignores_fully_faded_ink_at_the_fill_frame() {
+        use ugu_core::document::{Group, Layer};
+        use ugu_core::edit::Change;
+        use ugu_core::keys::{Ease, Key, Pose};
+        use ugu_core::ops::FillMotion;
+
+        for source in ["paint", "group", "clipping base"] {
+            let mut doc = visible_fill_with_ink().into_document();
+            let area = ugu_core::selection::Selection::all(doc.canvas).unwrap();
+            doc.store.masks.insert(MaskId(1), area.mask().clone());
+            let mut ink = doc.layers.pop().unwrap();
+            ink.reference = true;
+            let mut faded = match source {
+                "group" => Layer {
+                    id: LayerId(3),
+                    name: "Group".into(),
+                    visible: true,
+                    reference: false,
+                    locked: false,
+                    kind: LayerKind::Group(Group {
+                        opacity: 1.,
+                        blend: Blend::Normal,
+                        clip_to_below: false,
+                        children: vec![ink],
+                        keys: Default::default(),
+                        cels: None,
+                    }),
+                },
+                "clipping base" => {
+                    let LayerKind::Paint(paint) = &mut ink.kind else {
+                        unreachable!()
+                    };
+                    paint.clip_to_below = true;
+                    doc.layers.push(ink);
+                    let mut base = doc.layers[0].clone();
+                    base.id = LayerId(3);
+                    base.reference = true;
+                    let LayerKind::Paint(paint) = &mut base.kind else {
+                        unreachable!()
+                    };
+                    paint.ops.push(Op::Fill {
+                        coverage: MaskId(1),
+                        color: Rgba8(BLUE),
+                        antialias: false,
+                        clip: None,
+                        behind: false,
+                        pattern: None,
+                        follow: None,
+                    });
+                    base
+                }
+                _ => ink,
+            };
+            for (frame, opacity) in [(0, 1.), (4, 0.)] {
+                faded.keys_mut().set(Key {
+                    frame,
+                    pose: Pose {
+                        opacity,
+                        ..Pose::REST
+                    },
+                    ease: Ease::Linear,
+                });
+            }
+            doc.layers.insert(1, faded);
+            for mode in [FillMotion::Visible, FillMotion::Marked] {
+                for (frame, visible) in [(4, false), (2, true), (0, true)] {
+                    let changes = ugu_core::command::fill_with_motion(
+                        &doc,
+                        LayerId(1),
+                        MaskId(1),
+                        Rgba8(BLUE),
+                        false,
+                        None,
+                        false,
+                        None,
+                        Some(mode.clone()),
+                        frame,
+                    );
+                    let [
+                        Change::InsertOp {
+                            op: Op::Fill { follow, .. },
+                            ..
+                        },
+                    ] = changes.as_slice()
+                    else {
+                        panic!("expected a fill")
+                    };
+                    assert_eq!(
+                        follow.is_some(),
+                        visible,
+                        "{source}, {mode:?}, frame {frame}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moving_fill_records_only_the_exposed_cel_of_an_animation_folder() {
+        use ugu_core::document::Layer;
+        use ugu_core::keys::Exposure;
+        use ugu_core::selection::{Selection, Shape};
+
+        let mut doc = Document::new([100, 80]);
+        doc.wobble = Wobble::classic(8.);
+        let stroke = box_stroke(&mut doc, [20., 15., 80., 65.], 4., [0, 0, 0, 255], 41);
+        let LayerKind::Paint(empty) = &doc.layers[0].kind else {
+            unreachable!()
+        };
+        let cel1 = Layer {
+            id: LayerId(3),
+            name: "Cel 1".into(),
+            visible: true,
+            reference: false,
+            locked: false,
+            kind: LayerKind::Paint(empty.clone()),
+        };
+        let mut cel2_paint = empty.clone();
+        cel2_paint.ops.push(Op::Paint { stroke, clip: None });
+        let cel2 = Layer {
+            id: LayerId(4),
+            name: "Cel 2".into(),
+            visible: true,
+            reference: false,
+            locked: false,
+            kind: LayerKind::Paint(cel2_paint),
+        };
+        let folder = Layer {
+            id: LayerId(2),
+            name: "Anim".into(),
+            visible: true,
+            reference: false,
+            locked: false,
+            kind: LayerKind::Group(ugu_core::document::Group {
+                opacity: 1.,
+                blend: Blend::Normal,
+                clip_to_below: false,
+                children: vec![cel1, cel2],
+                keys: Default::default(),
+                cels: Some(vec![
+                    Exposure {
+                        frame: 0,
+                        cel: Some(LayerId(3)),
+                    },
+                    Exposure {
+                        frame: 3,
+                        cel: Some(LayerId(4)),
+                    },
+                ]),
+            }),
+        };
+        doc.layers.push(folder);
+        let mut history = ugu_core::history::History::new(doc, false);
+        history
+            .edit("Fill", |doc| {
+                let area =
+                    Selection::of_shape(&Shape::Rectangle([20., 15.], [80., 65.]), doc.canvas)
+                        .unwrap();
+                let mask = MaskId(1);
+                let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                    mask,
+                    area.mask().clone(),
+                )];
+                changes.extend(ugu_core::command::fill_with_motion(
+                    doc,
+                    LayerId(1),
+                    mask,
+                    Rgba8(BLUE),
+                    false,
+                    None,
+                    false,
+                    None,
+                    Some(ugu_core::ops::FillMotion::Visible),
+                    0,
+                ));
+                changes
+            })
+            .unwrap();
+        let LayerKind::Paint(paint) = &history.document().layers[0].kind else {
+            unreachable!()
+        };
+        let Some(Op::Fill { follow, .. }) = paint.ops.last() else {
+            unreachable!()
+        };
+        assert_eq!(
+            *follow, None,
+            "unexposed cel 2 should not be recorded into a fill made on frame 0"
+        );
     }
 
     #[test]
@@ -3974,6 +4428,7 @@ mod tests {
                     false,
                     None,
                     Some(FillMotion::Current),
+                    0,
                 ));
                 changes
             })
@@ -4036,6 +4491,7 @@ mod tests {
                     false,
                     None,
                     Some(FillMotion::Visible),
+                    0,
                 ));
                 changes
             })

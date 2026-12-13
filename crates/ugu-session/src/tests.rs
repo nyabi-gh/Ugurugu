@@ -4493,3 +4493,28 @@ fn launcher_edits_preserve_the_selection_and_undo_atomically() {
         assert_eq!(selected(&session), original);
     }
 }
+
+#[test]
+fn pasting_from_an_alpha_locked_layer_starts_unlocked_and_pending() {
+    let mut session = session();
+    drag(
+        &mut session,
+        ShapeKind::Rectangle,
+        [20., 20.],
+        [80., 70.],
+        Combine::Replace,
+    );
+    session.fill_selection(&Tools::default()).unwrap();
+    session.set_alpha_lock(true).unwrap();
+    let clip = session.copy().unwrap();
+    session.paste(&clip).unwrap();
+    let pasted = session.current_layer();
+    assert!(!session.document().alpha_locked(pasted));
+    assert!(session.pending().is_some());
+    assert!(session.undo().unwrap());
+
+    session.extract_selection(false).unwrap();
+    let extracted = session.current_layer();
+    assert!(!session.document().alpha_locked(extracted));
+    assert!(session.pending().is_some());
+}

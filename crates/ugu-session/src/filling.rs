@@ -393,7 +393,7 @@ impl Session {
         follow: Option<FillMotion>,
     ) -> Result<Outcome, FillError> {
         let antialias = tools.fill.antialias && !self.pixel_mode();
-        let (layer, color, pattern) = (self.layer, tools.color, tools.pattern);
+        let (layer, color, pattern, frame) = (self.layer, tools.color, tools.pattern, self.cycle());
         let outcome = self.history_mut()?.group("Fill", |group| {
             let coverage = selecting::stored_mask(group, coverage)?;
             let clip = match &clip {
@@ -403,6 +403,7 @@ impl Session {
             group.apply(|document| {
                 command::fill_with_motion(
                     document, layer, coverage, color, antialias, clip, behind, pattern, follow,
+                    frame,
                 )
             })
         })?;
