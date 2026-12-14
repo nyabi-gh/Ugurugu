@@ -1959,13 +1959,14 @@ impl Canvas {
         key: egui::Key,
         previous_tool: Tool,
         previous_preset: Option<ugu_core::brush::Preset>,
+        now: Instant,
     ) {
         if self.held_tool.as_ref().is_some_and(|h| h.key == key) {
             return;
         }
         self.held_tool = Some(HeldTool {
             key,
-            pressed_at: Instant::now(),
+            pressed_at: now,
             previous_tool,
             previous_preset,
             used: false,
@@ -1974,7 +1975,7 @@ impl Canvas {
 
     /// Releases a held tool key; if held >= 200ms or used during the hold,
     /// reverts to the tool (and brush preset) that was active before.
-    pub fn release_tool_hold(&mut self, key: egui::Key) {
+    pub fn release_tool_hold(&mut self, key: egui::Key, now: Instant) {
         let Some(held) = self.held_tool.as_ref() else {
             return;
         };
@@ -1982,7 +1983,7 @@ impl Canvas {
             return;
         }
         let held = self.held_tool.take().expect("checked");
-        if held.used || held.pressed_at.elapsed() >= Duration::from_millis(200) {
+        if held.used || now.duration_since(held.pressed_at) >= Duration::from_millis(200) {
             self.choose_tool(held.previous_tool);
             if let Some(preset) = held.previous_preset {
                 self.choose_preset(held.previous_tool, preset);
@@ -6796,6 +6797,68 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_tap_in_one_frame_finishes_before_the_next_press() {
+        let mut canvas = Canvas::new(Document::new([16, 16]), |_| {});
+        let ctx = egui::Context::default();
+        let mut files = crate::files::Files::new(0, |_| {});
+        let mut clipboard = crate::clipboard::Clipboard::new(|_| {});
+        let mut panels = crate::ui::Panels::default();
+        let mut frame = |canvas: &mut Canvas, presses: &[bool]| {
+            let events = presses
+                .iter()
+                .map(|&pressed| egui::Event::Key {
+                    key: egui::Key::G,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                crate::ui::shortcuts(
+                    ui.ctx(),
+                    canvas,
+                    &mut files,
+                    &mut clipboard,
+                    &mut panels,
+                    &[],
+                );
+            });
+            output.textures_delta.clear();
+        };
+        for expected in [Tool::Fill, Tool::Gradient, Tool::Fill] {
+            frame(&mut canvas, &[true, false]);
+            assert_eq!(canvas.tool(), expected);
+            assert!(canvas.held_tool.is_none());
+        }
+        frame(&mut canvas, &[true]);
+        assert_eq!(canvas.tool(), Tool::Gradient);
+        canvas.held_tool.as_mut().unwrap().used = true;
+        frame(&mut canvas, &[false, true]);
+        assert_eq!(canvas.tool(), Tool::Gradient);
+        assert!(!canvas.held_tool.as_ref().unwrap().used);
+        frame(&mut canvas, &[false]);
+        assert!(canvas.held_tool.is_none());
+    }
+
+    #[test]
+    fn only_a_long_tool_press_reverts_without_a_stroke() {
+        let now = Instant::now();
+        let mut canvas = Canvas::new(Document::new([16, 16]), |_| {});
+        for (millis, tool) in [(199, Tool::Eraser), (200, Tool::Pen)] {
+            canvas.choose_tool(Tool::Pen);
+            canvas.choose_tool(Tool::Eraser);
+            canvas.begin_tool_hold(egui::Key::E, Tool::Pen, None, now);
+            canvas.release_tool_hold(egui::Key::E, now + Duration::from_millis(millis));
+            assert_eq!(canvas.tool(), tool);
+        }
+    }
+
+    #[test]
     fn merge_visible_and_temporary_tool_hold_work() {
         let (mut canvas, renders) = animated_canvas();
         stroke_through(&mut canvas, &[[20.0, 20.0], [50.0, 20.0]]);
@@ -6816,7 +6879,8 @@ mod tests {
         // Temporary tool hold reverts after being used.
         canvas.choose_tool(Tool::Pen);
         canvas.choose_tool(Tool::Eraser);
-        canvas.begin_tool_hold(egui::Key::E, Tool::Pen, None);
+        let now = Instant::now();
+        canvas.begin_tool_hold(egui::Key::E, Tool::Pen, None, now);
         let [x, y] = canvas.to_client([30.0, 30.0]);
         canvas.apply(CanvasInput::Begin(
             Gesture::Draw,
@@ -6824,7 +6888,7 @@ mod tests {
             press(x, y),
         ));
         canvas.apply(CanvasInput::End(press(x, y)));
-        canvas.release_tool_hold(egui::Key::E);
+        canvas.release_tool_hold(egui::Key::E, now);
         assert_eq!(canvas.tool(), Tool::Pen);
     }
 }

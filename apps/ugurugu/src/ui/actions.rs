@@ -1061,26 +1061,17 @@ pub fn shortcuts(
     panels: &mut Panels,
     typed: &[Chord],
 ) {
-    // Release any temporarily held tool shortcut when its key goes up.
-    let released: Vec<egui::Key> = ctx.input(|input| {
-        input
-            .events
-            .iter()
-            .filter_map(|event| match *event {
-                egui::Event::Key {
-                    key,
-                    pressed: false,
-                    ..
-                } => Some(key),
-                _ => None,
-            })
-            .collect()
-    });
-    for key in released {
-        canvas.release_tool_hold(key);
-    }
-
-    for (chord, action) in take_pressed(ctx, &panels.keys, &panels.layout, typed, canvas) {
+    // egui can deliver a whole tap, or a release followed by a new
+    // press, in one frame. All of them share the frame's timestamp.
+    let now = std::time::Instant::now();
+    for shortcut in take_shortcuts(ctx, &panels.keys, &panels.layout, typed, canvas) {
+        let (chord, action) = match shortcut {
+            Shortcut::Press(chord, action) => (chord, action),
+            Shortcut::Release(key) => {
+                canvas.release_tool_hold(key, now);
+                continue;
+            }
+        };
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
         use crate::input::Gesture;
@@ -1126,7 +1117,7 @@ pub fn shortcuts(
             let new_preset = matches!(new_tool, Tool::Pen | Tool::Eraser)
                 .then(|| canvas.brushes().get(new_tool).preset);
             if new_tool != prev_tool || new_preset != prev_preset {
-                canvas.begin_tool_hold(chord.key, prev_tool, prev_preset);
+                canvas.begin_tool_hold(chord.key, prev_tool, prev_preset, now);
             }
         }
     }
@@ -1180,43 +1171,52 @@ fn presses_focused(focused: bool, action: Action, canvas: &Canvas) -> bool {
     focused && action == A::ApplyTransform && canvas.sizing().is_some()
 }
 
+enum Shortcut {
+    Press(Chord, Action),
+    Release(egui::Key),
+}
+
 /// Takes the keys of actions that can run out of this frame's input, unless
 /// a text field, a dialog or an open menu has the keyboard. The key of one
 /// that cannot run is left to the focused control, as 2.2.13's disabled
 /// actions leave theirs: Enter, which applies a transform, presses a button.
-fn take_pressed(
+fn take_shortcuts(
     ctx: &egui::Context,
     keys: &Keymap,
     layout: &Layout,
     typed: &[Chord],
     canvas: &Canvas,
-) -> Vec<(Chord, Action)> {
+) -> Vec<Shortcut> {
     // Not `egui_wants_keyboard_input`, which also holds for a focused row or
     // button and would leave the shortcuts dead after clicking a layer. An
     // open menu closes on Escape, which would otherwise be the canvas's.
-    if ctx.text_edit_focused()
+    let blocked = ctx.text_edit_focused()
         || was_typing(ctx)
         || ctx.memory(|memory| memory.top_modal_layer().is_some())
-        || egui::Popup::is_any_open(ctx)
-    {
-        return Vec::new();
-    }
+        || egui::Popup::is_any_open(ctx);
     // A whole chord can arrive within one frame, so each key is matched with
     // the modifiers it was pressed with, not the frame's last state.
     let focused = ctx.memory(|memory| memory.focused().is_some());
     let renaming_row_focused = super::layers::is_row_focused(ctx);
-    let mut pressed = Vec::new();
+    let mut shortcuts = Vec::new();
     ctx.input_mut(|input| {
         input.events.retain(|event| {
             let &egui::Event::Key {
                 key,
-                pressed: true,
+                pressed,
                 modifiers,
                 ..
             } = event
             else {
                 return true;
             };
+            if !pressed {
+                shortcuts.push(Shortcut::Release(key));
+                return true;
+            }
+            if blocked {
+                return true;
+            }
             let chord = Chord::new(modifiers, key);
             // F2 renames the focused layer row even when a keyset aliases F2
             // to Cut (Clip Studio Paint).
@@ -1278,17 +1278,20 @@ fn take_pressed(
             .filter(|&action| !presses_focused(focused, action, canvas)) else {
                 return true;
             };
-            pressed.push((chord, action));
+            shortcuts.push(Shortcut::Press(chord, action));
             false
         });
     });
-    pressed.extend(typed.iter().filter_map(|&chord| {
+    if blocked {
+        return shortcuts;
+    }
+    shortcuts.extend(typed.iter().filter_map(|&chord| {
         let action = keys
             .action(chord)
             .filter(|&action| enabled(action, canvas, layout))?;
-        Some((chord, action))
+        Some(Shortcut::Press(chord, action))
     }));
-    pressed
+    shortcuts
 }
 
 fn typing_id() -> egui::Id {
@@ -1448,6 +1451,13 @@ mod tests {
         );
     }
 
+    fn pressed_action(shortcut: Shortcut) -> Option<Action> {
+        match shortcut {
+            Shortcut::Press(_, action) => Some(action),
+            Shortcut::Release(_) => None,
+        }
+    }
+
     /// One frame with `keys` pressed, a text field focused or not, and what
     /// the shortcuts took from it.
     fn frame(
@@ -1469,7 +1479,7 @@ mod tests {
         }
         let mut taken = Vec::new();
         let mut output = ctx.run_ui(input, |ui| {
-            taken = take_pressed(
+            taken = take_shortcuts(
                 ui.ctx(),
                 &Keymap::default(),
                 &Layout::default(),
@@ -1477,7 +1487,7 @@ mod tests {
                 canvas,
             )
             .into_iter()
-            .map(|(_, action)| action)
+            .filter_map(pressed_action)
             .collect();
             let mut text = String::new();
             let field = ui.text_edit_singleline(&mut text);
@@ -1578,7 +1588,7 @@ mod tests {
             });
         }
         let mut output = ctx.run_ui(input, |ui| {
-            taken = take_pressed(
+            taken = take_shortcuts(
                 ui.ctx(),
                 &Keymap::default(),
                 &Layout::default(),
@@ -1586,7 +1596,7 @@ mod tests {
                 &canvas,
             )
             .into_iter()
-            .map(|(_, action)| action)
+            .filter_map(pressed_action)
             .collect();
             left = ui.input(|input| {
                 [
