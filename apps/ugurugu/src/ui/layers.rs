@@ -159,6 +159,8 @@ struct Row {
     /// Whether it has keys, and whether it is an animation folder.
     keyed: bool,
     folder: bool,
+    /// Non-destructive layer mask state: `Some(enabled)` when masked.
+    mask: Option<bool>,
 }
 
 fn blend_name(blend: Blend) -> &'static str {
@@ -214,6 +216,7 @@ fn flatten(
             },
             keyed: !layer.keys().is_empty(),
             folder: layer.cels().is_some(),
+            mask: layer.mask.as_ref().map(|m| m.enabled),
         });
         if let LayerKind::Group(group) = &layer.kind
             && !fold
@@ -885,6 +888,64 @@ impl LayerDock {
             }
             text_right = wobble.left() - 6.0;
         }
+        // Clickable layer mask badge on the right when a layer carries a mask.
+        if let Some(mask_enabled) = row.mask {
+            let editing_this_mask =
+                canvas.session().current_layer() == row.id && canvas.session().editing_mask();
+            let badge = Rect::from_center_size(
+                egui::pos2(text_right - 12.0, card.center().y),
+                Vec2::splat(20.0),
+            );
+            let fill = if mask_enabled {
+                egui::Color32::from_gray(235)
+            } else {
+                theme::control()
+            };
+            painter.rect_filled(badge, CornerRadius::same(3), fill);
+            // Dark inner circle represents the mask silhouette.
+            painter.circle_filled(
+                badge.center(),
+                5.5,
+                if mask_enabled {
+                    egui::Color32::from_gray(35)
+                } else {
+                    theme::disabled()
+                },
+            );
+            if !mask_enabled {
+                painter.line_segment(
+                    [
+                        badge.left_top() + Vec2::splat(3.0),
+                        badge.right_bottom() - Vec2::splat(3.0),
+                    ],
+                    Stroke::new(1.8, egui::Color32::from_rgb(220, 75, 75)),
+                );
+            }
+            let ring_color = if editing_this_mask {
+                theme::accent()
+            } else {
+                theme::border()
+            };
+            let ring_width = if editing_this_mask { 2.0 } else { 1.0 };
+            painter.rect_stroke(
+                badge,
+                CornerRadius::same(3),
+                Stroke::new(ring_width, ring_color),
+                egui::StrokeKind::Inside,
+            );
+            let mask_resp = ui
+                .interact(badge, response.id.with("mask-badge"), Sense::click())
+                .on_hover_text(tr("layer-mask-edit-tip"));
+            if mask_resp.clicked() {
+                if canvas.session().current_layer() != row.id {
+                    let _ = canvas.edit(|session| session.select_layer(row.id));
+                    canvas.set_editing_mask(true);
+                } else {
+                    canvas.set_editing_mask(!canvas.session().editing_mask());
+                }
+            }
+            text_right = badge.left() - 6.0;
+        }
         // Status marks are not buttons.
         for (shown, glyph, name, color) in [
             (
@@ -1287,6 +1348,9 @@ impl LayerDock {
             layer.locked,
         );
         let is_paint = matches!(layer.kind, LayerKind::Paint(_));
+        let mask_state = layer.mask.as_ref().map(|m| m.enabled);
+        let editing_mask = canvas.session().editing_mask();
+        let has_selection = canvas.session().selection().is_some();
         let mut alpha_lock = document.alpha_locked(current);
         let editable = !document.locked(current);
         let parent = document.position(current).and_then(|(parent, _)| parent);
@@ -1394,6 +1458,71 @@ impl LayerDock {
                 session.update_layer(current, "Lock layer", |layer| layer.locked = lock)
             });
             canvas.report(result);
+        }
+
+        // Non-destructive layer mask controls.
+        ui.add_space(theme::space::XS);
+        if let Some(mask_enabled) = mask_state {
+            let mut edit_mode = editing_mask;
+            widgets::segmented(
+                ui,
+                &mut edit_mode,
+                &[
+                    (false, tr("layer-mask-target-layer")),
+                    (true, tr("layer-mask")),
+                ],
+                2,
+            );
+            if edit_mode != editing_mask {
+                canvas.set_editing_mask(edit_mode);
+            }
+            let mut enabled = mask_enabled;
+            if widgets::checkbox(ui, &mut enabled, tr("layer-mask-toggle")).changed() {
+                canvas.toggle_layer_mask();
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if widgets::button(
+                    ui,
+                    tr("layer-mask-invert"),
+                    widgets::Emphasis::Secondary,
+                    true,
+                )
+                .clicked()
+                {
+                    canvas.invert_layer_mask();
+                }
+                if widgets::button(
+                    ui,
+                    tr("layer-mask-delete"),
+                    widgets::Emphasis::Secondary,
+                    true,
+                )
+                .clicked()
+                {
+                    canvas.delete_layer_mask();
+                }
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if widgets::button(ui, tr("layer-mask-add"), widgets::Emphasis::Secondary, true)
+                    .clicked()
+                {
+                    canvas.create_layer_mask(false);
+                }
+                if has_selection
+                    && widgets::button(
+                        ui,
+                        tr("layer-mask-from-selection"),
+                        widgets::Emphasis::Secondary,
+                        true,
+                    )
+                    .clicked()
+                {
+                    canvas.create_layer_mask(true);
+                }
+            });
         }
 
         let shown = draft(&mut self.opacity, current, opacity);

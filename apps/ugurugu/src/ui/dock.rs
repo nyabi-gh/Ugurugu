@@ -118,6 +118,8 @@ fn title(panel: Panel) -> &'static str {
         Panel::Wobble => "wobble-dock",
         Panel::Layers => "layers",
         Panel::Navigator => "navigator",
+        Panel::UndoHistory => "undo-history",
+        Panel::SubView => "subview",
     })
 }
 
@@ -127,10 +129,12 @@ fn body(ui: &mut Ui, panel: Panel, canvas: &mut Canvas, panels: &mut Panels, roo
     match panel {
         Panel::ToolSettings => super::tool_settings(ui, canvas, panels),
         Panel::Color => super::color(ui, canvas, panels, room),
-        Panel::ColorHistory => super::color_history(ui, canvas),
+        Panel::ColorHistory => super::color_history(ui, canvas, panels),
         Panel::Wobble => super::wobble(ui, canvas, panels),
         Panel::Layers => super::layers(ui, canvas, panels),
         Panel::Navigator => super::navigator(ui, canvas, panels, room),
+        Panel::UndoHistory => super::undo_history(ui, canvas),
+        Panel::SubView => super::subview(ui, canvas, panels),
     }
 }
 
@@ -901,7 +905,8 @@ fn group_ui(
             remember(ui, &mut panels.docks.naturals, front, natural);
             super::navigator::LEAST
         }
-        Panel::ColorHistory | Panel::Wobble => ROWS_LEAST,
+        Panel::ColorHistory | Panel::Wobble | Panel::UndoHistory => ROWS_LEAST,
+        Panel::SubView => 160.0,
     };
     remember(ui, &mut panels.docks.leasts, front, head + least);
     let whole_rect = header.union(content);
@@ -1258,7 +1263,12 @@ mod tests {
         assert!(layout.right.groups.is_empty());
         assert_eq!(
             layout.floating[0].group.panels,
-            [Panel::Wobble, Panel::Navigator]
+            [
+                Panel::Wobble,
+                Panel::Navigator,
+                Panel::SubView,
+                Panel::UndoHistory,
+            ]
         );
         let at = layout.floating[0].at;
 

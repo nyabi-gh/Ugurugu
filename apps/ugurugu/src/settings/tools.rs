@@ -13,8 +13,8 @@ use ugu_core::ops::{Rgba8, Sampling};
 use ugu_core::pattern::Pattern;
 use ugu_core::store::limits::{FADE, STROKE_WIDTH};
 use ugu_session::{
-    Brushes, ColorHistory, FillSettings, Kept, Reads, SavedGradient, Shape, ShapeKind, ShapePaint,
-    ShapeSettings, TextSettings, Tool, ToolSettings, Tools, is_pixel,
+    Brushes, ColorHistory, FillSettings, Kept, PickSource, Reads, SavedGradient, Shape, ShapeKind,
+    ShapePaint, ShapeSettings, TextSettings, Tool, ToolSettings, Tools, is_pixel,
 };
 
 const TOOLS: [(Tool, &str); 12] = [
@@ -36,10 +36,17 @@ const BLEND_MODES: [(ugu_core::ops::BlendBrushMode, &str); 3] = [
     (ugu_core::ops::BlendBrushMode::Blur, "blur"),
     (ugu_core::ops::BlendBrushMode::Smear, "smear"),
 ];
-const SHAPES: [(ShapeKind, &str); 3] = [
+const SHAPES: [(ShapeKind, &str); 6] = [
     (ShapeKind::Freehand, "freehand"),
     (ShapeKind::Rectangle, "rectangle"),
     (ShapeKind::Ellipse, "ellipse"),
+    (ShapeKind::Polyline, "polyline"),
+    (ShapeKind::Pen, "pen"),
+    (ShapeKind::Erase, "erase"),
+];
+const PICK_SOURCES: [(PickSource, &str); 2] = [
+    (PickSource::Display, "display"),
+    (PickSource::CurrentLayer, "currentLayer"),
 ];
 const FIGURES: [(Shape, &str); 9] = [
     (Shape::Line, "line"),
@@ -350,12 +357,18 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     if let Some(selection) = object(value, "selection") {
         named(selection, "shape", &SHAPES, &mut tools.selection_shape);
         boolean(selection, "paint", &mut tools.lasso_paints);
+        if let Some(width) = number(selection, "penWidth", STROKE_WIDTH) {
+            tools.selection_pen_width = width;
+        }
         named(
             selection,
             "sampling",
             &SAMPLINGS,
             &mut tools.transform_sampling,
         );
+    }
+    if let Some(eyedropper) = object(value, "eyedropper") {
+        named(eyedropper, "source", &PICK_SOURCES, &mut tools.pick_source);
     }
     if let Some(shape) = object(value, "shape") {
         named(shape, "shape", &FIGURES, &mut tools.shape.shape);
@@ -426,6 +439,15 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
         if let Some(gap) = number(fill, "gap", 0.0..=f32::from(FillSettings::WIDEST_GAP)) {
             tools.fill.gap = gap.round() as u8;
         }
+        let scaling = FillSettings::AREA_SCALING_RANGE;
+        if let Some(area) = number(
+            fill,
+            "areaScaling",
+            f32::from(*scaling.start())..=f32::from(*scaling.end()),
+        ) {
+            tools.fill.area_scaling = area.round() as i8;
+        }
+        boolean(fill, "encloseAndFill", &mut tools.fill.enclose_and_fill);
     }
     if let Some(gradient) = object(value, "gradient") {
         read_gradient(gradient, &mut tools.gradient);
@@ -639,7 +661,11 @@ pub(super) fn to_json(tools: &Tools) -> Value {
         "selection": {
             "shape": name(&SHAPES, tools.selection_shape),
             "paint": tools.lasso_paints,
+            "penWidth": tools.selection_pen_width,
             "sampling": name(&SAMPLINGS, tools.transform_sampling),
+        },
+        "eyedropper": {
+            "source": name(&PICK_SOURCES, tools.pick_source),
         },
         "shape": {
             "shape": name(&FIGURES, tools.shape.shape),
@@ -673,6 +699,8 @@ pub(super) fn to_json(tools: &Tools) -> Value {
             "tolerance": tools.fill.tolerance,
             "antialias": tools.fill.antialias,
             "gap": tools.fill.gap,
+            "areaScaling": tools.fill.area_scaling,
+            "encloseAndFill": tools.fill.enclose_and_fill,
         },
         "gradient": gradient_to_json(&tools.gradient),
         "text": text,

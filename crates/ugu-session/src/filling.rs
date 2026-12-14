@@ -41,6 +41,12 @@ pub struct FillSettings {
     /// The widest opening in the lines, in pixels, that the area does not
     /// pass through; 0 passes through every opening.
     pub gap: u8,
+    /// Manual area scaling in pixels (`-16..=+16`): positive expands into
+    /// lineart edges, negative shrinks inward.
+    pub area_scaling: i8,
+    /// In lasso fill mode, fill only lineart-enclosed pockets ("Enclose and
+    /// Fill") instead of the whole lasso shape.
+    pub enclose_and_fill: bool,
 }
 
 impl FillSettings {
@@ -52,9 +58,12 @@ impl FillSettings {
         tolerance: 32,
         antialias: true,
         gap: 2,
+        area_scaling: 0,
+        enclose_and_fill: false,
     };
 
     pub const WIDEST_GAP: u8 = 20;
+    pub const AREA_SCALING_RANGE: std::ops::RangeInclusive<i8> = -16..=16;
 
     pub fn compare(&self) -> Compare {
         if self.by_colour {
@@ -235,10 +244,16 @@ impl Session {
             let behind = !tools.fill.by_colour;
             let found = |session: &Self, seed| {
                 let area = session.area(seed, reference, &tools.fill)?;
-                Ok::<_, FillError>(match reference {
+                let area = match reference {
                     Some(pixels) if behind => area.under_lines(pixels, UNDER_LINES),
                     _ => area,
-                })
+                };
+                if tools.fill.area_scaling != 0 {
+                    area.scale_area(tools.fill.area_scaling)
+                        .ok_or(FillError::NothingThere)
+                } else {
+                    Ok(area)
+                }
             };
             // The current layer alone is read in its own pixels, anything
             // else as shown.
@@ -343,6 +358,46 @@ impl Session {
                 .in_layer(&selection)
                 .ok_or(FillError::OutsideSelection)?;
             session.commit_fill(tools, &coverage, clip, false, None)
+        })
+    }
+
+    /// CSP-style "Enclose and Fill": fills only regions inside `shape` that
+    /// are strictly enclosed by lineart in `reference`.
+    pub fn enclose_and_fill_shape(
+        &mut self,
+        tools: &Tools,
+        shape: Option<Selection>,
+        reference: Option<&[[u8; 4]]>,
+    ) -> Result<Outcome, FillError> {
+        self.drop_live();
+        self.lasso = None;
+        let Some(shape) = shape else {
+            self.paintable()?;
+            return Ok(Outcome::NoChange);
+        };
+        let reference = reference.ok_or(FillError::NoReference)?;
+        let behind = !tools.fill.by_colour;
+        let Some(mut enclosed) = shape.enclose_and_fill(reference, tools.fill.compare()) else {
+            return Ok(Outcome::NoChange);
+        };
+        if behind {
+            enclosed = enclosed.under_lines(reference, UNDER_LINES);
+        }
+        if tools.fill.area_scaling != 0 {
+            let Some(scaled) = enclosed.scale_area(tools.fill.area_scaling) else {
+                return Ok(Outcome::NoChange);
+            };
+            enclosed = scaled;
+        }
+        self.settle()?;
+        self.draw_on_cel()?;
+        self.with_cel(|session| {
+            session.paintable()?;
+            let Some(coverage) = session.in_layer(&Arc::new(enclosed)) else {
+                return Ok(Outcome::NoChange);
+            };
+            let clip = session.layer_clip()?;
+            session.commit_fill(tools, &coverage, clip, behind, None)
         })
     }
 

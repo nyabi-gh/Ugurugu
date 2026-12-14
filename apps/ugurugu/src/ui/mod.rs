@@ -25,9 +25,11 @@ mod picker;
 mod resize;
 mod restyle;
 mod settings;
+mod subview;
 mod tabs;
 mod text;
 mod timeline;
+mod undo_history;
 mod window;
 
 use crate::canvas::OnionSettings;
@@ -60,6 +62,8 @@ pub struct Panels {
     last_reference: Option<ugu_session::Reads>,
     pub layers: layers::LayerDock,
     pub color: color::ColorDock,
+    pub history: history::HistoryDock,
+    pub subview: subview::SubView,
     pub navigator: navigator::Navigator,
     presets: brushes::Presets,
     /// Where the panels are, and whether they and the animation bar are
@@ -107,6 +111,7 @@ impl Panels {
     pub fn forget_textures(&mut self) {
         self.layers.forget_textures();
         self.presets.forget_textures();
+        self.subview.forget_textures();
         if let Some(settings) = self.settings.as_mut() {
             settings.forget_textures();
         }
@@ -378,6 +383,7 @@ pub fn apply_settings(
 ) {
     settings::restore_tools(store.get(), canvas);
     panels.set_layout(store.get().layout.clone());
+    panels.history.custom_palette = store.get().custom_palette.clone();
     settings::apply(ctx, store.get(), canvas, files, &mut panels.keys);
 }
 
@@ -503,6 +509,24 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         Tool::Symmetry => return symmetry_settings(ui, canvas),
         Tool::Blend => return blend_settings(ui, canvas),
         Tool::Eyedropper => {
+            widgets::panel_heading(ui, tr("pick-source"));
+            let mut source = canvas.tools().pick_source;
+            widgets::segmented(
+                ui,
+                &mut source,
+                &[
+                    (ugu_session::PickSource::Display, tr("pick-display")),
+                    (
+                        ugu_session::PickSource::CurrentLayer,
+                        tr("pick-current-layer"),
+                    ),
+                ],
+                2,
+            );
+            if source != canvas.tools().pick_source {
+                canvas.tools_mut().pick_source = source;
+            }
+            ui.add_space(theme::space::S);
             ui.label(
                 egui::RichText::new(tr("eyedropper-hint"))
                     .size(theme::SMALL)
@@ -1091,6 +1115,14 @@ fn selection_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
         2,
     );
     let mut fill = canvas.tools().fill;
+    if paints {
+        widgets::check_row(
+            ui,
+            tr("fill-enclose"),
+            tr("fill-enclose"),
+            &mut fill.enclose_and_fill,
+        );
+    }
     // Pixel mode never blends edges.
     if paints && !canvas.session().pixel_mode() {
         widgets::check_row(
@@ -1105,24 +1137,56 @@ fn selection_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
         tools.lasso_paints = paints;
         tools.fill = fill;
     }
-    ui.add_space(theme::space::S);
-    sampling_choice(ui, canvas);
+    let mut current = canvas.tools().selection_shape;
     ui.add_space(theme::space::S);
     widgets::panel_heading(ui, tr("selection-shape"));
-    let current = canvas.tools().selection_shape;
-    for (kind, title, description) in [
-        (ShapeKind::Freehand, "shape-freehand", "shape-freehand-tip"),
-        (
-            ShapeKind::Rectangle,
-            "shape-rectangle",
-            "shape-rectangle-tip",
-        ),
-        (ShapeKind::Ellipse, "shape-ellipse", "shape-ellipse-tip"),
-    ] {
-        if shape_option(ui, current == kind, tr(title), tr(description)).clicked() {
-            canvas.tools_mut().selection_shape = kind;
+    widgets::segmented(
+        ui,
+        &mut current,
+        &[
+            (ShapeKind::Freehand, tr("shape-freehand")),
+            (ShapeKind::Rectangle, tr("shape-rectangle")),
+            (ShapeKind::Ellipse, tr("shape-ellipse")),
+            (ShapeKind::Polyline, tr("shape-polyline")),
+            (ShapeKind::Pen, tr("shape-pen")),
+            (ShapeKind::Erase, tr("shape-erase")),
+        ],
+        3,
+    );
+    if current != canvas.tools().selection_shape {
+        canvas.tools_mut().selection_shape = current;
+    }
+    let tip = match current {
+        ShapeKind::Freehand => tr("shape-freehand-tip"),
+        ShapeKind::Rectangle => tr("shape-rectangle-tip"),
+        ShapeKind::Ellipse => tr("shape-ellipse-tip"),
+        ShapeKind::Polyline => tr("shape-polyline-tip"),
+        ShapeKind::Pen => tr("shape-pen-tip"),
+        ShapeKind::Erase => tr("shape-erase-tip"),
+    };
+    ui.label(
+        egui::RichText::new(tip)
+            .size(theme::SMALL)
+            .color(theme::muted()),
+    );
+    if matches!(current, ShapeKind::Pen | ShapeKind::Erase) {
+        ui.add_space(theme::space::XS);
+        let mut width = canvas.tools().selection_pen_width;
+        let range = BRUSH_SIZES[0]..=BRUSH_SIZES[BRUSH_SIZES.len() - 1];
+        widgets::ValueBar {
+            label: tr("selection-pen-size"),
+            name: tr("selection-pen-size"),
+            suffix: " px",
+            decimals: 0,
+            scale: widgets::Scale::Ratio,
+        }
+        .show(ui, &mut width, range);
+        if (width - canvas.tools().selection_pen_width).abs() > f32::EPSILON {
+            canvas.tools_mut().selection_pen_width = width;
         }
     }
+    ui.add_space(theme::space::S);
+    sampling_choice(ui, canvas);
 }
 
 /// What the wand and the bucket read and how they compare, as 2.2.13's auto
@@ -1174,6 +1238,23 @@ fn fill_settings(ui: &mut egui::Ui, canvas: &mut Canvas, bucket: bool) {
     )
     .on_hover_text(tr("fill-gap-tip"));
     fill.gap = gap.round().clamp(0.0, widest) as u8;
+    if bucket {
+        let scaling_range = FillSettings::AREA_SCALING_RANGE;
+        let mut scaling = f32::from(fill.area_scaling);
+        slider_row(
+            ui,
+            tr("fill-area-scaling"),
+            tr("fill-area-scaling"),
+            &mut scaling,
+            f32::from(*scaling_range.start())..=f32::from(*scaling_range.end()),
+            " px",
+            0,
+        );
+        fill.area_scaling = scaling.round().clamp(
+            f32::from(*scaling_range.start()),
+            f32::from(*scaling_range.end()),
+        ) as i8;
+    }
     if bucket && !canvas.session().pixel_mode() {
         ui.add_space(theme::space::XS);
         widgets::check_row(
@@ -1288,6 +1369,23 @@ pub fn selection_overlay(
     let phase = ants_phase(ui);
     if let Some(lasso) = lasso {
         ants(ui, canvas, &lasso_path(lasso), phase);
+        if lasso.kind == ShapeKind::Polyline {
+            let painter = ui.painter();
+            for (idx, &pt) in lasso.points.iter().enumerate() {
+                let pos = to_screen(ui, canvas, pt);
+                let fill = if idx == 0 && lasso.points.len() >= 3 {
+                    theme::accent()
+                } else {
+                    egui::Color32::WHITE
+                };
+                painter.circle(
+                    pos,
+                    if idx == 0 { 4.5 } else { 3.0 },
+                    fill,
+                    egui::Stroke::new(1.2, egui::Color32::from_gray(20)),
+                );
+            }
+        }
     }
     if let Some(corners) = canvas.transform_box() {
         transform_box(ui, canvas, &corners, |at| canvas.grip_at(at));
@@ -2110,7 +2208,14 @@ fn lasso_path(lasso: &Lasso) -> Vec<[f64; 2]> {
     let first = lasso.points[0];
     let last = *lasso.points.last().unwrap_or(&first);
     match lasso.kind {
-        ShapeKind::Freehand => lasso.points.clone(),
+        ShapeKind::Freehand | ShapeKind::Pen | ShapeKind::Erase => lasso.points.clone(),
+        ShapeKind::Polyline => {
+            let mut pts = lasso.points.clone();
+            if let Some(preview) = lasso.preview {
+                pts.push(preview);
+            }
+            pts
+        }
         ShapeKind::Rectangle => vec![first, [last[0], first[1]], last, [first[0], last[1]], first],
         ShapeKind::Ellipse => {
             let centre = [(first[0] + last[0]) / 2.0, (first[1] + last[1]) / 2.0];
@@ -2417,8 +2522,16 @@ pub fn color(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, room: 
         .show(ui, canvas, &mut panels.layout.color_field, room);
 }
 
-pub fn color_history(ui: &mut egui::Ui, canvas: &mut Canvas) {
-    history::show(ui, canvas);
+pub fn color_history(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
+    panels.history.show(ui, canvas);
+}
+
+pub fn undo_history(ui: &mut egui::Ui, canvas: &mut Canvas) {
+    undo_history::show(ui, canvas);
+}
+
+pub fn subview(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
+    panels.subview.show(ui, canvas);
 }
 
 pub fn navigator(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, room: Option<f32>) {

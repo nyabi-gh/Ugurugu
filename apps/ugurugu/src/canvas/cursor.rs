@@ -51,6 +51,19 @@ impl Canvas {
             return None;
         }
         let eraser = eraser_end || tool == Tool::Eraser;
+        if !eraser
+            && tool == Tool::Select
+            && matches!(
+                self.tools.selection_shape,
+                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+            )
+        {
+            return Some(BrushCursor::Circle {
+                centre: position,
+                radius: (f64::from(self.tools.selection_pen_width) * self.tab.scale / 2.0).max(1.0),
+                eraser: self.tools.selection_shape == ugu_session::ShapeKind::Erase,
+            });
+        }
         if !eraser && !matches!(tool, Tool::Pen | Tool::Shape | Tool::Blend) {
             return None;
         }

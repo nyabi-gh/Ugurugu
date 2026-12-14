@@ -289,6 +289,24 @@ impl World {
                     }
                     *surface = resampled;
                 }
+                Op::OrientCanvas(orientation) => {
+                    let [w, h] = surface.size;
+                    let next = orientation.new_size(surface.size);
+                    let mut out = Surface::new(next);
+                    for y in 0..h {
+                        for x in 0..w {
+                            let (nx, ny) = match orientation {
+                                crate::ops::Orientation::FlipHorizontal => (w - 1 - x, y),
+                                crate::ops::Orientation::FlipVertical => (x, h - 1 - y),
+                                crate::ops::Orientation::RotateCw90 => (h - 1 - y, x),
+                                crate::ops::Orientation::RotateCcw90 => (y, w - 1 - x),
+                                crate::ops::Orientation::Rotate180 => (w - 1 - x, h - 1 - y),
+                            };
+                            out.set(nx as i32, ny as i32, surface.at(x as i32, y as i32));
+                        }
+                    }
+                    *surface = out;
+                }
                 Op::Isolated(section) => {
                     let mut isolated = Surface::new(surface.size);
                     self.apply(
@@ -813,6 +831,7 @@ fn shown(id: u32, strokes: &[StrokeId], size: [u32; 2]) -> Layer {
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Paint(layer(strokes.iter().copied().map(paint).collect(), size)),
     }
 }
@@ -901,6 +920,7 @@ fn a_group_is_drawn_on_its_own_surface() {
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend,
@@ -965,6 +985,7 @@ fn map_filter(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Filter(filter),
     }
 }
@@ -997,6 +1018,7 @@ fn a_filter_changes_what_is_below_it_in_its_group_and_keeps_alpha() {
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend: Blend::Normal,
@@ -1119,6 +1141,7 @@ fn group_of(id: u32, children: Vec<Layer>, cels: Option<Vec<crate::keys::Exposur
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend: Blend::Normal,

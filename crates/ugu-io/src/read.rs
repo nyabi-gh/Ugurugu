@@ -705,12 +705,26 @@ fn layer(dto: &LayerDto) -> Result<Layer, ReadError> {
             )));
         }
     };
+    let mask = dto
+        .mask
+        .as_ref()
+        .map(|m| {
+            Ok::<_, ReadError>(ugu_core::document::LayerMask {
+                enabled: m.enabled,
+                inverted: m.inverted,
+                reveal_all: m.reveal_all,
+                initial_size: m.initial_size,
+                ops: m.ops.iter().map(op).collect::<Result<_, _>>()?,
+            })
+        })
+        .transpose()?;
     Ok(Layer {
         id: LayerId(dto.id),
         name: dto.name.clone(),
         visible: dto.visible,
         reference: dto.reference,
         locked: dto.locked,
+        mask,
         kind,
     })
 }
@@ -990,6 +1004,13 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
             size: *size,
             sampling: sampling(*how),
         },
+        OpDto::OrientCanvas { orientation } => Op::OrientCanvas(match orientation {
+            OrientationDto::FlipHorizontal => ugu_core::ops::Orientation::FlipHorizontal,
+            OrientationDto::FlipVertical => ugu_core::ops::Orientation::FlipVertical,
+            OrientationDto::RotateCw90 => ugu_core::ops::Orientation::RotateCw90,
+            OrientationDto::RotateCcw90 => ugu_core::ops::Orientation::RotateCcw90,
+            OrientationDto::Rotate180 => ugu_core::ops::Orientation::Rotate180,
+        }),
         OpDto::Isolated {
             opacity,
             wobble: w,

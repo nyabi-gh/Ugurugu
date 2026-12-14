@@ -26,6 +26,9 @@ pub enum ShapeKind {
     Freehand,
     Rectangle,
     Ellipse,
+    Polyline,
+    Pen,
+    Erase,
 }
 
 /// A shape being dragged, in document pixels on the canvas.
@@ -33,19 +36,30 @@ pub enum ShapeKind {
 pub struct Lasso {
     pub kind: ShapeKind,
     pub combine: Combine,
-    /// Every freehand point; for a rectangle or ellipse, where the drag
-    /// started and where it is.
+    /// Every freehand/stroke/polyline point; for a rectangle or ellipse, where
+    /// the drag started and where it is.
     pub points: Vec<[f64; 2]>,
+    /// Hover preview cursor for `ShapeKind::Polyline`.
+    pub preview: Option<[f64; 2]>,
 }
 
 impl Lasso {
     pub fn shape(&self) -> Shape {
+        self.shape_with_radius(12.0)
+    }
+
+    pub fn shape_with_radius(&self, radius: f64) -> Shape {
         let ends = || {
             let first = self.points[0];
             (first, *self.points.last().unwrap_or(&first))
         };
         match self.kind {
             ShapeKind::Freehand => Shape::Freehand(self.points.clone()),
+            ShapeKind::Polyline => Shape::Polyline(self.points.clone()),
+            ShapeKind::Pen | ShapeKind::Erase => Shape::Stroke {
+                points: self.points.clone(),
+                radius,
+            },
             ShapeKind::Rectangle => {
                 let (a, b) = ends();
                 Shape::Rectangle(a, b)
@@ -74,11 +88,50 @@ impl Session {
 
     pub fn begin_selection(&mut self, kind: ShapeKind, position: [f64; 2], combine: Combine) {
         self.drop_live();
+        let combine = match kind {
+            ShapeKind::Pen => Combine::Add,
+            ShapeKind::Erase => Combine::Subtract,
+            _ => combine,
+        };
         self.lasso = Some(Lasso {
             kind,
             combine,
             points: vec![self.on_canvas(position)],
+            preview: None,
         });
+    }
+
+    /// Adds a vertex to an active polyline selection (or begins one).
+    pub fn add_polyline_vertex(&mut self, position: [f64; 2], combine: Combine) {
+        let pos = self.on_canvas(position);
+        if let Some(lasso) = self.lasso.as_mut()
+            && lasso.kind == ShapeKind::Polyline
+        {
+            if lasso.points.last().copied() != Some(pos) {
+                lasso.points.push(pos);
+            }
+            lasso.preview = Some(pos);
+        } else {
+            self.drop_live();
+            self.lasso = Some(Lasso {
+                kind: ShapeKind::Polyline,
+                combine,
+                points: vec![pos],
+                preview: Some(pos),
+            });
+        }
+    }
+
+    /// Updates the rubber-band preview vertex of an active polyline selection.
+    pub fn preview_polyline(&mut self, position: [f64; 2]) -> bool {
+        let pos = self.on_canvas(position);
+        if let Some(lasso) = self.lasso.as_mut()
+            && lasso.kind == ShapeKind::Polyline
+        {
+            lasso.preview = Some(pos);
+            return true;
+        }
+        false
     }
 
     /// Returns whether the shape changed.
@@ -88,10 +141,16 @@ impl Session {
             return false;
         };
         let last = *lasso.points.last().expect("a lasso starts with a point");
-        if lasso.kind == ShapeKind::Freehand {
+        if matches!(
+            lasso.kind,
+            ShapeKind::Freehand | ShapeKind::Pen | ShapeKind::Erase
+        ) {
             if (position[0] - last[0]).hypot(position[1] - last[1]) < FREEHAND_STEP {
                 return false;
             }
+        } else if lasso.kind == ShapeKind::Polyline {
+            lasso.preview = Some(position);
+            return true;
         } else {
             if position == last {
                 return false;
@@ -103,20 +162,38 @@ impl Session {
     }
 
     /// Makes the dragged shape part of the selection, or in paint mode
-    /// fills it; returns whether anything changed. A shape too small to
-    /// select, as a click, clears the selection when replacing and does
-    /// nothing otherwise.
+    /// fills it; returns whether anything changed.
     pub fn end_selection(&mut self, tools: &Tools, position: [f64; 2]) -> Result<bool, FillError> {
-        self.extend_selection(position);
+        self.end_selection_with_reference(tools, position, None)
+    }
+
+    /// Like [`Self::end_selection`], supplying `reference` for Enclose & Fill
+    /// when `tools.lasso_paints && tools.fill.enclose_and_fill`.
+    pub fn end_selection_with_reference(
+        &mut self,
+        tools: &Tools,
+        position: [f64; 2],
+        reference: Option<&[[u8; 4]]>,
+    ) -> Result<bool, FillError> {
+        if self
+            .lasso
+            .as_ref()
+            .is_some_and(|l| l.kind != ShapeKind::Polyline)
+        {
+            self.extend_selection(position);
+        }
         let Some(lasso) = self.lasso.take() else {
             return Ok(false);
         };
-        let shape = Selection::of_shape(&lasso.shape(), self.document().canvas);
-        if tools.lasso_paints {
-            return Ok(matches!(
-                self.fill_shape(tools, shape)?,
-                Outcome::Committed(_)
-            ));
+        let radius = f64::from(tools.selection_pen_width).max(1.0) * 0.5;
+        let shape = Selection::of_shape(&lasso.shape_with_radius(radius), self.document().canvas);
+        if tools.lasso_paints && !matches!(lasso.kind, ShapeKind::Pen | ShapeKind::Erase) {
+            let outcome = if tools.fill.enclose_and_fill {
+                self.enclose_and_fill_shape(tools, shape, reference)?
+            } else {
+                self.fill_shape(tools, shape)?
+            };
+            return Ok(matches!(outcome, Outcome::Committed(_)));
         }
         let label = match (lasso.combine, &shape) {
             (Combine::Replace, None) => "Deselect",

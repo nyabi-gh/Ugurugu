@@ -498,9 +498,16 @@ impl<'a> Trace<'a> {
     ) {
         let mut sizes = Vec::new();
         for op in ops {
-            if let Op::Crop { size: next, .. } | Op::Resample { size: next, .. } = op {
-                sizes.push(size);
-                size = *next;
+            match op {
+                Op::Crop { size: next, .. } | Op::Resample { size: next, .. } => {
+                    sizes.push(size);
+                    size = *next;
+                }
+                Op::OrientCanvas(orientation) => {
+                    sizes.push(size);
+                    size = orientation.new_size(size);
+                }
+                _ => {}
             }
         }
         // In reverse order each change of canvas applies to all earlier ink.
@@ -524,6 +531,29 @@ impl<'a> Trace<'a> {
                     let old = sizes.pop().unwrap();
                     let scale = std::array::from_fn(|i| f64::from(size[i]) / f64::from(old[i]));
                     space.map = Affine::scaling_about(scale, [0., 0.]).then(space.map);
+                    size = old;
+                }
+                Op::OrientCanvas(orientation) => {
+                    let old = sizes.pop().unwrap();
+                    let [wf, hf] = old.map(f64::from);
+                    let m = match orientation {
+                        ugu_core::ops::Orientation::FlipHorizontal => {
+                            Affine([-1.0, 0.0, wf, 0.0, 1.0, 0.0])
+                        }
+                        ugu_core::ops::Orientation::FlipVertical => {
+                            Affine([1.0, 0.0, 0.0, 0.0, -1.0, hf])
+                        }
+                        ugu_core::ops::Orientation::RotateCw90 => {
+                            Affine([0.0, -1.0, hf, 1.0, 0.0, 0.0])
+                        }
+                        ugu_core::ops::Orientation::RotateCcw90 => {
+                            Affine([0.0, 1.0, 0.0, -1.0, 0.0, wf])
+                        }
+                        ugu_core::ops::Orientation::Rotate180 => {
+                            Affine([-1.0, 0.0, wf, 0.0, -1.0, hf])
+                        }
+                    };
+                    space.map = m.then(space.map);
                     size = old;
                 }
                 // Merge bakes a fixed key as a move of the entire canvas.

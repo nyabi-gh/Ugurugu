@@ -154,6 +154,7 @@ pub fn paste(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Paint(PaintLayer {
             ops,
             ..clip.layer.clone()
@@ -196,6 +197,7 @@ pub fn place_image(
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(PaintLayer {
                 layer_color: None,
                 outline: None,
@@ -257,7 +259,7 @@ fn each_reference(op: &Op, each: &mut impl FnMut(Reference)) {
         | Op::ClearSelection { mask } => {
             each(Reference::Mask(*mask));
         }
-        Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {}
+        Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_) => {}
         Op::Isolated(section) => {
             for op in &section.ops {
                 each_reference(op, each);
@@ -345,9 +347,11 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
                 .collect();
             Op::Isolated(Box::new(section))
         }
-        Op::PlaceImage { .. } | Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {
-            op.clone()
-        }
+        Op::PlaceImage { .. }
+        | Op::AlphaLock(_)
+        | Op::Crop { .. }
+        | Op::Resample { .. }
+        | Op::OrientCanvas(_) => op.clone(),
     }
 }
 

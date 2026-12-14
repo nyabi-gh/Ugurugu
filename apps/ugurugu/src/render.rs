@@ -922,6 +922,11 @@ impl RenderThread {
             let layout = self.panels.layout.clone();
             self.settings.change(|settings| settings.layout = layout);
         }
+        if self.panels.history.custom_palette != self.settings.get().custom_palette {
+            let palette = self.panels.history.custom_palette.clone();
+            self.settings
+                .change(|settings| settings.custom_palette = palette);
+        }
         #[cfg(target_os = "macos")]
         self.show_menu_bar();
         if let Some(error) = self.settings.write_failure() {

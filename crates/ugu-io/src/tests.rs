@@ -163,6 +163,7 @@ pub(crate) fn sample() -> Document {
         visible: false,
         reference: true,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(Group {
             opacity: 0.25,
             blend: Blend::Overlay,
@@ -173,6 +174,7 @@ pub(crate) fn sample() -> Document {
                 visible: true,
                 reference: false,
                 locked: false,
+                mask: None,
                 kind: LayerKind::Paint(PaintLayer {
                     layer_color: None,
                     outline: None,
@@ -320,6 +322,7 @@ fn filter_layer(id: u32, effect: ugu_core::filter::Effect) -> Layer {
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Filter(ugu_core::document::FilterLayer {
             opacity: 0.5,
             blend: Blend::Multiply,

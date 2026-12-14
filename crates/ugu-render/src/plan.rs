@@ -61,8 +61,18 @@ pub enum Step {
     End(LayerId, Composite),
     /// Puts a paint layer's surface over the current one.
     Paint(LayerId, Composite),
+    /// Multiplies the current surface's pixels by layer `LayerId`'s mask alpha
+    /// (`inverted` flips `a -> 255 - a`).
+    Mask(LayerId, bool),
     /// Changes the current surface with a filter layer.
     Filter(LayerId, Composite, Filter),
+}
+
+/// Which surface each source slot in `composite::evaluate` comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Layer(LayerId),
+    Mask(LayerId),
 }
 
 /// A filter layer's effect, and its kernel for the plan's surface size.
@@ -70,6 +80,8 @@ pub enum Step {
 pub struct Filter {
     pub effect: Arc<Effect>,
     pub kernel: Arc<Kernel>,
+    /// Active layer mask `(layer_id, inverted)` restricting this filter.
+    pub mask: Option<(LayerId, bool)>,
 }
 
 /// Which layers a tool that reads the frame sees.
@@ -92,6 +104,9 @@ pub struct RenderPlan {
     /// The paint layers drawn, in step order, with whether they change from
     /// frame to frame.
     pub layers: Vec<(LayerId, bool)>,
+    /// Layers with an active non-destructive mask, with whether the mask
+    /// changes from frame to frame.
+    pub masks: Vec<(LayerId, bool)>,
     /// The frame within the cycle the plan was made for.
     pub frame: u32,
     /// Whether it differs from frame to frame for keys or folders, so it
@@ -113,7 +128,28 @@ impl RenderPlan {
         for (_, moves) in &mut self.layers {
             *moves = false;
         }
+        for (_, moves) in &mut self.masks {
+            *moves = false;
+        }
         self
+    }
+
+    /// Surfaces expected by `composite::program(self)`, in exact consumption order.
+    pub fn source_order(&self) -> Vec<SourceKind> {
+        let mut order = Vec::with_capacity(self.layers.len() + self.masks.len());
+        for step in &self.steps {
+            match step {
+                Step::Paint(id, _) => order.push(SourceKind::Layer(*id)),
+                Step::Mask(id, _) => order.push(SourceKind::Mask(*id)),
+                Step::Filter(_, _, filter) => {
+                    if let Some((id, _)) = filter.mask {
+                        order.push(SourceKind::Mask(id));
+                    }
+                }
+                Step::Begin(_) | Step::End(_, _) => {}
+            }
+        }
+        order
     }
 
     pub(crate) fn stroke_frame(&self, cycle: u32) -> Option<u32> {
@@ -131,6 +167,7 @@ impl RenderPlan {
                     purpose: Purpose::Reference,
                     steps: Vec::new(),
                     layers: Vec::new(),
+                    masks: Vec::new(),
                     frame: frame_in_cycle(frame, document.frames),
                     wobble: true,
                     animated: false,
@@ -154,6 +191,7 @@ impl RenderPlan {
             purpose,
             steps: Vec::new(),
             layers: Vec::new(),
+            masks: Vec::new(),
             frame: frame_in_cycle(frame, document.frames),
             wobble: true,
             animated: false,
@@ -174,6 +212,7 @@ impl RenderPlan {
             purpose: Purpose::Reference,
             steps: Vec::new(),
             layers: Vec::new(),
+            masks: Vec::new(),
             frame: frame_in_cycle(frame, document.frames),
             wobble: true,
             animated: false,
@@ -211,12 +250,14 @@ impl RenderPlan {
                     Step::Begin(id) => Step::Begin(*id),
                     Step::End(id, composite) => Step::End(*id, scale(composite)),
                     Step::Paint(id, composite) => Step::Paint(*id, scale(composite)),
+                    Step::Mask(id, inverted) => Step::Mask(*id, *inverted),
                     Step::Filter(id, composite, filter) => Step::Filter(
                         *id,
                         *composite,
                         Filter {
                             effect: filter.effect.clone(),
                             kernel: Arc::new(filter.effect.kernel(shrink)),
+                            mask: filter.mask,
                         },
                     ),
                 })
@@ -328,13 +369,42 @@ impl RenderPlan {
             (Some(own), Some(outer)) => Some(own.then(outer)),
             (own, outer) => own.or(outer),
         };
+        let active_mask = layer
+            .mask
+            .as_ref()
+            .filter(|m| m.enabled && !(m.reveal_all && m.ops.is_empty() && !m.inverted));
+        if let Some(mask) = active_mask {
+            let mask_moves = moves(&mask.ops, &document.store, document.wobble, document.wobble);
+            self.masks.push((layer.id, mask_moves));
+        }
         match &layer.kind {
             LayerKind::Paint(paint) => {
                 let wobble = paint.wobble.unwrap_or(document.wobble);
                 let moves = moves(&paint.ops, &document.store, document.wobble, wobble);
                 composite.moved = moved.and_then(|moved| Moved::new(moved, document.pixel));
                 self.layers.push((layer.id, moves));
-                self.steps.push(Step::Paint(layer.id, composite));
+                if let Some(mask) = active_mask {
+                    self.steps.push(Step::Begin(layer.id));
+                    self.steps.push(Step::Paint(
+                        layer.id,
+                        Composite {
+                            blend: Blend::Normal,
+                            opacity: 1.0,
+                            clipped: false,
+                            moved: composite.moved,
+                        },
+                    ));
+                    self.steps.push(Step::Mask(layer.id, mask.inverted));
+                    self.steps.push(Step::End(
+                        layer.id,
+                        Composite {
+                            moved: None,
+                            ..composite
+                        },
+                    ));
+                } else {
+                    self.steps.push(Step::Paint(layer.id, composite));
+                }
             }
             LayerKind::Group(group) => {
                 if group.is_folder() {
@@ -346,10 +416,14 @@ impl RenderPlan {
                     .iter()
                     .filter(|child| group.shows(child.id, self.frame))
                     .collect();
-                // A Through group at full opacity without clipping passes its
-                // children directly onto the parent surface so blend modes and
-                // filters inside the folder act on layers below the folder.
-                if group.blend == Blend::Through && !composite.clipped && composite.opacity >= 1.0 {
+                // A Through group at full opacity without clipping or a mask
+                // passes its children directly onto the parent surface so
+                // blend modes and filters inside act on layers below it.
+                if group.blend == Blend::Through
+                    && !composite.clipped
+                    && composite.opacity >= 1.0
+                    && active_mask.is_none()
+                {
                     self.add(&shown, document, references, moved);
                 } else {
                     if composite.blend == Blend::Through {
@@ -357,14 +431,24 @@ impl RenderPlan {
                     }
                     self.steps.push(Step::Begin(layer.id));
                     self.add(&shown, document, references, moved);
+                    if let Some(mask) = active_mask {
+                        self.steps.push(Step::Mask(layer.id, mask.inverted));
+                    }
                     self.steps.push(Step::End(layer.id, composite));
                 }
             }
             LayerKind::Filter(filter) => {
                 let effect = Arc::new(filter.effect.clone());
                 let kernel = Arc::new(effect.kernel(1));
-                self.steps
-                    .push(Step::Filter(layer.id, composite, Filter { effect, kernel }));
+                self.steps.push(Step::Filter(
+                    layer.id,
+                    composite,
+                    Filter {
+                        effect,
+                        kernel,
+                        mask: active_mask.map(|m| (layer.id, m.inverted)),
+                    },
+                ));
             }
         }
     }
@@ -439,6 +523,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(PaintLayer {
                 layer_color: None,
                 outline: None,
@@ -460,6 +545,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Group(Group {
                 opacity: 1.0,
                 blend: Blend::Normal,
@@ -572,6 +658,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Filter(ugu_core::document::FilterLayer {
                 opacity: 1.0,
                 blend: Blend::Normal,
@@ -743,7 +830,7 @@ mod tests {
                     assert!(composite.moved.is_none(), "groups pass their moves on");
                     None
                 }
-                Step::Begin(_) | Step::Filter(..) => None,
+                Step::Begin(_) | Step::Mask(..) | Step::Filter(..) => None,
             })
             .collect()
     }

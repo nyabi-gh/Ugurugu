@@ -144,6 +144,7 @@ pub fn apply(
     canvas.allow_animation(settings.wobble_animation);
     canvas.tools_mut().uses_pressure = settings.tools.uses_pressure;
     canvas.tools_mut().pressure_curve = settings.tools.pressure_curve;
+    canvas.set_modifier_actions(settings.right_click_action, settings.ctrl_click_action);
     files.set_default_save_folder(settings.default_save_folder.clone());
     files.set_recent_files(settings.recent_files.clone());
     files.set_export_edge(settings.export_edge);
@@ -509,6 +510,58 @@ fn drawing(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
     widgets::card(ui, |ui| {
         ui.add_enabled_ui(settings.tools.uses_pressure, |ui| {
             pressure_curve_editor(ui, dialog, &mut settings.tools.pressure_curve);
+        });
+    });
+    widgets::section(ui, tr("settings-modifiers"), false);
+    widgets::card(ui, |ui| {
+        use crate::settings::{CtrlClickAction, RightClickAction};
+        let rc_label = |action: RightClickAction| match action {
+            RightClickAction::Eyedropper => tr("modifier-eyedropper"),
+            RightClickAction::Pan => tr("modifier-pan"),
+            RightClickAction::None => tr("modifier-none"),
+        };
+        widgets::setting_row(ui, true, tr("settings-right-click"), None, |ui| {
+            egui::ComboBox::from_id_salt("settings-right-click")
+                .width(160.0)
+                .selected_text(rc_label(settings.right_click_action))
+                .show_ui(ui, |ui| {
+                    for choice in [
+                        RightClickAction::Eyedropper,
+                        RightClickAction::Pan,
+                        RightClickAction::None,
+                    ] {
+                        widgets::choice(
+                            ui,
+                            &mut settings.right_click_action,
+                            choice,
+                            rc_label(choice),
+                        );
+                    }
+                });
+        });
+        let cc_label = |action: CtrlClickAction| match action {
+            CtrlClickAction::MoveLayer => tr("modifier-move-layer"),
+            CtrlClickAction::PickLayer => tr("modifier-pick-layer"),
+            CtrlClickAction::None => tr("modifier-none"),
+        };
+        widgets::setting_row(ui, false, tr("settings-ctrl-click"), None, |ui| {
+            egui::ComboBox::from_id_salt("settings-ctrl-click")
+                .width(160.0)
+                .selected_text(cc_label(settings.ctrl_click_action))
+                .show_ui(ui, |ui| {
+                    for choice in [
+                        CtrlClickAction::MoveLayer,
+                        CtrlClickAction::PickLayer,
+                        CtrlClickAction::None,
+                    ] {
+                        widgets::choice(
+                            ui,
+                            &mut settings.ctrl_click_action,
+                            choice,
+                            cc_label(choice),
+                        );
+                    }
+                });
         });
     });
 }

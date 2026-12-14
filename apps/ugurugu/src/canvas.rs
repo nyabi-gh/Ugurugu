@@ -129,6 +129,8 @@ enum Interaction {
         /// shape is made again once a frame, as only the last drag shows;
         /// a stroke draws the points taken since.
         moved: bool,
+        /// Stroke targets the current layer's mask rather than its paint surface.
+        on_mask: bool,
     },
     Panning {
         last: [f64; 2],
@@ -394,6 +396,10 @@ pub struct Canvas {
     /// Whether animation tools (keyframes/folders) are shown; when off,
     /// `Tool::Move` translates still layers without creating keyframes.
     animation_tools: bool,
+    /// User-configured action for plain right-click on the canvas.
+    right_click_action: crate::settings::RightClickAction,
+    /// User-configured action for Ctrl/Cmd + primary click on the canvas.
+    ctrl_click_action: crate::settings::CtrlClickAction,
     /// What the last stroke drew into, for the next stroke.
     spare_coverage: Vec<Spare>,
     /// Canvas area in client physical pixels: left, top, right, bottom.
@@ -477,6 +483,8 @@ impl Canvas {
             view_key: None,
             held_tool: None,
             animation_tools: false,
+            right_click_action: crate::settings::RightClickAction::default(),
+            ctrl_click_action: crate::settings::CtrlClickAction::default(),
             spare_coverage: Vec::new(),
             area: None,
             pixels_per_point: 1.0,
@@ -1452,10 +1460,18 @@ impl Canvas {
             CanvasInput::Begin(Gesture::ZoomOut, _, sample) => {
                 self.begin_zoom_out_drag(sample.position);
             }
-            CanvasInput::Begin(Gesture::Pick, _, sample) => {
-                self.sample_count += 1;
-                self.begin_pick(sample.position);
-            }
+            CanvasInput::Begin(Gesture::Pick, _, sample) => match self.right_click_action {
+                crate::settings::RightClickAction::Eyedropper => {
+                    self.sample_count += 1;
+                    self.begin_pick(sample.position);
+                }
+                crate::settings::RightClickAction::Pan => {
+                    self.interaction = Interaction::Panning {
+                        last: sample.position,
+                    };
+                }
+                crate::settings::RightClickAction::None => {}
+            },
             CanvasInput::Begin(Gesture::BrushSize, _, sample) => {
                 self.begin_brush_sizing(sample.position);
             }
@@ -1497,15 +1513,27 @@ impl Canvas {
                 self.tab.layer_pick = Some((self.key(), self.to_document(sample.position)));
                 self.finish_layer_pick();
             }
-            // Ctrl+Click temporarily moves the layer (CSP).
+            // Ctrl+Click action (Move Layer / Pick Layer / None).
             CanvasInput::Begin(Gesture::Draw, kind, sample)
-                if self.command_modifier && self.modifiers == (false, false) =>
+                if self.command_modifier
+                    && self.modifiers == (false, false)
+                    && self.ctrl_click_action != crate::settings::CtrlClickAction::None =>
             {
                 self.sample_count += 1;
-                if self.animation_tools {
-                    self.begin_pose_drag(sample.position, kind);
-                } else {
-                    self.begin_still_move_drag(sample.position);
+                match self.ctrl_click_action {
+                    crate::settings::CtrlClickAction::MoveLayer => {
+                        if self.animation_tools {
+                            self.begin_pose_drag(sample.position, kind);
+                        } else {
+                            self.begin_still_move_drag(sample.position);
+                        }
+                    }
+                    crate::settings::CtrlClickAction::PickLayer => {
+                        self.pause_playback();
+                        self.tab.layer_pick = Some((self.key(), self.to_document(sample.position)));
+                        self.finish_layer_pick();
+                    }
+                    crate::settings::CtrlClickAction::None => {}
                 }
             }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Symmetry => {
@@ -1517,10 +1545,29 @@ impl Canvas {
                 self.notice = None;
                 let point = self.to_document(sample.position);
                 let combine = self.combine();
-                self.tab
-                    .session
-                    .begin_selection(self.tools.selection_shape, point, combine);
-                self.interaction = Interaction::Selecting;
+                if self.tools.selection_shape == ugu_session::ShapeKind::Polyline {
+                    let close_threshold = 10.0 * f64::from(self.pixels_per_point);
+                    let closing = self.tab.session.lasso().and_then(|l| {
+                        (l.kind == ugu_session::ShapeKind::Polyline && l.points.len() >= 3)
+                            .then(|| l.points[0])
+                    });
+                    if let Some(first) = closing {
+                        let first_client = self.to_client(first);
+                        let dist = (sample.position[0] - first_client[0])
+                            .hypot(sample.position[1] - first_client[1]);
+                        if dist <= close_threshold {
+                            self.finish_selection(first);
+                            return;
+                        }
+                    }
+                    self.tab.session.add_polyline_vertex(point, combine);
+                    self.interaction = Interaction::Selecting;
+                } else {
+                    self.tab
+                        .session
+                        .begin_selection(self.tools.selection_shape, point, combine);
+                    self.interaction = Interaction::Selecting;
+                }
             }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Text => {
                 self.sample_count += 1;
@@ -1582,10 +1629,12 @@ impl Canvas {
                         copies,
                         rect,
                         shape,
+                        on_mask,
                         ..
                     } => {
                         let before = self.key();
-                        let had = layer_ops(self.tab.session.document(), before.layer).len();
+                        let had = (!on_mask)
+                            .then(|| layer_ops(self.tab.session.document(), before.layer).len());
                         let point = self.input_point(&sample);
                         let outcome = if shape {
                             let drag = self.shape_drag();
@@ -1596,12 +1645,14 @@ impl Canvas {
                         self.end_drawing(before, had, outcome, live, copies, rect);
                     }
                     Interaction::Selecting => {
-                        let point = self.to_document(sample.position);
-                        let before = self.key();
-                        let ended = self.tab.session.end_selection(&self.tools, point);
-                        self.record_colors();
-                        if self.tools.lasso_paints {
-                            self.after_fill(before, ended);
+                        let is_polyline = self
+                            .tab
+                            .session
+                            .lasso()
+                            .is_some_and(|l| l.kind == ugu_session::ShapeKind::Polyline);
+                        if !is_polyline {
+                            let point = self.to_document(sample.position);
+                            self.finish_selection(point);
                         }
                     }
                     dragging @ Interaction::Transforming { .. } => {
@@ -1776,6 +1827,117 @@ impl Canvas {
 
     pub fn animation_tools(&self) -> bool {
         self.animation_tools
+    }
+
+    pub fn set_modifier_actions(
+        &mut self,
+        right_click: crate::settings::RightClickAction,
+        ctrl_click: crate::settings::CtrlClickAction,
+    ) {
+        self.right_click_action = right_click;
+        self.ctrl_click_action = ctrl_click;
+    }
+
+    /// Updates the rubber-band preview vertex for an active polyline selection.
+    pub fn preview_polyline(&mut self, client_pos: [f64; 2]) {
+        let point = self.to_document(client_pos);
+        self.tab.session.preview_polyline(point);
+    }
+
+    /// Commits an active polyline selection (e.g. on Enter or double-click).
+    pub fn commit_polyline(&mut self) -> bool {
+        let Some(first) = self.tab.session.lasso().and_then(|l| {
+            (l.kind == ugu_session::ShapeKind::Polyline && l.points.len() >= 3).then(|| l.points[0])
+        }) else {
+            return false;
+        };
+        self.finish_selection(first);
+        true
+    }
+
+    fn finish_selection(&mut self, point: [f64; 2]) {
+        let before = self.key();
+        let need_reference = self.tools.lasso_paints
+            && self.tools.fill.enclose_and_fill
+            && !matches!(
+                self.tools.selection_shape,
+                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+            );
+        let ended = if need_reference {
+            let reference = match self.tools.fill.reads {
+                Reads::Current => Reference::Layer(self.tab.session.current_layer()),
+                Reads::Marked => Reference::Marked,
+                Reads::Visible => Reference::Visible,
+            };
+            let document = self.tab.session.document();
+            let frame = self.tab.session.frame();
+            let plan = RenderPlan::reference(document, reference, frame).without_wobble();
+            let mut buf = if !plan.layers.is_empty() {
+                let [w, h] = document.canvas.map(|edge| edge as u16);
+                let mut pixels = Pixmap::new(w, h);
+                let threads = usize::from(crate::cache::worker_threads());
+                let from_split = self
+                    .tab
+                    .split
+                    .as_ref()
+                    .is_some_and(|(_, split)| split.reference(&plan, &mut pixels, threads));
+                if from_split { Some(pixels) } else { None }
+            } else {
+                None
+            };
+            let ref_slice = buf
+                .as_mut()
+                .map(|p| p.data_as_u8_slice().as_chunks::<4>().0)
+                .or_else(|| {
+                    (!plan.layers.is_empty())
+                        .then(|| self.tab.display.data_as_u8_slice().as_chunks::<4>().0)
+                });
+            self.tab
+                .session
+                .end_selection_with_reference(&self.tools, point, ref_slice)
+        } else {
+            self.tab.session.end_selection(&self.tools, point)
+        };
+        self.record_colors();
+        if self.tools.lasso_paints
+            && !matches!(
+                self.tools.selection_shape,
+                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+            )
+        {
+            self.after_fill(before, ended);
+        }
+    }
+
+    /// Document-wide orientation change (flip H/V, rotate 90° CW/CCW/180°).
+    pub fn orient_canvas(&mut self, orientation: ugu_core::ops::Orientation) {
+        self.notice = None;
+        let result = self.edit(|session| session.orient_canvas(orientation));
+        self.report(result);
+    }
+
+    pub fn create_layer_mask(&mut self, from_selection: bool) {
+        self.notice = None;
+        let _ = self.edit(|session| session.create_layer_mask(true, from_selection));
+    }
+
+    pub fn toggle_layer_mask(&mut self) {
+        self.notice = None;
+        let _ = self.edit(|session| session.toggle_layer_mask());
+    }
+
+    pub fn invert_layer_mask(&mut self) {
+        self.notice = None;
+        let _ = self.edit(|session| session.invert_layer_mask());
+    }
+
+    pub fn delete_layer_mask(&mut self) {
+        self.notice = None;
+        let _ = self.edit(|session| session.delete_layer_mask());
+    }
+
+    pub fn set_editing_mask(&mut self, editing: bool) {
+        self.tab.session.set_editing_mask(editing);
     }
 
     /// Records a tool shortcut key pressed so releasing it after holding
@@ -2222,12 +2384,14 @@ impl Canvas {
             rect = union(rect, shown.update(&copy.points));
             copies.push(shown);
         }
+        let on_mask = live.on_mask;
         self.interaction = Interaction::Drawing {
             live: Box::new(stroke),
             copies,
             rect,
             shape,
             moved: false,
+            on_mask,
         };
         self.recomposite(rect);
     }
@@ -2322,6 +2486,7 @@ impl Canvas {
             rect,
             shape: true,
             moved: false,
+            on_mask: false,
         };
         self.recomposite(union(was, rect));
     }
@@ -2346,6 +2511,7 @@ impl Canvas {
             rect,
             shape: false,
             moved: moved @ true,
+            ..
         } = &mut self.interaction
         else {
             return;
@@ -2378,7 +2544,7 @@ impl Canvas {
     fn end_drawing(
         &mut self,
         before: Key,
-        had: usize,
+        had: Option<usize>,
         outcome: Result<Outcome, ugu_core::edit::EditError>,
         live: Box<LiveStroke>,
         copies: Vec<LiveStroke>,
@@ -2402,6 +2568,12 @@ impl Canvas {
                 return self.recomposite(rect);
             }
         }
+        let Some(had) = had else {
+            // Mask strokes update `layer.mask.ops`, not paint ops; leave split
+            // key at `before` so `sync()` renders the updated mask cleanly.
+            self.recomposite(rect);
+            return;
+        };
         let after = self.key();
         let document = self.tab.session.document();
         let added = match self.tab.split.as_mut() {

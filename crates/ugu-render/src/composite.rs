@@ -254,12 +254,18 @@ pub enum Put {
     /// Makes the next source, at this opacity, the base that clipped steps
     /// after it are cut to.
     Base(f32),
+    /// Multiplies the current surface's pixels by the next source's alpha
+    /// (`inverted` flips `a -> 255 - a`).
+    Mask(bool),
     /// Changes the current surface with a filter. Takes no source and is
     /// no base.
     Filter(Arc<Kernel>, Composite),
+    /// Changes the current surface with a filter masked by the next source's
+    /// alpha (`inverted` flips `a -> 255 - a`). Takes one source and is no base.
+    MaskedFilter(Arc<Kernel>, Composite, bool),
 }
 
-/// The program that puts `plan`'s layers together, one source per layer.
+/// The program that puts `plan`'s layers together, one source per paint/mask step.
 pub fn program(plan: &RenderPlan) -> Vec<Put> {
     plan.steps
         .iter()
@@ -267,9 +273,48 @@ pub fn program(plan: &RenderPlan) -> Vec<Put> {
             Step::Begin(_) => Put::Begin,
             Step::End(_, composite) => Put::End(*composite),
             Step::Paint(_, composite) => Put::Over(*composite),
-            Step::Filter(_, composite, filter) => Put::Filter(filter.kernel.clone(), *composite),
+            Step::Mask(_, inverted) => Put::Mask(*inverted),
+            Step::Filter(_, composite, filter) => match filter.mask {
+                Some((_, inverted)) => {
+                    Put::MaskedFilter(filter.kernel.clone(), *composite, inverted)
+                }
+                None => Put::Filter(filter.kernel.clone(), *composite),
+            },
         })
         .collect()
+}
+
+#[inline]
+fn mask_row(row: &mut [Pixel], mask: &[Pixel], inverted: bool) {
+    for (pixel, m) in row.iter_mut().zip(mask) {
+        let a = if inverted { 255 - m[3] } else { m[3] };
+        if a == 255 {
+            continue;
+        }
+        if a == 0 {
+            *pixel = [0; 4];
+        } else {
+            *pixel = pixel.map(|c| mul(c, a));
+        }
+    }
+}
+
+#[inline]
+fn mix_masked(before: &[Pixel], after: &mut [Pixel], mask: &[Pixel], inverted: bool) {
+    for ((b, a), m) in before.iter().zip(after.iter_mut()).zip(mask) {
+        let k = if inverted { 255 - m[3] } else { m[3] };
+        if k == 255 {
+            continue;
+        }
+        if k == 0 {
+            *a = *b;
+            continue;
+        }
+        let inv = 255 - k;
+        for c in 0..4 {
+            a[c] = div255(u32::from(a[c]) * u32::from(k) + u32::from(b[c]) * u32::from(inv));
+        }
+    }
 }
 
 /// Pixels a step takes: a layer's tiles, a whole surface of the program's
@@ -363,7 +408,7 @@ fn bases_needed(puts: &[Put]) -> Vec<bool> {
                 composite
             }
             Put::Over(composite) => composite,
-            Put::Filter(_, composite) => {
+            Put::Filter(_, composite) | Put::MaskedFilter(_, composite, _) => {
                 if composite.clipped
                     && let Some(base) = *last_unclipped.last().expect("the document level")
                 {
@@ -371,7 +416,7 @@ fn bases_needed(puts: &[Put]) -> Vec<bool> {
                 }
                 continue;
             }
-            Put::Backdrop => continue,
+            Put::Backdrop | Put::Mask(_) => continue,
             Put::Base(_) => {
                 *last_unclipped.last_mut().expect("the document level") = None;
                 continue;
@@ -479,7 +524,9 @@ fn run(
     let blur_pad: usize = puts
         .iter()
         .filter_map(|put| match put {
-            Put::Filter(kernel, _) => kernel.blur_weights().map(|w| w.len().saturating_sub(1)),
+            Put::Filter(kernel, _) | Put::MaskedFilter(kernel, _, _) => {
+                kernel.blur_weights().map(|w| w.len().saturating_sub(1))
+            }
             _ => None,
         })
         .sum();
@@ -642,6 +689,15 @@ fn run_spatial(
                     Some((buf, opacity_level(*opacity)));
                 next += 1;
             }
+            Put::Mask(inverted) => {
+                let source = sources[next];
+                let (dst, _) = levels.last_mut().expect("the document level");
+                for ly in 0..wh {
+                    let mask = source.row(wt + ly, wl, wr);
+                    mask_row(&mut dst[ly * ww..(ly + 1) * ww], &mask, *inverted);
+                }
+                next += 1;
+            }
             Put::Filter(kernel, composite) => {
                 let (dst, base) = levels.last_mut().expect("the document level");
                 let base_ref = base.as_ref().filter(|_| composite.clipped);
@@ -657,6 +713,34 @@ fn run_spatial(
                         filter(row, base_row.as_ref(), kernel, *composite, x, y);
                     }
                 }
+            }
+            Put::MaskedFilter(kernel, composite, inverted) => {
+                let mask_src = sources[next];
+                let (dst, base) = levels.last_mut().expect("the document level");
+                let before = dst.clone();
+                let base_ref = base.as_ref().filter(|_| composite.clipped);
+                if let Some(weights) = kernel.blur_weights() {
+                    blur_block(dst, base_ref, ww, wh, weights, *composite, threads);
+                } else {
+                    for ly in 0..wh {
+                        let y = wt + ly + origin[1];
+                        let x = wl + origin[0];
+                        let row = &mut dst[ly * ww..(ly + 1) * ww];
+                        let base_row =
+                            base_ref.map(|(b, bo)| (b[ly * ww..(ly + 1) * ww].to_vec(), *bo));
+                        filter(row, base_row.as_ref(), kernel, *composite, x, y);
+                    }
+                }
+                for ly in 0..wh {
+                    let mask = mask_src.row(wt + ly, wl, wr);
+                    mix_masked(
+                        &before[ly * ww..(ly + 1) * ww],
+                        &mut dst[ly * ww..(ly + 1) * ww],
+                        &mask,
+                        *inverted,
+                    );
+                }
+                next += 1;
             }
         }
     }
@@ -969,11 +1053,36 @@ impl Row<'_, '_> {
                     levels[depth].base = Some((row, opacity_level(*opacity)));
                     next += 1;
                 }
+                Put::Mask(inverted) => {
+                    let mut mask = self.sources[next].row(self.y, left, right);
+                    if let Some(overlay) = overlay.filter(|overlay| overlay.source == next) {
+                        for (offset, pixel) in mask.iter_mut().enumerate() {
+                            (overlay.apply)(left + offset, self.y, pixel);
+                        }
+                    }
+                    mask_row(&mut levels[depth].row, &mask, *inverted);
+                    next += 1;
+                }
                 Put::Filter(kernel, composite) => {
                     let level = &mut levels[depth];
                     let base = level.base.as_ref().filter(|_| composite.clipped);
                     let [x, y] = [left + self.origin[0], self.y + self.origin[1]];
                     filter(&mut level.row, base, kernel, *composite, x, y);
+                }
+                Put::MaskedFilter(kernel, composite, inverted) => {
+                    let mut mask = self.sources[next].row(self.y, left, right);
+                    if let Some(overlay) = overlay.filter(|overlay| overlay.source == next) {
+                        for (offset, pixel) in mask.iter_mut().enumerate() {
+                            (overlay.apply)(left + offset, self.y, pixel);
+                        }
+                    }
+                    let level = &mut levels[depth];
+                    let before = level.row.clone();
+                    let base = level.base.as_ref().filter(|_| composite.clipped);
+                    let [x, y] = [left + self.origin[0], self.y + self.origin[1]];
+                    filter(&mut level.row, base, kernel, *composite, x, y);
+                    mix_masked(&before, &mut level.row, &mask, *inverted);
+                    next += 1;
                 }
             }
         }
@@ -1142,6 +1251,35 @@ impl Stream {
             self.filter(kernel, *composite);
             return;
         }
+        if let Put::MaskedFilter(kernel, composite, inverted) = &put {
+            self.at += 1;
+            let mask_kept = source.expect("a mask source for masked filter");
+            let width = self.size[0] as usize;
+            let height = self.size[1] as usize;
+            let before = self
+                .levels
+                .last()
+                .expect("the document level")
+                .0
+                .data_as_u8_slice()
+                .as_chunks::<4>()
+                .0
+                .to_vec();
+            self.filter(kernel, *composite);
+            let (target, _) = self.levels.last_mut().expect("the document level");
+            let after = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+            let mask_src = mask_kept.source();
+            for y in 0..height {
+                let mask = mask_src.row(y, 0, width);
+                mix_masked(
+                    &before[y * width..(y + 1) * width],
+                    &mut after[y * width..(y + 1) * width],
+                    &mask,
+                    *inverted,
+                );
+            }
+            return;
+        }
         let keep = self.needed[self.at];
         self.at += 1;
         match put {
@@ -1155,6 +1293,17 @@ impl Stream {
             }
             Put::Over(composite) => {
                 self.over(source.expect("a source for the step"), composite, keep);
+            }
+            Put::Mask(inverted) => {
+                let mask_kept = source.expect("a mask source for the step");
+                let (target, _) = self.levels.last_mut().expect("the document level");
+                let [width, height] = self.size.map(|edge| edge as usize);
+                let out = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+                let mask_src = mask_kept.source();
+                for y in 0..height {
+                    let mask = mask_src.row(y, 0, width);
+                    mask_row(&mut out[y * width..(y + 1) * width], &mask, inverted);
+                }
             }
             Put::Backdrop => {
                 let source = source.expect("a source for the step");
@@ -1174,7 +1323,7 @@ impl Stream {
                     moved: None,
                 });
             }
-            Put::Filter(..) => unreachable!("run above"),
+            Put::Filter(..) | Put::MaskedFilter(..) => unreachable!("run above"),
         }
     }
 

@@ -88,7 +88,10 @@ impl LayerRevisions {
     fn note(&mut self, document: &Document, undo: &[Change]) {
         for change in undo {
             match change {
-                Change::InsertOp { layer, .. } | Change::RemoveOp { layer, .. } => {
+                Change::InsertOp { layer, .. }
+                | Change::RemoveOp { layer, .. }
+                | Change::InsertMaskOp { layer, .. }
+                | Change::RemoveMaskOp { layer, .. } => {
                     self.layers.insert(*layer, next_revision());
                 }
                 Change::InsertLayer { layer, .. } => self.touch(layer),
@@ -124,6 +127,9 @@ impl LayerRevisions {
         let Some(after) = document.layer(before.id) else {
             return;
         };
+        if before.mask != after.mask {
+            self.layers.insert(after.id, next_revision());
+        }
         match (&before.kind, &after.kind) {
             (LayerKind::Paint(old), LayerKind::Paint(new)) => {
                 if old.ops != new.ops
@@ -250,6 +256,20 @@ impl History {
 
     pub fn state(&self) -> StateId {
         self.state
+    }
+
+    /// Labels of the undo stack from oldest to newest.
+    pub fn undo_labels(&self) -> Vec<&str> {
+        self.undo.iter().map(|entry| entry.label.as_str()).collect()
+    }
+
+    /// Labels of the redo stack from next-to-redo to newest.
+    pub fn redo_labels(&self) -> Vec<&str> {
+        self.redo
+            .iter()
+            .rev()
+            .map(|entry| entry.label.as_str())
+            .collect()
     }
 
     /// The newest undo entry on the stack, if any.
@@ -478,11 +498,13 @@ fn operations(layer: &Layer) -> usize {
             })
             .sum()
     }
-    match &layer.kind {
-        LayerKind::Paint(paint) => count(&paint.ops),
-        LayerKind::Group(group) => group.children.iter().map(operations).sum(),
-        LayerKind::Filter(_) => 0,
-    }
+    let mask_ops = layer.mask.as_ref().map_or(0, |mask| count(&mask.ops));
+    mask_ops
+        + match &layer.kind {
+            LayerKind::Paint(paint) => count(&paint.ops),
+            LayerKind::Group(group) => group.children.iter().map(operations).sum(),
+            LayerKind::Filter(_) => 0,
+        }
 }
 
 /// Edits being grouped into one undo step.

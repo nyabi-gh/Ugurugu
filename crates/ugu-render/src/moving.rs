@@ -205,7 +205,9 @@ impl Split {
                     }
                     source_index += 1;
                 }
-                Put::Backdrop | Put::Base(_) => source_index += 1,
+                Put::Backdrop | Put::Base(_) | Put::Mask(_) | Put::MaskedFilter(..) => {
+                    source_index += 1
+                }
                 Put::Begin | Put::End(_) | Put::Filter(..) => {}
             }
         }
@@ -276,6 +278,9 @@ impl Split {
                 }),
                 Put::Filter(kernel, composite) => {
                     Put::Filter(Arc::new(kernel.shrunk(shrink)), *composite)
+                }
+                Put::MaskedFilter(kernel, composite, inverted) => {
+                    Put::MaskedFilter(Arc::new(kernel.shrunk(shrink)), *composite, *inverted)
                 }
                 put => put.clone(),
             })

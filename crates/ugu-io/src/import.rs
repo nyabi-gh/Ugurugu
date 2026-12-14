@@ -49,6 +49,21 @@ impl std::fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+/// Decodes a png, jpg, webp, bmp, gif or tiff file into upright straight RGBA8
+/// pixels for display (such as the Sub View reference image panel).
+pub fn decode_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), ImportError> {
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| ImportError::Damaged(error.to_string()))?;
+    reader.limits(bounds());
+    let mut decoder = reader.into_decoder().map_err(error)?;
+    let orientation = decoder.orientation().map_err(error)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(error)?;
+    image.apply_orientation(orientation);
+    let rgba = image.to_rgba8();
+    Ok(([rgba.width(), rgba.height()], rgba.into_raw()))
+}
+
 /// Decodes a png, jpg, webp, bmp, gif or tiff file, upright, as an asset no
 /// larger than `fit`.
 pub fn decode(file: impl BufRead + Seek, fit: [u32; 2]) -> Result<(AssetId, Asset), ImportError> {

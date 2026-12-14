@@ -55,6 +55,44 @@ pub struct Document {
     pub store: Store,
 }
 
+/// A non-destructive 8-bit alpha mask attached to any layer (paint, group or
+/// filter). Its `ops` render onto an alpha plane starting from `reveal_all`
+/// (opaque white when true, transparent when false) and multiply the layer's
+/// premultiplied RGBA surface during compositing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerMask {
+    /// Whether the mask is active during compositing.
+    pub enabled: bool,
+    /// When true, the evaluated mask alpha is inverted (`255 - a`).
+    pub inverted: bool,
+    /// Initial surface alpha before `ops`: `true` = 255 (reveal all), `false` = 0 (hide all).
+    pub reveal_all: bool,
+    pub ops: Vec<Op>,
+    pub initial_size: [u32; 2],
+}
+
+impl LayerMask {
+    pub fn reveal_all(canvas: [u32; 2]) -> Self {
+        Self {
+            enabled: true,
+            inverted: false,
+            reveal_all: true,
+            ops: Vec::new(),
+            initial_size: canvas,
+        }
+    }
+
+    pub fn hide_all(canvas: [u32; 2]) -> Self {
+        Self {
+            enabled: true,
+            inverted: false,
+            reveal_all: false,
+            ops: Vec::new(),
+            initial_size: canvas,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub id: LayerId,
@@ -64,6 +102,8 @@ pub struct Layer {
     pub reference: bool,
     /// Its contents, and those of a group's layers, cannot be edited.
     pub locked: bool,
+    /// Optional non-destructive alpha mask.
+    pub mask: Option<LayerMask>,
     pub kind: LayerKind,
 }
 
@@ -222,6 +262,7 @@ impl Document {
                 visible: true,
                 reference: false,
                 locked: false,
+                mask: None,
                 kind: LayerKind::Paint(PaintLayer {
                     layer_color: None,
                     outline: None,
@@ -336,6 +377,9 @@ impl Walk<'_> {
             if !crate::keys::check(layer, self.frames) {
                 return Err(DocumentError::Animation(layer.id));
             }
+            if let Some(mask) = &layer.mask {
+                self.mask_ops(layer.id, mask)?;
+            }
             match &layer.kind {
                 LayerKind::Group(group) => {
                     check_opacity(layer.id, group.opacity)?;
@@ -387,6 +431,9 @@ impl Walk<'_> {
                     }
                     size = *next;
                 }
+                Op::OrientCanvas(orientation) => {
+                    size = orientation.new_size(size);
+                }
                 _ => {}
             }
         }
@@ -394,6 +441,35 @@ impl Walk<'_> {
             return Err(DocumentError::LayerCanvas(id, size));
         }
         self.ops(id, &paint.ops, 0)
+    }
+
+    fn mask_ops(&mut self, id: LayerId, mask: &LayerMask) -> Result<(), DocumentError> {
+        if !mask
+            .initial_size
+            .iter()
+            .all(|edge| limits::CANVAS_EDGE.contains(edge))
+        {
+            return Err(DocumentError::LayerCanvas(id, mask.initial_size));
+        }
+        let mut size = mask.initial_size;
+        for op in &mask.ops {
+            match op {
+                Op::Crop { size: next, .. } | Op::Resample { size: next, .. } => {
+                    if !next.iter().all(|edge| limits::CANVAS_EDGE.contains(edge)) {
+                        return Err(DocumentError::LayerCanvas(id, *next));
+                    }
+                    size = *next;
+                }
+                Op::OrientCanvas(orientation) => {
+                    size = orientation.new_size(size);
+                }
+                _ => {}
+            }
+        }
+        if size != self.canvas {
+            return Err(DocumentError::LayerCanvas(id, size));
+        }
+        self.ops(id, &mask.ops, 0)
     }
 
     fn ops(&mut self, id: LayerId, ops: &[Op], section_depth: usize) -> Result<(), DocumentError> {
@@ -420,7 +496,11 @@ impl Walk<'_> {
                 Op::TransformSelection { mask, .. }
                 | Op::FreeTransform { mask, .. }
                 | Op::ClearSelection { mask } => self.store.masks.contains_key(mask),
-                Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } | Op::Isolated(_) => true,
+                Op::AlphaLock(_)
+                | Op::Crop { .. }
+                | Op::Resample { .. }
+                | Op::OrientCanvas(_)
+                | Op::Isolated(_) => true,
             };
             if !stored {
                 return Err(DocumentError::MissingData(id));
@@ -488,10 +568,12 @@ impl Walk<'_> {
                 }
             }
             if let Op::Isolated(section) = op {
-                let canvas_change = section
-                    .ops
-                    .iter()
-                    .any(|op| matches!(op, Op::Crop { .. } | Op::Resample { .. }));
+                let canvas_change = section.ops.iter().any(|op| {
+                    matches!(
+                        op,
+                        Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_)
+                    )
+                });
                 if section_depth + 1 > limits::SECTION_DEPTH || canvas_change {
                     return Err(DocumentError::Section(id));
                 }
@@ -519,6 +601,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(PaintLayer {
                 layer_color: None,
                 outline: None,
@@ -540,6 +623,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Group(Group {
                 opacity: 1.0,
                 blend: Blend::Normal,

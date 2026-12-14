@@ -202,6 +202,49 @@ impl Homography {
     }
 }
 
+/// Lossless 90-degree rotation or mirror of the whole canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    FlipHorizontal,
+    FlipVertical,
+    RotateCw90,
+    RotateCcw90,
+    Rotate180,
+}
+
+impl Orientation {
+    /// Canvas dimensions after applying this orientation to `[width, height]`.
+    pub fn new_size(self, [w, h]: [u32; 2]) -> [u32; 2] {
+        match self {
+            Self::FlipHorizontal | Self::FlipVertical | Self::Rotate180 => [w, h],
+            Self::RotateCw90 | Self::RotateCcw90 => [h, w],
+        }
+    }
+
+    /// Maps a point in `[0..w, 0..h]` to the oriented canvas.
+    pub fn map_point(self, [x, y]: [f64; 2], [w, h]: [u32; 2]) -> [f64; 2] {
+        let (wf, hf) = (f64::from(w), f64::from(h));
+        match self {
+            Self::FlipHorizontal => [wf - x, y],
+            Self::FlipVertical => [x, hf - y],
+            Self::RotateCw90 => [hf - y, x],
+            Self::RotateCcw90 => [y, wf - x],
+            Self::Rotate180 => [wf - x, hf - y],
+        }
+    }
+
+    /// Maps a displacement vector `[dx, dy]` under this orientation.
+    pub fn map_offset(self, [dx, dy]: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::FlipHorizontal => [-dx, dy],
+            Self::FlipVertical => [dx, -dy],
+            Self::RotateCw90 => [-dy, dx],
+            Self::RotateCcw90 => [dy, -dx],
+            Self::Rotate180 => [-dx, -dy],
+        }
+    }
+}
+
 /// How [`Op::Blend`] mixes existing pixels along a stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlendBrushMode {
@@ -418,6 +461,8 @@ pub enum Op {
     Crop { offset: [i32; 2], size: [u32; 2] },
     /// Resizes the image: content so far is resampled to `size`.
     Resample { size: [u32; 2], sampling: Sampling },
+    /// Lossless document-wide flip or 90-degree rotation.
+    OrientCanvas(Orientation),
     /// Evaluates its operations on a fresh transparent surface and draws the
     /// result over what is there. Merging makes these, so an eraser from a
     /// merged layer reaches only its own section. A section never changes the
@@ -564,6 +609,7 @@ fn final_size(ops: &[Op], mut size: [u32; 2]) -> [u32; 2] {
     for op in ops {
         match op {
             Op::Crop { size: next, .. } | Op::Resample { size: next, .. } => size = *next,
+            Op::OrientCanvas(orientation) => size = orientation.new_size(size),
             _ => {}
         }
     }
@@ -572,7 +618,7 @@ fn final_size(ops: &[Op], mut size: [u32; 2]) -> [u32; 2] {
 
 fn changes_canvas(ops: &[Op]) -> bool {
     ops.iter().any(|op| match op {
-        Op::Crop { .. } | Op::Resample { .. } => true,
+        Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_) => true,
         Op::Isolated(section) => changes_canvas(&section.ops),
         _ => false,
     })

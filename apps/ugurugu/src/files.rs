@@ -76,9 +76,13 @@ fn document_type() -> FileType {
     file_type("type-document", &["ugurugu"])
 }
 
-/// What opens: documents, and 2.2.13 projects, imported as new ones.
+/// What opens: documents, 2.2.13 projects, and PSD files, imported as new ones.
 fn open_type() -> FileType {
-    file_type("type-open", &["ugurugu", "ugu"])
+    file_type("type-open", &["ugurugu", "ugu", "psd"])
+}
+
+fn psd_type() -> FileType {
+    file_type("type-psd", &["psd"])
 }
 
 /// The export size, of `sizes` of `canvas`, as a drop-down list.
@@ -220,6 +224,7 @@ pub enum Purpose {
     Open,
     SaveAs(u64),
     ExportImage(u64),
+    ExportPsd(u64),
     ExportAnimation(u64),
     InsertImage(u64),
     ImportTools(u64),
@@ -1394,6 +1399,18 @@ impl Files {
         }
     }
 
+    /// Asks where to export the document as a multi-layer PSD file.
+    pub fn export_psd(&mut self, canvas: &Canvas) {
+        if self.exporting.is_some() || self.busy_dialog {
+            return;
+        }
+        self.pick_save(
+            canvas.file(),
+            Purpose::ExportPsd(canvas.generation()),
+            vec![psd_type()],
+        );
+    }
+
     /// Asks how to export the animation as `format`, then where; one export
     /// at a time.
     pub fn export_animation(&mut self, canvas: &Canvas, format: Animation) {
@@ -1921,6 +1938,7 @@ impl Files {
                     Purpose::Open => self.open_path(path, canvas),
                     Purpose::SaveAs(generation)
                     | Purpose::ExportImage(generation)
+                    | Purpose::ExportPsd(generation)
                     | Purpose::ExportAnimation(generation)
                     | Purpose::InsertImage(generation)
                     | Purpose::ExportTools(generation)
@@ -1953,6 +1971,10 @@ impl Files {
                         let times = self.image_times.take().unwrap_or(1);
                         let frame = canvas.session().frame();
                         self.start_export(path, canvas, ExportJob::Still { frame, times });
+                    }
+                    Purpose::ExportPsd(_) => {
+                        let frame = canvas.session().frame();
+                        self.start_export(path, canvas, ExportJob::Psd { frame });
                     }
                     Purpose::ExportAnimation(_) => {
                         if let Some(job) = self.animation_job.take() {
@@ -3987,8 +4009,20 @@ pub fn remove_stale_temporaries(path: &Path) {
     }
 }
 
-/// Reads a document, or imports a 2.2.13 project.
+/// Reads a document, imports a 2.2.13 project, or imports a PSD file.
 fn open(path: &Path) -> Result<Opened, String> {
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("psd"))
+    {
+        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let document = ugu_io::psd::import_psd(&bytes).map_err(|error| error.to_string())?;
+        return Ok(Opened::Imported(Box::new(ugu_io::legacy::Imported {
+            document,
+            active: None,
+        })));
+    }
     let file = File::open(path).map_err(|error| error.to_string())?;
     match ugu_io::read::read_with(std::io::BufReader::new(file)) {
         Ok((document, id, layer)) => Ok(Opened::Document(Box::new(document), id, layer)),

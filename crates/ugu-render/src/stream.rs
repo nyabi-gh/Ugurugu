@@ -40,16 +40,16 @@ impl From<Kept> for Held {
 /// The plan as a tree of what is shown.
 enum Node {
     Paint(LayerId, Composite),
-    Group(Composite, Vec<Node>),
-    Filter(Arc<Kernel>, Composite),
+    Group(Composite, Option<(LayerId, bool)>, Vec<Node>),
+    Filter(Arc<Kernel>, Composite, Option<(LayerId, bool)>),
 }
 
 impl Node {
     fn composite(&self) -> Composite {
         match self {
-            Self::Paint(_, composite) | Self::Group(composite, _) | Self::Filter(_, composite) => {
-                *composite
-            }
+            Self::Paint(_, composite)
+            | Self::Group(composite, _, _)
+            | Self::Filter(_, composite, _) => *composite,
         }
     }
 
@@ -62,33 +62,42 @@ impl Node {
     /// `composite`, or the filter itself.
     fn put(&self) -> Put {
         match self {
-            Self::Filter(kernel, composite) => Put::Filter(kernel.clone(), *composite),
+            Self::Filter(kernel, composite, None) => Put::Filter(kernel.clone(), *composite),
+            Self::Filter(kernel, composite, Some((_, inverted))) => {
+                Put::MaskedFilter(kernel.clone(), *composite, *inverted)
+            }
             _ => Put::Over(self.composite()),
         }
     }
 }
 
 fn tree(steps: &[Step]) -> Vec<Node> {
-    let mut levels: Vec<Vec<Node>> = vec![Vec::new()];
+    type Level = (Option<(LayerId, bool)>, Vec<Node>);
+    let mut levels: Vec<Level> = vec![(None, Vec::new())];
     for step in steps {
         match step {
-            Step::Begin(_) => levels.push(Vec::new()),
+            Step::Begin(_) => levels.push((None, Vec::new())),
+            Step::Mask(id, inverted) => {
+                levels.last_mut().expect("inside a group").0 = Some((*id, *inverted));
+            }
             Step::End(_, composite) => {
-                let children = levels.pop().expect("a group was begun");
-                let parent = levels.last_mut().expect("the document level");
-                parent.push(Node::Group(*composite, children));
+                let (mask, children) = levels.pop().expect("a group was begun");
+                let (_, parent) = levels.last_mut().expect("the document level");
+                parent.push(Node::Group(*composite, mask, children));
             }
             Step::Paint(id, composite) => levels
                 .last_mut()
                 .expect("the document level")
+                .1
                 .push(Node::Paint(*id, *composite)),
             Step::Filter(_, composite, filter) => levels
                 .last_mut()
                 .expect("the document level")
-                .push(Node::Filter(filter.kernel.clone(), *composite)),
+                .1
+                .push(Node::Filter(filter.kernel.clone(), *composite, filter.mask)),
         }
     }
-    levels.pop().expect("the document level")
+    levels.pop().expect("the document level").1
 }
 
 /// The child indices from the top that lead to paint layer `layer`.
@@ -98,7 +107,7 @@ fn path_to(nodes: &[Node], layer: LayerId) -> Option<Vec<usize>> {
         .enumerate()
         .find_map(|(index, node)| match node {
             Node::Paint(id, _) => (*id == layer).then(|| vec![index]),
-            Node::Group(_, children) => path_to(children, layer).map(|mut rest| {
+            Node::Group(_, _, children) => path_to(children, layer).map(|mut rest| {
                 rest.insert(0, index);
                 rest
             }),
@@ -224,9 +233,14 @@ impl DocumentRenderer {
                 program.puts.push(Put::Over(*composite));
                 program.sources.push(kept.into());
             }
-            Node::Group(composite, children) => {
+            Node::Group(composite, mask, children) => {
                 program.puts.push(Put::Begin);
                 self.reduce(run, children, &path[1..], None, program)?;
+                if let Some((mask_id, inverted)) = mask {
+                    let mask_surface = self.mask_own(run, *mask_id)?;
+                    program.puts.push(Put::Mask(*inverted));
+                    program.sources.push(Kept::Tiles(mask_surface).into());
+                }
                 program.puts.push(Put::End(*composite));
             }
             Node::Filter(..) => unreachable!("the path leads to a paint layer"),
@@ -259,12 +273,19 @@ impl DocumentRenderer {
         Some(index)
     }
 
-    /// Puts `node` into `program` on its own: a filter as it is, anything
-    /// else drawn alone as a source.
+    /// Puts `node` into `program` on its own: a filter as it is (plus its mask
+    /// when masked), anything else drawn alone as a source.
     fn lay(&mut self, run: &Run<'_>, node: &Node, program: &mut Program) -> Option<()> {
-        if !matches!(node, Node::Filter(..)) {
-            let kept = self.alone(run, node)?;
-            program.sources.push(kept.into());
+        match node {
+            Node::Filter(_, _, None) => {}
+            Node::Filter(_, _, Some((mask_id, _))) => {
+                let mask_surface = self.mask_own(run, *mask_id)?;
+                program.sources.push(Kept::Tiles(mask_surface).into());
+            }
+            _ => {
+                let kept = self.alone(run, node)?;
+                program.sources.push(kept.into());
+            }
         }
         program.puts.push(node.put());
         Some(())
@@ -274,9 +295,37 @@ impl DocumentRenderer {
     fn alone(&mut self, run: &Run<'_>, node: &Node) -> Option<Kept> {
         match node {
             Node::Paint(id, _) => self.layer_alone(run, *id).map(Kept::Tiles),
-            Node::Group(_, children) => self.stream(run, children, None).map(Kept::Whole),
+            Node::Group(_, mask, children) => {
+                let mut pixmap = self.stream(run, children, None)?;
+                if let Some((mask_id, inverted)) = mask {
+                    let mask_surface = self.mask_own(run, *mask_id)?;
+                    let [w, h] = [usize::from(pixmap.width()), usize::from(pixmap.height())];
+                    let pixels = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+                    for y in 0..h {
+                        for x in 0..w {
+                            let ma = mask_surface.pixel(x as u32, y as u32)[3];
+                            let a = if *inverted { 255 - ma } else { ma };
+                            if a == 0 {
+                                pixels[y * w + x] = [0; 4];
+                            } else if a < 255 {
+                                pixels[y * w + x] = pixels[y * w + x]
+                                    .map(|c| ((u16::from(c) * u16::from(a) + 255) >> 8) as u8);
+                            }
+                        }
+                    }
+                }
+                Some(Kept::Whole(pixmap))
+            }
             Node::Filter(..) => unreachable!("a filter has no surface of its own"),
         }
+    }
+
+    fn mask_own(&mut self, run: &Run<'_>, id: LayerId) -> Option<TiledSurface> {
+        if self.is_stopped() {
+            return None;
+        }
+        let mask = run.document.layer(id)?.mask.as_ref()?;
+        Some(self.draw_mask_alone(run.document, run.frame, run.shrink, mask))
     }
 
     /// What paint layer `id` shows: its pixels over its outline.
@@ -318,9 +367,12 @@ impl DocumentRenderer {
             for node in nodes {
                 match node {
                     Node::Paint(_, composite) => puts.push(Put::Over(*composite)),
-                    Node::Group(composite, children) => {
+                    Node::Group(composite, mask, children) => {
                         puts.push(Put::Begin);
                         program(children, puts);
+                        if let Some((_, inverted)) = mask {
+                            puts.push(Put::Mask(*inverted));
+                        }
                         puts.push(Put::End(*composite));
                     }
                     Node::Filter(..) => puts.push(node.put()),
@@ -342,12 +394,20 @@ impl DocumentRenderer {
                     let surface = self.layer_alone(run, *id)?;
                     stream.step(Put::Over(*composite), Some(Kept::Tiles(surface)));
                 }
-                Node::Group(composite, children) => {
+                Node::Group(composite, mask, children) => {
                     stream.step(Put::Begin, None);
                     self.feed(run, children, stream)?;
+                    if let Some((mask_id, inverted)) = mask {
+                        let mask_surface = self.mask_own(run, *mask_id)?;
+                        stream.step(Put::Mask(*inverted), Some(Kept::Tiles(mask_surface)));
+                    }
                     stream.step(Put::End(*composite), None);
                 }
-                Node::Filter(..) => stream.step(node.put(), None),
+                Node::Filter(_, _, Some((mask_id, _))) => {
+                    let mask_surface = self.mask_own(run, *mask_id)?;
+                    stream.step(node.put(), Some(Kept::Tiles(mask_surface)));
+                }
+                Node::Filter(_, _, None) => stream.step(node.put(), None),
             }
         }
         Some(())

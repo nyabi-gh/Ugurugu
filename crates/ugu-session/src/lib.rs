@@ -46,7 +46,7 @@ pub use crate::shaping::{Drag, Shape, ShapeFill, ShapePaint, ShapeSettings, outl
 use crate::stabilizer::Stabilizer;
 pub use crate::symmetry::Symmetry;
 pub use crate::tools::{
-    BlendSettings, Brushes, ColorHistory, Kept, MyBrush, PressureCurve, Tools, is_pixel,
+    BlendSettings, Brushes, ColorHistory, Kept, MyBrush, PickSource, PressureCurve, Tools, is_pixel,
 };
 pub use crate::transforming::{Ended, Pending};
 use ugu_core::selection::Selection;
@@ -184,6 +184,8 @@ pub enum StrokeRefused {
 pub struct LiveStroke {
     pub layer: LayerId,
     pub erase: bool,
+    /// True when drawing/erasing onto the layer's non-destructive mask.
+    pub on_mask: bool,
     /// When `Some`, commits as [`ugu_core::ops::Op::Blend`] (`mode, strength, stretch`).
     pub blend: Option<(ugu_core::ops::BlendBrushMode, f32, f32)>,
     /// Everything of the stroke but its points.
@@ -360,6 +362,8 @@ pub struct Session {
     symmetry: Symmetry,
     symmetry_canvas: [u32; 2],
     namer: Namer,
+    /// When true, strokes target the current layer's non-destructive mask.
+    editing_mask: bool,
 }
 
 /// The window's tools as last handed in with `Session::use_tools`, for the
@@ -401,6 +405,7 @@ impl Session {
             symmetry: Symmetry::new(canvas),
             symmetry_canvas: canvas,
             namer: english,
+            editing_mask: false,
         };
         session.use_tools(&Tools::default());
         session
@@ -538,10 +543,29 @@ impl Session {
     }
 
     pub(crate) fn set_single_layer(&mut self, id: LayerId) {
+        if self.layer != id {
+            self.editing_mask = false;
+        }
         self.layer = id;
         self.selected_layers.clear();
         self.selected_layers.push(id);
         self.layer_anchor = id;
+    }
+
+    pub fn editing_mask(&self) -> bool {
+        self.editing_mask
+            && self
+                .document()
+                .layer(self.layer)
+                .is_some_and(|l| l.mask.is_some())
+    }
+
+    pub fn set_editing_mask(&mut self, on: bool) {
+        self.editing_mask = on
+            && self
+                .document()
+                .layer(self.layer)
+                .is_some_and(|l| l.mask.is_some());
     }
 
     pub fn select_layer(&mut self, id: LayerId) -> Result<(), EditError> {
@@ -748,29 +772,47 @@ impl Session {
         repeated: bool,
     ) -> Result<(), StrokeRefused> {
         self.drop_live();
-        // A folder draws on its cel, which may not be there yet.
-        if self.folder() != Some(self.layer) {
-            self.can_paint()?;
-        } else if self
-            .document()
-            .locked(self.exposed(self.layer).unwrap_or(self.layer))
-        {
-            return Err(StrokeRefused::LockedLayer);
+        let on_mask = self.editing_mask();
+        if on_mask {
+            let layer = self
+                .document()
+                .layer(self.layer)
+                .ok_or(StrokeRefused::NoLayer)?;
+            if self.document().locked(self.layer) {
+                return Err(StrokeRefused::LockedLayer);
+            }
+            if !layer.visible {
+                return Err(StrokeRefused::HiddenLayer);
+            }
+            self.settle().map_err(|_| StrokeRefused::Pending)?;
+        } else {
+            // A folder draws on its cel, which may not be there yet.
+            if self.folder() != Some(self.layer) {
+                self.can_paint()?;
+            } else if self
+                .document()
+                .locked(self.exposed(self.layer).unwrap_or(self.layer))
+            {
+                return Err(StrokeRefused::LockedLayer);
+            }
+            self.settle().map_err(|_| StrokeRefused::Pending)?;
+            self.draw_on_cel().map_err(|_| StrokeRefused::NoLayer)?;
         }
-        self.settle().map_err(|_| StrokeRefused::Pending)?;
-        self.draw_on_cel().map_err(|_| StrokeRefused::NoLayer)?;
         let clip = self.stroke_clip();
         if clip.is_err() {
             self.drop_cel();
         }
         let clip = clip?;
-        let to_layer = self
-            .layer_transform()
-            .and_then(|transform| transform.inverse());
+        let to_layer = if on_mask {
+            None
+        } else {
+            self.layer_transform()
+                .and_then(|transform| transform.inverse())
+        };
         let settings = *tools.stroke(self.pixel_mode());
-        let is_blend = tools.tool == Tool::Blend && !self.pixel_mode();
+        let is_blend = !on_mask && tools.tool == Tool::Blend && !self.pixel_mode();
         let erase = !is_blend && (tools.tool == Tool::Eraser || tools.transparent);
-        if erase && self.document().alpha_locked(self.layer) {
+        if !on_mask && erase && self.document().alpha_locked(self.layer) {
             self.drop_cel();
             return Err(StrokeRefused::LockedLayer);
         }
@@ -786,9 +828,13 @@ impl Session {
         };
         let template = Stroke {
             // The shape tool's outlines and erasing keep their own shapes.
-            pattern: tools.pattern.filter(|_| tools.tool == Tool::Pen && !erase),
+            pattern: tools
+                .pattern
+                .filter(|_| !on_mask && tools.tool == Tool::Pen && !erase),
             points: Arc::from([]),
-            color: if erase || is_blend {
+            color: if on_mask {
+                Rgba8([255, 255, 255, 255])
+            } else if erase || is_blend {
                 Rgba8([0, 0, 0, 255])
             } else {
                 tools.color
@@ -882,6 +928,7 @@ impl Session {
         let mut live = LiveStroke {
             layer: self.layer,
             erase,
+            on_mask,
             blend,
             template,
             points: vec![point(
@@ -984,7 +1031,13 @@ impl Session {
             ..copy.template
         }))
         .collect();
-        let label = if live.blend.is_some() {
+        let label = if live.on_mask {
+            if live.erase {
+                "Erase mask"
+            } else {
+                "Paint mask"
+            }
+        } else if live.blend.is_some() {
             "Blend"
         } else if live.erase {
             "Erase"
@@ -999,7 +1052,16 @@ impl Session {
                 };
                 insert_tip(group, live.tip)?;
                 for stroke in strokes {
-                    if let Some((mode, strength, stretch)) = live.blend {
+                    if live.on_mask {
+                        let (_, changes) = command::draw_mask_stroke(
+                            group.document(),
+                            live.layer,
+                            stroke,
+                            live.erase,
+                            clip,
+                        )?;
+                        group.apply(|_| changes)?;
+                    } else if let Some((mode, strength, stretch)) = live.blend {
                         group.apply(|document| {
                             command::blend_stroke(
                                 document, live.layer, stroke, clip, mode, strength, stretch,
@@ -1014,7 +1076,11 @@ impl Session {
                 Ok(())
             })
         })?;
-        if !live.erase && live.blend.is_none() && matches!(outcome, Outcome::Committed(_)) {
+        if !live.on_mask
+            && !live.erase
+            && live.blend.is_none()
+            && matches!(outcome, Outcome::Committed(_))
+        {
             self.used.push(color);
         }
         Ok(outcome)
@@ -1059,6 +1125,114 @@ impl Session {
         self.keep_layer_valid();
         self.stroke_end = None;
         Ok(redone)
+    }
+
+    pub fn undo_labels(&self) -> Vec<&str> {
+        self.history.undo_labels()
+    }
+
+    pub fn redo_labels(&self) -> Vec<&str> {
+        self.history.redo_labels()
+    }
+
+    /// Jumps the history stack so `target_undo_len` steps remain on the undo stack.
+    pub fn jump_history(&mut self, target_undo_len: usize) -> Result<bool, EditError> {
+        let mut changed = false;
+        let current = self.history.undo_labels().len();
+        if target_undo_len < current {
+            for _ in 0..(current - target_undo_len) {
+                changed |= self.undo()?;
+            }
+        } else if target_undo_len > current {
+            for _ in 0..(target_undo_len - current) {
+                changed |= self.redo()?;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Attaches a non-destructive layer mask to the current layer.
+    pub fn create_layer_mask(
+        &mut self,
+        reveal_all: bool,
+        from_selection: bool,
+    ) -> Result<Outcome, EditError> {
+        self.settle()?;
+        let id = self.layer;
+        let initial = if from_selection {
+            self.selection().map(|sel| {
+                let mask_id =
+                    ugu_core::ops::MaskId(command::free_mask_ids(&self.document().store).take());
+                (mask_id, sel.mask().clone())
+            })
+        } else {
+            None
+        };
+        let outcome = self.history_mut()?.group("Add layer mask", |group| {
+            let changes = command::create_layer_mask(group.document(), id, reveal_all, initial)?;
+            group.apply(|_| changes)?;
+            Ok(())
+        })?;
+        if matches!(outcome, Outcome::Committed(_)) {
+            self.editing_mask = true;
+        }
+        Ok(outcome)
+    }
+
+    /// Removes the non-destructive layer mask from the current layer.
+    pub fn delete_layer_mask(&mut self) -> Result<Outcome, EditError> {
+        self.settle()?;
+        let id = self.layer;
+        let outcome = self.history_mut()?.group("Delete layer mask", |group| {
+            let changes = command::delete_layer_mask(group.document(), id)?;
+            group.apply(|_| changes)?;
+            Ok(())
+        })?;
+        self.editing_mask = false;
+        Ok(outcome)
+    }
+
+    /// Enables or disables the current layer's mask without deleting it.
+    pub fn toggle_layer_mask(&mut self) -> Result<Outcome, EditError> {
+        let id = self.layer;
+        self.update_layer(id, "Toggle layer mask", |layer| {
+            if let Some(mask) = &mut layer.mask {
+                mask.enabled = !mask.enabled;
+            }
+        })
+    }
+
+    /// Inverts the current layer's mask.
+    pub fn invert_layer_mask(&mut self) -> Result<Outcome, EditError> {
+        let id = self.layer;
+        self.update_layer(id, "Invert layer mask", |layer| {
+            if let Some(mask) = &mut layer.mask {
+                mask.inverted = !mask.inverted;
+            }
+        })
+    }
+
+    /// Lossless document-wide flip or 90-degree rotation.
+    pub fn orient_canvas(
+        &mut self,
+        orientation: ugu_core::ops::Orientation,
+    ) -> Result<Outcome, EditError> {
+        self.settle()?;
+        self.drop_live();
+        self.lasso = None;
+        let label = match orientation {
+            ugu_core::ops::Orientation::FlipHorizontal => "Flip canvas horizontally",
+            ugu_core::ops::Orientation::FlipVertical => "Flip canvas vertically",
+            ugu_core::ops::Orientation::RotateCw90 => "Rotate canvas 90° CW",
+            ugu_core::ops::Orientation::RotateCcw90 => "Rotate canvas 90° CCW",
+            ugu_core::ops::Orientation::Rotate180 => "Rotate canvas 180°",
+        };
+        self.history_mut()?.group(label, |group| {
+            group.select(None);
+            let changes = command::orient_canvas(group.document(), orientation);
+            group.apply(|_| changes)?;
+            Ok(())
+        })
     }
 
     /// Adds an empty layer above the current one and makes it current.

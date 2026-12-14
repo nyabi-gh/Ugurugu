@@ -194,12 +194,19 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
             super::resize::sizing_window(ui.ctx(), ui.max_rect(), canvas);
             let ppp = f64::from(ui.ctx().pixels_per_point());
             let area = ui.max_rect();
-            panels.pointer = ui
+            let hover_phys = ui
                 .input(|input| input.pointer.hover_pos())
                 .filter(|pointer| area.contains(*pointer))
-                .map(|pointer| {
-                    canvas.document_point([f64::from(pointer.x) * ppp, f64::from(pointer.y) * ppp])
-                });
+                .map(|pointer| [f64::from(pointer.x) * ppp, f64::from(pointer.y) * ppp]);
+            if let Some(phys) = hover_phys
+                && canvas
+                    .session()
+                    .lasso()
+                    .is_some_and(|l| l.kind == ugu_session::ShapeKind::Polyline)
+            {
+                canvas.preview_polyline(phys);
+            }
+            panels.pointer = hover_phys.map(|phys| canvas.document_point(phys));
         });
     if !panels.layout.panels_hidden {
         super::dock_floating(ui, canvas, panels);

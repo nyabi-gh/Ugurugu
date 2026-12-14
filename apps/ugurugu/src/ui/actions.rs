@@ -34,6 +34,7 @@ pub const FILE: &[Entry] = &[
     Gap,
     Do(A::InsertImage),
     Do(A::Export),
+    Do(A::ExportPsd),
     Do(A::ExportGif),
     Do(A::ExportWebP),
     Gap,
@@ -54,6 +55,11 @@ pub const EDIT: &[Entry] = &[
     Gap,
     Do(A::ImageSize),
     Do(A::CanvasSize),
+    Do(A::FlipCanvasHorizontal),
+    Do(A::FlipCanvasVertical),
+    Do(A::RotateCanvasCw90),
+    Do(A::RotateCanvasCcw90),
+    Do(A::RotateCanvas180),
     Do(A::Background),
     Do(A::PixelMode),
     Gap,
@@ -105,6 +111,12 @@ pub const LAYER: &[Entry] = &[
     Do(A::ClipBelow),
     Do(A::LayerUp),
     Do(A::LayerDown),
+    Gap,
+    Do(A::AddLayerMask),
+    Do(A::AddLayerMaskFromSelection),
+    Do(A::ToggleLayerMask),
+    Do(A::InvertLayerMask),
+    Do(A::DeleteLayerMask),
     Gap,
     Do(A::ShowLayer),
     Do(A::LockLayer),
@@ -184,6 +196,8 @@ pub const WINDOW: &[Entry] = &[
     Do(A::ColorHistory),
     Do(A::Layers),
     Do(A::Navigator),
+    Do(A::UndoHistory),
+    Do(A::SubView),
     Gap,
     Do(A::ResetLayout),
 ];
@@ -393,6 +407,8 @@ fn panel(action: Action) -> Option<Option<Panel>> {
         A::ColorHistory => Some(Panel::ColorHistory),
         A::Layers => Some(Panel::Layers),
         A::Navigator => Some(Panel::Navigator),
+        A::UndoHistory => Some(Panel::UndoHistory),
+        A::SubView => Some(Panel::SubView),
         _ => return None,
     })
 }
@@ -481,6 +497,28 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         }
         A::MultipleReference => matches!(canvas.tool(), Tool::Fill | Tool::Wand),
         A::ClipBelow | A::SelectAbove | A::SelectBelow => has_layer(canvas),
+        A::AddLayerMask => {
+            has_layer(canvas)
+                && session
+                    .document()
+                    .layer(session.current_layer())
+                    .is_some_and(|l| l.mask.is_none())
+        }
+        A::AddLayerMaskFromSelection => {
+            selected
+                && has_layer(canvas)
+                && session
+                    .document()
+                    .layer(session.current_layer())
+                    .is_some_and(|l| l.mask.is_none())
+        }
+        A::ToggleLayerMask | A::InvertLayerMask | A::DeleteLayerMask => {
+            has_layer(canvas)
+                && session
+                    .document()
+                    .layer(session.current_layer())
+                    .is_some_and(|l| l.mask.is_some())
+        }
         A::Undo => session.undo_label().is_some(),
         A::Redo => session.redo_label().is_some(),
         A::InvertSelection | A::Deselect => selected,
@@ -500,9 +538,14 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
             (pending && session.pending().is_some_and(|p| !p.is_free()))
                 || (!pending && session.can_change_alpha().is_ok())
         }
-        // Enter also places text, as it did before shortcuts could change.
+        // Enter also places text or closes an active polyline selection.
         A::ApplyTransform => {
-            pending || session.placed_text().is_some() || canvas.sizing().is_some()
+            pending
+                || session.placed_text().is_some()
+                || canvas.sizing().is_some()
+                || session.lasso().is_some_and(|l| {
+                    l.kind == ugu_session::ShapeKind::Polyline && l.points.len() >= 3
+                })
         }
         A::CancelTransform => pending,
         // As 2.2.13: without the animation there is nothing to animate.
@@ -598,6 +641,12 @@ fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
             .layer(canvas.session().current_layer())
             .map(|layer| layer.locked),
         A::MultipleReference => Some(canvas.tools().fill.reads != ugu_session::Reads::Current),
+        A::ToggleLayerMask => canvas
+            .session()
+            .document()
+            .layer(canvas.session().current_layer())
+            .and_then(|l| l.mask.as_ref())
+            .map(|m| m.enabled),
         _ => None,
     }
 }
@@ -785,6 +834,7 @@ pub fn run(
         A::SaveAs => files.save_as(canvas),
         A::InsertImage => files.insert_image(canvas),
         A::Export => files.export_image(canvas),
+        A::ExportPsd => files.export_psd(canvas),
         A::ExportGif => files.export_animation(canvas, Animation::Gif),
         A::ExportWebP => files.export_animation(canvas, Animation::WebP),
         A::ImportTools => files.import_tools(canvas),
@@ -809,6 +859,16 @@ pub fn run(
         A::CanvasSize => {
             canvas.begin_sizing();
         }
+        A::FlipCanvasHorizontal => canvas.orient_canvas(ugu_core::ops::Orientation::FlipHorizontal),
+        A::FlipCanvasVertical => canvas.orient_canvas(ugu_core::ops::Orientation::FlipVertical),
+        A::RotateCanvasCw90 => canvas.orient_canvas(ugu_core::ops::Orientation::RotateCw90),
+        A::RotateCanvasCcw90 => canvas.orient_canvas(ugu_core::ops::Orientation::RotateCcw90),
+        A::RotateCanvas180 => canvas.orient_canvas(ugu_core::ops::Orientation::Rotate180),
+        A::AddLayerMask => canvas.create_layer_mask(false),
+        A::AddLayerMaskFromSelection => canvas.create_layer_mask(true),
+        A::ToggleLayerMask => canvas.toggle_layer_mask(),
+        A::InvertLayerMask => canvas.invert_layer_mask(),
+        A::DeleteLayerMask => canvas.delete_layer_mask(),
         A::RegisterBrushTip => match canvas.register_brush_tip() {
             Ok(()) => panels.presets.follow_brush(),
             Err(error) => canvas.set_notice(crate::canvas::brush_tip::notice(&error)),
@@ -852,7 +912,9 @@ pub fn run(
             canvas.report(result);
         }
         A::ApplyTransform => {
-            canvas.apply_pending();
+            if !canvas.commit_polyline() {
+                canvas.apply_pending();
+            }
         }
         A::CancelTransform => canvas.cancel_transform(),
         A::Escape => {
@@ -975,6 +1037,8 @@ pub fn run(
         | A::ColorHistory
         | A::Layers
         | A::Navigator
+        | A::UndoHistory
+        | A::SubView
         | A::AddLayer
         | A::AddGroup
         | A::AddGradientMap
@@ -1057,7 +1121,8 @@ pub fn shortcuts(
             *shape = match *shape {
                 ShapeKind::Freehand => ShapeKind::Rectangle,
                 ShapeKind::Rectangle => ShapeKind::Ellipse,
-                ShapeKind::Ellipse => ShapeKind::Freehand,
+                ShapeKind::Ellipse => ShapeKind::Polyline,
+                ShapeKind::Polyline | ShapeKind::Pen | ShapeKind::Erase => ShapeKind::Freehand,
             };
             continue;
         }

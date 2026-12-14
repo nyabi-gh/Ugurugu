@@ -23,13 +23,24 @@ impl Canvas {
         matches!(
             self.tools.tool,
             Tool::Pen | Tool::Eraser | Tool::Blend | Tool::Shape
-        )
+        ) || (self.tools.tool == Tool::Select
+            && matches!(
+                self.tools.selection_shape,
+                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+            ))
     }
 
     /// Current width of the active brush-sized tool.
     pub fn active_brush_width(&self) -> f32 {
         if self.tools.tool == Tool::Blend {
             self.tools.blend.width
+        } else if self.tools.tool == Tool::Select
+            && matches!(
+                self.tools.selection_shape,
+                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+            )
+        {
+            self.tools.selection_pen_width
         } else {
             self.brushes().get(self.tools.tool).width
         }
@@ -39,6 +50,13 @@ impl Canvas {
     pub fn set_active_brush_width(&mut self, width: f32) {
         if self.tools.tool == Tool::Blend {
             self.tools.blend.width = width;
+        } else if self.tools.tool == Tool::Select
+            && matches!(
+                self.tools.selection_shape,
+                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+            )
+        {
+            self.tools.selection_pen_width = width;
         } else {
             let tool = self.tools.tool;
             self.brushes_mut().get_mut(tool).width = width;

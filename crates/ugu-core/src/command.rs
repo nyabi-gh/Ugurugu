@@ -343,6 +343,7 @@ pub fn add_paint_layer(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Paint(PaintLayer {
             layer_color: None,
             outline: None,
@@ -381,6 +382,7 @@ pub fn add_filter_layer(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Filter(crate::document::FilterLayer {
             opacity: 1.0,
             blend: Blend::Normal,
@@ -441,6 +443,9 @@ struct Used {
 impl Used {
     fn layers(&mut self, layers: &[Layer], except: Option<LayerId>, store: &Store) {
         for layer in layers.iter().filter(|layer| Some(layer.id) != except) {
+            if let Some(mask) = &layer.mask {
+                self.ops(&mask.ops, store);
+            }
             match &layer.kind {
                 LayerKind::Paint(paint) => self.ops(&paint.ops, store),
                 LayerKind::Group(group) => self.layers(&group.children, except, store),
@@ -476,7 +481,7 @@ impl Used {
                 | Op::ClearSelection { mask } => {
                     self.masks.insert(*mask);
                 }
-                Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {}
+                Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_) => {}
                 Op::Isolated(section) => self.ops(&section.ops, store),
             }
         }
@@ -603,6 +608,7 @@ pub fn merge_into_image_layer(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Paint(PaintLayer {
             layer_color: None,
             outline: None,
@@ -743,6 +749,7 @@ pub fn wrap_in_group(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend: Blend::Normal,
@@ -828,6 +835,7 @@ pub fn wrap_layers_in_group(
         visible: true,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(Group {
             opacity: 1.0,
             blend: Blend::Normal,
@@ -1273,16 +1281,146 @@ fn rekeyed(
     changes
 }
 
+/// Lossless document-wide flip or 90-degree rotation across every layer,
+/// mask, and animation pivot.
+pub fn orient_canvas(document: &Document, orientation: ops::Orientation) -> Vec<Change> {
+    let old_size = document.canvas;
+    let new_size = orientation.new_size(old_size);
+    let point = |p: [f64; 2]| orientation.map_point(p, old_size);
+    let offset = |d: [f64; 2]| orientation.map_offset(d);
+    let mut changes = rekeyed(document, &point, &offset);
+    changes.extend(canvas_change(
+        document,
+        new_size,
+        Op::OrientCanvas(orientation),
+    ));
+    changes
+}
+
+/// Attaches a non-destructive layer mask to `id`. When `initial_clip` is
+/// supplied, the mask starts hidden and fills only `initial_clip` opaque.
+pub fn create_layer_mask(
+    document: &Document,
+    id: LayerId,
+    reveal_all: bool,
+    initial_clip: Option<(MaskId, crate::store::Mask)>,
+) -> Result<Vec<Change>, EditError> {
+    let source = document.layer(id).ok_or(EditError::NoSuchLayer(id))?;
+    if document.locked(id) {
+        return Err(EditError::Locked(id));
+    }
+    let mut changes = Vec::new();
+    let mut mask = if let Some((mask_id, selection_mask)) = initial_clip {
+        changes.push(Change::InsertMask(mask_id, selection_mask));
+        let mut m = crate::document::LayerMask::hide_all(document.canvas);
+        m.ops.push(Op::Fill {
+            follow: None,
+            coverage: mask_id,
+            color: ops::Rgba8([255, 255, 255, 255]),
+            antialias: false,
+            clip: None,
+            behind: false,
+            pattern: None,
+        });
+        m
+    } else if reveal_all {
+        crate::document::LayerMask::reveal_all(document.canvas)
+    } else {
+        crate::document::LayerMask::hide_all(document.canvas)
+    };
+    mask.enabled = true;
+    let mut copy = source.clone();
+    copy.mask = Some(mask);
+    changes.push(Change::ReplaceLayer(copy));
+    Ok(changes)
+}
+
+/// Removes the non-destructive layer mask from `id` and cleans up store data
+/// referenced only by that mask.
+pub fn delete_layer_mask(document: &Document, id: LayerId) -> Result<Vec<Change>, EditError> {
+    let source = document.layer(id).ok_or(EditError::NoSuchLayer(id))?;
+    if document.locked(id) {
+        return Err(EditError::Locked(id));
+    }
+    let Some(old_mask) = &source.mask else {
+        return Ok(Vec::new());
+    };
+    let mut copy = source.clone();
+    copy.mask = None;
+    let mut gone = Used::default();
+    gone.ops(&old_mask.ops, &document.store);
+    let mut kept = Used::default();
+    kept.layers(&document.layers, Some(id), &document.store);
+    if let LayerKind::Paint(paint) = &source.kind {
+        kept.ops(&paint.ops, &document.store);
+    } else if let LayerKind::Group(group) = &source.kind {
+        kept.layers(&group.children, None, &document.store);
+    }
+    let mut changes = vec![Change::ReplaceLayer(copy)];
+    changes.extend(
+        gone.strokes
+            .difference(&kept.strokes)
+            .map(|&stroke| Change::RemoveStroke(stroke)),
+    );
+    changes.extend(
+        gone.masks
+            .difference(&kept.masks)
+            .map(|&mask| Change::RemoveMask(mask)),
+    );
+    changes.extend(
+        gone.assets
+            .difference(&kept.assets)
+            .map(|&asset| Change::RemoveAsset(asset)),
+    );
+    Ok(changes)
+}
+
+/// Appends a paint or erase stroke onto `id`'s layer mask.
+pub fn draw_mask_stroke(
+    document: &Document,
+    layer: LayerId,
+    stroke: Stroke,
+    erase: bool,
+    clip: Option<MaskId>,
+) -> Result<(StrokeId, Vec<Change>), EditError> {
+    let target = document.layer(layer).ok_or(EditError::NoSuchLayer(layer))?;
+    let mask = target.mask.as_ref().ok_or(EditError::NoMask(layer))?;
+    let id = next_stroke_id(document);
+    let op = if erase {
+        Op::Erase { stroke: id, clip }
+    } else {
+        Op::Paint { stroke: id, clip }
+    };
+    Ok((
+        id,
+        vec![
+            Change::InsertStroke(id, stroke),
+            Change::InsertMaskOp {
+                layer,
+                index: mask.ops.len(),
+                op,
+            },
+        ],
+    ))
+}
+
 fn canvas_change(document: &Document, size: [u32; 2], op: Op) -> Vec<Change> {
-    fn each_paint(layers: &[Layer], changes: &mut Vec<Change>, op: &Op) {
+    fn each_layer_ops(layers: &[Layer], changes: &mut Vec<Change>, op: &Op) {
         for layer in layers {
+            if let Some(mask) = &layer.mask {
+                changes.push(Change::InsertMaskOp {
+                    layer: layer.id,
+                    index: mask.ops.len(),
+                    op: op.clone(),
+                });
+            }
             match &layer.kind {
                 LayerKind::Paint(paint) => changes.push(Change::InsertOp {
                     layer: layer.id,
                     index: paint.ops.len(),
                     op: op.clone(),
                 }),
-                LayerKind::Group(group) => each_paint(&group.children, changes, op),
+                LayerKind::Group(group) => each_layer_ops(&group.children, changes, op),
                 LayerKind::Filter(_) => {}
             }
         }
@@ -1290,7 +1428,7 @@ fn canvas_change(document: &Document, size: [u32; 2], op: Op) -> Vec<Change> {
     let mut settings = document.settings();
     settings.canvas = size;
     let mut changes = vec![Change::SetSettings(settings)];
-    each_paint(&document.layers, &mut changes, &op);
+    each_layer_ops(&document.layers, &mut changes, &op);
     changes
 }
 
@@ -1497,6 +1635,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(PaintLayer {
                 layer_color: None,
                 outline: None,
@@ -1515,6 +1654,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Group(Group {
                 opacity: 1.0,
                 blend: Blend::Normal,
@@ -1559,6 +1699,7 @@ mod tests {
                 visible: true,
                 reference: false,
                 locked: false,
+                mask: None,
                 kind: LayerKind::Group(Group {
                     opacity: 1.0,
                     blend: Blend::Normal,

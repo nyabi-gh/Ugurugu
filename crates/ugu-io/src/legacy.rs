@@ -603,6 +603,7 @@ impl<'a> Importer<'a> {
                 visible: dto.visible,
                 reference: dto.reference,
                 locked: false,
+                mask: None,
                 kind,
             });
         }

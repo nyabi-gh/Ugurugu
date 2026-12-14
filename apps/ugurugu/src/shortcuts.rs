@@ -432,6 +432,7 @@ actions! {
     SaveAs "saveAs" "file-save-as" [ctrl_shift(Key::S)] [];
     InsertImage "insertImage" "file-insert-image" [ctrl_shift(Key::O)] [];
     Export "exportPng" "file-export-frame" [ctrl_shift(Key::E)] [];
+    ExportPsd "exportPsd" "file-export-psd" [] [];
     ExportGif "exportGif" "export-gif" [ctrl_alt(Key::E)] [];
     ExportWebP "exportWebP" "export-webp" [ctrl_alt(Key::W)] [];
     CloseTab "closeTab" "file-close-tab" [ctrl(Key::W)] [ctrl(Key::F4)];
@@ -444,6 +445,11 @@ actions! {
     RegisterBrushTip "registerBrushTip" "edit-register-brush-tip" [] [];
     ImageSize "resizeImage" "edit-image-size" [ctrl_alt(Key::I)] [];
     CanvasSize "resizeCanvas" "edit-canvas-size" [ctrl_alt(Key::C)] [];
+    FlipCanvasHorizontal "flipCanvasH" "edit-flip-canvas-h" [] [];
+    FlipCanvasVertical "flipCanvasV" "edit-flip-canvas-v" [] [];
+    RotateCanvasCw90 "rotateCanvasCw" "edit-rotate-canvas-cw" [] [];
+    RotateCanvasCcw90 "rotateCanvasCcw" "edit-rotate-canvas-ccw" [] [];
+    RotateCanvas180 "rotateCanvas180" "edit-rotate-canvas-180" [] [];
     Background "background" "edit-background" [ctrl_shift(Key::B)] [];
     PixelMode "pixelMode" "pixel-mode" [ctrl_shift(Key::P)] [];
     SelectAll "selectAll" "edit-select-all" [ctrl(Key::A)] [];
@@ -476,6 +482,11 @@ actions! {
     MergeVisible "mergeVisible" "layer-merge-visible" [] [];
     MergeVisibleNew "mergeVisibleNew" "layer-merge-visible-new" [] [];
     MergeSelected "mergeSelected" "layer-merge-selected" [] [];
+    AddLayerMask "addLayerMask" "layer-mask-add" [] [];
+    AddLayerMaskFromSelection "addLayerMaskFromSelection" "layer-mask-from-selection" [] [];
+    ToggleLayerMask "toggleLayerMask" "layer-mask-toggle" [] [];
+    InvertLayerMask "invertLayerMask" "layer-mask-invert" [] [];
+    DeleteLayerMask "deleteLayerMask" "layer-mask-delete" [] [];
     LayerUp "moveLayerUp" "layer-up" [ctrl(Key::CloseBracket)] [];
     LayerDown "moveLayerDown" "layer-down" [ctrl(Key::OpenBracket)] [];
     ShowLayer "showLayer" "layer-show-hide" [plain(Key::H)] [];
@@ -546,6 +557,8 @@ actions! {
     ColorHistory "colorHistory" "color-history" [plain(Key::F4)] [];
     Layers "layers" "layers" [plain(Key::F7)] [];
     Navigator "navigator" "navigator" [plain(Key::F8)] [];
+    UndoHistory "undoHistory" "undo-history" [] [];
+    SubView "subView" "subview" [] [];
     HidePanels "hidePanels" "window-hide-panels" [plain(Key::F11)] [];
     ResetLayout "resetPanelLayout" "window-reset-layout" [] [];
     CheckUpdates "checkForUpdates" "help-check-updates" [] [];

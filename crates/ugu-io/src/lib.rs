@@ -10,6 +10,7 @@ pub mod gif;
 pub mod image;
 pub mod import;
 pub mod legacy;
+pub mod psd;
 pub mod read;
 pub mod save;
 pub mod webp;

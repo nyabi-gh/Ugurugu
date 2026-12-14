@@ -2416,6 +2416,7 @@ impl Builder {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind,
         }
     }

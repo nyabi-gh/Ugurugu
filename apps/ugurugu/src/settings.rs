@@ -79,6 +79,52 @@ impl Language {
     }
 }
 
+/// Configurable action for plain canvas right-click (CSP Modifier Key Settings).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RightClickAction {
+    #[default]
+    Eyedropper,
+    Pan,
+    None,
+}
+
+impl RightClickAction {
+    pub const ALL: [Self; 3] = [Self::Eyedropper, Self::Pan, Self::None];
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Eyedropper => "eyedropper",
+            Self::Pan => "pan",
+            Self::None => "none",
+        }
+    }
+    pub fn from_code(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.code() == s)
+    }
+}
+
+/// Configurable action for Ctrl+click on canvas (CSP Modifier Key Settings).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CtrlClickAction {
+    #[default]
+    MoveLayer,
+    PickLayer,
+    None,
+}
+
+impl CtrlClickAction {
+    pub const ALL: [Self; 3] = [Self::MoveLayer, Self::PickLayer, Self::None];
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::MoveLayer => "moveLayer",
+            Self::PickLayer => "pickLayer",
+            Self::None => "none",
+        }
+    }
+    pub fn from_code(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.code() == s)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Takes effect at the next start, as in 2.2.13.
@@ -110,6 +156,11 @@ pub struct Settings {
     pub window: Option<Placement>,
     /// Up to 10 recently opened or saved document paths, newest first.
     pub recent_files: Vec<PathBuf>,
+    /// User-editable colour set swatches.
+    pub custom_palette: Vec<ugu_core::ops::Rgba8>,
+    /// Configurable modifier key actions.
+    pub right_click_action: RightClickAction,
+    pub ctrl_click_action: CtrlClickAction,
     /// Keys this version does not know, kept to be written back.
     unknown: Map<String, Value>,
 }
@@ -131,6 +182,9 @@ impl Default for Settings {
             layout: Layout::default(),
             window: None,
             recent_files: Vec::new(),
+            custom_palette: Vec::new(),
+            right_click_action: RightClickAction::default(),
+            ctrl_click_action: CtrlClickAction::default(),
             unknown: Map::new(),
         }
     }
@@ -315,6 +369,19 @@ impl Settings {
                 .take(10)
                 .collect();
         }
+        if let Some(value) = object.remove("customPalette") {
+            settings.custom_palette = tools::parse_history(&value).colors().to_vec();
+        }
+        if let Some(code) = take(&mut object, "rightClickAction", string)
+            && let Some(action) = RightClickAction::from_code(&code)
+        {
+            settings.right_click_action = action;
+        }
+        if let Some(code) = take(&mut object, "ctrlClickAction", string)
+            && let Some(action) = CtrlClickAction::from_code(&code)
+        {
+            settings.ctrl_click_action = action;
+        }
         if !object.is_empty() {
             let keys: Vec<&String> = object.keys().collect();
             tracing::info!(?keys, "settings this version does not use are kept");
@@ -410,6 +477,26 @@ impl Settings {
                     .take(10)
                     .map(|p| Value::from(p.to_string_lossy().into_owned()))
                     .collect(),
+            );
+        }
+        if !self.custom_palette.is_empty() {
+            object.insert(
+                "customPalette".to_owned(),
+                tools::history_to_json(&ugu_session::ColorHistory::from_colors(
+                    self.custom_palette.iter().copied(),
+                )),
+            );
+        }
+        if self.right_click_action != RightClickAction::default() {
+            object.insert(
+                "rightClickAction".to_owned(),
+                self.right_click_action.code().into(),
+            );
+        }
+        if self.ctrl_click_action != CtrlClickAction::default() {
+            object.insert(
+                "ctrlClickAction".to_owned(),
+                self.ctrl_click_action.code().into(),
             );
         }
         object
@@ -883,6 +970,9 @@ mod tests {
             theme: crate::theme::Mode::Light,
             wobble_animation: false,
             pixel_grid: false,
+            right_click_action: RightClickAction::Pan,
+            ctrl_click_action: CtrlClickAction::PickLayer,
+            custom_palette: vec![ugu_core::ops::Rgba8([255, 128, 64, 255])],
             default_save_folder: Some(PathBuf::from(if cfg!(windows) {
                 r"C:\Drawings\새 폴더"
             } else {

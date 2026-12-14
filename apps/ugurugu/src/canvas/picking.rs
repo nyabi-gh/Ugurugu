@@ -52,6 +52,19 @@ impl Canvas {
         if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
             return;
         }
+        if self.tools.pick_source == ugu_session::PickSource::CurrentLayer {
+            let layer = self.tab.session.current_layer();
+            let px = x.floor().max(0.0) as u32;
+            let py = y.floor().max(0.0) as u32;
+            if let Some((_, split)) = &self.tab.split
+                && let Some(pixel) = split.layer_pixel(layer, px, py)
+            {
+                if pixel[3] > 0 {
+                    self.tools.pick_color(pixel);
+                }
+                return;
+            }
+        }
         let (pixels, shrink, origin) = self.shown();
         let shrink = f64::from(shrink);
         let at = |value: f64, origin: u32, edge: u16| {

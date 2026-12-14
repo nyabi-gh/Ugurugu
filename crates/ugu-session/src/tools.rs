@@ -73,6 +73,16 @@ impl Default for PressureCurve {
     }
 }
 
+/// Which pixels the Eyedropper (`I`) samples.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickSource {
+    /// Sample the displayed composite image (all visible layers + filters).
+    #[default]
+    Display,
+    /// Sample the current active paint layer alone.
+    CurrentLayer,
+}
+
 /// Settings for the Blend (`J`) tool (Mix / Blur / Smear).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlendSettings {
@@ -332,7 +342,9 @@ pub struct Tools {
     /// Blend (`J`) tool settings.
     pub blend: BlendSettings,
     pub selection_shape: ShapeKind,
+    pub selection_pen_width: f32,
     pub lasso_paints: bool,
+    pub pick_source: PickSource,
     pub shape: ShapeSettings,
     pub uses_pressure: bool,
     pub pressure_curve: PressureCurve,
@@ -377,7 +389,9 @@ impl Default for Tools {
             last_brush_preset: brush::BRUSHES[8].id,
             blend: BlendSettings::DEFAULT,
             selection_shape: ShapeKind::default(),
+            selection_pen_width: 24.0,
             lasso_paints: false,
+            pick_source: PickSource::Display,
             shape: ShapeSettings::DEFAULT,
             uses_pressure: true,
             pressure_curve: PressureCurve::LINEAR,

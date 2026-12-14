@@ -57,6 +57,8 @@ pub struct DocumentRenderer {
     threads: usize,
     /// The paint layers' own surfaces of the last render, kept for reuse.
     cache: HashMap<LayerId, Cached>,
+    /// Non-destructive layer mask surfaces of the last render, kept for reuse.
+    mask_cache: HashMap<LayerId, Cached>,
     /// Layers the last render drew.
     drawn: usize,
     stop: Option<Arc<AtomicBool>>,
@@ -265,6 +267,8 @@ enum Step<'a> {
         steps: Vec<Step<'a>>,
         opacity: f32,
     },
+    /// Fills the initial canvas opaque white (for `reveal_all` layer masks).
+    FillWhite([u32; 2]),
     /// Carries what is drawn so far to the next canvas, where the steps after
     /// it draw. Drawing stops and starts again at a resample.
     Canvas(Reframe),
@@ -303,6 +307,17 @@ impl Reframe {
                 true,
                 size,
             ),
+            Op::OrientCanvas(orientation) => {
+                let [wf, hf] = from.map(f64::from);
+                let map = match orientation {
+                    ops::Orientation::FlipHorizontal => Affine::new([-1.0, 0.0, 0.0, 1.0, wf, 0.0]),
+                    ops::Orientation::FlipVertical => Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, hf]),
+                    ops::Orientation::RotateCw90 => Affine::new([0.0, 1.0, -1.0, 0.0, hf, 0.0]),
+                    ops::Orientation::RotateCcw90 => Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, wf]),
+                    ops::Orientation::Rotate180 => Affine::new([-1.0, 0.0, 0.0, -1.0, wf, hf]),
+                };
+                (map, ImageQuality::Low, true, orientation.new_size(from))
+            }
             _ => return None,
         };
         Some(Self {
@@ -403,6 +418,7 @@ impl DocumentRenderer {
             main_threads: threads,
             threads: usize::from(threads.max(1)),
             cache: HashMap::new(),
+            mask_cache: HashMap::new(),
             drawn: 0,
             stop: None,
             surface_budget: SURFACE_BUDGET,
@@ -507,6 +523,42 @@ impl DocumentRenderer {
         look: &outline::Look,
     ) -> TiledSurface {
         outline::around(surface, look, self.threads, &mut self.outline_scratch)
+    }
+
+    /// Renders a layer mask onto a surface of its own, with every thread.
+    pub(crate) fn draw_mask_alone(
+        &mut self,
+        document: &Document,
+        frame: Option<u32>,
+        shrink: u32,
+        mask: &ugu_core::document::LayerMask,
+    ) -> TiledSurface {
+        let size = scaled_size(document.canvas, shrink);
+        let mut surface = TiledSurface::new(size, self.tile_edge);
+        let synthetic = PaintLayer {
+            ops: mask.ops.clone(),
+            outline: None,
+            layer_color: None,
+            opacity: 1.0,
+            blend: ops::Blend::Normal,
+            clip_to_below: false,
+            wobble: None,
+            initial_size: mask.initial_size,
+            keys: ugu_core::keys::Keys::default(),
+        };
+        self.timings += self.main.draw_layer_with_init(
+            &Frame {
+                document,
+                frame,
+                shrink,
+                detail: self.detail,
+                masks: &self.masks,
+            },
+            &synthetic,
+            mask.reveal_all,
+            &mut surface,
+        );
+        surface
     }
 
     /// `paint`'s own pixels on a surface of its own, with every thread.
@@ -642,9 +694,17 @@ impl DocumentRenderer {
         self.cache.get(&layer).map(|cached| cached.shown().clone())
     }
 
+    /// The surface of `layer`'s mask from the last render.
+    pub fn mask_surface(&self, layer: LayerId) -> Option<Arc<TiledSurface>> {
+        self.mask_cache
+            .get(&layer)
+            .map(|cached| cached.surface.clone())
+    }
+
     /// Lets go of the surface of `layer`, so it is drawn again next time.
     pub fn forget(&mut self, layer: LayerId) {
         self.cache.remove(&layer);
+        self.mask_cache.remove(&layer);
     }
 
     /// Draws `frame` of a document that passed `check` into `pixmap`, which
@@ -707,6 +767,7 @@ impl DocumentRenderer {
         let edge = self.tile_edge;
         if self.over_budget(document, plan, shrink) {
             self.cache.clear();
+            self.mask_cache.clear();
             self.drawn = plan.layers.len();
             self.timings = Timings::default();
             return self.render_streamed(document, plan, frame, shrink, pixmap);
@@ -715,6 +776,12 @@ impl DocumentRenderer {
         let detail = self.detail;
         self.cache.retain(|id, cached| {
             (plan.moves(*id).is_some() || plan.cels.contains(id))
+                && cached.surface.size() == size
+                && cached.surface.edge() == edge
+                && cached.detail == detail
+        });
+        self.mask_cache.retain(|id, cached| {
+            plan.masks.iter().any(|(mask_id, _)| mask_id == id)
                 && cached.surface.size() == size
                 && cached.surface.edge() == edge
                 && cached.detail == detail
@@ -789,14 +856,45 @@ impl DocumentRenderer {
         let started = std::time::Instant::now();
         self.outline_layers(document, plan, shrink);
         self.timings.layer_outlines = started.elapsed();
+        for &(id, moves) in &plan.masks {
+            let revision = revisions.map(|revisions| revisions.of(id));
+            let at = moves.then_some(frame);
+            if self.mask_cache.get(&id).is_some_and(|cached| {
+                cached.revision.is_some() && cached.revision == revision && cached.frame == at
+            }) {
+                continue;
+            }
+            let Some(mask) = document.layer(id).and_then(|layer| layer.mask.as_ref()) else {
+                continue;
+            };
+            if self.stopped() {
+                return false;
+            }
+            let surface = self.draw_mask_alone(document, stroke_frame, shrink, mask);
+            self.mask_cache.insert(
+                id,
+                Cached {
+                    revision,
+                    frame: at,
+                    detail,
+                    surface: Arc::new(surface),
+                    outlined: None,
+                },
+            );
+        }
         let started = std::time::Instant::now();
         let sources: Vec<Source<'_>> = plan
-            .layers
-            .iter()
-            .map(|(id, _)| {
-                self.cache
-                    .get(id)
-                    .map_or(Source::Empty, |cached| Source::Tiles(cached.shown()))
+            .source_order()
+            .into_iter()
+            .map(|kind| match kind {
+                crate::plan::SourceKind::Layer(id) => self
+                    .cache
+                    .get(&id)
+                    .map_or(Source::Empty, |cached| Source::Tiles(cached.shown())),
+                crate::plan::SourceKind::Mask(id) => self
+                    .mask_cache
+                    .get(&id)
+                    .map_or(Source::Empty, |cached| Source::Tiles(&cached.surface)),
             })
             .collect();
         let background = plan.background(document);
@@ -964,13 +1062,26 @@ impl Raster {
         paint: &PaintLayer,
         surface: &mut TiledSurface,
     ) -> Timings {
+        self.draw_layer_with_init(at, paint, false, surface)
+    }
+
+    fn draw_layer_with_init(
+        &mut self,
+        at: &Frame<'_>,
+        paint: &PaintLayer,
+        fill_white: bool,
+        surface: &mut TiledSurface,
+    ) -> Timings {
         let Frame {
             document,
             shrink,
             masks,
             ..
         } = *at;
-        let steps = layer_steps(document, paint, masks, at.frame, at.detail);
+        let mut steps = layer_steps(document, paint, masks, at.frame, at.detail);
+        if fill_white {
+            steps.insert(0, Step::FillWhite(paint.initial_size));
+        }
         let mut bounds = Vec::new();
         step_bounds(&steps, &mut bounds);
         let (span, reached) = reach(bounds.into_iter(), shrink, surface);
@@ -1238,6 +1349,15 @@ impl Raster {
                                 self.lay_dabs(&painted, *erase, clip, here);
                             }
                         }
+                    }
+                    Step::FillWhite([w, h]) => {
+                        self.context.set_paint(vello_cpu::color::AlphaColor::<
+                            vello_cpu::color::Srgb,
+                        >::from_rgba8(
+                            255, 255, 255, 255
+                        ));
+                        self.context
+                            .fill_rect(&Rect::new(0.0, 0.0, f64::from(*w), f64::from(*h)));
                     }
                     Step::Fill {
                         color,
@@ -1885,6 +2005,9 @@ fn step_bounds(steps: &[Step<'_>], out: &mut Vec<[f64; 4]>) {
                 out.push(stroke::bounds(&stroke.points, pen));
             }
             Step::Section { steps, .. } => step_bounds(steps, out),
+            Step::FillWhite([w, h]) => {
+                out.push([0.0, 0.0, f64::from(*w), f64::from(*h)]);
+            }
             Step::Canvas(reframe) => carry_all(out, reframe),
             _ => {}
         }
@@ -2001,7 +2124,7 @@ fn op_bounds(
                 size,
                 out,
             ),
-            Op::Crop { .. } | Op::Resample { .. } => {
+            Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_) => {
                 if let Some(reframe) = Reframe::of(op, *size) {
                     carry_all(out, &reframe);
                     *size = reframe.to;
@@ -2331,7 +2454,8 @@ fn draws_in_runs(ops: &[Op]) -> bool {
         | Op::TransformSelection { .. }
         | Op::FreeTransform { .. }
         | Op::Blend { .. }
-        | Op::Resample { .. } => true,
+        | Op::Resample { .. }
+        | Op::OrientCanvas(_) => true,
         Op::Isolated(section) => draws_in_runs(&section.ops),
         _ => false,
     })
@@ -2520,7 +2644,7 @@ fn collect<'a>(
                     steps.push(Step::Pop);
                 }
             }
-            Op::Crop { .. } | Op::Resample { .. } => {
+            Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_) => {
                 if let Some(reframe) = Reframe::of(op, *size) {
                     *size = reframe.to;
                     steps.push(Step::Canvas(reframe));
@@ -2962,6 +3086,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(paint),
         }
     }
@@ -2973,6 +3098,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Group(ugu_core::document::Group {
                 opacity: 1.0,
                 blend,
@@ -4221,6 +4347,7 @@ mod tests {
                     visible: true,
                     reference: false,
                     locked: false,
+                    mask: None,
                     kind: LayerKind::Group(Group {
                         opacity: 1.,
                         blend: Blend::Normal,
@@ -4317,6 +4444,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(empty.clone()),
         };
         let mut cel2_paint = empty.clone();
@@ -4327,6 +4455,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Paint(cel2_paint),
         };
         let folder = Layer {
@@ -4335,6 +4464,7 @@ mod tests {
             visible: true,
             reference: false,
             locked: false,
+            mask: None,
             kind: LayerKind::Group(ugu_core::document::Group {
                 opacity: 1.,
                 blend: Blend::Normal,
@@ -6038,6 +6168,7 @@ mod tests {
                 visible: false,
                 reference: false,
                 locked: false,
+                mask: None,
                 kind: LayerKind::Group(Group {
                     opacity: 0.25,
                     blend: Blend::Screen,
@@ -6148,5 +6279,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn layer_mask_and_orient_canvas_match_across_cached_and_streamed_renders() {
+        use ugu_core::document::LayerMask;
+        use ugu_core::ops::Orientation;
+
+        let mut doc = Document::new([32, 24]);
+        doc.background = Rgba8([0, 0, 0, 0]);
+        let full = ugu_core::selection::Selection::all(doc.canvas).unwrap();
+        doc.store.masks.insert(MaskId(1), full.mask().clone());
+        let left_half = ugu_core::selection::Selection::of_shape(
+            &ugu_core::selection::Shape::Rectangle([0.0, 0.0], [16.0, 24.0]),
+            doc.canvas,
+        )
+        .unwrap();
+        doc.store.masks.insert(MaskId(2), left_half.mask().clone());
+
+        // Paint layer filled red, masked to left half only.
+        if let LayerKind::Paint(paint) = &mut doc.layers[0].kind {
+            paint.ops.push(Op::Fill {
+                follow: None,
+                coverage: MaskId(1),
+                color: Rgba8([255, 0, 0, 255]),
+                antialias: false,
+                clip: None,
+                behind: false,
+                pattern: None,
+            });
+        }
+        let mut mask = LayerMask::hide_all(doc.canvas);
+        mask.ops.push(Op::Fill {
+            follow: None,
+            coverage: MaskId(2),
+            color: Rgba8([255, 255, 255, 255]),
+            antialias: false,
+            clip: None,
+            behind: false,
+            pattern: None,
+        });
+        doc.layers[0].mask = Some(mask);
+
+        let rendered = render(&doc, 0, 0);
+        let px = |p: &Pixmap, x: usize, y: usize| {
+            p.data_as_u8_slice().as_chunks::<4>().0[y * usize::from(p.width()) + x]
+        };
+        assert_eq!(px(&rendered, 4, 12), [255, 0, 0, 255]);
+        assert_eq!(px(&rendered, 24, 12), [0, 0, 0, 0]);
+
+        // Streamed (over budget) matches cached pixel-for-pixel.
+        let plan = RenderPlan::new(&doc, Purpose::Export, 0);
+        over_the_budget_as(&doc, &plan);
+
+        // Rotate 90 CW swaps dimensions to 24x32 and rotates masked red region to top half.
+        let changes = ugu_core::command::orient_canvas(&doc, Orientation::RotateCw90);
+        ugu_core::edit::commit(&mut doc, changes).unwrap();
+        assert_eq!(doc.canvas, [24, 32]);
+        let rotated = render(&doc, 0, 0);
+        assert_eq!([rotated.width(), rotated.height()], [24, 32]);
+        assert_eq!(px(&rotated, 12, 4), [255, 0, 0, 255]);
+        assert_eq!(px(&rotated, 12, 24), [0, 0, 0, 0]);
     }
 }

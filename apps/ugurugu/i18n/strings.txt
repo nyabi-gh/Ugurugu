@@ -949,3 +949,54 @@ pressure-curve-soft | Soft | 부드럽게 | 柔らかめ | 偏软
 pressure-curve-default | Default | 기본 | 標準 | 默认
 pressure-curve-hard | Hard | 단단하게 | 硬め | 偏硬
 settings-shortcuts-reset | Reset shortcuts | 단축키 초기화 | ショートカットを初期化 | 重置快捷键
+file-export-psd | Export PSD... | PSD 내보내기... | PSDを書き出し... | 导出 PSD...
+type-psd | Photoshop document | Photoshop 문서 | Photoshopドキュメント | Photoshop 文档
+edit-flip-canvas-h | Flip canvas horizontally | 캔버스 좌우 반전 | キャンバスを左右反転 | 水平翻转画布
+edit-flip-canvas-v | Flip canvas vertically | 캔버스 상하 반전 | キャンバスを上下反転 | 垂直翻转画布
+edit-rotate-canvas-cw | Rotate canvas 90° CW | 캔버스 시계 방향 90° 회전 | キャンバスを時計回りに90度回転 | 顺时针旋转画布 90°
+edit-rotate-canvas-ccw | Rotate canvas 90° CCW | 캔버스 반시계 방향 90° 회전 | キャンバスを反時計回りに90度回転 | 逆时针旋转画布 90°
+edit-rotate-canvas-180 | Rotate canvas 180° | 캔버스 180° 회전 | キャンバスを180度回転 | 旋转画布 180°
+layer-mask | Layer mask | 레이어 마스크 | レイヤーマスク | 图层蒙版
+layer-mask-add | Add layer mask | 레이어 마스크 추가 | レイヤーマスクを追加 | 添加图层蒙版
+layer-mask-from-selection | Mask selection | 선택 영역 마스크 | 選択範囲をマスク | 从选区创建蒙版
+layer-mask-toggle | Enable mask | 마스크 활성화 | マスクを有効化 | 启用蒙版
+layer-mask-invert | Invert mask | 마스크 반전 | マスクを反転 | 反相蒙版
+layer-mask-delete | Delete mask | 마스크 삭제 | マスクを削除 | 删除蒙版
+layer-mask-editing | Editing mask | 마스크 편집 중 | マスク編集中 | 正在编辑蒙版
+layer-mask-target-layer | Layer | 레이어 | レイヤー | 图层
+layer-mask-edit-tip | Click to toggle between painting the layer and its mask | 클릭하여 레이어와 마스크 편집을 전환합니다 | クリックでレイヤーとマスクの編集を切り替えます | 点击切换编辑图层或蒙版
+fill-area-scaling | Area scaling | 영역 확대/축소 | 領域拡縮 | 区域缩放
+fill-enclose | Enclose and fill (line-aware) | 선화 인식 에워싸고 칠하기 | 囲って塗る（線画認識） | 封闭区域填充（识别线稿）
+shape-polyline | Polyline | 다각형 | 折れ線 | 折线
+shape-polyline-tip | Click to add corners; double-click or press Enter to close | 클릭으로 꼭짓점을 추가하고 더블 클릭 또는 Enter로 닫습니다 | クリックで頂点を追加し、ダブルクリックまたはEnterで閉じます | 点击添加顶点，双击或按 Enter 闭合
+shape-pen | Selection pen | 선택 펜 | 選択ペン | 选区笔
+shape-pen-tip | Paint directly onto the selection | 브러시로 선택 영역을 칠합니다 | ブラシで選択範囲を塗ります | 用画笔涂抹选区
+shape-erase | Selection eraser | 선택 지우개 | 選択範囲消し | 选区橡皮
+shape-erase-tip | Erase directly from the selection | 브러시로 선택 영역을 지웁니다 | ブラシで選択範囲を消します | 用画笔擦除选区
+selection-pen-size | Pen size | 펜 크기 | ペンサイズ | 画笔大小
+pick-source | Sample from | 추출 대상 | 取得元 | 取色来源
+pick-display | Displayed color | 표시 색 | 表示色 | 显示颜色
+pick-current-layer | Current layer | 현재 레이어 | 編集レイヤー | 当前图层
+color-history-tab | History | 기록 | 履歴 | 历史
+color-sets-tab | Color sets | 컬러 세트 | カラーセット | 色板
+color-set-standard | Standard | 표준 | 標準 | 标准
+color-set-skin | Skin tones | 피부 톤 | 肌色 | 肤色
+color-set-custom | My palette | 내 팔레트 | マイパレット | 我的色板
+color-set-add | Add current color | 현재 색 추가 | 現在の色を追加 | 添加当前颜色
+color-set-remove-tip | Right-click to remove | 우클릭으로 삭제 | 右クリックで削除 | 右键删除
+undo-history | History | 작업 내역 | ヒストリー | 历史记录
+undo-history-initial | Initial state | 초기 상태 | 初期状態 | 初始状态
+subview | Sub View | 서브 뷰 | サブビュー | 子视图
+subview-load | Load image | 이미지 열기 | 画像を読み込む | 加载参考图
+subview-clear | Clear | 지우기 | クリア | 清除
+subview-empty | Load a reference image to view and pick colors from it | 레퍼런스 이미지를 불러와 보고 색을 추출할 수 있습니다 | 参考画像を読み込んで表示・スポイトできます | 加载参考图像以浏览并直接吸色
+subview-pick-tip | Click to pick color, drag to pan | 클릭하여 색 추출, 드래그하여 이동 | クリックで色を取得、ドラッグで移動 | 点击吸色，拖动平移
+subview-zoom | Zoom | 확대/축소 | 拡大率 | 缩放
+settings-modifiers | Modifier keys | 수식키 설정 | 修飾キー設定 | 修饰键设置
+settings-right-click | Canvas right-click | 캔버스 우클릭 | キャンバス右クリック | 画布右键
+settings-ctrl-click | Ctrl + click | Ctrl + 클릭 | Ctrl + クリック | Ctrl + 点击
+modifier-eyedropper | Eyedropper | 스포이드 | スポイト | 吸管
+modifier-pan | Pan canvas | 캔버스 이동 | キャンバス移動 | 平移画布
+modifier-move-layer | Move layer | 레이어 이동 | レイヤー移動 | 移动图层
+modifier-pick-layer | Pick layer | 레이어 선택 | レイヤー選択 | 选择图层
+modifier-none | Disabled | 사용 안 함 | なし | 禁用

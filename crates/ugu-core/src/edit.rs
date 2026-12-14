@@ -41,6 +41,16 @@ pub enum Change {
         layer: LayerId,
         index: usize,
     },
+    /// Into a layer's non-destructive mask operations.
+    InsertMaskOp {
+        layer: LayerId,
+        index: usize,
+        op: Op,
+    },
+    RemoveMaskOp {
+        layer: LayerId,
+        index: usize,
+    },
     /// `parent` is a group, or `None` for the top level; `index` counts from
     /// the bottom.
     InsertLayer {
@@ -60,6 +70,7 @@ pub enum EditError {
     NotPaintLayer(LayerId),
     NotGroup(LayerId),
     NotFilterLayer(LayerId),
+    NoMask(LayerId),
     Index,
     IdInUse,
     NoSuchData,
@@ -87,6 +98,7 @@ impl std::fmt::Display for EditError {
             Self::NotPaintLayer(id) => write!(f, "layer {} is not a paint layer", id.0),
             Self::NotGroup(id) => write!(f, "layer {} is not a group", id.0),
             Self::NotFilterLayer(id) => write!(f, "layer {} is not a filter layer", id.0),
+            Self::NoMask(id) => write!(f, "layer {} has no layer mask", id.0),
             Self::Index => write!(f, "the position is out of range"),
             Self::IdInUse => write!(f, "the id is already in use"),
             Self::NoSuchData => write!(f, "the stroke, mask or image is not stored"),
@@ -191,6 +203,17 @@ impl Document {
         match find_mut(&mut self.layers, id).map(|layer| &mut layer.kind) {
             Some(LayerKind::Paint(paint)) => Ok(&mut paint.ops),
             Some(LayerKind::Group(_) | LayerKind::Filter(_)) => Err(EditError::NotPaintLayer(id)),
+            None => Err(EditError::NoSuchLayer(id)),
+        }
+    }
+
+    fn mask_ops_mut(&mut self, id: LayerId) -> Result<&mut Vec<Op>, EditError> {
+        match find_mut(&mut self.layers, id) {
+            Some(layer) => layer
+                .mask
+                .as_mut()
+                .map(|mask| &mut mask.ops)
+                .ok_or(EditError::NoMask(id)),
             None => Err(EditError::NoSuchLayer(id)),
         }
     }
@@ -301,6 +324,22 @@ impl Change {
                 }
                 let op = ops.remove(index);
                 Self::InsertOp { layer, index, op }
+            }
+            Self::InsertMaskOp { layer, index, op } => {
+                let ops = document.mask_ops_mut(layer)?;
+                if index > ops.len() {
+                    return Err(EditError::Index);
+                }
+                ops.insert(index, op);
+                Self::RemoveMaskOp { layer, index }
+            }
+            Self::RemoveMaskOp { layer, index } => {
+                let ops = document.mask_ops_mut(layer)?;
+                if index >= ops.len() {
+                    return Err(EditError::Index);
+                }
+                let op = ops.remove(index);
+                Self::InsertMaskOp { layer, index, op }
             }
             Self::InsertLayer {
                 parent,

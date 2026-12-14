@@ -42,6 +42,10 @@ pub enum Shape {
     Ellipse([f64; 2], [f64; 2]),
     /// A loop through the points, closed back to the first.
     Freehand(Vec<[f64; 2]>),
+    /// A polygon built vertex by vertex, closed back to the first.
+    Polyline(Vec<[f64; 2]>),
+    /// A freehand brush stroke of circular dabs with radius `radius` (Selection Pen / Eraser).
+    Stroke { points: Vec<[f64; 2]>, radius: f64 },
 }
 
 /// How a new shape changes the selection.
@@ -221,7 +225,7 @@ impl Selection {
                     pixels.fill(y, first, end);
                 }
             }
-            Shape::Freehand(points) => {
+            Shape::Freehand(points) | Shape::Polyline(points) => {
                 if points.len() < 3 {
                     return None;
                 }
@@ -243,6 +247,37 @@ impl Selection {
                     for [from, to] in crossings.as_chunks::<2>().0 {
                         let (first, end) = centres(*from, *to, width);
                         pixels.fill(y, first, end);
+                    }
+                }
+            }
+            Shape::Stroke { points, radius } => {
+                let r = radius.max(0.5);
+                if points.is_empty() {
+                    return None;
+                }
+                let stamp = |pixels: &mut Canvas, [cx, cy]: [f64; 2]| {
+                    let (first_row, end_row) = centres(cy - r, cy + r, height);
+                    for y in first_row..end_row {
+                        let dy = (y as f64 + 0.5) - cy;
+                        let reach = r * r - dy * dy;
+                        if reach < 0.0 {
+                            continue;
+                        }
+                        let half = reach.sqrt();
+                        let (first, end) = centres(cx - half, cx + half, width);
+                        pixels.fill(y, first, end);
+                    }
+                };
+                stamp(&mut pixels, points[0]);
+                let step = (r * 0.35).max(0.5);
+                for pair in points.windows(2) {
+                    let [ax, ay] = pair[0];
+                    let [bx, by] = pair[1];
+                    let dist = (bx - ax).hypot(by - ay);
+                    let steps = (dist / step).ceil().max(1.0) as usize;
+                    for i in 1..=steps {
+                        let t = i as f64 / steps as f64;
+                        stamp(&mut pixels, [ax + (bx - ax) * t, ay + (by - ay) * t]);
                     }
                 }
             }
@@ -743,6 +778,110 @@ impl Selection {
             }
         }
         grown.selection().unwrap_or_else(|| self.clone())
+    }
+
+    /// Expands (`delta > 0`) or shrinks (`delta < 0`) this selection by
+    /// `|delta|` pixels using a rounded morphological border; `delta == 0`
+    /// returns a clone.
+    pub fn scale_area(&self, delta: i8) -> Option<Self> {
+        if delta == 0 {
+            return Some(self.clone());
+        }
+        let width = delta.unsigned_abs() as u16;
+        if delta > 0 {
+            let band = self.border(Border {
+                position: BorderPosition::Outside,
+                width,
+                round: true,
+            });
+            Self::combine(Some(self), band, Combine::Add)
+        } else {
+            let band = self.border(Border {
+                position: BorderPosition::Inside,
+                width,
+                round: true,
+            });
+            Self::combine(Some(self), band, Combine::Subtract)
+        }
+    }
+
+    /// CSP-style "Enclose and Fill": finds all open regions strictly enclosed
+    /// by lineart inside this lasso (`self`) on `reference` (premultiplied RGBA
+    /// canvas rows). Open pixels touching the lasso's rim flood inward and are
+    /// excluded, leaving only closed pockets surrounded by lines.
+    pub fn enclose_and_fill(&self, reference: &[[u8; 4]], compare: Compare) -> Option<Self> {
+        let [width, height] = self.canvas.map(|edge| edge as usize);
+        if reference.len() != width * height {
+            return None;
+        }
+        let lasso = Canvas::of(self);
+        let [left, top, bw, bh] = self.mask.bounds;
+        let x0 = left.max(0) as usize;
+        let y0 = top.max(0) as usize;
+        let x1 = ((left + bw) as usize).min(width);
+        let y1 = ((top + bh) as usize).min(height);
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let open = |x: usize, y: usize| {
+            let pixel = reference[y * width + x];
+            match compare {
+                Compare::AlphaBoundary | Compare::Color(0) => pixel[3] < 128,
+                Compare::Color(tolerance) => {
+                    let s = straight(pixel);
+                    s[3] <= tolerance
+                }
+            }
+        };
+        let box_w = x1 - x0;
+        let box_h = y1 - y0;
+        let mut outside = vec![false; box_w * box_h];
+        let mut stack = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if !lasso.get(x, y) || !open(x, y) {
+                    continue;
+                }
+                let on_rim = x == x0
+                    || x + 1 == x1
+                    || y == y0
+                    || y + 1 == y1
+                    || !lasso.get(x - 1, y)
+                    || !lasso.get(x + 1, y)
+                    || !lasso.get(x, y - 1)
+                    || !lasso.get(x, y + 1);
+                if on_rim {
+                    outside[(y - y0) * box_w + (x - x0)] = true;
+                    stack.push((x, y));
+                }
+            }
+        }
+        while let Some((x, y)) = stack.pop() {
+            for (nx, ny) in [
+                (x > x0).then(|| (x - 1, y)),
+                (x + 1 < x1).then_some((x + 1, y)),
+                (y > y0).then(|| (x, y - 1)),
+                (y + 1 < y1).then_some((x, y + 1)),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let idx = (ny - y0) * box_w + (nx - x0);
+                if !outside[idx] && lasso.get(nx, ny) && open(nx, ny) {
+                    outside[idx] = true;
+                    stack.push((nx, ny));
+                }
+            }
+        }
+        let mut enclosed = Canvas::empty(self.canvas);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if lasso.get(x, y) && open(x, y) && !outside[(y - y0) * box_w + (x - x0)] {
+                    enclosed.fill(y, x, x + 1);
+                }
+            }
+        }
+        enclosed.selection()
     }
 
     /// A band on either side of the selection, including holes. An odd
@@ -2137,5 +2276,56 @@ mod tests {
                 "gap {gap}\n  opening length:leaks/tries {leaks}\n  corridor width:clicks {clicks}"
             );
         }
+    }
+
+    #[test]
+    fn scale_area_enclose_and_fill_polyline_and_stroke_selection_work() {
+        // 1. scale_area expands and shrinks cleanly.
+        let rect =
+            Selection::of_shape(&Shape::Rectangle([10.0, 10.0], [20.0, 20.0]), [40, 40]).unwrap();
+        let grown = rect.scale_area(2).unwrap();
+        assert!(grown.mask().contains(8, 15));
+        assert!(grown.mask().contains(21, 15));
+        let shrunk = rect.scale_area(-2).unwrap();
+        assert!(!shrunk.mask().contains(10, 15));
+        assert!(shrunk.mask().contains(15, 15));
+
+        // 2. enclose_and_fill fills closed interior pocket inside lasso, not exterior open space.
+        let [w, h] = [24usize, 24usize];
+        let mut pixels = vec![[0u8; 4]; w * h];
+        // Draw a closed 1px black box from (8,8) to (16,16).
+        for i in 8..=16 {
+            pixels[8 * w + i] = [0, 0, 0, 255];
+            pixels[16 * w + i] = [0, 0, 0, 255];
+            pixels[i * w + 8] = [0, 0, 0, 255];
+            pixels[i * w + 16] = [0, 0, 0, 255];
+        }
+        let lasso =
+            Selection::of_shape(&Shape::Rectangle([4.0, 4.0], [20.0, 20.0]), [24, 24]).unwrap();
+        let enclosed = lasso
+            .enclose_and_fill(&pixels, Compare::AlphaBoundary)
+            .unwrap();
+        assert!(enclosed.mask().contains(12, 12));
+        assert!(!enclosed.mask().contains(5, 5));
+
+        // 3. Polyline and Stroke shapes rasterize expected pixels.
+        let poly = Selection::of_shape(
+            &Shape::Polyline(vec![[2.0, 2.0], [18.0, 2.0], [10.0, 18.0]]),
+            [24, 24],
+        )
+        .unwrap();
+        assert!(poly.mask().contains(10, 8));
+        assert!(!poly.mask().contains(1, 1));
+
+        let stroke = Selection::of_shape(
+            &Shape::Stroke {
+                points: vec![[4.0, 12.0], [20.0, 12.0]],
+                radius: 3.0,
+            },
+            [24, 24],
+        )
+        .unwrap();
+        assert!(stroke.mask().contains(12, 12));
+        assert!(!stroke.mask().contains(12, 2));
     }
 }

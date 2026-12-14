@@ -46,7 +46,9 @@ pub const EXTENDED_FILTER_FEATURE: &str = "extended-filter";
 pub const BLEND_STROKE_FEATURE: &str = "blend-stroke";
 pub const FREE_TRANSFORM_FEATURE: &str = "free-transform";
 pub const BRUSH_TAPER_FEATURE: &str = "brush-taper";
-pub const FEATURES: [&str; 21] = [
+pub const ORIENT_CANVAS_FEATURE: &str = "orient-canvas";
+pub const LAYER_MASK_FEATURE: &str = "layer-mask";
+pub const FEATURES: [&str; 23] = [
     ALPHA_LOCK_FEATURE,
     MOVING_FILL_FEATURE,
     CLASSIC_POSES_FEATURE,
@@ -68,6 +70,8 @@ pub const FEATURES: [&str; 21] = [
     BLEND_STROKE_FEATURE,
     FREE_TRANSFORM_FEATURE,
     BRUSH_TAPER_FEATURE,
+    ORIENT_CANVAS_FEATURE,
+    LAYER_MASK_FEATURE,
 ];
 
 pub const MANIFEST: &str = "manifest.json";
@@ -155,6 +159,9 @@ pub struct LayerDto {
     /// Left out when unlocked, so earlier versions open the file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// Optional non-destructive layer mask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<LayerMaskDto>,
     /// Exactly one of `paint`, `group` and `filter` is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<PaintDto>,
@@ -162,6 +169,16 @@ pub struct LayerDto {
     pub group: Option<GroupDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<FilterDto>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerMaskDto {
+    pub enabled: bool,
+    pub inverted: bool,
+    pub reveal_all: bool,
+    pub initial_size: [u32; 2],
+    pub ops: Vec<OpDto>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -540,11 +557,24 @@ pub enum OpDto {
         size: [u32; 2],
         sampling: SamplingDto,
     },
+    OrientCanvas {
+        orientation: OrientationDto,
+    },
     Isolated {
         opacity: f32,
         wobble: Option<WobbleDto>,
         ops: Vec<OpDto>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrientationDto {
+    FlipHorizontal,
+    FlipVertical,
+    RotateCw90,
+    RotateCcw90,
+    Rotate180,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

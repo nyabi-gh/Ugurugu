@@ -42,16 +42,20 @@ pub enum Panel {
     Wobble,
     Layers,
     Navigator,
+    UndoHistory,
+    SubView,
 }
 
 impl Panel {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::ToolSettings,
         Self::Color,
         Self::ColorHistory,
         Self::Wobble,
         Self::Layers,
         Self::Navigator,
+        Self::UndoHistory,
+        Self::SubView,
     ];
 
     fn key(self) -> &'static str {
@@ -62,6 +66,8 @@ impl Panel {
             Self::Wobble => "wobble",
             Self::Layers => "layers",
             Self::Navigator => "navigator",
+            Self::UndoHistory => "undoHistory",
+            Self::SubView => "subView",
         }
     }
 
@@ -174,7 +180,12 @@ impl Default for Layout {
             height: None,
         };
         let wobble = Group {
-            panels: vec![Panel::Wobble, Panel::Navigator],
+            panels: vec![
+                Panel::Wobble,
+                Panel::Navigator,
+                Panel::SubView,
+                Panel::UndoHistory,
+            ],
             front: Panel::Wobble,
             height: None,
         };
@@ -182,7 +193,7 @@ impl Default for Layout {
             left: area(vec![Group::of(Panel::ToolSettings), colors], 260.0),
             right: area(vec![wobble, Group::of(Panel::Layers)], 300.0),
             floating: Vec::new(),
-            closed: Vec::new(),
+            closed: vec![Panel::SubView, Panel::UndoHistory],
             animation_bar: true,
             animation_tools: false,
             onion: crate::canvas::OnionSettings::DEFAULT,
@@ -516,9 +527,14 @@ fn read(value: &Value) -> Option<Layout> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    // Not in settings written before the navigator came.
+    // Panels added after older settings files were written.
     let navigator_missing = !seen.contains(&Panel::Navigator);
-    if seen.len() + usize::from(navigator_missing) != Panel::ALL.len() {
+    let subview_missing = !seen.contains(&Panel::SubView);
+    let history_missing = !seen.contains(&Panel::UndoHistory);
+    let missing = usize::from(navigator_missing)
+        + usize::from(subview_missing)
+        + usize::from(history_missing);
+    if seen.len() + missing != Panel::ALL.len() {
         return None;
     }
     let closed = object
@@ -555,6 +571,22 @@ fn read(value: &Value) -> Option<Layout> {
             .expect("each panel is in a group")
             .panels
             .push(Panel::Navigator);
+    }
+    if subview_missing {
+        layout
+            .group_mut(Panel::Wobble)
+            .expect("each panel is in a group")
+            .panels
+            .push(Panel::SubView);
+        layout.closed.push(Panel::SubView);
+    }
+    if history_missing {
+        layout
+            .group_mut(Panel::Wobble)
+            .expect("each panel is in a group")
+            .panels
+            .push(Panel::UndoHistory);
+        layout.closed.push(Panel::UndoHistory);
     }
     Some(layout)
 }
@@ -654,9 +686,17 @@ mod tests {
         assert_ne!(layout, Layout::default());
         assert_eq!(
             layout.right.groups[0].panels,
-            [Panel::Layers, Panel::Wobble, Panel::Navigator]
+            [
+                Panel::Layers,
+                Panel::Wobble,
+                Panel::Navigator,
+                Panel::SubView,
+                Panel::UndoHistory,
+            ]
         );
         assert_eq!(layout.right.groups[0].front, Panel::Wobble);
+        assert!(!layout.is_open(Panel::SubView));
+        assert!(!layout.is_open(Panel::UndoHistory));
         assert!(every_panel_once(&layout));
     }
 
@@ -697,6 +737,8 @@ mod tests {
     fn panels_move_between_sides_tabs_and_floating() {
         let mut layout = Layout::default();
         layout.move_to(Panel::Navigator, Place::With(Panel::ToolSettings));
+        layout.move_to(Panel::SubView, Place::With(Panel::ToolSettings));
+        layout.move_to(Panel::UndoHistory, Place::With(Panel::ToolSettings));
         layout.move_to(Panel::Layers, Place::Before(Panel::ToolSettings));
         assert_eq!(layout.left.groups[0].panels, [Panel::Layers]);
         assert_eq!(layout.right.groups.len(), 1);
@@ -737,6 +779,8 @@ mod tests {
     fn closed_panels_keep_their_place_and_open_in_front() {
         let mut layout = Layout::default();
         layout.move_to(Panel::Navigator, Place::With(Panel::ToolSettings));
+        layout.move_to(Panel::SubView, Place::With(Panel::ToolSettings));
+        layout.move_to(Panel::UndoHistory, Place::With(Panel::ToolSettings));
         layout.move_to(Panel::Wobble, Place::With(Panel::Layers));
         layout.set_open(Panel::Wobble, false);
         let group = layout.right.groups[0].clone();

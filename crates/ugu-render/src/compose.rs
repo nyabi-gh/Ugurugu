@@ -144,9 +144,10 @@ pub struct Split {
     pub sources: Vec<Held>,
     /// The edited layer among the sources; `None` when it is not shown.
     pub edited: Option<usize>,
-    /// The paint layer of each source, in order; `None` when sources were
-    /// put together ahead of time.
-    pub layers: Option<Vec<LayerId>>,
+    /// What each entry of `sources` holds (`Layer` or `Mask`), when every
+    /// source is kept apart; `None` when sources below were put together
+    /// ahead of time.
+    pub layers: Option<Vec<crate::plan::SourceKind>>,
     /// Where the edited layer's pixels are shown on this frame; `None`
     /// where they are drawn.
     pub moved: Option<Moved>,
@@ -247,7 +248,23 @@ impl Split {
         if self.layer == layer {
             return self.edited;
         }
-        self.layers.as_ref()?.iter().position(|each| *each == layer)
+        self.layers
+            .as_ref()?
+            .iter()
+            .position(|each| *each == crate::plan::SourceKind::Layer(layer))
+    }
+
+    /// Premultiplied pixel of paint layer `layer` at `(x, y)` in document
+    /// pixels, if this split holds its tiles. Used by the current-layer
+    /// eyedropper mode.
+    pub fn layer_pixel(&self, layer: LayerId, x: u32, y: u32) -> Option<[u8; 4]> {
+        let index = self.source_index(layer)?;
+        let surface = self.shown_tiles(index)?;
+        let [width, height] = surface.size();
+        if x >= width || y >= height {
+            return Some([0; 4]);
+        }
+        Some(surface.pixel(x, y))
     }
 
     /// The surface holding `layer`'s shown pixels, with its outline when it
@@ -569,12 +586,12 @@ impl Split {
         };
         let sources = self.sources();
         let Some(read) = plan
-            .layers
-            .iter()
-            .map(|(id, _)| {
+            .source_order()
+            .into_iter()
+            .map(|kind| {
                 layers
                     .iter()
-                    .position(|layer| layer == id)
+                    .position(|each| *each == kind)
                     .map(|at| sources[at])
             })
             .collect::<Option<Vec<_>>>()
@@ -873,19 +890,26 @@ impl DocumentRenderer {
         if !self.render_plan(document, &plan, frame, revisions, display) {
             return None;
         }
-        let sources: Vec<Held> = plan
-            .layers
+        let order = plan.source_order();
+        let sources: Vec<Held> = order
             .iter()
-            .map(|(id, _)| {
-                let surface = if *id == layer {
-                    self.surface(*id)
-                } else {
-                    self.shown_surface(*id)
-                };
-                Held::Tiles(surface.expect("just drawn"))
+            .map(|&kind| match kind {
+                crate::plan::SourceKind::Layer(id) => {
+                    let surface = if id == layer {
+                        self.surface(id)
+                    } else {
+                        self.shown_surface(id)
+                    };
+                    Held::Tiles(surface.expect("just drawn"))
+                }
+                crate::plan::SourceKind::Mask(id) => {
+                    Held::Tiles(self.mask_surface(id).expect("mask just drawn"))
+                }
             })
             .collect();
-        let edited = plan.layers.iter().position(|(id, _)| *id == layer);
+        let edited = order
+            .iter()
+            .position(|&kind| kind == crate::plan::SourceKind::Layer(layer));
         let shown = edited.and_then(|_| self.shown_surface(layer));
         // The edited layer's pixels change in place from now on, so this
         // renderer does not keep a share of them.
@@ -905,7 +929,7 @@ impl DocumentRenderer {
             background: Some(plan.background(document)),
             reached: reached(&sources, edited),
             sources,
-            layers: Some(plan.layers.iter().map(|(id, _)| *id).collect()),
+            layers: Some(order),
             redraw: false,
             outline,
             painted,

@@ -235,6 +235,7 @@ fn a_layer_in_a_hidden_group_refuses_to_draw() {
         visible: false,
         reference: false,
         locked: false,
+        mask: None,
         kind: LayerKind::Group(ugu_core::document::Group {
             opacity: 1.0,
             blend: ugu_core::ops::Blend::Normal,

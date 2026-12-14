@@ -112,6 +112,8 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
             }),
             BRUSH_TAPER_FEATURE,
         ),
+        (used.orient_canvas, ORIENT_CANVAS_FEATURE),
+        (used.layer_mask, LAYER_MASK_FEATURE),
     ]
     .into_iter()
     .filter(|(used, _)| *used)
@@ -436,6 +438,8 @@ struct Used {
     moving_fill: bool,
     blend_stroke: bool,
     free_transform: bool,
+    orient_canvas: bool,
+    layer_mask: bool,
     strokes: BTreeSet<StrokeId>,
     masks: BTreeSet<MaskId>,
     assets: BTreeSet<AssetId>,
@@ -453,6 +457,10 @@ impl Used {
 
     fn layers(&mut self, layers: &[Layer]) {
         for layer in layers {
+            if let Some(mask) = &layer.mask {
+                self.layer_mask = true;
+                self.ops(&mask.ops);
+            }
             match &layer.kind {
                 LayerKind::Paint(paint) => self.ops(&paint.ops),
                 LayerKind::Group(group) => self.layers(&group.children),
@@ -496,6 +504,7 @@ impl Used {
                     self.masks.insert(*mask);
                 }
                 Op::Crop { .. } | Op::Resample { .. } => {}
+                Op::OrientCanvas(_) => self.orient_canvas = true,
                 Op::Isolated(section) => self.ops(&section.ops),
             }
         }
@@ -559,6 +568,13 @@ fn layer(layer: &Layer) -> LayerDto {
         visible: layer.visible,
         reference: layer.reference,
         locked: layer.locked,
+        mask: layer.mask.as_ref().map(|mask| LayerMaskDto {
+            enabled: mask.enabled,
+            inverted: mask.inverted,
+            reveal_all: mask.reveal_all,
+            initial_size: mask.initial_size,
+            ops: mask.ops.iter().map(op).collect(),
+        }),
         paint: None,
         group: None,
         filter: None,
@@ -849,6 +865,15 @@ fn op(op: &Op) -> OpDto {
         } => OpDto::Resample {
             size: *size,
             sampling: sampling(*how),
+        },
+        Op::OrientCanvas(orientation) => OpDto::OrientCanvas {
+            orientation: match orientation {
+                ugu_core::ops::Orientation::FlipHorizontal => OrientationDto::FlipHorizontal,
+                ugu_core::ops::Orientation::FlipVertical => OrientationDto::FlipVertical,
+                ugu_core::ops::Orientation::RotateCw90 => OrientationDto::RotateCw90,
+                ugu_core::ops::Orientation::RotateCcw90 => OrientationDto::RotateCcw90,
+                ugu_core::ops::Orientation::Rotate180 => OrientationDto::Rotate180,
+            },
         },
         Op::Isolated(section) => OpDto::Isolated {
             opacity: section.opacity,
