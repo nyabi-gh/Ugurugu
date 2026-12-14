@@ -139,6 +139,14 @@ fn label_text(label: &str) -> &str {
 fn history_row(ui: &mut Ui, label: &str, active: bool, dimmed: bool) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            response.enabled(),
+            active,
+            label,
+        )
+    });
     let painter = ui.painter_at(rect);
     if active {
         painter.rect_filled(
@@ -181,4 +189,43 @@ fn history_row(ui: &mut Ui, label: &str, active: bool, dimmed: bool) -> egui::Re
         ink,
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::{Action, Role, Toggled};
+
+    #[test]
+    fn history_accessibility_identifies_current_and_redo_steps() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([8, 8]), |_| {});
+        canvas.edit(ugu_session::Session::add_layer).unwrap();
+        for current in [1, 0] {
+            let mut output = ctx.run_ui(Default::default(), |ui| show(ui, &mut canvas));
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            for (index, key) in ["undo-history-initial", "layer-add"].iter().enumerate() {
+                let (_, row) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(tr(key)))
+                    .unwrap_or_else(|| panic!("missing {key}"));
+                assert_eq!(row.role(), Role::RadioButton);
+                assert!(row.supports_action(Action::Click));
+                assert_eq!(
+                    row.toggled(),
+                    Some(if current == index {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                );
+            }
+            if current == 1 {
+                canvas.edit(ugu_session::Session::undo).unwrap();
+            }
+        }
+    }
 }
