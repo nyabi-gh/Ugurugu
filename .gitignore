@@ -8,6 +8,7 @@
 # Other
 *.user
 /*.gif
+!/wiggle.gif
 artifacts/
 
 # AI
