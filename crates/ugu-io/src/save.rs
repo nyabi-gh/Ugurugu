@@ -313,6 +313,30 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_psd_header_body_or_final_flush_keeps_the_previous_file() {
+        let folder = Folder::new("psd-disk-full");
+        let target = folder.0.join("drawing.psd");
+        let pixels = [0; 16 * 8 * 4];
+        let mut bytes = Vec::new();
+        crate::psd::encode_psd([16, 8], &pixels, &[], &mut bytes).unwrap();
+        std::fs::write(&target, &bytes).unwrap();
+
+        for (capacity, left) in [(1, 0), (8, bytes.len() / 2), (8192, bytes.len() - 1)] {
+            let result = replace_with(&target, &rename, |file, _| {
+                let mut out = BufWriter::with_capacity(capacity, FullDisk { file, left });
+                crate::psd::encode_psd([16, 8], &pixels, &[], &mut out)?;
+                Ok(())
+            });
+            assert!(
+                matches!(result, Err(SaveError::Write(WriteError::Io(ref e))) if e.kind() == io::ErrorKind::StorageFull),
+                "with {left} bytes left: {result:?}"
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            assert_eq!(folder.names(), ["drawing.psd"]);
+        }
+    }
+
+    #[test]
     fn a_full_disk_keeps_the_old_file_and_no_temporary() {
         let folder = Folder::new("disk-full");
         let target = folder.0.join("doc.ugurugu");

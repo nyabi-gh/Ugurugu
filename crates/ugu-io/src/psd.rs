@@ -387,7 +387,7 @@ pub fn encode_psd(
         out.write_all(&c.to_be_bytes())?;
     }
     out.write_all(&packed)?;
-    Ok(())
+    out.flush()
 }
 
 struct Cursor<'a> {
@@ -822,6 +822,14 @@ pub fn import_psd(bytes: &[u8]) -> Result<Document, PsdError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn psd_propagates_a_buffered_write_failure_before_replacing_the_destination() {
+        let mut bytes = [0; 64];
+        let mut buffered = io::BufWriter::new(&mut bytes[..]);
+        let result = encode_psd([16, 8], &[0; 16 * 8 * 4], &[], &mut buffered);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::WriteZero);
+    }
 
     #[test]
     fn psd_round_trip_preserves_layers_folders_unicode_and_blends() {
