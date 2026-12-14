@@ -521,23 +521,25 @@ Step 'Layer buttons' {
     try {
         $process = Start-App
         Invoke-Named $process 'Add layer'
+        $added = Test-Named $process 'Layer 2'
+        Invoke-Named $process 'More layer commands'
         Invoke-Named $process 'Duplicate layer'
-        $copied = Test-Named $process 'Layer 2 copy'
+        $copied = (Test-Named $process 'Layer 2 copy') -and (Test-Named $process 'Layer 2')
         $shot = Save-Screen 'layer-buttons'
         Invoke-Named $process 'Merge with layer below'
-        $merged = -not (Test-Named $process 'Layer 2 copy')
+        $merged = -not (Test-Named $process 'Layer 2 copy') -and (Test-Named $process 'Layer 2')
         Invoke-Named $process 'Delete layer'
-        $deleted = -not (Test-Named $process 'Layer 2')
+        $deleted = -not (Test-Named $process 'Layer 2') -and (Test-Named $process 'Layer 1')
     } finally {
         Remove-Item Env:UGURUGU_UI_SCALE
         # The edits leave a project to save or restore.
         Get-AppProcess | ForEach-Object { Stop-Process -Id $_.Id -Force }
         Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
     }
-    if (-not ($copied -and $merged -and $deleted)) {
-        throw "copied $copied, merged $merged, deleted $deleted; $shot"
+    if (-not ($added -and $copied -and $merged -and $deleted)) {
+        throw "added $added, copied $copied, merged $merged, deleted $deleted; $shot"
     }
-    "duplicated, merged down and deleted by name; $shot"
+    "added, duplicated through More layer commands, merged down and deleted by name; $shot"
 }
 
 Step 'Help window' {
