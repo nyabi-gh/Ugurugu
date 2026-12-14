@@ -12,6 +12,8 @@
 
 2026-12-14 `14dd0593`의 [PR 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49228429390)와 [main 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49229486019)는 각각 11개 작업이 모두 성공했다. 세 운영체제의 패키지 검사와 Quality gate를 포함한다. PR 검사에서 macOS는 1,208개, Linux는 1,234개, Windows 디버그와 릴리스는 각각 1,197개 시험이 통과했다. 각 실행에서 15개씩 무시했다. macOS의 실제 대화 상자 시험은 CI에서 실행했다. 이 결과는 개발판 검사이며 배포 기록은 위의 태그별 항목에 둔다.
 
+2026-12-14 `322fb8ed`의 [통과 그룹과 선택 변형 검사](evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14)는 macOS arm64에서 진행했다. [실제 창을 열지 않는 방법](../../BUILDING.md#local-checks-without-opening-a-native-window)으로 작업자 8개와 Metal 어댑터를 사용했다. 같은 범위에서 `1d5a8400`은 디버그와 릴리스 각각 1,209개 통과, 수정본은 각각 1,213개 통과였다. 두 버전 모두 실패 0개, 기본 제외 15개다. 네이티브 창을 여는 `dialog_owner`, Windows Sandbox, 실물 펜은 이 검사에 포함하지 않았다. 이전 PR의 CI 결과는 해당 커밋에만 적용된다.
+
 ## 3.9.1 출시 확인
 
 2026-12-13에 [3.9.0 출시 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49065266907)가 철회된 `owned_ttf_parser 0.25.1`을 찾아 패키지 생성 전에 중단됐다. 로컬 검사는 통과했지만 GitHub에서 같은 결과가 나오지 않았다. 태그는 그대로 두었다.

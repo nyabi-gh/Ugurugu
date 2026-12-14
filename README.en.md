@@ -60,6 +60,7 @@ The following features are in the [upcoming release notes](release-notes/3.10.0.
 <img src="docs/manual/layer-bar.png" width="420" alt="Layer bar in dark and light themes. More on the left, then Add Layer, Group, Merge Down, Mask and Delete on the right.">
 
 - The five buttons on the right of the **Layers panel** add a layer, group the selection, merge down, add a mask and delete a layer. Open **⋯** on the left to duplicate, ungroup, move up or down, or add a filter. A new mask reveals the selection or, if nothing is selected, the entire layer.
+- Artwork clipped to a **Pass Through group** follows the combined painted area of its children. If the group contains only reference layers, the clipped artwork disappears from exports.
 - **Drawing tools** include color blending, stroke taper, free transform and a selection pen.
 - **History** lets you jump between edits. **Sub View** keeps a reference image beside your canvas. Use masks to limit the area affected by color adjustments or blur.
 - **Layered PSD** exchanges the current frame with other apps. With filters applied, a rendered frame sits above hidden editable layers. Save an `.ugurugu` project for animation and filter settings. Keep a separate copy for 3.9.2 before using new file features.
