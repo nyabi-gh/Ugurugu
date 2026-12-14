@@ -10,7 +10,7 @@
 
 ## 3.10.0 개발판
 
-[사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [다음 버전 변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증) · [재현된 개발판 문제](rust/backlog.md#재현된-개발판-문제)
+[사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [다음 버전 변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증) · [레이어 편집과 파일 교환 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14)
 
 이 저장소의 사용 설명서와 F1 도움말은 개발 중인 기능까지 다룹니다. 빌드에 표시되는 버전은 [작업 공간의 버전](../Cargo.toml)을 따릅니다. 3.9.2에서 계속 편집할 원본은 다른 이름으로 보관하세요.
 

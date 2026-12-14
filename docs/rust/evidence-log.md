@@ -14,6 +14,8 @@
 
 2026-12-14 `322fb8ed`의 [통과 그룹과 선택 변형 검사](evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14)는 macOS arm64에서 진행했다. [실제 창을 열지 않는 방법](../../BUILDING.md#local-checks-without-opening-a-native-window)으로 작업자 8개와 Metal 어댑터를 사용했다. 같은 범위에서 `1d5a8400`은 디버그와 릴리스 각각 1,209개 통과, 수정본은 각각 1,213개 통과였다. 두 버전 모두 실패 0개, 기본 제외 15개다. 네이티브 창을 여는 `dialog_owner`, Windows Sandbox, 실물 펜은 이 검사에 포함하지 않았다. 이전 PR의 CI 결과는 해당 커밋에만 적용된다.
 
+2026-12-14 Windows x64에서 `c1512e2d`의 [레이어 편집과 파일 교환 회귀 시험](evidence.md#165-레이어-편집과-파일-교환-2026-12-14)을 진행했다. [Windows Sandbox GUI 시험](../../tools/sandbox/gui.ps1)의 `Layer buttons`는 수정 전 레이어 추가 후 `Duplicate layer`를 15초 동안 찾지 못해 실패했다. 같은 실행 파일로 `More layer commands`를 먼저 열도록 바꾼 뒤 추가·복제·아래와 병합·삭제를 통과했다. 수정된 앱의 릴리스 빌드로도 새 Sandbox에서 같은 단계를 통과했다. 각 단계에서 원래 레이어와 복제본 이름의 표시 여부를 검사했다.
+
 ## 3.9.1 출시 확인
 
 2026-12-13에 [3.9.0 출시 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49065266907)가 철회된 `owned_ttf_parser 0.25.1`을 찾아 패키지 생성 전에 중단됐다. 로컬 검사는 통과했지만 GitHub에서 같은 결과가 나오지 않았다. 태그는 그대로 두었다.

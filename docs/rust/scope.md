@@ -38,7 +38,7 @@ Windows의 입력 경로는 처음부터 Win32 Pointer API(`WM_POINTER*`)이고 
 
 ## 3. 기능표
 
-표는 현재 소스 트리를 기준으로 한다. 2026-12-14에 추가·변경한 기능은 [3.10.0 개발판](../../release-notes/3.10.0.en.md)에 속한다. [3.9.2 정식판](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)과 단축키 및 파일 호환성이 다르다. WinTab은 장치 확보 뒤 결정한다. 마지막 열은 [결정 기록](decisions.md)의 절 번호다. [재현된 개발판 문제](backlog.md#재현된-개발판-문제)에는 레이어 편집, PSD, 서브 뷰와 입력 관련 한계가 있다.
+표는 현재 소스 트리를 기준으로 한다. 2026-12-14에 추가·변경한 기능은 [3.10.0 개발판](../../release-notes/3.10.0.en.md)에 속한다. [3.9.2 정식판](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)과 단축키 및 파일 호환성이 다르다. WinTab은 장치 확보 뒤 결정한다. 마지막 열은 [결정 기록](decisions.md)의 절 번호다. 레이어 편집, PSD, 서브 뷰와 입력은 [회귀 시험](evidence.md#165-레이어-편집과-파일-교환-2026-12-14)에서 확인했다.
 
 | 기능 | 상태 | decisions.md |
 |---|---|---|
