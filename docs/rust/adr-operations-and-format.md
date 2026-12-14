@@ -16,11 +16,12 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 | `AlphaLock(bool)` | 이후에 칠할 때 기존 화소의 투명도를 보존할지 정한다. 아래 투명 픽셀 잠금 절 참조 | 없음 |
 | `Paint { stroke, clip }` | 렌더 계획에 따라 원래 획 또는 움직인 획을 그린다. `clip`은 그릴 때 있던 선택 마스크 | `Paint` + `clipMask` |
 | `Erase { stroke, clip }` | 지금까지의 결과에서 획 아래를 지운다. 뒤에 그린 획은 지우지 않는다 | `Erase`(DestinationOut) |
-| `BlendStroke { stroke, clip, mode, strength, stretch }` | 지금까지의 레이어 화소를 읽어 색을 섞거나(`Mix`) 흐리거나(`Blur`) 문지른다(`Smear`) | 없음(2026-12-14) |
+| `Blend { stroke, clip, mode, strength, stretch }` | 지금까지의 레이어 화소를 읽어 색을 섞거나(`Mix`) 흐리거나(`Blur`) 문지른다(`Smear`) | 없음(2026-12-14) |
 | `Fill { coverage, color, antialias, clip, behind, pattern, follow }` | 저장한 마스크를 기준으로 칠한다. `follow`가 있으면 재생할 때 경계를 옮긴다. 프레임마다 영역을 다시 탐색하지 않는다 | 2.2.13의 `fillCoverage`(새 채우기는 이미 이 방식). 구형 procedural fill은 옮기지 않는다 |
 | `PlaceImage { asset, transform, sampling }` | 자산을 변환해 지금까지의 결과 위에 그린다 | `Image` |
 | `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
-| `TransformSelection { mask, transform, corners, sampling, keep_source }` | 이 프레임의 지금까지 결과에서 마스크 부분을 잘라 아핀 변환 또는 4점 투시 자유 변형(`corners`)으로 위에 그린다 | `PixelSelection`(clearSource·drawDestination), `corners`는 3.x 추가 |
+| `TransformSelection { mask, transform, sampling, keep_source }` | 선택된 화소에 아핀 변환을 적용한다. `keep_source`가 참이면 원래 위치에도 남긴다 | `PixelSelection`(clearSource·drawDestination) |
+| `FreeTransform { mask, corners, sampling, keep_source }` | 선택의 경계 사각형을 네 점에 맞춰 투시 변형한다. 선택 내부의 빈 곳도 유지한다 | 없음(2026-12-14) |
 | `ClearSelection { mask }` | 이 프레임의 지금까지 결과에서 마스크 부분을 지운다 | `PixelSelection`(drawDestination=false) |
 | `Crop { offset, size }` | 캔버스 크기를 바꾸고 내용은 화소 그대로 offset만큼 옮긴다 | `Reframe`(Canvas) |
 | `Resample { size, sampling }` | 지금까지의 내용을 새 크기로 리샘플한다 | `Reframe`(Image) |
@@ -36,7 +37,7 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 
 ### 선택과 자동 선택
 
-선택 자체는 문서 연산이 아니라 세션 상태(마스크)다. 선택이 문서에 남는 것은 그것을 쓰는 연산이 확정될 때뿐이다: 선택 안에 그린 획의 `clip`, 선택 이동·변형(`TransformSelection`), 삭제(`ClearSelection`), 선택 안 채우기(`Fill`의 `clip`). 자동 선택(참조 범위 3종: 현재 레이어·참조 레이어·보이는 레이어 전체)과 채우기는 클릭 시 현재 프레임의 참조 이미지에서 마스크를 계산하고, 그 결과를 저장한다. 새 페인트통 채우기는 픽셀 모드를 제외하고 참조 범위도 기록한다. 이 계산은 세션이 불변 snapshot으로 작업자에게 맡긴다(계획 5.1절).
+선택 자체는 문서 연산이 아니라 세션 상태(마스크)다. 선택이 문서에 남는 것은 그것을 쓰는 연산이 확정될 때뿐이다: 선택 안에 그린 획의 `clip`, 선택 이동·변형(`TransformSelection`·`FreeTransform`), 삭제(`ClearSelection`), 선택 안 채우기(`Fill`의 `clip`). 자동 선택(참조 범위 3종: 현재 레이어·참조 레이어·보이는 레이어 전체)과 채우기는 클릭 시 현재 프레임의 참조 이미지에서 마스크를 계산하고, 그 결과를 저장한다. 새 페인트통 채우기는 픽셀 모드를 제외하고 참조 범위도 기록한다. 이 계산은 세션이 불변 snapshot으로 작업자에게 맡긴다(계획 5.1절).
 
 ### 투명 픽셀 잠금
 
@@ -135,8 +136,8 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 문서·레이어·`isolated`의 `wobble` | `amount`, `style`(`classic`·`smooth`·`stepped`), `poses`, 선택 `classic_poses`(1~240, 없으면 매 프레임), `detail`, `linked`, `randomness`, `broken`, `break_amount`, `break_range` | M2(`style`), 3.9.1(`classic_poses`), M4-7(나머지) | 2.2.13 `MotionSettings`. `poses`는 1~60을 그대로 두고 렌더할 때 프레임 수로 줄인다 |
 | 문서 | `pixel` | M6-17 | 문서 단위 픽셀 모드(decisions.md 픽셀 모드). 꺼져 있으면 쓰지 않으므로 그 파일의 바이트는 전과 같다. render revision은 그대로 |
 | `ops`의 연산 | `{"op": "gradient", "shape", "from", "to", "stops", "quantize", "dither", "clip"}` | 3.8.1 | `shape`는 `linear`·`radial`, `from`·`to`는 1/256 px 정수 [x, y]로 각각 ±2^23 안, `stops`·`quantize`는 필터의 `gradient_map`과 같고, `dither`는 그 아홉에 `floyd_steinberg`·`atkinson`을 더한 것. `clip`은 마스크 id 또는 `null`. 이름은 manifest `required`의 `"gradient-op"`(8절) |
-| `ops`의 연산 | `{"op": "blend_stroke", "stroke", "clip", "mode", "strength", "stretch"}`, `{"op": "orient_canvas", "orientation"}` | 2026-12-14 | 색 혼합 브러시(`mix`·`blur`·`smear`)와 문서 전체 반전·회전(`flip_horizontal`·`flip_vertical`·`rotate_cw_90`·`rotate_ccw_90`·`rotate_180`). manifest `required`는 `"blend-stroke"`·`"orient-canvas"` |
-| `ops`의 `transform_selection` | `corners` | 2026-12-14 | 선택 필드 `[[f64; 2]; 4]`(4점 투시 자유 변형). 있으면 manifest `required`에 `"free-transform"`을 넣는다 |
+| `ops`의 연산 | `{"op": "blend", "stroke", "clip", "mode", "strength", "stretch"}`, `{"op": "orient_canvas", "orientation"}` | 2026-12-14 | 색 혼합 브러시(`mix`·`blur`·`smear`)와 문서 전체 반전·회전(`flip_horizontal`·`flip_vertical`·`rotate_cw90`·`rotate_ccw90`·`rotate180`). manifest `required`는 `"blend-stroke"`·`"orient-canvas"` |
+| `ops`의 연산 | `{"op": "free_transform", "mask", "corners", "sampling", "keep_source"}` | 2026-12-14 | `corners`는 좌상·우상·우하·좌하 순으로 목적지 좌표 네 쌍을 담는다. manifest `required`에 `"free-transform"`을 넣는다. 아핀 변환은 `transform_selection`에 `transform`을 기록한다 |
 | 획, `ops`의 `fill` | `pattern`: `{"width", "height", "rows"}` | 3.8.1 | 펜 획과 채우기가 칠하는 1비트 타일(decisions.md 4절). `width`·`height`는 1~8, `rows`는 `height`개의 행이고 행마다 왼쪽 화소가 최상위 비트이며 `width` 밖 비트는 0이다. 없으면 쓰지 않는다 |
 | 레이어 | `mask` | 2026-12-14 | 비파괴 레이어 마스크(`enabled`, `inverted`, `reveal_all`, `initial_size`, `ops`). 페인트·그룹·필터 레이어 모두 선택 필드로 가지며, 있으면 manifest `required`에 `"layer-mask"`를 넣는다 |
 | 레이어 | `filter` | 3.8.1, 2026-12-14 | `paint`·`group` 대신 둔다. `opacity`, `blend`, `clip_to_below`, `keys`(없으면 생략)와 `gradient_map`·`screentone`·`hue_saturation`·`brightness_contrast`·`level_correction`·`tone_curve`·`color_balance`·`gaussian_blur` 중 하나. 기본 둘은 `"filter-layer"`, 확장 여섯은 `"extended-filter"`(8절) |
@@ -179,12 +180,12 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `"moving-fill"` | 병합 section을 포함해 `fill.follow`가 있을 때 | 3.8.4 이하는 재생 중 채우기의 경계를 옮기지 못한다 |
 | `"classic-poses"` | 문서·레이어·병합 section 중 하나라도 `classic_poses`를 저장할 때 | 3.8.4 이하는 별도 선 모양 수를 읽지 못한다 |
 | `"pattern"` | 저장되는 획이나 `fill` 연산(그룹·병합 section 안 포함) 하나라도 `pattern`이 있을 때 | 3.7 이하는 모르는 필드라 손상된 파일로 본다 |
-| `"extended-blend"` | 기존 4종(`Normal`·`Multiply`·`Screen`·`Overlay`)과 `Add` 밖의 확장 합성 모드(`Darken`·`ColorBurn`·`LinearBurn`·`Lighten`·`ColorDodge`·`AddGlow`·`SoftLight`·`HardLight`·`Hue`·`Saturation`·`Color`·`Luminosity`·`Through`)를 쓸 때 | 3.9.2 이하는 모르는 합성 모드라 열기를 거부한다 |
+| `"extended-blend"` | 기존 4종(`Normal`·`Multiply`·`Screen`·`Overlay`) 이외의 합성 모드(`Add`·`Darken`·`ColorBurn`·`LinearBurn`·`Lighten`·`ColorDodge`·`AddGlow`·`SoftLight`·`HardLight`·`Hue`·`Saturation`·`Color`·`Luminosity`·`Through`)를 쓸 때 | 3.9.2 이하는 모르는 합성 모드라 열기를 거부한다 |
 | `"extended-filter"` | `hue_saturation`·`brightness_contrast`·`level_correction`·`tone_curve`·`color_balance`·`gaussian_blur` 필터 레이어가 있을 때 | 3.9.2 이하는 모르는 필터라 열기를 거부한다 |
-| `"blend-stroke"` | `blend_stroke` 연산이 하나라도 있을 때 | 3.9.2 이하는 모르는 연산이라 열기를 거부한다 |
-| `"free-transform"` | `transform_selection`에 4점 `corners`가 있을 때 | 3.9.2 이하는 자유 변형 없이 아핀 변환만 읽거나 거절한다 |
-| `"brush-taper"` | 저장되는 획에 `taper_start` 또는 `taper_end`가 0보다 클 때 | 3.9.2 이하는 테이퍼 없이 그린다 |
-| `"orient-canvas"` | `orient_canvas` 연산이 하나라도 있을 때 | 3.9.2 이하는 캔버스 반전·회전 없이 열려 어긋난다 |
-| `"layer-mask"` | 레이어(페인트·그룹·필터) 하나라도 `mask`를 가질 때 | 3.9.2 이하는 마스크를 무시하거나 모르는 필드로 거절한다 |
+| `"blend-stroke"` | `blend` 연산이 하나라도 있을 때 | 3.9.2 이하는 모르는 연산이라 열기를 거부한다 |
+| `"free-transform"` | `free_transform` 연산이 하나라도 있을 때 | 3.9.2 이하는 이 필수 기능을 몰라 열기를 거부한다 |
+| `"brush-taper"` | 저장되는 획에 `taper_start` 또는 `taper_end`가 0보다 클 때 | 3.9.2 이하는 이 필수 기능을 몰라 열기를 거부한다 |
+| `"orient-canvas"` | `orient_canvas` 연산이 하나라도 있을 때 | 3.9.2 이하는 이 필수 기능을 몰라 열기를 거부한다 |
+| `"layer-mask"` | 레이어(페인트·그룹·필터) 하나라도 `mask`를 가질 때 | 3.9.2 이하는 이 필수 기능을 몰라 열기를 거부한다 |
 
 키가 있는 레이어의 화소는 그 프레임의 자세를 중심에 대해 크기·반전 → 회전 → 이동 순으로 적용한 위치에 그린다. 그룹의 키는 안의 레이어마다 자기 키 뒤에 곱한다(그룹 결과를 재샘플하지 않음). 검증 위반은 `DocumentError::Animation`이다.

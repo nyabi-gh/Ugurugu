@@ -224,7 +224,7 @@ pub enum Purpose {
     Open,
     SaveAs(u64),
     ExportImage(u64),
-    ExportPsd(u64),
+    ExportPsd(u64, i64),
     ExportAnimation(u64),
     InsertImage(u64),
     ImportTools(u64),
@@ -485,6 +485,7 @@ pub struct Files {
     animation_dialog: Option<AnimationDialog>,
     /// The pixel art image export size asked for, while it is.
     image_dialog: Option<ImageDialog>,
+    psd_dialog: Option<(u64, i64, export::PsdSummary)>,
     /// The new document's size, while it is asked for.
     new_document: Option<[i64; 2]>,
     /// Whether the new document asked for is in pixel mode.
@@ -599,6 +600,7 @@ impl Files {
             exporting: None,
             animation_dialog: None,
             image_dialog: None,
+            psd_dialog: None,
             new_document: None,
             new_pixel: false,
             new_pixel_size: 1,
@@ -1404,11 +1406,79 @@ impl Files {
         if self.exporting.is_some() || self.busy_dialog {
             return;
         }
-        self.pick_save(
-            canvas.file(),
-            Purpose::ExportPsd(canvas.generation()),
-            vec![psd_type()],
+        let frame = canvas.session().frame();
+        let summary = export::PsdSummary::for_frame(canvas.session().document(), frame);
+        if summary.references
+            || summary.animation
+            || summary.masks
+            || summary.filters
+            || summary.additive
+        {
+            self.psd_dialog = Some((canvas.generation(), frame, summary));
+        } else {
+            self.pick_save(
+                canvas.file(),
+                Purpose::ExportPsd(canvas.generation(), frame),
+                vec![psd_type()],
+            );
+        }
+    }
+
+    /// Describe only the features that affect this snapshot before asking for a path.
+    pub fn ask_psd(&mut self, ctx: &egui::Context, canvas: &Canvas) {
+        let Some((generation, frame, summary)) = self.psd_dialog.as_ref() else {
+            return;
+        };
+        let (generation, frame) = (*generation, *frame);
+        if generation != canvas.generation() {
+            self.psd_dialog = None;
+            return;
+        }
+        let mut choice = None;
+        let modal = widgets::dialog(
+            ctx,
+            "PSD snapshot",
+            500.,
+            tr("psd-title"),
+            Some(tr("psd-still")),
+            |ui| {
+                for (show, id) in [
+                    (summary.references, "psd-references"),
+                    (summary.animation, "psd-animation"),
+                    (summary.masks, "psd-masks"),
+                    (summary.rendered, "psd-filters"),
+                    (summary.filters && !summary.rendered, "psd-hidden-filters"),
+                    (summary.additive, "psd-additive"),
+                ] {
+                    if show {
+                        ui.label(tr(id));
+                        ui.add_space(theme::space::XS);
+                    }
+                }
+                widgets::dialog_buttons(ui, |ui| {
+                    if widgets::button(ui, tr("export-cancel"), widgets::Emphasis::Secondary, true)
+                        .clicked()
+                    {
+                        choice = Some(false);
+                    }
+                    if widgets::button(ui, tr("export-confirm"), widgets::Emphasis::Primary, true)
+                        .clicked()
+                    {
+                        choice = Some(true);
+                    }
+                });
+            },
         );
+        if modal.should_close() || choice.is_some() {
+            self.psd_dialog = None;
+            if choice == Some(true) {
+                self.pick_save(
+                    canvas.file(),
+                    Purpose::ExportPsd(generation, frame),
+                    vec![psd_type()],
+                );
+            }
+        }
     }
 
     /// Asks how to export the animation as `format`, then where; one export
@@ -1938,7 +2008,7 @@ impl Files {
                     Purpose::Open => self.open_path(path, canvas),
                     Purpose::SaveAs(generation)
                     | Purpose::ExportImage(generation)
-                    | Purpose::ExportPsd(generation)
+                    | Purpose::ExportPsd(generation, _)
                     | Purpose::ExportAnimation(generation)
                     | Purpose::InsertImage(generation)
                     | Purpose::ExportTools(generation)
@@ -1972,8 +2042,7 @@ impl Files {
                         let frame = canvas.session().frame();
                         self.start_export(path, canvas, ExportJob::Still { frame, times });
                     }
-                    Purpose::ExportPsd(_) => {
-                        let frame = canvas.session().frame();
+                    Purpose::ExportPsd(_, frame) => {
                         self.start_export(path, canvas, ExportJob::Psd { frame });
                     }
                     Purpose::ExportAnimation(_) => {
@@ -2273,6 +2342,7 @@ impl Files {
             || self.new_document.is_some()
             || self.animation_dialog.is_some()
             || self.image_dialog.is_some()
+            || self.psd_dialog.is_some()
     }
 
     /// The question about work left by a window no longer running, while
@@ -2285,6 +2355,7 @@ impl Files {
             || self.new_document.is_some()
             || self.animation_dialog.is_some()
             || self.image_dialog.is_some()
+            || self.psd_dialog.is_some()
         {
             return;
         }

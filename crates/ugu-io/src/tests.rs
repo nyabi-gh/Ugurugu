@@ -974,6 +974,93 @@ fn manifest_of(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn serialized_blend_free_transform_and_orientation_match_the_format_reference() {
+    use ugu_core::ops::{BlendBrushMode, Orientation};
+    let mut doc = Document::new([16, 16]);
+    doc.store.strokes.insert(StrokeId(0), stroke(1., 1));
+    doc.store.masks.insert(
+        MaskId(0),
+        ugu_core::selection::Selection::all(doc.canvas)
+            .unwrap()
+            .mask()
+            .clone(),
+    );
+    let LayerKind::Paint(paint) = &mut doc.layers[0].kind else {
+        unreachable!()
+    };
+    paint.blend = Blend::Add;
+    paint.ops = vec![
+        Op::Blend {
+            stroke: StrokeId(0),
+            clip: None,
+            mode: BlendBrushMode::Mix,
+            strength: 1.,
+            stretch: 0.5,
+        },
+        Op::FreeTransform {
+            mask: MaskId(0),
+            corners: [[2., 0.], [16., 2.], [15., 15.], [0., 16.]],
+            sampling: Sampling::Smooth,
+            keep_source: false,
+        },
+        Op::OrientCanvas(Orientation::RotateCw90),
+        Op::OrientCanvas(Orientation::RotateCcw90),
+        Op::OrientCanvas(Orientation::Rotate180),
+        Op::OrientCanvas(Orientation::FlipHorizontal),
+        Op::OrientCanvas(Orientation::FlipVertical),
+        Op::TransformSelection {
+            mask: MaskId(0),
+            transform: Affine::translation(1., 0.),
+            sampling: Sampling::Nearest,
+            keep_source: true,
+        },
+    ];
+    let bytes = written(&doc);
+    let required: serde_json::Value = serde_json::from_str(&manifest_of(&bytes)).unwrap();
+    for feature in [
+        "extended-blend",
+        "blend-stroke",
+        "free-transform",
+        "orient-canvas",
+    ] {
+        assert!(
+            required["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|id| id == feature),
+            "{feature}"
+        );
+    }
+    let json: serde_json::Value = serde_json::from_slice(
+        &entries(&bytes)
+            .into_iter()
+            .find(|(name, _)| name == DOCUMENT)
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    let ops = &json["layers"][0]["paint"]["ops"];
+    assert_eq!(ops[0]["op"], "blend");
+    assert_eq!(ops[1]["op"], "free_transform");
+    assert_eq!(ops[1]["corners"].as_array().unwrap().len(), 4);
+    for (op, name) in ops.as_array().unwrap()[2..7].iter().zip([
+        "rotate_cw90",
+        "rotate_ccw90",
+        "rotate180",
+        "flip_horizontal",
+        "flip_vertical",
+    ]) {
+        assert_eq!(op["op"], "orient_canvas");
+        assert_eq!(op["orientation"], name);
+    }
+    assert_eq!(ops[7]["op"], "transform_selection");
+    assert!(ops[7].get("transform").is_some());
+    assert!(ops[7].get("corners").is_none());
+    assert_eq!(read_bytes(bytes).unwrap().0, doc);
+}
+
+#[test]
 fn keys_and_exposures_read_back_and_are_named_as_required() {
     let document = animated();
     let bytes = written(&document);

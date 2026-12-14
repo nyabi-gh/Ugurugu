@@ -373,123 +373,8 @@ pub fn still(
     }
 }
 
-/// Renders `frame` and every paint layer/group into a multi-layer PSD file.
-pub fn psd(
-    document: Arc<Document>,
-    frame: i64,
-    path: &Path,
-    renders: &Renders,
-    cancel: &AtomicBool,
-) -> Outcome {
-    use ugu_core::document::{Layer, LayerKind};
-    use ugu_core::ops::Blend;
-    use ugu_io::psd::{PsdLayer, PsdLayerKind, encode_psd};
-    use ugu_render::document::DocumentRenderer;
-
-    let cancelled = || cancel.load(Ordering::Relaxed);
-    let canvas = document.canvas;
-    let plan = RenderPlan::new(&document, Purpose::Export, frame).without_wobble();
-    let Some(composite) = renders.render(document.clone(), plan, frame) else {
-        return Outcome::Failed("the render worker has stopped".to_owned());
-    };
-    if cancelled() {
-        return Outcome::Cancelled;
-    }
-    let composite_straight = straight(composite.data_as_u8_slice(), true);
-
-    // Clone with all layers visible so hidden layers still export their pixels.
-    fn show_all(layers: &mut [Layer]) {
-        for layer in layers {
-            layer.visible = true;
-            if let LayerKind::Group(group) = &mut layer.kind {
-                show_all(&mut group.children);
-            }
-        }
-    }
-    let mut visible_doc = (*document).clone();
-    show_all(&mut visible_doc.layers);
-
-    let mut renderer = DocumentRenderer::new(threads().min(8) as u16);
-    renderer.set_stop(Arc::new(AtomicBool::new(false)));
-
-    fn collect(
-        layers: &[Layer],
-        visible_doc: &Document,
-        frame: i64,
-        renderer: &mut DocumentRenderer,
-        cancel: &AtomicBool,
-        out: &mut Vec<PsdLayer>,
-    ) -> Result<(), Outcome> {
-        for layer in layers {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Outcome::Cancelled);
-            }
-            match &layer.kind {
-                LayerKind::Group(group) => {
-                    out.push(PsdLayer {
-                        name: "</Layer group>".to_owned(),
-                        visible: true,
-                        opacity: 255,
-                        blend: Blend::Normal,
-                        clipped: false,
-                        kind: PsdLayerKind::GroupEnd,
-                    });
-                    collect(&group.children, visible_doc, frame, renderer, cancel, out)?;
-                    out.push(PsdLayer {
-                        name: layer.name.clone(),
-                        visible: layer.visible,
-                        opacity: (layer.opacity().clamp(0.0, 1.0) * 255.0).round() as u8,
-                        blend: layer.blend(),
-                        clipped: layer.clip_to_below(),
-                        kind: PsdLayerKind::GroupStart,
-                    });
-                }
-                LayerKind::Paint(_) => {
-                    let plan = RenderPlan::alone(visible_doc, layer.id, frame).without_wobble();
-                    let Some(pixmap) = renderer.render_isolated(visible_doc, &plan) else {
-                        return Err(Outcome::Cancelled);
-                    };
-                    let rgba = straight(pixmap.data_as_u8_slice(), true);
-                    out.push(PsdLayer {
-                        name: layer.name.clone(),
-                        visible: layer.visible,
-                        opacity: (layer.opacity().clamp(0.0, 1.0) * 255.0).round() as u8,
-                        blend: layer.blend(),
-                        clipped: layer.clip_to_below(),
-                        kind: PsdLayerKind::Raster(rgba),
-                    });
-                }
-                LayerKind::Filter(_) => {}
-            }
-        }
-        Ok(())
-    }
-
-    let mut psd_layers = Vec::new();
-    if let Err(outcome) = collect(
-        &document.layers,
-        &visible_doc,
-        frame,
-        &mut renderer,
-        cancel,
-        &mut psd_layers,
-    ) {
-        return outcome;
-    }
-    if cancelled() {
-        return Outcome::Cancelled;
-    }
-    let write = ugu_io::save::replace_with(path, &replace_unless(cancel), |file, _| {
-        let mut writer = BufWriter::new(file);
-        encode_psd(canvas, &composite_straight, &psd_layers, &mut writer)?;
-        Ok(())
-    });
-    match write {
-        Ok(()) => Outcome::Done,
-        Err(_) if cancelled() => Outcome::Cancelled,
-        Err(error) => Outcome::Failed(error.to_string()),
-    }
-}
+mod layered;
+pub use layered::{PsdSummary, psd};
 
 /// Premultiplied frame pixels as the encoders take them: straight, rounded as
 /// Qt does, or put over white when transparency is not kept, as 2.2.13.
@@ -792,6 +677,9 @@ fn runs_coded<T>(ended: Vec<Result<T, Run>>, cancelled: bool) -> Result<Vec<T>, 
 }
 
 #[cfg(test)]
+mod psd_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::cache::CacheWorker;
@@ -815,7 +703,7 @@ mod tests {
     }
     use ugu_core::ops::Rgba8;
 
-    fn folder(name: &str) -> PathBuf {
+    pub(super) fn folder(name: &str) -> PathBuf {
         let folder =
             std::env::temp_dir().join(format!("ugurugu-export-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -1020,6 +908,18 @@ mod tests {
             paint.ops = ops;
         }
         document
+    }
+
+    #[test]
+    fn psd_summary_detects_animation_without_keys_or_folders() {
+        let mut document = pixel_art();
+        for stroke in document.store.strokes.values_mut() {
+            stroke.brush = ugu_core::brush::find("ink-pen").unwrap().brush;
+        }
+        document.wobble = ugu_core::ops::Wobble::classic(0.);
+        assert!(!PsdSummary::for_frame(&document, 0).animation);
+        document.wobble = ugu_core::ops::Wobble::classic(1.6);
+        assert!(PsdSummary::for_frame(&document, 0).animation);
     }
 
     #[test]

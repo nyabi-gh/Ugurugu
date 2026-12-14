@@ -950,6 +950,15 @@ pressure-curve-default | Default | 기본 | 標準 | 默认
 pressure-curve-hard | Hard | 단단하게 | 硬め | 偏硬
 settings-shortcuts-reset | Reset shortcuts | 단축키 초기화 | ショートカットを初期化 | 重置快捷键
 file-export-psd | Export PSD... | PSD 내보내기... | PSDを書き出し... | 导出 PSD...
+psd-title | Export a layered PSD | 레이어가 있는 PSD 내보내기 | レイヤー付きPSDを書き出す | 导出分层 PSD
+psd-rendered | Rendered frame | 합성된 프레임 | 合成済みフレーム | 合成帧
+psd-still | The PSD captures this frame without wobble. Keep the .ugurugu file to edit strokes and animation. | 현재 프레임을 우글거림 없이 저장합니다. 선과 애니메이션을 다시 편집하려면 .ugurugu 원본을 보관하세요. | 現在のフレームをゆらぎなしで保存します。線やアニメーションの編集用に .ugurugu ファイルを保管してください。 | 将当前帧保存为无抖动的静态图像。请保留 .ugurugu 原文件以编辑笔画和动画。
+psd-references | Reference layers and their contents are excluded. | 참조 레이어와 그 안의 그림은 제외합니다. | 参照レイヤーとその内容は除外されます。 | 将排除参考图层及其内容。
+psd-animation | Positions and opacity use the current frame. Other cels are hidden. | 위치와 불투명도는 현재 프레임을 따릅니다. 다른 셀은 숨겨서 저장합니다. | 位置と不透明度は現在のフレームに合わせます。他のセルは非表示で保存します。 | 位置和不透明度取自当前帧，其他动画单元将隐藏保存。
+psd-masks | Layer and group masks remain editable as raster masks. | 레이어와 그룹의 마스크는 편집할 수 있는 픽셀 마스크로 저장합니다. | レイヤーとグループのマスクは編集可能なラスターマスクとして保存されます。 | 图层和组蒙版将保存为可编辑的栅格蒙版。
+psd-filters | The top layer shows the result with filters. Editable layers below are hidden. Filter settings are omitted. | 맨 위에 필터를 적용한 합성 결과를 놓고, 아래의 편집용 레이어는 숨깁니다. 필터 설정은 저장되지 않습니다. | 最上部にフィルター適用済みの合成結果を配置し、下の編集用レイヤーを非表示にします。フィルター設定は保存されません。 | 顶层显示应用滤镜的合成图像，下方可编辑图层将隐藏。不会保存滤镜设置。
+psd-hidden-filters | Filters outside this frame are omitted. | 이 프레임에 적용되지 않은 필터는 제외합니다. | このフレームに適用されていないフィルターは除外します。 | 不在当前帧生效的滤镜将被排除。
+psd-additive | Other apps may display Add and Add (Glow) as the same Linear Dodge mode. | 다른 앱에서는 더하기와 더하기(발광)가 같은 선형 닷지 모드로 보일 수 있습니다. | 他のアプリでは加算と加算（発光）が同じ覆い焼き（リニア）で表示される場合があります。 | 其他应用可能将添加和添加（发光）显示为相同的线性减淡模式。
 type-psd | Photoshop document | Photoshop 문서 | Photoshopドキュメント | Photoshop 文档
 edit-flip-canvas-h | Flip canvas horizontally | 캔버스 좌우 반전 | キャンバスを左右反転 | 水平翻转画布
 edit-flip-canvas-v | Flip canvas vertically | 캔버스 상하 반전 | キャンバスを上下反転 | 垂直翻转画布
