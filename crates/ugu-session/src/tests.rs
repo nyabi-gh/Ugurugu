@@ -122,6 +122,73 @@ fn mask_tools_never_write_the_paint_layer_or_its_cels() {
 }
 
 #[test]
+fn mask_editing_does_not_follow_the_selection_to_another_masked_layer() {
+    for path in ["select", "delete", "undo", "jump", "redo"] {
+        let mut s = Session::new(Document::new([8, 8]), false);
+        let lower = s.current_layer();
+        let mut tools = Tools {
+            color: Rgba8([0, 0, 255, 255]),
+            ..Tools::default()
+        };
+        s.select_all().unwrap();
+        s.fill_selection(&tools).unwrap();
+        drag(
+            &mut s,
+            ShapeKind::Rectangle,
+            [0., 0.],
+            [4., 8.],
+            Combine::Replace,
+        );
+        s.create_layer_mask(false, true).unwrap();
+        s.set_editing_mask(false);
+        let mask = s.document().layer(lower).unwrap().mask.clone();
+        let before = s.undo_labels().len();
+        s.add_layer().unwrap();
+        let upper = s.current_layer();
+        s.create_layer_mask(true, false).unwrap();
+        assert!(s.editing_mask());
+        match path {
+            "select" => s.select_layer(lower).unwrap(),
+            "delete" => {
+                s.remove_layer().unwrap();
+            }
+            "undo" => {
+                assert!(s.undo().unwrap());
+                assert!(s.undo().unwrap());
+            }
+            "jump" => assert!(s.jump_history(before).unwrap()),
+            "redo" => {
+                s.remove_layer().unwrap();
+                assert!(s.undo().unwrap());
+                s.select_layer(upper).unwrap();
+                s.set_editing_mask(true);
+                assert!(s.redo().unwrap());
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(s.current_layer(), lower, "{path}");
+        s.select_all().unwrap();
+        tools.color = Rgba8([255, 0, 0, 255]);
+        s.fill_selection(&tools).unwrap();
+        assert_eq!(s.document().layer(lower).unwrap().mask, mask, "{path}");
+        assert_eq!(fills(&s, lower)[1].1, tools.color, "{path}");
+        assert!(s.undo().unwrap());
+        assert_eq!(fills(&s, lower).len(), 1);
+    }
+}
+
+#[test]
+fn restoring_a_mask_does_not_reactivate_its_old_edit_target() {
+    let mut s = session();
+    s.create_layer_mask(true, false).unwrap();
+    assert!(s.editing_mask());
+    assert!(s.undo().unwrap());
+    assert!(!s.editing_mask());
+    assert!(s.redo().unwrap());
+    assert!(!s.editing_mask());
+}
+
+#[test]
 fn disabling_an_edit_target_never_draws_blind_or_redirects_to_the_cel() {
     for folder in [false, true] {
         let mut s = session();

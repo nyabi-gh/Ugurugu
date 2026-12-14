@@ -1819,7 +1819,9 @@ impl Session {
         let document = self.history.document();
         self.selected_layers
             .retain(|id| document.layer(*id).is_some());
-        if document.layer(self.layer).is_none() {
+        let current = document.layer(self.layer);
+        self.editing_mask &= current.is_some_and(|layer| layer.mask.is_some());
+        if current.is_none() {
             self.layer = self
                 .selected_layers
                 .first()
