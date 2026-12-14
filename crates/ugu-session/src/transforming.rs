@@ -63,6 +63,7 @@ impl Session {
         if self.pending.is_some() {
             return Ok(false);
         }
+        self.prepare_transform()?;
         self.start_transform(None, None, false)
     }
 
@@ -72,6 +73,7 @@ impl Session {
             pending.upgrade_to_free();
             return Ok(true);
         }
+        self.prepare_transform()?;
         self.start_transform(None, None, true)
     }
 
@@ -101,6 +103,7 @@ impl Session {
         if self.pending.is_some() || self.selection().is_some() {
             return Ok(false);
         }
+        self.prepare_transform()?;
         let [l, t, r, b] = bounds.map(f64::from);
         let moved = self.layer_transform().unwrap_or(Affine::IDENTITY);
         let corners = [[l, t], [r, t], [r, b], [l, b]].map(|point| moved.apply(point));
@@ -132,15 +135,19 @@ impl Session {
         self.start_transform(Some([l, t, r - l, b - t]), Some(source), free)
     }
 
+    fn prepare_transform(&mut self) -> Result<(), FillError> {
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
+        Ok(())
+    }
+
     fn start_transform(
         &mut self,
         layer_bounds: Option<[f64; 4]>,
         layer_source_bounds: Option<[u32; 4]>,
         free: bool,
     ) -> Result<bool, FillError> {
-        self.drop_live();
-        self.lasso = None;
-        self.settle()?;
         let selection = if layer_bounds.is_some() {
             Arc::new(Selection::all(self.document().canvas).ok_or(FillError::NothingThere)?)
         } else {

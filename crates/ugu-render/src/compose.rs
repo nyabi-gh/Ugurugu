@@ -143,7 +143,7 @@ pub(crate) fn union_rect(a: PixelRect, b: PixelRect) -> PixelRect {
 /// Snapshot of the edited layer's tiles taken before a live blend drag.
 pub struct Blending {
     original: Arc<TiledSurface>,
-    mirrored: Vec<PixelRect>,
+    mirrored: Vec<Option<PixelRect>>,
     shown: Option<PixelRect>,
 }
 
@@ -781,6 +781,19 @@ impl Split {
         strength: f32,
         stretch: f32,
     ) -> Option<PixelRect> {
+        let (rect, bounds) = self.apply_blend(stroke, clip, mode, strength, stretch)?;
+        self.reaches(bounds);
+        Some(rect)
+    }
+
+    fn apply_blend(
+        &mut self,
+        stroke: &ugu_core::store::Stroke,
+        clip: Option<&ugu_core::store::Mask>,
+        mode: ugu_core::ops::BlendBrushMode,
+        strength: f32,
+        stretch: f32,
+    ) -> Option<(PixelRect, [f64; 4])> {
         let pen = crate::stroke::Pen::new(stroke, ugu_core::ops::Wobble::classic(0.0), 1);
         let bounds = crate::blend_stroke::bounds(&stroke.points, &pen);
         let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
@@ -820,9 +833,8 @@ impl Split {
             let row_start = (y - top) as usize * width;
             line.copy_from_slice(&out[row_start..row_start + width]);
         }
-        self.reaches(bounds);
         self.clear_edited_painted();
-        Some(rect)
+        Some((rect, bounds))
     }
 
     /// Snapshots the edited layer surface before a live blend drag so the
@@ -847,13 +859,13 @@ impl Split {
         clip: Option<&ugu_core::store::Mask>,
         (mode, strength, stretch): (ugu_core::ops::BlendBrushMode, f32, f32),
     ) -> Vec<PixelRect> {
-        let mut changed = std::mem::take(&mut blending.mirrored);
-        if !changed.is_empty() {
+        let mut previous = blending.mirrored.iter().copied();
+        if blending.mirrored.iter().any(Option::is_some) {
             let Held::Tiles(surface) = &mut self.sources[self.edited.expect("blend layer")] else {
                 unreachable!("a paint layer's pixels are tiles");
             };
             let surface = Arc::make_mut(surface);
-            for &rect in &changed {
+            for &rect in blending.mirrored.iter().flatten() {
                 for (y, line) in surface.rows_mut(rect) {
                     line.fill([0; 4]);
                     for (x, part) in blending.original.row(y, rect[0], rect[2]) {
@@ -864,22 +876,23 @@ impl Split {
             }
             self.clear_edited_painted();
         }
+        let mut changed = Vec::new();
+        let mut current = Vec::with_capacity(blending.mirrored.len());
         for (template, points) in paths {
             let stroke = ugu_core::store::Stroke {
                 points: points.into(),
                 ..template.clone()
             };
-            if let Some(rect) = self.stamp_blend(&stroke, clip, mode, strength, stretch) {
-                blending.mirrored.push(rect);
-            }
+            let rect = self
+                .apply_blend(&stroke, clip, mode, strength, stretch)
+                .map(|(rect, _)| rect);
+            // Keep a slot even for off-canvas paths so only matching footprints merge.
+            current.push(rect);
+            let old = previous.next().flatten();
+            changed.extend(old.into_iter().chain(rect).reduce(union_rect));
         }
-        for (i, &rect) in blending.mirrored.iter().enumerate() {
-            if let Some(old) = changed.get_mut(i) {
-                *old = union_rect(*old, rect);
-            } else {
-                changed.push(rect);
-            }
-        }
+        changed.extend(previous.flatten());
+        blending.mirrored = current;
         changed
     }
 
@@ -914,7 +927,7 @@ impl Split {
         self.clear_edited_painted();
         blending
             .shown
-            .or_else(|| blending.mirrored.into_iter().reduce(union_rect))
+            .or_else(|| blending.mirrored.into_iter().flatten().reduce(union_rect))
     }
 
     /// The pixels of the shown image that a change to the edited layer
@@ -2134,6 +2147,55 @@ mod tests {
                 .layers
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn mirrored_preview_preserves_render_extent_until_commit() {
+        let mut history = History::new(Document::new([1024, 256]), false);
+        let layer = LayerId(1);
+        let right = stroke([850., 100.], [900., 100.], [255; 4], 1);
+        history
+            .edit("Draw", |d| {
+                command::draw(d, layer, right.clone(), false, None)
+            })
+            .unwrap();
+        let (mut split, _) = split(&history, layer, 0);
+        let before = (split.reached, split.redraw);
+        let mut b = split.begin_blend().unwrap();
+        let left = stroke([50., 100.], [100., 100.], [255; 4], 2);
+        let mode = ugu_core::ops::BlendBrushMode::Blur;
+        let paths = [&left, &right].into_iter().map(|s| (s, s.points.as_ref()));
+        split.preview_mirrored_blend(&mut b, paths, None, (mode, 1., 0.));
+        assert_eq!((split.reached, split.redraw), before);
+        assert!(split.end_blend(b).is_some());
+        assert_eq!((split.reached, split.redraw), before);
+        split.stamp_blend(&left, None, mode, 1., 0.).unwrap();
+        assert_ne!(split.reached, before.0);
+        assert!(split.redraw);
+    }
+
+    #[test]
+    fn mirrored_preview_keeps_paths_separate_on_canvas_entry() {
+        let history = History::new(Document::new([512, 256]), false);
+        let (mut split, _) = split(&history, LayerId(1), 0);
+        let mut b = split.begin_blend().unwrap();
+        let left = stroke([-80., 100.], [50., 100.], [255; 4], 1);
+        let right = stroke([480., 100.], [350., 100.], [255; 4], 2);
+        let mut show = |n: usize| {
+            let paths = [&left, &right].into_iter().map(|s| (s, &s.points[..n]));
+            split.preview_mirrored_blend(
+                &mut b,
+                paths,
+                None,
+                (ugu_core::ops::BlendBrushMode::Mix, 1., 0.),
+            )
+        };
+        let first = show(5);
+        assert_eq!(first.len(), 1);
+        let next = show(left.points.len());
+        assert_eq!(next.len(), 2);
+        assert!(next[0][2] < next[1][0], "{next:?}");
+        assert!(next[1][2] >= first[0][2]);
     }
 
     #[test]

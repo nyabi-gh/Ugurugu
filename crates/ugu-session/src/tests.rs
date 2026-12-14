@@ -3003,6 +3003,28 @@ fn history_jump_cancels_pending_edits_without_counting_them_as_history_steps() {
 }
 
 #[test]
+fn layer_reach_after_settling_includes_placed_text() {
+    let mut doc = Document::new([200, 100]);
+    doc.wobble = ugu_core::ops::Wobble::classic(2.);
+    let mut s = Session::new(doc, false);
+    let mut tools = Tools::default();
+    draw(&mut s, &tools, 80., 110.);
+    let initial = s.document().store.strokes.len();
+    set_tool(&mut s, &mut tools, Tool::Text).unwrap();
+    s.place_text(&tools, [30., 40.], boxed_text()).unwrap();
+    let mut count = None;
+    assert!(
+        s.begin_layer_transform_with_reach([70, 40, 120, 60], true, |doc, _| {
+            count = Some(doc.store.strokes.len());
+            Some([20, 30, 120, 60])
+        })
+        .unwrap()
+    );
+    assert!(s.placed_text().is_none());
+    assert_eq!(count, Some(initial + 2));
+}
+
+#[test]
 fn placed_text_is_applied_as_one_step_in_the_pen_colour() {
     let mut session = session();
     let mut tools = Tools::default();
