@@ -1269,6 +1269,8 @@ fn take_shortcuts(
                                     | A::Symmetry
                                     | A::PixelMode
                                     | A::TransparentColor
+                                    | A::Select
+                                    | A::SwapColors
                                     | A::ShowLayer
                                     | A::LockLayer
                                     | A::ClipBelow

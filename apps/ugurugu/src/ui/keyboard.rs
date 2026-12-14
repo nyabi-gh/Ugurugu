@@ -1003,6 +1003,35 @@ fn selection_launcher_buttons_follow_clip_studio_order() {
 }
 
 #[test]
+fn repeated_shortcuts_do_not_cycle_selection_again() {
+    check_repeat(Key::M);
+}
+
+#[test]
+fn repeated_shortcuts_do_not_swap_colors_again() {
+    check_repeat(Key::X);
+}
+
+fn check_repeat(key: Key) {
+    let mut window = Window::new();
+    let event = |pressed, repeat| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: NONE,
+    };
+    window.frame(vec![event(true, false)]);
+    let state = |w: &Window| (w.canvas.tools().selection_shape, w.canvas.tools().color);
+    let first = state(&window);
+    window.frame(vec![event(true, true)]);
+    assert_eq!(state(&window), first, "{key:?}");
+    window.frame(vec![event(false, false)]);
+    window.key(NONE, key);
+    assert_ne!(state(&window), first, "{key:?}");
+}
+
+#[test]
 fn default_drawing_keys_follow_clip_studio_and_cycle_tools() {
     use ugu_session::Tool;
     let mut window = Window::new();
