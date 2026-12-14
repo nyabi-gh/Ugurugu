@@ -1,8 +1,8 @@
 # Security policy
 
-Ugurugu opens files that other people made — `.ugurugu` projects, `.ugu`
-projects from 2.x, `.ugurugu-tools` presets, and imported images. A bug in that
-code can be more than a crash, so security reports get their own channel.
+Ugurugu reads projects, brush presets and images supplied by other people.
+Please report security problems through the [private reporting channels](#reporting-a-vulnerability)
+below.
 
 ## Supported versions
 
@@ -21,24 +21,20 @@ before reporting.
 
 ## Reporting a vulnerability
 
-**Do not open a public issue for a security problem.** The file that
-reproduces a security bug is a working exploit, and an attachment on a public
-issue is there for anyone.
-
-Report it privately instead, either way:
+**Keep security reports and reproducing files private.** Files uploaded to
+a public issue are accessible to anyone.
 
 - [Open a private security advisory](https://github.com/nyabi-gh/Ugurugu/security/advisories/new)
-  on GitHub — preferred, because the discussion and the fix stay in one place.
-- Email <nyabi@tb.pro> with `Ugurugu security` in the subject if you would
-  rather not use GitHub.
+  on GitHub. This is the preferred channel for discussing the report and
+  coordinating the fix.
+- You can also email <nyabi@tb.pro> with `Ugurugu security` in the subject.
 
-Helpful things to include:
-
-- the Ugurugu version and your operating system;
-- what an attacker gains — crash, memory corruption, file read or write outside
-  the document, code execution;
-- the smallest file or step sequence that reproduces it. Attach it to the
-  private advisory, not to a public issue.
+Please include the operating system, version or development commit, and the
+smallest file or set of steps that reproduces the problem. Mention how you
+opened the file, for example through Open, Insert image or Sub View.
+Explain the impact, such as memory corruption, access to files outside the
+document or code execution. Attach any reproducing file to the private
+advisory.
 
 ## What to expect
 
@@ -58,9 +54,11 @@ not something you need permission for.
 
 ## In scope
 
-- Opening or importing a file — `.ugurugu`, `.ugu`, `.ugurugu-tools`, or an
-  imported image — that causes memory corruption, code execution, or reads and
-  writes outside the document.
+- Memory corruption, code execution or access to files outside the document
+  when opening a `.ugurugu` project, importing a 2.x `.ugu` project or
+  loading a `.ugurugu-tools` preset or image. In development builds, this
+  includes [PSD import](crates/ugu-io/src/psd.rs) and images opened in
+  [Sub View](apps/ugurugu/src/ui/subview.rs).
 - Anything that lets a crafted file or a network position influence what the
   built-in updater installs.
 - Recovery, autosave, or export writing outside the folder the user chose,

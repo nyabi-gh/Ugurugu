@@ -1,6 +1,13 @@
 # Building Ugurugu
 
-Ugurugu 3 is written in Rust.
+Build Ugurugu 3 from the repository root with the Rust version in
+[`rust-toolchain.toml`](rust-toolchain.toml). See the [Windows](#ugurugu-3-windows),
+[macOS](#ugurugu-3-macos) and [Linux](#ugurugu-3-linux) requirements, the
+[checks shared by all platforms](#checks) and the [documentation checks](#documentation-and-translations).
+
+A checkout may contain features ahead of the version in [Cargo.toml](Cargo.toml).
+Use a release tag to reproduce a shipped version. The [documentation index](docs/README.md)
+links to the instructions for the current release and the development build.
 
 ## Ugurugu 3 (Windows)
 
@@ -19,76 +26,131 @@ Ugurugu 3 is written in Rust.
   dependency check: `cargo install cargo-deny --version 0.18.9 --locked`
 - To make the installer: the [.NET 10 SDK](https://dotnet.microsoft.com/download),
   which installs `vpk`, and cargo-about (see Package)
-- To change `.github/scripts/`: [Node.js](https://nodejs.org/), which runs
-  the download badge test
+- [Node.js](https://nodejs.org/) for the download badge test
 
 ### Build and run
 
+Use a fresh directory for each development session. The settings path is a
+file. The recovery and log paths are directories.
+
 ```powershell
+$run = Join-Path $env:TEMP "ugurugu-$([guid]::NewGuid())"
+New-Item -ItemType Directory -Path $run | Out-Null
+$env:UGURUGU_SETTINGS_PATH = Join-Path $run "settings.json"
+$env:UGURUGU_RECOVERY_PATH = Join-Path $run "recovery"
+$env:UGURUGU_LOG_PATH = Join-Path $run "logs"
 cargo build --package ugurugu --release --locked
+if ($LASTEXITCODE) { throw "Build failed" }
 .\target\release\ugurugu.exe
 ```
 
-The C runtime is linked statically (`.cargo/config.toml`), so the
-executable runs on a clean Windows without the Visual C++ redistributable.
-To keep a development run apart from an installed Ugurugu 3, point
-`UGURUGU_SETTINGS_PATH` at a settings file and `UGURUGU_RECOVERY_PATH` and
-`UGURUGU_LOG_PATH` at folders of their own.
+The C runtime is linked statically ([Cargo configuration](.cargo/config.toml)),
+so the executable runs on a clean Windows installation without the Visual
+C++ redistributable.
 
 ### Checks
 
-CI (`.github/workflows/ci.yml`) runs these jobs before anything is merged.
-"Sources and release metadata" checks that every tracked `.rs`, `.js`,
-`.py`, `.ps1` and `.sh` file outside `third_party/` has the
-`SPDX-License-Identifier` line, runs `tools/check_docs.py` and the download
-badge test (`node --test
-.github/scripts/update-download-badge.test.js`), checks that the `.ftl` files
-are what `tools/strings_to_ftl.py` makes, and checks that the workspace
-version has release notes in `release-notes/<version>.en.md`. The others run
-only when "Detect changes" finds changes outside its static-only path list
-or has no comparison base. They run side by side: "Format and dependencies" on Ubuntu,
-"Rust Windows tests", "Rust Windows release tests" and "Windows package"
-on Windows, "Rust macOS tests" and "Rust Linux tests", which run the
-same clippy and debug tests there, and "macOS package" and "Linux
-package", which build and try those packages (see their sections below). The GPU tests run on WARP on Windows,
-the runner's Metal on macOS and Mesa's lavapipe on Linux; CI sets
-`UGU_REQUIRE_ADAPTER`, so a test without an adapter fails instead of
-skipping. Together they run:
+[CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`.
+The **Quality gate** requires the relevant jobs to pass. **Detect changes**
+compares a pull request with its base and a push to `main` with the latest
+successful run on that branch. Without a comparison base, all checks run.
 
-```powershell
-cargo fmt --all --check
-cargo deny --locked check bans licenses sources
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo test --workspace --release --locked
-python tools/native_deps.py
-cargo build --package ugurugu --release --locked
-```
+| What changed | What runs |
+| --- | --- |
+| Only paths on the static list, including the READMEs, `docs/` and `release-notes/` | License headers, document links, translations, download badge tests and release metadata |
+| In-app help, `strings.txt`, generated Fluent files or any path outside the list | All of the above plus formatting, dependencies, Rust tests and package trials |
 
-The release build is the command `release-3.yml` builds the installer's
-executable with; "Windows package" then packs it with
-`tools/package_windows.ps1` and installs, runs and uninstalls the result with
-`tools/package_smoke.ps1` (see Package). CI leaves the advisories of
-`cargo deny` out of pull requests, so an advisory published today fails no
-unrelated change; it checks them weekly (`advisories.yml`) and the release
-workflow checks them before it builds. Locally, run the commands above with
-the whole `cargo deny --locked check`, and also:
+#### Documentation and translations
+
+Run these from the repository root. Use `python3` for `python` on macOS and
+Linux. Stage new documents and images before checking links so the checker
+can see them in the tracked file list.
 
 ```powershell
 python -X utf8 tools/check_docs.py
 python -X utf8 tools/strings_to_ftl.py
-git status --porcelain -- apps/ugurugu/i18n
+git status --short -- apps/ugurugu/i18n
+node --test .github/scripts/update-download-badge.test.js
+git diff --check
+git diff --cached --check
 ```
 
-`tools/native_deps.py` fails when a crate the app links on Windows, macOS
-or Linux builds or links native code that is not on that OS's approved
-list. `tools/check_docs.py` checks relative Markdown links and anchors,
-backlog IDs, and evidence section references. The `git status` command must
-print nothing after regeneration; it also shows any untracked `.ftl` files.
+[`check_docs.py`](tools/check_docs.py) checks relative links and anchors,
+backlog IDs and references to evidence sections. The translation generator
+rewrites all four Fluent files from [strings.txt](apps/ugurugu/i18n/strings.txt).
+Review and stage the intended changes, then regenerate once more.
+`git diff --exit-code -- apps/ugurugu/i18n` should find no unstaged changes.
+In CI, regeneration must also leave the checkout clean. The workflow checks
+[license headers](CONTRIBUTING.md#license-headers) and nonempty English
+release notes for the workspace version.
 
-On macOS, `cargo test` also runs `crates/ugu-platform/tests/dialog_owner.rs`
-on the main thread, without the test harness: it makes a window and briefly
-shows an open panel on it, so it needs a desktop session.
+#### Build and test the application
+
+```powershell
+cargo fmt --all --check
+cargo deny --locked check bans licenses sources
+python -X utf8 tools/native_deps.py
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --release --locked
+cargo build --package ugurugu --release --locked
+```
+
+CI runs Clippy and debug tests on all three platforms, release tests on
+Windows and packaging on each platform. GPU tests use WARP on Windows,
+Metal on macOS and Mesa's lavapipe on Linux. CI sets `UGU_REQUIRE_ADAPTER=1`
+so a missing adapter fails the test. Use `UGU_WORKER_THREADS=8` for
+comparable rendering measurements.
+
+[`native_deps.py`](tools/native_deps.py) checks the native dependency
+allowlist for each platform. Locally, also run `cargo deny --locked check`
+to include advisories. The repository checks advisories weekly and before
+a release. See [release verification](#release-verification) for checking
+a tag candidate against a fresh registry index.
+
+For a focused check of F1, shortcut assignments and translations, run the
+following tests. They include a layout test rendered in memory.
+
+```sh
+cargo test -p ugurugu --locked --bin ugurugu -- ui::help:: ui::keyboard::help_opens shortcuts:: i18n::
+```
+
+#### Local checks without opening a native window
+
+On macOS, the full workspace suite includes
+[`dialog_owner`](crates/ugu-platform/tests/dialog_owner.rs). It creates a
+window and presents an open panel on the main thread. Leave this test to
+a dedicated desktop runner when working on a developer's Mac. The following
+commands run libraries, binaries, the render regression test and doctests
+in both profiles. Metal, clipboard and local IPC tests still need OS access.
+
+```sh
+run_dir=$(mktemp -d)
+export UGURUGU_SETTINGS_PATH="$run_dir/settings.json"
+export UGURUGU_RECOVERY_PATH="$run_dir/recovery"
+export UGURUGU_LOG_PATH="$run_dir/logs"
+export UGU_WORKER_THREADS=8 UGU_REQUIRE_ADAPTER=1
+cargo test --workspace --locked --lib --bins --test regression --no-fail-fast
+cargo test --workspace --locked --doc
+cargo test --workspace --locked --release --lib --bins --test regression --no-fail-fast
+cargo test --workspace --locked --release --doc
+```
+
+Use Windows Sandbox for screenshots, focus checks or synthetic pointer
+input. The [Help window step](tools/sandbox/gui.ps1) presses F1 and
+records the result.
+
+```powershell
+cargo build --release --locked -p ugurugu -p ugu-doc
+if ($LASTEXITCODE) { throw "Build failed" }
+$work = Join-Path $env:TEMP "ugu-gui-$([guid]::NewGuid())"
+.\tools\sandbox\prepare.ps1 -Work $work -Scenario gui -Only 'Help window'
+Start-Process (Join-Path $work "sandbox.wsb")
+```
+
+Read `out/results.md` under the new work directory. Before starting another
+Sandbox, run `wsb list` and stop the completed instance with
+`wsb stop --id <id>`.
 
 ### Package
 
@@ -116,10 +178,13 @@ uninstalling, and installing and running as a standard user. The results are
 in `<folder>\out\results.md`. With `-ShutDown` the Sandbox shuts itself down
 when the script ends, so the next run needs no `wsb stop`. The app looks for
 updates in the folder `UGURUGU_UPDATE_FEED` names instead of GitHub.
-Pushing a `v3.*` tag builds and publishes a release with
-`.github/workflows/release-3.yml`, once main's CI has succeeded on that
-commit and no advisory is open; the release workflow runs no `cargo test`
-of its own, only the package trials on each OS. Before pushing the tag, run `cargo deny --locked check advisories` on
+
+### Release verification
+
+Pushing a `v3.*` tag starts the [release workflow](.github/workflows/release-3.yml).
+CI on `main` must have passed for that exact commit. The release workflow
+checks advisories and tries all three packages. It relies on the test runs
+from CI. Before pushing the tag, run `cargo deny --locked check advisories` on
 the exact commit with a fresh Cargo registry index. A cached index can
 miss a withdrawn crate. In PowerShell, use a temporary Cargo home for
 this check and restore the previous setting even if the check fails.
@@ -137,7 +202,9 @@ try {
 
 Keep the tag in place if release verification fails. A `v3.*` tag cannot
 be moved. Fix the dependency on a branch and release the next version
-after CI passes on all platforms. See the [3.9.1 release record](docs/rust/evidence-log.md#391-출시-확인).
+after CI passes on all platforms. Verify publication and all three download
+artifacts on the release page. See the [3.9.1 failure and follow-up](docs/rust/evidence-log.md#391-출시-확인)
+and the [3.9.2 release record](docs/rust/evidence-log.md#392-출시-확인).
 
 ## Ugurugu 3 (macOS)
 
@@ -147,8 +214,7 @@ line tools, and Python 3. The checks are the ones above, with `python3` for `pyt
 
 ```sh
 cargo build --package ugurugu --release --locked
-python3 tools/macos_app.py target/release/ugurugu target/release
-open "target/release/Ugurugu 3.app"
+python3 -X utf8 tools/macos_app.py target/release/ugurugu target/release
 ```
 
 `tools/macos_app.py` makes an ad-hoc signed `Ugurugu 3.app` with the icon and
@@ -157,9 +223,10 @@ files. Finder and the Dock start it without your shell's variables, so give
 a development run its own settings, recovery and log folders through `open`:
 
 ```sh
-open --env UGURUGU_SETTINGS_PATH=/tmp/ugu/settings.json \
-  --env UGURUGU_RECOVERY_PATH=/tmp/ugu/recovery \
-  --env UGURUGU_LOG_PATH=/tmp/ugu/logs \
+run_dir=$(mktemp -d)
+open --env "UGURUGU_SETTINGS_PATH=$run_dir/settings.json" \
+  --env "UGURUGU_RECOVERY_PATH=$run_dir/recovery" \
+  --env "UGURUGU_LOG_PATH=$run_dir/logs" \
   "target/release/Ugurugu 3.app"
 ```
 
@@ -193,6 +260,10 @@ lavapipe if no hardware Vulkan GPU is available) and fallback fonts
 
 ```sh
 cargo build --package ugurugu --release --locked
+run_dir=$(mktemp -d)
+UGURUGU_SETTINGS_PATH="$run_dir/settings.json" \
+UGURUGU_RECOVERY_PATH="$run_dir/recovery" \
+UGURUGU_LOG_PATH="$run_dir/logs" \
 ./target/release/ugurugu
 ```
 
@@ -206,9 +277,8 @@ launcher entry, icons and `.ugurugu` MIME type under `$XDG_DATA_HOME`
 python3 tools/linux_desktop.py install target/release/ugurugu
 ```
 
-To keep a development run apart from `~/.config/ugurugu/3` and
-`~/.local/state/ugurugu/3`, set `UGURUGU_SETTINGS_PATH`,
-`UGURUGU_RECOVERY_PATH` and `UGURUGU_LOG_PATH`.
+The paths in the example keep the session apart from the installed app’s
+`~/.config/ugurugu/3` and `~/.local/state/ugurugu/3`.
 
 The package is a Velopack AppImage, built on Ubuntu 22.04 for its glibc. It
 carries the X11 and keyboard libraries that not every system has, copied

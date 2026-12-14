@@ -49,13 +49,38 @@ are added in that script.
 Ugurugu 3 (`apps/`, `crates/`) is the maintained app. The C++ 2.x sources
 are at the `v2.2.13` tag.
 
-- Run the checks in [BUILDING.md](BUILDING.md#checks).
+- Work on a branch. Reproduce a bug and add a failing regression test before
+  fixing it. For a rendering change, compare the same input, frame and size
+  with eight worker threads. See the [project rules](AGENTS.md).
+- Follow the [build and test instructions](BUILDING.md#checks). Include the
+  tests you ran and any device or platform you could not check. For a manual
+  or README change, run the [documentation checks](BUILDING.md#documentation-and-translations).
+  A change to in-app help also needs the application checks.
 - Write interface text in `apps/ugurugu/i18n/strings.txt` with Korean,
   Japanese and Simplified Chinese translations, then generate the `.ftl`
   files with `python -X utf8 tools/strings_to_ftl.py`. Do not edit the
-  `.ftl` files by hand.
-- Add a release note to `release-notes/<version>.en.md` when the change is
-  user visible. Release notes are written in English only. End each entry
-  with the issues it answers and the pull requests that made it, in
-  parentheses, issues first: `(#64, #66)`. GitHub links them in the release
-  and adds its list of the pull requests merged since the previous one.
+  `.ftl` files by hand. For F1 help, connect each paragraph and its commands
+  to the appropriate topic in [help.rs](apps/ugurugu/src/ui/help.rs). Check
+  search with both shortcut presets. Keep default keys distinct from the
+  user's live assignments.
+- Update the [user manual](docs/manual/ko/README.md) and [shortcut comparison](docs/manual/ko/shortcuts.md)
+  when workflows change. Keep the Korean, English and Japanese READMEs in
+  sync. Identify features that require a development build and link people
+  using a release to the manual at its tag.
+- Use the [documentation index](docs/README.md) to find the design record,
+  file format, test evidence and open issues. Document format changes need
+  the field name and compatibility rule. When closing a backlog item, remove
+  its row and every reference to its ID.
+- Record user-visible changes in English in the next
+  `release-notes/<version>.en.md` file. End each entry with the relevant
+  issue and pull request numbers in parentheses, issues first, as in
+  `(#64, #66)`. GitHub links them in the release and adds the list of pull
+  requests merged since the previous release.
+
+## Merging a pull request
+
+Wait for the **Quality gate** on the reviewed commit. Maintainers merge
+by fast-forwarding `main` with `git push origin <branch>:main`. For stacked
+pull requests, retarget the next one to `main` before deleting the branch
+it was based on. Verify the resulting commit on `main` before starting
+[release verification](BUILDING.md#release-verification).
