@@ -129,15 +129,13 @@ impl Stack<'_> {
                 inverted: m.inverted,
             });
             let opacity = layer.opacity_at(self.cycle, self.document.frames);
+            let clipped = layer.clip_to_below();
             self.push(PsdLayer {
                 name: layer.name.clone(),
-                visible: !hide
-                    && exposed
-                    && layer.visible
-                    && !(layer.clip_to_below() && base_omitted),
+                visible: !hide && exposed && layer.visible && !(clipped && base_omitted),
                 opacity: (opacity * 255.).round() as u8,
-                blend: layer.blend(),
-                clipped: layer.clip_to_below(),
+                blend: layer.blend().effective(opacity, clipped),
+                clipped,
                 mask,
                 kind,
             })?;

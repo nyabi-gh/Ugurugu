@@ -52,7 +52,18 @@ fn roundtrip(document: Document, frame: i64, case: &str) -> Document {
         ),
         Outcome::Done
     );
-    let restored = ugu_io::psd::import_psd(&std::fs::read(path).unwrap()).unwrap();
+    let mut bytes = std::fs::read(path).unwrap();
+    let restored = ugu_io::psd::import_psd(&bytes).unwrap();
+    // Remove the layer section to read the embedded composite independently.
+    let len = u32::from_be_bytes(bytes[34..38].try_into().unwrap()) as usize;
+    bytes[34..38].fill(0);
+    bytes.drain(38..38 + len);
+    let flattened = ugu_io::psd::import_psd(&bytes).unwrap();
+    assert_eq!(
+        before.data_as_u8_slice(),
+        render(&flattened).data_as_u8_slice(),
+        "{case} composite frame {frame}"
+    );
     let after = render(&restored);
     let different = before
         .data_as_u8_slice()
@@ -98,6 +109,57 @@ fn preserves_keyed_opacity() {
         ease: Ease::Hold,
     });
     roundtrip(doc, 0, "key");
+}
+
+#[test]
+fn group_isolation_is_decided_before_quantizing_keyed_opacity() {
+    for (blend, clipped) in [
+        (Blend::Through, true),
+        (Blend::Normal, false),
+        (Blend::Through, false),
+    ] {
+        let mut doc = colors();
+        doc.frames = 30;
+        let LayerKind::Paint(paint) = &mut doc.layers[1].kind else {
+            panic!()
+        };
+        paint.blend = Blend::Multiply;
+        let (_, changes) =
+            ugu_core::command::wrap_in_group(&doc, LayerId(2), "Group".into()).unwrap();
+        ugu_core::edit::commit(&mut doc, changes).unwrap();
+        let LayerKind::Group(group) = &mut doc.layers[1].kind else {
+            panic!()
+        };
+        group.blend = blend;
+        group.clip_to_below = clipped;
+        for (frame, opacity) in [(0, 1.), (10, 0.99)] {
+            group.keys.set(Key {
+                frame,
+                pose: Pose {
+                    opacity,
+                    ..Pose::REST
+                },
+                ease: Ease::Linear,
+            });
+        }
+        for frame in [0, 1, 2, 5, 10, 20, 27, 29] {
+            let restored = roundtrip(doc.clone(), frame, "group-opacity");
+            assert_eq!(restored.layers.len(), 2);
+            let LayerKind::Group(group) = &restored.layers[1].kind else {
+                panic!()
+            };
+            assert_eq!(group.children[0].blend(), Blend::Multiply);
+            assert_eq!(group.clip_to_below, clipped);
+            assert_eq!(
+                group.blend,
+                if frame == 0 && !clipped {
+                    blend
+                } else {
+                    Blend::Normal
+                }
+            );
+        }
+    }
 }
 
 #[test]

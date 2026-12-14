@@ -582,6 +582,14 @@ impl Blend {
     pub fn is_group_only(self) -> bool {
         self == Self::Through
     }
+
+    /// Resolve pass-through at the frame's opacity, before rounding it to a byte.
+    pub fn effective(self, opacity: f32, clipped: bool) -> Self {
+        match self {
+            Self::Through if clipped || opacity < 1.0 => Self::Normal,
+            mode => mode,
+        }
+    }
 }
 
 /// A line of `color` around the outside of a paint layer's pixels, as wide

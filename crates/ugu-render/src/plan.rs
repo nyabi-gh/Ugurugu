@@ -5,12 +5,13 @@
 //! per layer structure and followed by every render: the editing canvas,
 //! playback and export.
 //!
-//! Groups are always isolated: their children are put together on a fresh
-//! transparent surface, which then goes over what is below with the group's
-//! blend mode and opacity. A clipped layer or group is cut to the alpha of
-//! the nearest unclipped sibling below it (its base) times the base's
-//! opacity. Clipped layers whose base is not shown are left out, and a
-//! hidden clipped layer does not change the base, as in 2.2.13.
+//! Unclipped pass-through groups at full opacity draw on the parent surface.
+//! Other groups draw their children on a fresh transparent surface, which
+//! then goes over what is below with the group's blend mode and opacity.
+//! A clipped layer or group is cut to the alpha of the nearest unclipped
+//! sibling below it (its base) times the base's opacity. Clipped layers
+//! whose base is not shown are left out, and a hidden clipped layer does
+//! not change the base, as in 2.2.13.
 //!
 //! A filter layer changes what is put together below it on its surface; it
 //! is no base, so what is clipped after it is cut to the base below it.
@@ -477,7 +478,10 @@ impl RenderPlan {
                     .collect();
                 // Blend modes and filters in a pass-through group read the
                 // parent surface even when the group has an editable mask.
-                if group.blend == Blend::Through && !composite.clipped && composite.opacity >= 1.0 {
+                if group.blend == Blend::Through {
+                    composite.blend = group.blend.effective(composite.opacity, composite.clipped);
+                }
+                if composite.blend == Blend::Through {
                     let clips_group = above
                         .iter()
                         .find(|sibling| {
@@ -493,9 +497,6 @@ impl RenderPlan {
                         self.add(&shown, document, references, moved);
                     }
                 } else {
-                    if composite.blend == Blend::Through {
-                        composite.blend = Blend::Normal;
-                    }
                     self.steps.push(Step::Begin(layer.id));
                     self.add(&shown, document, references, moved);
                     if let Some(mask) = active_mask {
