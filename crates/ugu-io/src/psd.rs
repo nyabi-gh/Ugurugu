@@ -959,24 +959,31 @@ pub fn import_psd(bytes: &[u8]) -> Result<Document, PsdError> {
         }
         let comp = cur.u16()?;
         let (wu, hu) = (width as usize, height as usize);
-        let ch_count = usize::from(doc_channels).min(4);
-        let mut planes = vec![vec![0u8; wu * hu]; ch_count];
+        let channels = usize::from(doc_channels);
+        let mut rgba = vec![[255u8; 4]; wu * hu];
         match comp {
             0 => {
-                for plane in &mut planes {
-                    plane.copy_from_slice(cur.take(wu * hu)?);
+                for c in 0..channels {
+                    let plane = cur.take(wu * hu)?;
+                    if c < 4 {
+                        for (pixel, value) in rgba.iter_mut().zip(plane) {
+                            pixel[c] = *value;
+                        }
+                    }
                 }
             }
             1 => {
-                let mut lengths = Vec::with_capacity(ch_count * hu);
-                for _ in 0..ch_count * hu {
-                    lengths.push(usize::from(cur.u16()?));
-                }
-                for (c, plane) in planes.iter_mut().enumerate() {
-                    plane.clear();
-                    for y in 0..hu {
-                        let row = cur.take(lengths[c * hu + y])?;
-                        plane.extend_from_slice(&packbits_decode(row, wu)?);
+                // Every channel contributes to the table before the first row,
+                // including extra channels that have no place in RGBA.
+                let mut lengths = Cursor::new(cur.take(2 * channels * hu)?);
+                for c in 0..channels {
+                    for pixels in rgba.chunks_exact_mut(wu) {
+                        let row = cur.take(usize::from(lengths.u16()?))?;
+                        if c < 4 {
+                            for (pixel, value) in pixels.iter_mut().zip(packbits_decode(row, wu)?) {
+                                pixel[c] = value;
+                            }
+                        }
                     }
                 }
             }
@@ -986,14 +993,8 @@ pub fn import_psd(bytes: &[u8]) -> Result<Document, PsdError> {
                 )));
             }
         }
-        let mut rgba = vec![255u8; wu * hu * 4];
-        for i in 0..wu * hu {
-            rgba[i * 4] = planes[0][i];
-            rgba[i * 4 + 1] = planes.get(1).map_or(planes[0][i], |p| p[i]);
-            rgba[i * 4 + 2] = planes.get(2).map_or(planes[0][i], |p| p[i]);
-            rgba[i * 4 + 3] = planes.get(3).map_or(255, |p| p[i]);
-        }
-        let (asset_id, asset) = crate::import::from_rgba([width, height], rgba, [width, height])?;
+        let (asset_id, asset) =
+            crate::import::from_rgba([width, height], rgba.into_flattened(), [width, height])?;
         document.store.assets.insert(asset_id, asset);
         document.layers.push(Layer {
             id: LayerId(1),
@@ -1108,6 +1109,63 @@ mod tests {
         assert!(import_psd(&bytes).is_ok());
         for n in [end, end + 1] {
             assert!(import_psd(&bytes[..n]).is_err(), "length {n}");
+        }
+    }
+
+    fn flattened_psd(width: u32, height: u32, channels: u16, rle: bool) -> Vec<u8> {
+        let mut bytes = b"8BPS\0\x01\0\0\0\0\0\0".to_vec();
+        bytes.extend(channels.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes.extend(width.to_be_bytes());
+        bytes.extend([0, 8, 0, 3]);
+        bytes.extend([0; 12]); // No color data, resources, or layer records.
+        bytes.extend(u16::from(rle).to_be_bytes());
+        if rle {
+            for _ in 0..u32::from(channels) * height {
+                bytes.extend((width as u16 + 1).to_be_bytes());
+            }
+        }
+        for &start in &[180u8, 50, 255, 91, 77][..usize::from(channels)] {
+            for y in 0..height {
+                if rle {
+                    bytes.push((width - 1) as u8);
+                }
+                bytes.extend((0..width).map(|x| start - (y * width + x) as u8));
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn psd_composite_rle_counts_every_channel_before_reading_pixels() {
+        for channels in [3, 4, 5] {
+            for [w, h] in [[1, 1], [3, 1], [3, 2]] {
+                let decode = |rle| {
+                    let doc = import_psd(&flattened_psd(w, h, channels, rle)).unwrap();
+                    let asset = doc.store.assets.values().next().unwrap();
+                    image::load_from_memory(&asset.png).unwrap().into_rgba8()
+                };
+                let raw = decode(false);
+                let rle = decode(true);
+                assert_eq!(raw.as_raw(), rle.as_raw(), "{channels} channels, {w}x{h}");
+                let alpha = if channels == 3 { 255 } else { 91 };
+                assert_eq!(rle.get_pixel(0, 0).0, [180, 50, 255, alpha]);
+            }
+        }
+    }
+
+    #[test]
+    fn psd_composite_rejects_truncated_channels_and_row_tables() {
+        for channels in [3, 4, 5] {
+            for rle in [false, true] {
+                let bytes = flattened_psd(3, 2, channels, rle);
+                for len in 40..bytes.len() {
+                    assert!(
+                        import_psd(&bytes[..len]).is_err(),
+                        "{channels}, {rle}, {len}"
+                    );
+                }
+            }
         }
     }
 
