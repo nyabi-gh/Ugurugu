@@ -39,7 +39,7 @@ enum Failure {
 
 type LoadResult = Result<Option<Loaded>, Failure>;
 
-fn load(chosen: Result<Option<PathBuf>, impl std::fmt::Display>) -> LoadResult {
+fn load(chosen: Result<Option<PathBuf>, impl std::fmt::Display>, max_side: usize) -> LoadResult {
     let Some(path) = chosen.map_err(|error| {
         tracing::warn!(%error,"Sub View file dialog failed");
         Failure::Dialog
@@ -52,19 +52,35 @@ fn load(chosen: Result<Option<PathBuf>, impl std::fmt::Display>) -> LoadResult {
         Failure::Read(path.clone())
     })?;
     let (size, rgba) =
-        ugu_io::import::read_rgba(std::io::BufReader::new(file)).map_err(|error| {
-            tracing::warn!(%error,"Sub View image could not be decoded");
-            match error {
-                ugu_io::import::ImportError::TooLarge => Failure::TooLarge(path),
-                _ => Failure::Decode(path),
-            }
-        })?;
-    Ok(Some(Loaded { size, rgba }))
+        ugu_io::import::read_rgba_with_limit(std::io::BufReader::new(file), max_side).map_err(
+            |error| {
+                tracing::warn!(%error, max_side, "Sub View image could not be decoded");
+                match error {
+                    ugu_io::import::ImportError::TooLarge => Failure::TooLarge(path.clone()),
+                    _ => Failure::Decode(path.clone()),
+                }
+            },
+        )?;
+    Ok(Some(Loaded { path, size, rgba }))
 }
 
 struct Loaded {
+    path: PathBuf,
     size: [u32; 2],
     rgba: Vec<u8>,
+}
+
+impl Loaded {
+    fn texture(&self, ctx: &egui::Context) -> Result<egui::TextureHandle, Failure> {
+        // The device may have changed while decoding or since the last upload.
+        let limit = ctx.input(|input| input.max_texture_side);
+        let size = self.size.map(|edge| edge as usize);
+        if size.iter().any(|&edge| edge > limit) {
+            return Err(Failure::TooLarge(self.path.clone()));
+        }
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &self.rgba);
+        Ok(ctx.load_texture("subview-image", image, egui::TextureOptions::LINEAR))
+    }
 }
 
 impl SubView {
@@ -72,22 +88,25 @@ impl SubView {
         self.texture = None;
     }
 
-    fn accept(&mut self, result: LoadResult) {
+    fn accept(&mut self, result: LoadResult, ctx: &egui::Context) {
         self.failure = None;
         match result {
-            Ok(Some(image)) => {
-                self.image = Some(image);
-                self.texture = None;
-                self.zoom = 1.;
-                self.offset = Vec2::ZERO;
-                self.flipped = false;
-            }
+            Ok(Some(image)) => match image.texture(ctx) {
+                Ok(texture) => {
+                    self.image = Some(image);
+                    self.texture = Some(texture);
+                    self.zoom = 1.;
+                    self.offset = Vec2::ZERO;
+                    self.flipped = false;
+                }
+                Err(failure) => self.failure = Some(failure),
+            },
             Ok(None) => {}
             Err(failure) => self.failure = Some(failure),
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         use std::sync::mpsc::TryRecvError;
         if let Some(rx) = &self.pending {
             let result = match rx.try_recv() {
@@ -96,25 +115,12 @@ impl SubView {
                 Err(TryRecvError::Disconnected) => Err(Failure::Worker),
             };
             self.pending = None;
-            self.accept(result);
+            self.accept(result, ctx);
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
-        self.poll();
-        if self.texture.is_none()
-            && let Some(loaded) = &self.image
-        {
-            let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                [loaded.size[0] as usize, loaded.size[1] as usize],
-                &loaded.rgba,
-            );
-            self.texture = Some(ui.ctx().load_texture(
-                "subview-image",
-                color_image,
-                egui::TextureOptions::LINEAR,
-            ));
-        }
+        self.poll(ui.ctx());
 
         // Toolbar row.
         ui.horizontal(|ui| {
@@ -130,8 +136,12 @@ impl SubView {
                 };
                 self.failure = None;
                 let ctx = ui.ctx().clone();
+                let max_side = ui.input(|input| input.max_texture_side);
                 std::thread::spawn(move || {
-                    let result = load(ugu_platform::dialog::pick(0, &Dialog::Open(filter)));
+                    let result = load(
+                        ugu_platform::dialog::pick(0, &Dialog::Open(filter)),
+                        max_side,
+                    );
                     let _ = tx.send(result);
                     ctx.request_repaint();
                 });
@@ -164,7 +174,16 @@ impl SubView {
         });
         ui.add_space(theme::space::XS);
 
-        if let Some(error) = &self.failure {
+        let mut restore_error = None;
+        if self.texture.is_none()
+            && let Some(loaded) = &self.image
+        {
+            match loaded.texture(ui.ctx()) {
+                Ok(texture) => self.texture = Some(texture),
+                Err(failure) => restore_error = Some(failure),
+            }
+        }
+        if let Some(error) = self.failure.as_ref().or(restore_error.as_ref()) {
             let (message, path) = match error {
                 Failure::Dialog => (tr("dialog-failed"), None),
                 Failure::Read(path) => (tr("subview-read-failed"), Some(path)),
@@ -223,19 +242,18 @@ impl SubView {
             && let Some(pos) = response.interact_pointer_pos()
             && img_rect.contains(pos)
         {
-            let mut u = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 0.9999);
-            if self.flipped {
-                u = 1.0 - u;
-            }
-            let v = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 0.9999);
-            let px = (u * iw) as usize;
-            let py = (v * ih) as usize;
-            let idx = (py * loaded.size[0] as usize + px) * 4;
-            if let Some(ch) = loaded.rgba.get(idx..idx + 4) {
-                canvas
-                    .tools_mut()
-                    .choose_color(Rgba8([ch[0], ch[1], ch[2], 255]));
-            }
+            // Rect::contains includes the right and bottom edges of the last pixel.
+            let pixel =
+                |fraction: f32, count: usize| ((fraction * count as f32) as usize).min(count - 1);
+            let [width, height] = loaded.size.map(|edge| edge as usize);
+            let x = pixel((pos.x - img_rect.left()) / img_rect.width(), width);
+            let y = pixel((pos.y - img_rect.top()) / img_rect.height(), height);
+            let x = if self.flipped { width - 1 - x } else { x };
+            let idx = (y * width + x) * 4;
+            let ch = &loaded.rgba[idx..idx + 4];
+            canvas
+                .tools_mut()
+                .choose_color(Rgba8([ch[0], ch[1], ch[2], 255]));
         }
         response.on_hover_text(tr("subview-pick-tip"));
 
@@ -257,32 +275,184 @@ impl SubView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::{Event, Modifiers, PointerButton, RawInput};
+    use ugu_core::document::Document;
+
+    fn frame(
+        ctx: &egui::Context,
+        view: &mut SubView,
+        canvas: &mut Canvas,
+        max_texture_side: Option<usize>,
+        events: Vec<Event>,
+    ) -> egui::FullOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 440.))),
+            max_texture_side,
+            events,
+            ..RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| view.show(ui, canvas));
+        output.textures_delta.clear();
+        output
+    }
+
+    fn queue_image(view: &mut SubView, width: u32, height: u32, max_side: usize) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "ugurugu-subview-{}-{width}x{height}.png",
+            std::process::id()
+        ));
+        image::RgbaImage::new(width, height).save(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        view.pending = Some(rx);
+        tx.send(load(Ok::<_, String>(Some(path.clone())), max_side))
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn oversized_replacement_keeps_the_drawn_reference_and_explains_the_failure() {
+        for (limit, edge) in [(None, 2048), (Some(8192), 8192)] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut canvas = Canvas::new(Document::new([8, 8]), |_| {});
+            let mut view = SubView::default();
+            queue_image(&mut view, edge, 1, edge as usize);
+            frame(&ctx, &mut view, &mut canvas, limit, vec![]);
+            let id = view.texture.as_ref().unwrap().id();
+            view.flipped = true;
+            view.zoom = 2.;
+            view.offset = vec2(30., 45.);
+            for (w, h, decode_limit) in [(edge + 1, 1, edge as usize), (1, edge + 1, 16384)] {
+                let path = queue_image(&mut view, w, h, decode_limit);
+                let output = frame(&ctx, &mut view, &mut canvas, limit, vec![]);
+                assert_eq!(view.failure, Some(Failure::TooLarge(path)));
+                assert_eq!(view.image.as_ref().unwrap().size, [edge, 1]);
+                assert!(output.shapes.iter().any(|s| s.shape.texture_id() == id));
+                assert!(view.flipped);
+                assert_eq!((view.zoom, view.offset), (2., vec2(30., 45.)));
+                let tree = output.platform_output.accesskit_update.unwrap();
+                assert!(
+                    tree.nodes
+                        .iter()
+                        .any(|(_, n)| n.value() == Some(tr("subview-large")))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn losing_a_device_rechecks_the_limit_before_reupload() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([8, 8]), |_| {});
+        let mut view = SubView::default();
+        queue_image(&mut view, 4096, 1, 8192);
+        frame(&ctx, &mut view, &mut canvas, Some(8192), vec![]);
+        assert!(view.texture.is_some());
+        view.forget_textures();
+        let output = frame(&ctx, &mut view, &mut canvas, Some(2048), vec![]);
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, n)| n.value() == Some(tr("subview-large")))
+        );
+        assert!(view.texture.is_none());
+        assert_eq!(view.image.as_ref().unwrap().size, [4096, 1]);
+        frame(&ctx, &mut view, &mut canvas, Some(8192), vec![]);
+        assert!(view.texture.is_some());
+        assert!(view.failure.is_none());
+    }
+
+    #[test]
+    fn picking_both_edges_in_both_rows_uses_the_displayed_pixel_even_when_flipped() {
+        let ctx = egui::Context::default();
+        let mut canvas = Canvas::new(Document::new([8, 8]), |_| {});
+        for size in [[2, 2], [1, 1]] {
+            let mut view = SubView::default();
+            let rgba = (0..size[0] * size[1])
+                .flat_map(|i| [10 + i as u8, 40, 60, 128])
+                .collect();
+            view.accept(
+                Ok(Some(Loaded {
+                    path: "pixels.png".into(),
+                    size,
+                    rgba,
+                })),
+                &ctx,
+            );
+            for flipped in [false, true] {
+                view.flipped = flipped;
+                let output = frame(&ctx, &mut view, &mut canvas, None, vec![]);
+                let id = view.texture.as_ref().unwrap().id();
+                let rect = output
+                    .shapes
+                    .iter()
+                    .find(|s| s.shape.texture_id() == id)
+                    .unwrap()
+                    .shape
+                    .visual_bounding_rect();
+                for y in 0..size[1] {
+                    for right in [false, true] {
+                        let x = if right { rect.right() } else { rect.left() };
+                        let pos = pos2(
+                            x,
+                            rect.top() + (y as f32 + 0.5) * rect.height() / size[1] as f32,
+                        );
+                        canvas.tools_mut().choose_color(Rgba8([0, 0, 0, 255]));
+                        let press = |pressed| Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        };
+                        for events in [
+                            vec![Event::PointerMoved(pos)],
+                            vec![press(true)],
+                            vec![press(false)],
+                        ] {
+                            frame(&ctx, &mut view, &mut canvas, None, events);
+                        }
+                        let column = if right != flipped { size[0] - 1 } else { 0 };
+                        let expected = 10 + (y * size[0] + column) as u8;
+                        assert_eq!(
+                            canvas.tools().color,
+                            Rgba8([expected, 40, 60, 255]),
+                            "{size:?} flipped={flipped} y={y} right={right}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn image_load_errors_retain_the_previous_reference_and_view() {
-        let open = |path| load(Ok::<_, String>(Some(path)));
+        let ctx = egui::Context::default();
+        let open = |path| load(Ok::<_, String>(Some(path)), 2048);
         let mut view = SubView::default();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        view.accept(open(dir.join("../../resources/icons/Ugurugu.png")));
+        view.accept(open(dir.join("../../resources/icons/Ugurugu.png")), &ctx);
         assert!(view.failure.is_none());
         let size = view.image.as_ref().unwrap().size;
         view.flipped = true;
         view.zoom = 2.;
         view.offset = vec2(30., 45.);
         let missing = dir.join("missing-subview-image.png");
-        view.accept(open(missing.clone()));
+        view.accept(open(missing.clone()), &ctx);
         assert_eq!(view.failure, Some(Failure::Read(missing)));
         let damaged = dir.join("Cargo.toml");
-        view.accept(open(damaged.clone()));
+        view.accept(open(damaged.clone()), &ctx);
         assert_eq!(view.failure, Some(Failure::Decode(damaged)));
-        view.accept(load(Err("file dialog failed")));
+        view.accept(load(Err("file dialog failed"), 2048), &ctx);
         assert_eq!(view.failure, Some(Failure::Dialog));
-        view.accept(load(Ok::<_, String>(None)));
+        view.accept(load(Ok::<_, String>(None), 2048), &ctx);
         assert_eq!(view.failure, None);
         let (tx, rx) = std::sync::mpsc::channel();
         view.pending = Some(rx);
         drop(tx);
-        view.poll();
+        view.poll(&ctx);
         assert!(view.pending.is_none());
         assert_eq!(view.failure, Some(Failure::Worker));
         assert_eq!(view.image.as_ref().unwrap().size, size);

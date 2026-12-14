@@ -32,7 +32,7 @@ pub const ALLOCATION: u64 = 1024 * 1024 * 1024;
 pub enum ImportError {
     /// Not a format 3.0 reads, or not an image.
     Unsupported,
-    /// Larger than `EDGE` each way or than decoding may allocate.
+    /// Larger than the allowed dimensions or than decoding may allocate.
     TooLarge,
     Damaged(String),
 }
@@ -41,7 +41,7 @@ impl std::fmt::Display for ImportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported => write!(f, "the image format is not supported"),
-            Self::TooLarge => write!(f, "the image is larger than {EDGE}x{EDGE}"),
+            Self::TooLarge => write!(f, "the image exceeds the decoding limits"),
             Self::Damaged(reason) => write!(f, "the image could not be decoded: {reason}"),
         }
     }
@@ -57,11 +57,23 @@ pub fn decode_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), ImportError> {
 
 /// Decodes a reference image directly from a reader without buffering its whole file.
 pub fn read_rgba(file: impl BufRead + Seek) -> Result<([u32; 2], Vec<u8>), ImportError> {
+    read_rgba_with_limit(file, EDGE as usize)
+}
+
+/// Decodes a reference image that must fit a texture of `max_side` pixels each way.
+pub fn read_rgba_with_limit(
+    file: impl BufRead + Seek,
+    max_side: usize,
+) -> Result<([u32; 2], Vec<u8>), ImportError> {
     let mut reader = ImageReader::new(file)
         .with_guessed_format()
         .map_err(|error| ImportError::Damaged(error.to_string()))?;
-    reader.limits(bounds());
+    reader.limits(bounds(max_side));
     let mut decoder = reader.into_decoder().map_err(error)?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return Err(ImportError::Damaged("the image is empty".to_owned()));
+    }
     let orientation = decoder.orientation().map_err(error)?;
     let mut image = DynamicImage::from_decoder(decoder).map_err(error)?;
     image.apply_orientation(orientation);
@@ -75,7 +87,7 @@ pub fn decode(file: impl BufRead + Seek, fit: [u32; 2]) -> Result<(AssetId, Asse
     let mut reader = ImageReader::new(file)
         .with_guessed_format()
         .map_err(|error| ImportError::Damaged(error.to_string()))?;
-    reader.limits(bounds());
+    reader.limits(bounds(EDGE as usize));
     let mut decoder = reader.into_decoder().map_err(error)?;
     let orientation = decoder.orientation().map_err(error)?;
     let image = DynamicImage::from_decoder(decoder).map_err(error)?;
@@ -160,10 +172,11 @@ fn alpha_in_bi_rgb(dib: &mut [u8]) {
     }
 }
 
-fn bounds() -> Limits {
+fn bounds(max_side: usize) -> Limits {
+    let edge = max_side.min(EDGE as usize) as u32;
     let mut bounds = Limits::default();
-    bounds.max_image_width = Some(EDGE);
-    bounds.max_image_height = Some(EDGE);
+    bounds.max_image_width = Some(edge);
+    bounds.max_image_height = Some(edge);
     bounds.max_alloc = Some(ALLOCATION);
     bounds
 }
@@ -607,6 +620,41 @@ mod tests {
             let rgba = DynamicImage::ImageRgb8(opaque).into_rgba8();
             let (_, same) = to_asset(rgba.into(), orientation, [10, 10]).unwrap();
             assert_eq!(rgb.png, same.png, "{orientation:?}");
+        }
+    }
+
+    #[test]
+    fn reference_rejects_an_empty_gif_screen_even_with_a_nonempty_frame() {
+        let mut gif = Vec::new();
+        codecs::gif::GifEncoder::new(&mut gif)
+            .encode(
+                picture([1, 1]).as_raw(),
+                1,
+                1,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        assert_eq!(decode_rgba(&gif).unwrap().0, [1, 1]);
+        for edge in [6, 8] {
+            let mut empty = gif.clone();
+            empty[edge..edge + 2].fill(0);
+            let decoded = decode_rgba(&empty);
+            assert!(
+                matches!(decoded, Err(ImportError::Damaged(_))),
+                "edge {edge}: {decoded:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reference_texture_limit_is_checked_before_reading_pixels() {
+        for (width, height) in [(8193, 1), (1, 8193)] {
+            let header = bmp_header(width, height);
+            assert_eq!(
+                read_rgba_with_limit(Cursor::new(&header), 8192).unwrap_err(),
+                ImportError::TooLarge
+            );
+            assert!(matches!(decode_rgba(&header), Err(ImportError::Damaged(_))));
         }
     }
 

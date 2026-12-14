@@ -364,7 +364,7 @@ impl RenderThread {
         window: Arc<Window>,
         links: Links,
         egui_ctx: egui::Context,
-        EguiState(egui_state): EguiState,
+        EguiState(mut egui_state): EguiState,
         open_at_start: Option<std::path::PathBuf>,
         early: Option<EarlyGpu>,
         settings: Store,
@@ -381,6 +381,8 @@ impl RenderThread {
         let first = surface_source()?;
         let size = [size.width, size.height];
         let display = Display::open_any(first, early, &surface_source, adapter_choice, size)?;
+        egui_state
+            .set_max_texture_side(display.gpu.device.limits().max_texture_dimension_2d as usize);
         let mut render = Self {
             window,
             hwnd,
@@ -471,6 +473,9 @@ impl RenderThread {
             self.adapter_choice,
             [size.width, size.height],
         )?;
+        self.egui_state.set_max_texture_side(
+            self.display.gpu.device.limits().max_texture_dimension_2d as usize,
+        );
         self.canvas.upload_all();
         self.panels.forget_textures();
         // egui sends only changes to its font atlas, so the new device gets
