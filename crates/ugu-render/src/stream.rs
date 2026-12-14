@@ -46,7 +46,7 @@ enum Node {
 
 impl Node {
     fn through(&self) -> bool {
-        matches!(self,Self::Group(composite,Some(_),_) if composite.blend==ugu_core::ops::Blend::Through)
+        matches!(self,Self::Group(composite,_,_) if composite.blend==ugu_core::ops::Blend::Through)
     }
 
     fn composite(&self) -> Composite {
@@ -89,7 +89,7 @@ fn tree(steps: &[Step]) -> Vec<Node> {
                         blend: ugu_core::ops::Blend::Through,
                         ..Composite::PLAIN
                     },
-                    Some((*id, *inverted)),
+                    inverted.map(|value| (*id, value)),
                     children,
                 ));
             }
@@ -269,7 +269,7 @@ impl DocumentRenderer {
         program: &mut Program,
     ) -> Option<()> {
         match node {
-            Node::Group(_, Some((id, inverted)), children) if node.through() => {
+            Node::Group(_, mask, children) if node.through() => {
                 program.puts.push(Put::BeginThrough);
                 for (index, child) in children.iter().enumerate() {
                     let nested = path
@@ -278,13 +278,17 @@ impl DocumentRenderer {
                         .map(|(_, path)| path);
                     self.lay(run, child, nested, program)?;
                 }
-                if path == Some(&[]) {
-                    program.edited = Some(program.sources.len());
+                if let Some((id, _)) = mask {
+                    if path == Some(&[]) {
+                        program.edited = Some(program.sources.len());
+                    }
+                    program
+                        .sources
+                        .push(Kept::Tiles(self.mask_own(run, *id)?).into());
                 }
-                program.puts.push(Put::EndThrough(*inverted));
                 program
-                    .sources
-                    .push(Kept::Tiles(self.mask_own(run, *id)?).into());
+                    .puts
+                    .push(Put::EndThrough(mask.map(|(_, inverted)| inverted)));
                 return Some(());
             }
             Node::Group(composite, mask, children) if path.is_some() => {
@@ -410,10 +414,10 @@ impl DocumentRenderer {
             for node in nodes {
                 match node {
                     Node::Paint(_, composite) => puts.push(Put::Over(*composite)),
-                    Node::Group(_, Some((_, inverted)), children) if node.through() => {
+                    Node::Group(_, mask, children) if node.through() => {
                         puts.push(Put::BeginThrough);
                         program(children, puts);
-                        puts.push(Put::EndThrough(*inverted));
+                        puts.push(Put::EndThrough(mask.map(|(_, inverted)| inverted)));
                     }
                     Node::Group(composite, mask, children) => {
                         puts.push(Put::Begin);
@@ -442,11 +446,14 @@ impl DocumentRenderer {
                     let surface = self.layer_alone(run, *id)?;
                     stream.step(Put::Over(*composite), Some(Kept::Tiles(surface)));
                 }
-                Node::Group(_, Some((id, inverted)), children) if node.through() => {
+                Node::Group(_, mask, children) if node.through() => {
                     stream.step(Put::BeginThrough, None);
                     self.feed(run, children, stream)?;
-                    let surface = self.mask_own(run, *id)?;
-                    stream.step(Put::EndThrough(*inverted), Some(Kept::Tiles(surface)));
+                    let source = match mask {
+                        Some((id, _)) => Some(Kept::Tiles(self.mask_own(run, *id)?)),
+                        None => None,
+                    };
+                    stream.step(Put::EndThrough(mask.map(|(_, inverted)| inverted)), source);
                 }
                 Node::Group(composite, mask, children) => {
                     stream.step(Put::Begin, None);

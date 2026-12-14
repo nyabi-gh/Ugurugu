@@ -9,6 +9,38 @@
 use ugu_core::store::Mask;
 use vello_cpu::kurbo::BezPath;
 
+/// Vello advances its bilinear sampler from the first pixel of a span.
+/// Anchor that span to the painted source even when distant transparent
+/// pixels extend the selection. Keep one tap of padding at each edge.
+pub(crate) fn trim_samples(image: &mut vello_cpu::Pixmap) -> vello_cpu::kurbo::Affine {
+    let (width, height) = (usize::from(image.width()), usize::from(image.height()));
+    let [mut left, mut top, mut right, mut bottom] = [width, height, 0, 0];
+    for (y, row) in image.data().chunks_exact(width).enumerate() {
+        if let Some(x) = row.iter().position(|p| p.a != 0) {
+            let last = row.iter().rposition(|p| p.a != 0).unwrap_or(x);
+            left = left.min(x.saturating_sub(1));
+            top = top.min(y.saturating_sub(1));
+            right = right.max((last + 2).min(width));
+            bottom = (y + 2).min(height);
+        }
+    }
+    if bottom == 0 {
+        image.resize(1, 1);
+        return vello_cpu::kurbo::Affine::IDENTITY;
+    }
+    let stride = right - left;
+    if left != 0 || top != 0 || stride != width {
+        for y in top..bottom {
+            let start = y * width + left;
+            image
+                .data_mut()
+                .copy_within(start..start + stride, (y - top) * stride);
+        }
+    }
+    image.resize(stride as u16, (bottom - top) as u16);
+    vello_cpu::kurbo::Affine::translate((left as f64, top as f64))
+}
+
 /// The destination clip provides the coverage of the moved selection.
 /// Repeat its outermost samples for the filter footprint, so the same
 /// edge neither takes on the colour outside nor gets faded twice.
@@ -56,9 +88,8 @@ impl Runs {
         )
     }
 
-    /// Translating the sampler to a tighter box can round interior samples
-    /// differently. Keep the image origin but only copy selected runs and
-    /// the one-pixel border needed for interpolation.
+    /// Copy selected runs and the one-pixel border used for interpolation
+    /// in source coordinates, before trimming to the samples with ink.
     pub(crate) fn isolated_with(
         &self,
         [w, h]: [u16; 2],

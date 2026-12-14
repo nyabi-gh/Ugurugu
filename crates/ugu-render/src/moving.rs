@@ -33,7 +33,7 @@ pub struct Moving {
     /// Left, top, right, bottom of the selected pixels.
     bounds: [f64; 4],
     /// Isolated samples of the original layer, reused for the whole drag.
-    source: Option<Arc<Pixmap>>,
+    source: Option<(Arc<Pixmap>, Affine)>,
     /// The moved pixels, premultiplied, and how much of each the moved
     /// selection covers, in its alpha.
     moved: Pixmap,
@@ -87,20 +87,19 @@ impl Moving {
         if self.source.is_none() && clamp(self.bounds, size).is_none() {
             return false;
         }
-        let source = self.source.get_or_insert_with(|| {
-            Arc::new(self.runs.isolated_with(
-                size.map(|edge| edge as u16),
-                [0, 0],
-                1,
-                |x, y, dst| {
-                    dst.fill([0; 4]);
-                    let right = (x + dst.len()) as u32;
-                    for (left, pixels) in self.original.row(y as u32, x as u32, right) {
-                        let from = left as usize - x;
-                        dst[from..from + pixels.len()].copy_from_slice(pixels);
-                    }
-                },
-            ))
+        let (source, offset) = self.source.get_or_insert_with(|| {
+            let mut samples =
+                self.runs
+                    .isolated_with(size.map(|edge| edge as u16), [0, 0], 1, |x, y, dst| {
+                        dst.fill([0; 4]);
+                        let right = (x + dst.len()) as u32;
+                        for (left, pixels) in self.original.row(y as u32, x as u32, right) {
+                            let from = left as usize - x;
+                            dst[from..from + pixels.len()].copy_from_slice(pixels);
+                        }
+                    });
+            let offset = crate::mask::trim_samples(&mut samples);
+            (Arc::new(samples), offset)
         });
         let [width, height] = [rect[2] - rect[0], rect[3] - rect[1]].map(|edge| edge as u16);
         let moved = Affine::translate((-f64::from(rect[0]), -f64::from(rect[1]))) * transform;
@@ -120,7 +119,7 @@ impl Moving {
         self.moved.resize(width, height);
         self.cover.resize(width, height);
         self.context.reset_and_resize(width, height);
-        self.context.set_transform(moved);
+        self.context.set_transform(moved * *offset);
         self.context.set_paint(image);
         self.context.fill_rect(&image_rect);
         self.context.flush();
@@ -200,7 +199,14 @@ impl Split {
             .collect();
         let view = aligned(rect, shrink, size)?;
         let rect = composite::expanded(&puts, view, size, shrink);
-        let selected = aligned(clamp(moving.bounds, size)?, shrink, size)?;
+        // Include the repeated edge samples and a transparent tap beyond
+        // them, matching the full-size transform before trimming.
+        let [l, t, r, b] = moving.bounds;
+        let selected = aligned(
+            clamp([l - 1.0, t - 1.0, r + 1.0, b + 1.0], size)?,
+            shrink,
+            size,
+        )?;
         let count = usize::from(threads.max(1));
         let [left, right] = [rect[0], rect[2]];
         let mut moved_by_source = vec![None; self.sources.len()];
@@ -216,9 +222,13 @@ impl Split {
                 Put::Backdrop
                 | Put::Base(_)
                 | Put::Mask(_)
-                | Put::EndThrough(_)
+                | Put::EndThrough(Some(_))
                 | Put::MaskedFilter(..) => source_index += 1,
-                Put::Begin | Put::BeginThrough | Put::End(_) | Put::Filter(..) => {}
+                Put::Begin
+                | Put::BeginThrough
+                | Put::EndThrough(None)
+                | Put::End(_)
+                | Put::Filter(..) => {}
             }
         }
         if moved_by_source[edited].is_some() {
@@ -275,7 +285,7 @@ impl Split {
             }
         });
         let mask = &moving.mask;
-        let source = reduce(selected, shrink, count, |y, line| {
+        let mut source = reduce(selected, shrink, count, |y, line| {
             tiles_row(original, y, selected[0], line);
             for (offset, px) in line.iter_mut().enumerate() {
                 let x = selected[0] as i32 + offset as i32;
@@ -289,6 +299,9 @@ impl Split {
                 }
             }
         });
+        let from_source = Affine::translate((f64::from(selected[0]), f64::from(selected[1])))
+            * Affine::scale(f64::from(shrink))
+            * crate::mask::trim_samples(&mut source);
         let out = Pixmap::new(kept.width(), kept.height());
         Some(Glance {
             view,
@@ -301,7 +314,7 @@ impl Split {
             kept,
             cleared,
             source: Arc::new(source),
-            source_at: [selected[0], selected[1]],
+            from_source,
             area: moving.area.clone(),
             bounds: moving.bounds,
             shown: None,
@@ -490,7 +503,7 @@ pub struct Glance {
     /// The edited layer around the selection, and where it starts on the
     /// canvas.
     source: Arc<Pixmap>,
-    source_at: [u32; 2],
+    from_source: Affine,
     area: BezPath,
     bounds: [f64; 4],
     /// Where the moved part was last drawn, and whether the selected part
@@ -634,10 +647,7 @@ impl Glance {
             return false;
         }
         let shift = Affine::translate((-f64::from(rect[0]), -f64::from(rect[1])));
-        let placed = shift
-            * transform
-            * Affine::translate((f64::from(self.source_at[0]), f64::from(self.source_at[1])))
-            * Affine::scale(f64::from(self.shrink));
+        let placed = shift * transform * self.from_source;
         let image = Image {
             image: ImageSource::Pixmap(self.source.clone()),
             sampler: ImageSampler {

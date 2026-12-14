@@ -389,6 +389,139 @@ mod tests {
         assert_eq!(canvas.session().document().layers.len(), 2);
     }
 
+    fn through_base(masked: bool) -> Document {
+        use ugu_core::ops::Blend;
+        let mut doc = Document::new([8, 8]);
+        doc.background = Rgba8([0; 4]);
+        let mut s = Session::new(doc, true);
+        for (index, color) in [[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]]
+            .into_iter()
+            .enumerate()
+        {
+            if index != 0 {
+                s.add_layer().unwrap();
+            }
+            if index == 1 {
+                s.begin_selection(
+                    ugu_session::ShapeKind::Rectangle,
+                    [0., 0.],
+                    Combine::Replace,
+                );
+                s.end_selection(&Tools::default(), [4., 8.]).unwrap();
+            } else {
+                s.select_all().unwrap();
+            }
+            s.fill_selection(&Tools {
+                color: Rgba8(color),
+                ..Tools::default()
+            })
+            .unwrap();
+            s.deselect().unwrap();
+            if index == 1 {
+                s.select_layer_range(LayerId(1), &[LayerId(1), LayerId(2)])
+                    .unwrap();
+                s.add_group().unwrap();
+                if masked {
+                    s.select_all().unwrap();
+                    s.create_layer_mask(true, true).unwrap();
+                    s.deselect().unwrap();
+                }
+            }
+        }
+        let mut d = s.document().clone();
+        let LayerKind::Group(g) = &mut d.layers[0].kind else {
+            unreachable!()
+        };
+        g.blend = Blend::Through;
+        let LayerKind::Paint(top) = &mut d.layers[1].kind else {
+            unreachable!()
+        };
+        top.clip_to_below = true;
+        d.validate().unwrap();
+        d
+    }
+
+    #[test]
+    fn clipping_to_a_through_group_survives_picking_and_merging_its_children() {
+        use ugu_render::document::DocumentRenderer;
+        for masked in [true, false] {
+            let doc = through_base(masked);
+            for budget in [0, usize::MAX] {
+                let mut canvas = Canvas::new(doc.clone(), |_| {});
+                let mut renderer = DocumentRenderer::new(8);
+                renderer.set_surface_budget(budget);
+                canvas.edit(|s| s.select_layer(LayerId(1))).unwrap();
+                let mut view = Pixmap::new(8, 8);
+                let split = renderer
+                    .split(&doc, LayerId(1), 0, None, &mut view)
+                    .unwrap();
+                canvas.tab.split = Some((canvas.key(), split));
+                assert_eq!(
+                    canvas.layer_at_document_point([6.5, 3.5], true),
+                    Some(LayerId(4))
+                );
+                assert!(
+                    view.data_as_u8_slice()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|&p| p == [0, 255, 0, 255]),
+                    "masked={masked} budget={budget}"
+                );
+                for down in [false, true] {
+                    if down {
+                        canvas.edit(|s| s.select_layer(LayerId(2))).unwrap();
+                        canvas.edit(Session::merge_down).unwrap();
+                    } else {
+                        select(&mut canvas, 1, 2);
+                        canvas.merge_selected();
+                    }
+                    let mut merged = Pixmap::new(8, 8);
+                    renderer.render(canvas.session().document(), 0, Purpose::Export, &mut merged);
+                    assert_eq!(view.data_as_u8_slice(), merged.data_as_u8_slice());
+                    assert!(canvas.edit(Session::undo).unwrap());
+                    assert_eq!(canvas.session().document(), &doc);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clipping_to_a_through_group_without_visible_children_hides_the_clipped_layer() {
+        use ugu_render::document::DocumentRenderer;
+        for masked in [true, false] {
+            for reference in [true, false] {
+                let mut doc = through_base(masked);
+                let LayerKind::Group(group) = &mut doc.layers[0].kind else {
+                    unreachable!()
+                };
+                for child in &mut group.children {
+                    child.reference = reference;
+                    child.visible = reference;
+                }
+                if masked {
+                    doc.layers[0].mask = Some(ugu_core::document::LayerMask::hide_all(doc.canvas));
+                }
+                for budget in [0, usize::MAX] {
+                    let mut renderer = DocumentRenderer::new(8);
+                    renderer.set_surface_budget(budget);
+                    let mut view = Pixmap::new(8, 8);
+                    renderer.render(&doc, 0, Purpose::Export, &mut view);
+                    assert!(
+                        view.data_as_u8_slice().iter().all(|v| *v == 0),
+                        "masked={masked} reference={reference} budget={budget}"
+                    );
+                    if masked || !reference {
+                        renderer
+                            .split(&doc, LayerId(4), 0, None, &mut view)
+                            .unwrap();
+                        assert!(view.data_as_u8_slice().iter().all(|v| *v == 0));
+                    }
+                }
+            }
+        }
+    }
+
     fn still_pixel(doc: &Document) -> [u8; 4] {
         let plan = RenderPlan::new(doc, Purpose::Export, 0).without_wobble();
         let image = ugu_render::document::DocumentRenderer::new(1)

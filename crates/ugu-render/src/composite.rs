@@ -93,6 +93,15 @@ fn w3c_set_sat(c: [f64; 3], s: f64) -> [f64; 3] {
     out
 }
 
+fn over_alpha(mode: Blend, source: u8, backdrop: u8) -> u8 {
+    if matches!(mode, Blend::Normal | Blend::Through) {
+        source + mul(255 - source, backdrop)
+    } else {
+        let (sa, ba) = (u32::from(source), u32::from(backdrop));
+        div255(255 * sa + 255 * ba - sa * ba)
+    }
+}
+
 /// Premultiplied `source` over `target` with `mode`.
 pub fn blend(mode: Blend, target: &mut Pixel, source: Pixel) {
     if source[3] == 0 {
@@ -103,7 +112,7 @@ pub fn blend(mode: Blend, target: &mut Pixel, source: Pixel) {
         return;
     }
     let (sa, ba) = (u32::from(source[3]), u32::from(target[3]));
-    let alpha = div255(255 * sa + 255 * ba - sa * ba);
+    let alpha = over_alpha(mode, source[3], target[3]);
     if ba == 0 {
         // Backdrop is fully transparent: every W3C mode yields source itself.
         *target = source;
@@ -245,9 +254,9 @@ pub enum Put {
     /// Starts a group's transparent surface.
     Begin,
     /// Save the backdrop, draw through it, then mix in the result under
-    /// the group mask. EndThrough takes one source.
+    /// the optional group mask. Only a present mask takes a source.
     BeginThrough,
-    EndThrough(bool),
+    EndThrough(Option<bool>),
     /// Puts the group begun last over the surface below it.
     End(Composite),
     /// Puts the next source over the current surface.
@@ -326,13 +335,20 @@ fn mix_masked(before: &[Pixel], after: &mut [Pixel], mask: &[Pixel], inverted: b
 fn pass_row(
     before: &[Pixel],
     after: &mut [Pixel],
-    base: Option<&mut [Pixel]>,
-    mask: &[Pixel],
-    inverted: bool,
+    mut coverage: Option<&mut [Pixel]>,
+    outer: Option<&mut [Pixel]>,
+    mask: Option<(&[Pixel], bool)>,
 ) {
-    mix_masked(before, after, mask, inverted);
-    if let Some(base) = base {
-        mask_row(base, mask, inverted);
+    if let Some((mask, inverted)) = mask {
+        mix_masked(before, after, mask, inverted);
+        if let Some(pixels) = coverage.as_deref_mut() {
+            mask_row(pixels, mask, inverted);
+        }
+    }
+    if let (Some(outer), Some(pixels)) = (outer, coverage) {
+        for (dst, src) in outer.iter_mut().zip(pixels) {
+            src_over(dst, src);
+        }
     }
 }
 
@@ -404,11 +420,24 @@ impl<'a> Source<'a> {
 }
 
 /// One surface being put together: the document, or a group.
-struct Level {
-    row: Vec<Pixel>,
+struct Level<T = Vec<Pixel>, B = (Vec<Pixel>, u8)> {
+    row: T,
+    /// Alpha painted by this pass-through group, independent of its backdrop.
+    /// Only needed when this group or an enclosing one is a clipping base.
+    coverage: Option<T>,
     /// The latest unclipped surface and its opacity, while a clipped
     /// sibling still follows.
-    base: Option<(Vec<Pixel>, u8)>,
+    base: Option<B>,
+}
+
+impl<T, B> Level<T, B> {
+    fn new(row: T) -> Self {
+        Self {
+            row,
+            coverage: None,
+            base: None,
+        }
+    }
 }
 
 /// For each step, whether a clipped sibling follows it before the next
@@ -419,14 +448,14 @@ fn bases_needed(puts: &[Put]) -> Vec<bool> {
     for (index, put) in puts.iter().enumerate() {
         let composite = match put {
             Put::Begin | Put::BeginThrough => {
+                if matches!(put, Put::BeginThrough) {
+                    *last_unclipped.last_mut().expect("the document level") = Some(index);
+                }
                 last_unclipped.push(None);
                 continue;
             }
             Put::EndThrough(_) => {
-                // The same child is the clipping base as for an unmasked
-                // pass-through group, now also cut to the group's mask.
-                let child = last_unclipped.pop().expect("a group was begun");
-                *last_unclipped.last_mut().expect("the document level") = child;
+                last_unclipped.pop().expect("a group was begun");
                 continue;
             }
             Put::End(composite) => {
@@ -672,8 +701,7 @@ fn run_spatial(
     let wh = wb - wt;
     let needed = bases_needed(puts);
     let bg = background.unwrap_or([0; 4]);
-    type SpatialLevel = (Vec<Pixel>, Option<(Vec<Pixel>, u8)>);
-    let mut levels: Vec<SpatialLevel> = vec![(vec![bg; ww * wh], None)];
+    let mut levels = vec![Level::new(vec![bg; ww * wh])];
     let mut next = 0usize;
 
     for (index, put) in puts.iter().enumerate() {
@@ -692,33 +720,47 @@ fn run_spatial(
         };
         match put {
             Put::Begin => {
-                levels.push((vec![[0; 4]; ww * wh], None));
+                levels.push(Level::new(vec![[0; 4]; ww * wh]));
             }
             Put::BeginThrough => {
-                let before = levels.last().expect("the document level").0.clone();
-                levels.push((before, None));
+                let parent = levels.last().expect("the document level");
+                let mut child = Level::new(parent.row.clone());
+                if keep || parent.coverage.is_some() {
+                    child.coverage = Some(vec![[0; 4]; ww * wh]);
+                }
+                levels.push(child);
             }
             Put::EndThrough(inverted) => {
-                let (mut after, mut base) = levels.pop().expect("a group was begun");
+                let mut child = levels.pop().expect("a group was begun");
                 let parent = levels.last_mut().expect("the document level");
                 for ly in 0..wh {
                     let span = ly * ww..(ly + 1) * ww;
-                    let mask = read_mask(sources[next], wt + ly);
+                    let mask = inverted.map(|_| read_mask(sources[next], wt + ly));
                     pass_row(
-                        &parent.0[span.clone()],
-                        &mut after[span.clone()],
-                        base.as_mut().map(|(b, _)| &mut b[span]),
-                        &mask,
-                        *inverted,
+                        &parent.row[span.clone()],
+                        &mut child.row[span.clone()],
+                        child
+                            .coverage
+                            .as_mut()
+                            .map(|pixels| &mut pixels[span.clone()]),
+                        parent.coverage.as_mut().map(|pixels| &mut pixels[span]),
+                        mask.as_deref().zip(*inverted),
                     );
                 }
-                *parent = (after, base);
-                next += 1;
+                parent.row = child.row;
+                parent.base = child.coverage.map(|pixels| (pixels, 255));
+                next += usize::from(inverted.is_some());
             }
             Put::End(composite) => {
-                let (group, _) = levels.pop().expect("a group was begun");
-                let (dst, base) = levels.last_mut().expect("the document level");
-                composite_block(dst, base, &group, ww, wh, *composite, keep);
+                let group = levels.pop().expect("a group was begun");
+                let parent = levels.last_mut().expect("the document level");
+                over(
+                    parent,
+                    std::iter::once((0, group.row.as_slice())),
+                    *composite,
+                    keep,
+                    ww * wh,
+                );
             }
             Put::Over(composite) => {
                 let source = sources[next];
@@ -741,13 +783,19 @@ fn run_spatial(
                         }
                     }
                 }
-                let (dst, base) = levels.last_mut().expect("the document level");
-                composite_block(dst, base, &buf, ww, wh, *composite, keep);
+                let parent = levels.last_mut().expect("the document level");
+                over(
+                    parent,
+                    std::iter::once((0, buf.as_slice())),
+                    *composite,
+                    keep,
+                    ww * wh,
+                );
                 next += 1;
             }
             Put::Backdrop => {
                 let source = sources[next];
-                let (dst, _) = levels.last_mut().expect("the document level");
+                let dst = &mut levels.last_mut().expect("the document level").row;
                 dst.fill([0; 4]);
                 for ly in 0..wh {
                     let row_out = &mut dst[ly * ww..(ly + 1) * ww];
@@ -762,13 +810,13 @@ fn run_spatial(
                     let row_out = &mut buf[ly * ww..(ly + 1) * ww];
                     source.parts_into(wt + ly, wl, row_out);
                 }
-                levels.last_mut().expect("the document level").1 =
+                levels.last_mut().expect("the document level").base =
                     Some((buf, opacity_level(*opacity)));
                 next += 1;
             }
             Put::Mask(inverted) => {
                 let source = sources[next];
-                let (dst, _) = levels.last_mut().expect("the document level");
+                let dst = &mut levels.last_mut().expect("the document level").row;
                 for ly in 0..wh {
                     let mask = read_mask(source, wt + ly);
                     mask_row(&mut dst[ly * ww..(ly + 1) * ww], &mask, *inverted);
@@ -776,7 +824,7 @@ fn run_spatial(
                 next += 1;
             }
             Put::Filter(kernel, composite) => {
-                let (dst, base) = levels.last_mut().expect("the document level");
+                let Level { row: dst, base, .. } = levels.last_mut().expect("the document level");
                 let base_ref = base.as_ref().filter(|_| composite.clipped);
                 if let Some(weights) = kernel.blur_weights() {
                     blur_block(dst, base_ref, ww, wh, weights, *composite, threads);
@@ -793,7 +841,7 @@ fn run_spatial(
             }
             Put::MaskedFilter(kernel, composite, inverted) => {
                 let mask_src = sources[next];
-                let (dst, base) = levels.last_mut().expect("the document level");
+                let Level { row: dst, base, .. } = levels.last_mut().expect("the document level");
                 let before = dst.clone();
                 let base_ref = base.as_ref().filter(|_| composite.clipped);
                 if let Some(weights) = kernel.blur_weights() {
@@ -822,7 +870,7 @@ fn run_spatial(
         }
     }
 
-    let final_buf = &levels[0].0;
+    let final_buf = &levels[0].row;
     let out_w = canvas[0];
     let out_pixels = out.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
     for y in top..bottom {
@@ -834,46 +882,6 @@ fn run_spatial(
     true
 }
 
-fn composite_block(
-    dst: &mut [Pixel],
-    base: &mut Option<(Vec<Pixel>, u8)>,
-    src: &[Pixel],
-    width: usize,
-    height: usize,
-    composite: Composite,
-    keep: bool,
-) {
-    let opacity = opacity_level(composite.opacity);
-    let active_base = if composite.clipped { base.take() } else { None };
-    for y in 0..height {
-        let row_start = y * width;
-        let row_end = row_start + width;
-        for (idx, (target, &pixel)) in dst[row_start..row_end]
-            .iter_mut()
-            .zip(&src[row_start..row_end])
-            .enumerate()
-        {
-            if pixel[3] == 0 {
-                continue;
-            }
-            let mut pixel = pixel;
-            if let Some((b, bo)) = &active_base {
-                let cover = mul(b[row_start + idx][3], *bo);
-                pixel = pixel.map(|v| mul(v, cover));
-            }
-            blend(composite.blend, target, pixel.map(|v| mul(v, opacity)));
-        }
-    }
-    *base = if composite.clipped {
-        active_base
-    } else if keep {
-        Some((src.to_vec(), opacity))
-    } else {
-        None
-    };
-}
-
-/// Deterministic separable integer Gaussian blur on premultiplied RGBA8.
 fn blur_block(
     dst: &mut [Pixel],
     base: Option<&(Vec<Pixel>, u8)>,
@@ -1048,19 +1056,26 @@ impl Row<'_, '_> {
         let span = right - left;
         let start = |depth: usize, levels: &mut Vec<Level>, fill: Pixel| {
             if levels.len() == depth {
-                levels.push(Level {
-                    row: Vec::new(),
-                    base: None,
-                });
+                levels.push(Level::new(Vec::new()));
             }
             let level = &mut levels[depth];
             level.row.clear();
             level.row.resize(span, fill);
             level.base = None;
+            level.coverage = None;
         };
         start(0, levels, self.background.unwrap_or([0; 4]));
         let mut depth = 0;
         let mut next = 0;
+        let read_mask = |at: usize| {
+            let mut mask = self.sources[at].row(self.y, left, right);
+            if let Some(overlay) = overlay.filter(|overlay| overlay.source == at) {
+                for (offset, pixel) in mask.iter_mut().enumerate() {
+                    (overlay.apply)(left + offset, self.y, pixel);
+                }
+            }
+            mask
+        };
         for (index, put) in self.puts.iter().enumerate() {
             match put {
                 Put::Begin | Put::BeginThrough => {
@@ -1068,7 +1083,11 @@ impl Row<'_, '_> {
                     start(depth, levels, [0; 4]);
                     if matches!(put, Put::BeginThrough) {
                         let (lower, upper) = levels.split_at_mut(depth);
-                        upper[0].row.copy_from_slice(&lower[depth - 1].row);
+                        let parent = &lower[depth - 1];
+                        upper[0].row.copy_from_slice(&parent.row);
+                        if self.needed[index] || parent.coverage.is_some() {
+                            upper[0].coverage = Some(vec![[0; 4]; span]);
+                        }
                     }
                 }
                 Put::End(composite) => {
@@ -1134,29 +1153,26 @@ impl Row<'_, '_> {
                     levels[depth].base = Some((row, opacity_level(*opacity)));
                     next += 1;
                 }
-                Put::Mask(inverted) | Put::EndThrough(inverted) => {
-                    let mut mask = self.sources[next].row(self.y, left, right);
-                    if let Some(overlay) = overlay.filter(|overlay| overlay.source == next) {
-                        for (offset, pixel) in mask.iter_mut().enumerate() {
-                            (overlay.apply)(left + offset, self.y, pixel);
-                        }
-                    }
-                    if matches!(put, Put::EndThrough(_)) {
-                        let (lower, upper) = levels.split_at_mut(depth);
-                        let level = &mut upper[0];
-                        pass_row(
-                            &lower[depth - 1].row,
-                            &mut level.row,
-                            level.base.as_mut().map(|(b, _)| b.as_mut_slice()),
-                            &mask,
-                            *inverted,
-                        );
-                        std::mem::swap(&mut lower[depth - 1], level);
-                        depth -= 1;
-                    } else {
-                        mask_row(&mut levels[depth].row, &mask, *inverted);
-                    }
+                Put::Mask(inverted) => {
+                    mask_row(&mut levels[depth].row, &read_mask(next), *inverted);
                     next += 1;
+                }
+                Put::EndThrough(inverted) => {
+                    let (lower, upper) = levels.split_at_mut(depth);
+                    let parent = &mut lower[depth - 1];
+                    let child = &mut upper[0];
+                    let mask = inverted.map(|_| read_mask(next));
+                    pass_row(
+                        &parent.row,
+                        &mut child.row,
+                        child.coverage.as_deref_mut(),
+                        parent.coverage.as_deref_mut(),
+                        mask.as_deref().zip(*inverted),
+                    );
+                    std::mem::swap(&mut parent.row, &mut child.row);
+                    parent.base = child.coverage.take().map(|pixels| (pixels, 255));
+                    depth -= 1;
+                    next += usize::from(inverted.is_some());
                 }
                 Put::Filter(kernel, composite) => {
                     let level = &mut levels[depth];
@@ -1165,12 +1181,7 @@ impl Row<'_, '_> {
                     filter(&mut level.row, base, kernel, *composite, x, y);
                 }
                 Put::MaskedFilter(kernel, composite, inverted) => {
-                    let mut mask = self.sources[next].row(self.y, left, right);
-                    if let Some(overlay) = overlay.filter(|overlay| overlay.source == next) {
-                        for (offset, pixel) in mask.iter_mut().enumerate() {
-                            (overlay.apply)(left + offset, self.y, pixel);
-                        }
-                    }
+                    let mask = read_mask(next);
                     let level = &mut levels[depth];
                     let before = level.row.clone();
                     let base = level.base.as_ref().filter(|_| composite.clipped);
@@ -1244,7 +1255,7 @@ fn blended_alike(mode: Blend, target: Pixel, made: [u32; 3]) -> Pixel {
 /// Puts `parts` of a surface (where each starts in the span, and its
 /// pixels; transparent elsewhere) over `level`.
 fn over<'a>(
-    level: &mut Level,
+    level: &mut Level<impl AsMut<[Pixel]>>,
     parts: impl Iterator<Item = (usize, &'a [Pixel])>,
     composite: Composite,
     keep: bool,
@@ -1261,7 +1272,7 @@ fn over<'a>(
         if let Some(kept) = kept.as_mut() {
             kept[start..start + part.len()].copy_from_slice(part);
         }
-        let targets = &mut level.row[start..start + part.len()];
+        let targets = &mut level.row.as_mut()[start..start + part.len()];
         for (offset, (target, &pixel)) in targets.iter_mut().zip(part).enumerate() {
             if pixel[3] == 0 {
                 continue;
@@ -1271,11 +1282,12 @@ fn over<'a>(
                 let cover = mul(base[start + offset][3], *base_opacity);
                 pixel = pixel.map(|value| mul(value, cover));
             }
-            blend(
-                composite.blend,
-                target,
-                pixel.map(|value| mul(value, opacity)),
-            );
+            let source = pixel.map(|value| mul(value, opacity));
+            if let Some(coverage) = &mut level.coverage {
+                let a = &mut coverage.as_mut()[start + offset][3];
+                *a = over_alpha(composite.blend, source[3], *a);
+            }
+            blend(composite.blend, target, source);
         }
     }
     level.base = if composite.clipped {
@@ -1310,7 +1322,7 @@ pub struct Stream {
     needed: Vec<bool>,
     /// The step to run next.
     at: usize,
-    levels: Vec<(Pixmap, Option<KeptBase>)>,
+    levels: Vec<Level<Pixmap, KeptBase>>,
 }
 
 /// A base `Stream` keeps: its pixels, opacity level and move.
@@ -1334,7 +1346,7 @@ impl Stream {
             threads,
             needed: bases_needed(puts),
             at: 0,
-            levels: vec![(root, None)],
+            levels: vec![Level::new(root)],
         }
     }
 
@@ -1355,13 +1367,13 @@ impl Stream {
                 .levels
                 .last()
                 .expect("the document level")
-                .0
+                .row
                 .data_as_u8_slice()
                 .as_chunks::<4>()
                 .0
                 .to_vec();
             self.filter(kernel, *composite);
-            let (target, _) = self.levels.last_mut().expect("the document level");
+            let target = &mut self.levels.last_mut().expect("the document level").row;
             let after = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
             let mask_src = mask_kept.source();
             for y in 0..height {
@@ -1380,66 +1392,58 @@ impl Stream {
         match put {
             Put::Begin => {
                 let surface = Pixmap::new(self.size[0] as u16, self.size[1] as u16);
-                self.levels.push((surface, None));
+                self.levels.push(Level::new(surface));
             }
             Put::BeginThrough => {
-                let before = self.levels.last().expect("the document level").0.clone();
-                self.levels.push((before, None));
+                let parent = self.levels.last().expect("the document level");
+                let mut child = Level::new(parent.row.clone());
+                if keep || parent.coverage.is_some() {
+                    child.coverage = Some(Pixmap::new(self.size[0] as u16, self.size[1] as u16));
+                }
+                self.levels.push(child);
             }
             Put::EndThrough(inverted) => {
-                let mask = source.expect("a mask for the pass-through group");
-                let (mut after, base) = self.levels.pop().expect("a group was begun");
+                let mut child = self.levels.pop().expect("a group was begun");
                 let parent = self.levels.last_mut().expect("the document level");
                 let width = self.size[0] as usize;
-                let mut base = base.map(|base| {
-                    let pixels = match base.moved {
-                        Some(moved) => transform::whole(base.kept.source(), &moved, self.size),
-                        None => match base.kept {
-                            Kept::Tiles(tiles) => tiles.to_pixmap(),
-                            Kept::Whole(image) => image,
-                        },
-                    };
-                    (pixels, base.opacity)
-                });
-                let before = parent.0.data_as_u8_slice().as_chunks::<4>().0;
-                for (y, row) in after
-                    .data_as_u8_slice_mut()
-                    .as_chunks_mut::<4>()
-                    .0
-                    .chunks_exact_mut(width)
-                    .enumerate()
-                {
+                let before = parent.row.data_as_u8_slice().as_chunks::<4>().0;
+                let after = child.row.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+                let mut coverage = child
+                    .coverage
+                    .as_mut()
+                    .map(|pixels| pixels.data_as_u8_slice_mut().as_chunks_mut::<4>().0);
+                let mut outer = parent
+                    .coverage
+                    .as_mut()
+                    .map(|pixels| pixels.data_as_u8_slice_mut().as_chunks_mut::<4>().0);
+                for (y, row) in after.chunks_exact_mut(width).enumerate() {
                     let span = y * width..(y + 1) * width;
-                    let base_row = base.as_mut().map(|(pixels, _)| {
-                        &mut pixels.data_as_u8_slice_mut().as_chunks_mut::<4>().0[span.clone()]
-                    });
+                    let mask = source.as_ref().map(|mask| mask.source().row(y, 0, width));
                     pass_row(
-                        &before[span],
+                        &before[span.clone()],
                         row,
-                        base_row,
-                        &mask.source().row(y, 0, width),
-                        inverted,
+                        coverage.as_mut().map(|c| &mut c[span.clone()]),
+                        outer.as_mut().map(|c| &mut c[span]),
+                        mask.as_deref().zip(inverted),
                     );
                 }
-                *parent = (
-                    after,
-                    base.map(|(pixels, opacity)| KeptBase {
-                        kept: Kept::Whole(pixels),
-                        opacity,
-                        moved: None,
-                    }),
-                );
+                parent.row = child.row;
+                parent.base = child.coverage.map(|pixels| KeptBase {
+                    kept: Kept::Whole(pixels),
+                    opacity: 255,
+                    moved: None,
+                });
             }
             Put::End(composite) => {
-                let (group, _) = self.levels.pop().expect("a group was begun");
-                self.over(Kept::Whole(group), composite, keep);
+                let group = self.levels.pop().expect("a group was begun");
+                self.over(Kept::Whole(group.row), composite, keep);
             }
             Put::Over(composite) => {
                 self.over(source.expect("a source for the step"), composite, keep);
             }
             Put::Mask(inverted) => {
                 let mask_kept = source.expect("a mask source for the step");
-                let (target, _) = self.levels.last_mut().expect("the document level");
+                let target = &mut self.levels.last_mut().expect("the document level").row;
                 let [width, height] = self.size.map(|edge| edge as usize);
                 let out = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
                 let mask_src = mask_kept.source();
@@ -1450,7 +1454,7 @@ impl Stream {
             }
             Put::Backdrop => {
                 let source = source.expect("a source for the step");
-                let (target, _) = self.levels.last_mut().expect("the document level");
+                let target = &mut self.levels.last_mut().expect("the document level").row;
                 let [width, height] = self.size.map(|edge| edge as usize);
                 let out = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
                 for y in 0..height {
@@ -1460,7 +1464,7 @@ impl Stream {
             }
             Put::Base(opacity) => {
                 let source = source.expect("a source for the step");
-                self.levels.last_mut().expect("the document level").1 = Some(KeptBase {
+                self.levels.last_mut().expect("the document level").base = Some(KeptBase {
                     kept: source,
                     opacity: opacity_level(opacity),
                     moved: None,
@@ -1474,7 +1478,9 @@ impl Stream {
         let width = self.size[0] as usize;
         let height = self.size[1] as usize;
         let threads = self.threads;
-        let (target, base) = self.levels.last_mut().expect("the document level");
+        let Level {
+            row: target, base, ..
+        } = self.levels.last_mut().expect("the document level");
         let base = base.as_ref().filter(|_| composite.clipped);
         if let Some(weights) = kernel.blur_weights() {
             let base_pixels = base.map(|base| {
@@ -1546,25 +1552,41 @@ impl Stream {
     /// The finished document.
     pub fn finish(mut self) -> Pixmap {
         assert_eq!(self.levels.len(), 1, "every group was ended");
-        self.levels.pop().expect("the document level").0
+        self.levels.pop().expect("the document level").row
     }
 
     fn over(&mut self, source: Kept, composite: Composite, keep: bool) {
         let width = self.size[0] as usize;
         let threads = self.threads;
-        let (target, base) = self.levels.last_mut().expect("the document level");
+        let Level {
+            row: target,
+            base,
+            coverage,
+        } = self.levels.last_mut().expect("the document level");
+        let mut bands = coverage.as_mut().map(|pixels| {
+            pixels
+                .data_as_u8_slice_mut()
+                .as_chunks_mut::<4>()
+                .0
+                .chunks_mut(STRIPE * width)
+        });
         let base_ref = if composite.clipped {
             base.as_ref()
         } else {
             None
         };
-        let stripes: Vec<std::sync::Mutex<(usize, &mut [Pixel])>> = target
+        let stripes: Vec<_> = target
             .data_as_u8_slice_mut()
             .as_chunks_mut::<4>()
             .0
             .chunks_mut(STRIPE * width)
             .enumerate()
-            .map(|(index, rows)| std::sync::Mutex::new((index * STRIPE, rows)))
+            .map(|(index, rows)| {
+                let coverage = bands
+                    .as_mut()
+                    .map(|chunks| chunks.next().expect("matching coverage stripe"));
+                std::sync::Mutex::new((index * STRIPE, rows, coverage))
+            })
             .collect();
         let next = AtomicUsize::new(0);
         let work = || {
@@ -1574,11 +1596,14 @@ impl Stream {
                     return;
                 };
                 let mut stripe = stripe.lock().expect("one thread per stripe");
-                let (first, rows) = &mut *stripe;
+                let (first, rows, coverage) = &mut *stripe;
                 for (offset, line) in rows.chunks_mut(width).enumerate() {
                     let y = *first + offset;
                     let mut level = Level {
-                        row: line.to_vec(),
+                        row: line,
+                        coverage: coverage
+                            .as_mut()
+                            .map(|c| &mut c[offset * width..(offset + 1) * width]),
                         base: base_ref.map(|base| {
                             let source = base.kept.source();
                             let row = match &base.moved {
@@ -1602,7 +1627,6 @@ impl Stream {
                             over(&mut level, parts.into_iter(), composite, false, width);
                         }
                     }
-                    line.copy_from_slice(&level.row);
                 }
             }
         };

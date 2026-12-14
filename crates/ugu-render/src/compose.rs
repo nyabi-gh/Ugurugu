@@ -2867,6 +2867,64 @@ mod tests {
     }
 
     #[test]
+    fn a_clipped_sibling_keeps_the_nested_groups_coverage_over_an_opaque_backdrop() {
+        use ugu_core::document::LayerMask;
+        let mut h = history();
+        // The clipped layer reads a partially opaque Multiply layer. An
+        // empty sibling and a pair of pass-through wrappers must be inert.
+        let original = render(h.document(), 4);
+        let (inner, changes) =
+            command::wrap_in_group(h.document(), LayerId(2), "inner".into()).unwrap();
+        h.edit("Group", |_| changes).unwrap();
+        let (outer, changes) = command::wrap_in_group(h.document(), inner, "outer".into()).unwrap();
+        h.edit("Group", |_| changes).unwrap();
+        let (blank, changes) =
+            command::add_paint_layer(h.document(), Some(outer), 1, "empty".into());
+        h.edit("Add", |_| changes).unwrap();
+        let mut doc = h.document().clone();
+        let LayerKind::Group(g) = &mut doc.layers[1].kind else {
+            unreachable!()
+        };
+        g.blend = Blend::Through;
+        let LayerKind::Group(nested) = &mut g.children[0].kind else {
+            unreachable!()
+        };
+        nested.blend = Blend::Through;
+        assert_eq!(max_difference(&original, &render(&doc, 4)), 0);
+        // An inverted empty mask still goes through the masked group path.
+        let mut reveal = LayerMask::hide_all(doc.canvas);
+        reveal.inverted = true;
+        doc.layers[1].mask = Some(reveal.clone());
+        let LayerKind::Group(g) = &mut doc.layers[1].kind else {
+            unreachable!()
+        };
+        g.children[0].mask = Some(reveal);
+        doc.validate().unwrap();
+        for budget in [0, usize::MAX] {
+            let mut renderer = DocumentRenderer::new(8);
+            renderer.set_surface_budget(budget);
+            let mut pix = canvas(&doc);
+            renderer.render(&doc, 4, Purpose::Export, &mut pix);
+            assert_eq!(max_difference(&original, &pix), 0);
+            for id in [LayerId(1), LayerId(2), LayerId(3), blank, outer, inner] {
+                let plan = if id == outer || id == inner {
+                    RenderPlan::editing_mask(&doc, id, 4)
+                } else {
+                    RenderPlan::new(&doc, Purpose::Display, 4)
+                };
+                let split = renderer.split_plan(&doc, id, plan, None, &mut pix).unwrap();
+                assert!(split.edited.is_some());
+                composite(&split, &[], whole(&doc), &mut pix);
+                assert_eq!(
+                    max_difference(&original, &pix),
+                    0,
+                    "{id:?}, budget={budget}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn masked_pass_through_and_its_clipped_sibling_agree_on_all_render_paths() {
         use ugu_core::document::LayerMask;
         use ugu_core::ops::{MaskId, Op};

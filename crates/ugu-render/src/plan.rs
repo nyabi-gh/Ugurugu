@@ -57,10 +57,10 @@ impl Composite {
 pub enum Step {
     /// Starts a group's surface.
     Begin(LayerId),
-    /// Draw the children over a copy of the current backdrop. The group's
-    /// mask limits their combined effect, including filters and blending.
+    /// Draw children on the backdrop, retaining their combined coverage
+    /// for clipped siblings. An optional mask limits the group's effect.
     BeginThrough(LayerId),
-    EndThrough(LayerId, bool),
+    EndThrough(LayerId, Option<bool>),
     /// Puts the group begun last over the surface below it.
     End(LayerId, Composite),
     /// Puts a paint layer's surface over the current one.
@@ -155,13 +155,18 @@ impl RenderPlan {
         for step in &self.steps {
             match step {
                 Step::Paint(id, _) => order.push(SourceKind::Layer(*id)),
-                Step::Mask(id, _) | Step::EndThrough(id, _) => order.push(SourceKind::Mask(*id)),
+                Step::Mask(id, _) | Step::EndThrough(id, Some(_)) => {
+                    order.push(SourceKind::Mask(*id))
+                }
                 Step::Filter(_, _, filter) => {
                     if let Some((id, _)) = filter.mask {
                         order.push(SourceKind::Mask(id));
                     }
                 }
-                Step::Begin(_) | Step::BeginThrough(_) | Step::End(_, _) => {}
+                Step::Begin(_)
+                | Step::BeginThrough(_)
+                | Step::EndThrough(_, None)
+                | Step::End(_, _) => {}
             }
         }
         order
@@ -271,7 +276,7 @@ impl RenderPlan {
             .filter_map(|group| group.keys().at(plan.frame, document.frames))
             .reduce(|inner, outer| inner.then(outer));
         // As without its opacity, so without the keys' too.
-        plan.add_one(layer, Composite::PLAIN, document, false, outer);
+        plan.add_one(layer, Composite::PLAIN, document, false, outer, &[]);
         plan.cels
             .retain(|id| plan.layers.iter().all(|(drawn, _)| drawn != id));
         plan
@@ -356,7 +361,7 @@ impl RenderPlan {
         outer: Option<Affine>,
     ) {
         let mut has_base = false;
-        for layer in layers {
+        for (index, layer) in layers.iter().enumerate() {
             let clipped = layer.clip_to_below();
             let filter = matches!(layer.kind, LayerKind::Filter(_));
             if !self.shown(layer, document, references) {
@@ -392,7 +397,14 @@ impl RenderPlan {
                 clipped,
                 moved: None,
             };
-            self.add_one(layer, composite, document, references, outer);
+            self.add_one(
+                layer,
+                composite,
+                document,
+                references,
+                outer,
+                &layers[index + 1..],
+            );
         }
     }
 
@@ -405,6 +417,7 @@ impl RenderPlan {
         document: &Document,
         references: bool,
         outer: Option<Affine>,
+        above: &[&Layer],
     ) {
         let own = layer.keys().at(self.frame, document.frames);
         self.animated |= !layer.keys().is_empty();
@@ -465,10 +478,17 @@ impl RenderPlan {
                 // Blend modes and filters in a pass-through group read the
                 // parent surface even when the group has an editable mask.
                 if group.blend == Blend::Through && !composite.clipped && composite.opacity >= 1.0 {
-                    if let Some(mask) = active_mask {
+                    let clips_group = above
+                        .iter()
+                        .find(|sibling| {
+                            sibling.clip_to_below() || !matches!(sibling.kind, LayerKind::Filter(_))
+                        })
+                        .is_some_and(|sibling| sibling.clip_to_below());
+                    if active_mask.is_some() || clips_group {
                         self.steps.push(Step::BeginThrough(layer.id));
                         self.add(&shown, document, references, moved);
-                        self.steps.push(Step::EndThrough(layer.id, mask.inverted));
+                        self.steps
+                            .push(Step::EndThrough(layer.id, active_mask.map(|m| m.inverted)));
                     } else {
                         self.add(&shown, document, references, moved);
                     }

@@ -1450,11 +1450,14 @@ impl Raster {
                         self.context.set_transform(moved);
                         self.context
                             .push_layer(Some(&ready.area), None, None, None, None);
-                        self.context.set_transform(moved * here.inverse());
+                        let placed = moved * here.inverse();
                         if covers(ready, here, area.size) {
+                            self.context.set_transform(placed);
                             self.put_image(source, *quality);
                         } else {
-                            let image = ready.runs.isolated(source, area.origin, shrink);
+                            let mut image = ready.runs.isolated(source, area.origin, shrink);
+                            let offset = crate::mask::trim_samples(&mut image);
+                            self.context.set_transform(placed * offset);
                             self.put_image(&Arc::new(image), *quality);
                         }
                         self.context.pop_layer();
@@ -5239,6 +5242,65 @@ mod tests {
         for frame in [0, 3] {
             let most = max_difference(&render(&merged, frame, 0), &render(&apart, frame, 0));
             assert!(most <= 1, "frame {frame} differs by {most}");
+        }
+    }
+
+    #[test]
+    fn transparent_selection_margins_do_not_change_transform_sampling() {
+        use ugu_core::ops::Sampling;
+        let mut doc = Document::new([608, 704]);
+        doc.background = Rgba8([0; 4]);
+        let mut ink = vec![];
+        for x in (425..496).step_by(2) {
+            ink.push(solid(&mut doc, [x, 570, 1, 72], RED));
+        }
+        let small = add_mask(&mut doc, [412, 566, 96, 88], |_, _| true);
+        let large = add_mask(&mut doc, [0, 0, 508, 654], |x, y| {
+            (x == 0 && y == 0) || (x >= 412 && y >= 566)
+        });
+        let scale = 0.7717249723927104;
+        let transform = [scale, 0., 112.20400395840949, 0., scale, 142.30199673627627];
+        let original = with_ops(&doc, ink.clone());
+        let mut shown = Pixmap::new(608, 704);
+        let preview = |id, shown: &mut Pixmap| {
+            let mut split = DocumentRenderer::new(8)
+                .split(&original, LayerId(1), 0, None, shown)
+                .unwrap();
+            let mut moving = split.begin_move(&doc.store.masks[&id], 8).unwrap();
+            let rect = [0, 0, 608, 704];
+            let mut glance = split.glance(&moving, rect, 1, 8).unwrap();
+            glance.show(ops::Affine(transform), Sampling::Smooth, false);
+            split.show_move(&mut moving, ops::Affine(transform), Sampling::Smooth, false);
+            crate::compose::composite(&split, &[], rect, shown);
+            assert_eq!(max_difference(shown, glance.pixels()), 0);
+        };
+        preview(small, &mut shown);
+        let mut extended = Pixmap::new(608, 704);
+        preview(large, &mut extended);
+        assert_eq!(max_difference(&shown, &extended), 0);
+        let empty = solid(&mut doc, [0, 0, 1, 1], [0; 4]);
+        for same_origin in [true, false] {
+            for keep_source in [true, false] {
+                let draw = |mask| {
+                    let mut ops = ink.clone();
+                    if same_origin {
+                        ops.insert(0, empty.clone());
+                    }
+                    ops.push(moved(mask, transform, Sampling::Smooth, keep_source));
+                    render(&with_ops(&doc, ops), 0, 8)
+                };
+                let a = draw(small);
+                let b = draw(large);
+                assert!(painted(&a));
+                if !keep_source {
+                    assert_eq!(max_difference(&shown, &a), 0);
+                }
+                assert_eq!(
+                    max_difference(&a, &b),
+                    0,
+                    "same_origin={same_origin}, keep_source={keep_source}"
+                );
+            }
         }
     }
 
