@@ -140,10 +140,49 @@ pub(crate) fn union_rect(a: PixelRect, b: PixelRect) -> PixelRect {
     ]
 }
 
+/// Split long diagonals into cells that fit a single composite job.
+/// Disjoint strokes inside the same cell still have independent bounds.
+#[derive(Default)]
+struct BlendDamage {
+    cells: std::collections::BTreeMap<(u32, u32), Vec<PixelRect>>,
+}
+
+impl BlendDamage {
+    fn add(&mut self, [l, t, r, b]: PixelRect) {
+        const EDGE: u32 = 256;
+        for y in t / EDGE..b.div_ceil(EDGE) {
+            for x in l / EDGE..r.div_ceil(EDGE) {
+                let mut part = [
+                    l.max(x * EDGE),
+                    t.max(y * EDGE),
+                    r.min((x + 1) * EDGE),
+                    b.min((y + 1) * EDGE),
+                ];
+                let cell = self.cells.entry((y, x)).or_default();
+                cell.retain(|&other| {
+                    let separate = other[2] < part[0]
+                        || part[2] < other[0]
+                        || other[3] < part[1]
+                        || part[3] < other[1];
+                    if !separate {
+                        part = union_rect(part, other);
+                    }
+                    separate
+                });
+                cell.push(part);
+            }
+        }
+    }
+
+    fn rects(&self) -> impl Iterator<Item = PixelRect> + '_ {
+        self.cells.values().flatten().copied()
+    }
+}
+
 /// Snapshot of the edited layer's tiles taken before a live blend drag.
 pub struct Blending {
     original: Arc<TiledSurface>,
-    mirrored: Vec<Option<PixelRect>>,
+    mirrored: BlendDamage,
     shown: Option<PixelRect>,
 }
 
@@ -781,58 +820,42 @@ impl Split {
         strength: f32,
         stretch: f32,
     ) -> Option<PixelRect> {
-        let (rect, bounds) = self.apply_blend(stroke, clip, mode, strength, stretch)?;
+        let (rect, bounds) = self.apply_blend(
+            stroke,
+            &stroke.points,
+            clip,
+            (mode, strength, stretch),
+            |_| {},
+        )?;
         self.reaches(bounds);
         Some(rect)
     }
 
     fn apply_blend(
         &mut self,
-        stroke: &ugu_core::store::Stroke,
-        clip: Option<&ugu_core::store::Mask>,
-        mode: ugu_core::ops::BlendBrushMode,
-        strength: f32,
-        stretch: f32,
+        template: &Stroke,
+        points: &[ugu_core::store::Point],
+        clip: Option<&Mask>,
+        settings: (ugu_core::ops::BlendBrushMode, f32, f32),
+        touched: impl FnMut(PixelRect),
     ) -> Option<(PixelRect, [f64; 4])> {
-        let pen = crate::stroke::Pen::new(stroke, ugu_core::ops::Wobble::classic(0.0), 1);
-        let bounds = crate::blend_stroke::bounds(&stroke.points, &pen);
+        let pen = Pen::new(template, Wobble::classic(0.), 1);
+        let bounds = crate::blend_stroke::bounds(points, &pen);
         let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
             unreachable!("a paint layer's pixels are tiles");
         };
-        let size = surface.size();
-        let rect = clamp(bounds, size)?;
-        let surface = Arc::make_mut(surface);
-        surface.ensure(rect);
-        let [left, top, right, bottom] = rect;
-        let width = (right - left) as usize;
-        let height = (bottom - top) as usize;
-        let mut pixmap = Pixmap::new(width as u16, height as u16);
-        let pix = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
-        for y in top..bottom {
-            let row_start = (y - top) as usize * width;
-            for (x, part) in surface.row(y, left, right) {
-                let offset = (x - left) as usize;
-                pix[row_start + offset..row_start + offset + part.len()].copy_from_slice(part);
-            }
-        }
-        crate::blend_stroke::apply_on_pixmap(
-            &mut pixmap,
-            [left, top],
-            1,
-            stroke,
+        let rect = clamp(bounds, surface.size())?;
+        let target = crate::blend_stroke::BlendTarget::layer(Arc::make_mut(surface), rect);
+        crate::blend_stroke::apply_on_region(
+            target,
+            points,
             &pen,
             self.frame,
             clip,
             self.alpha_locked,
-            mode,
-            strength,
-            stretch,
+            settings,
+            touched,
         );
-        let out = pixmap.data_as_u8_slice().as_chunks::<4>().0;
-        for (y, line) in surface.rows_mut(rect) {
-            let row_start = (y - top) as usize * width;
-            line.copy_from_slice(&out[row_start..row_start + width]);
-        }
         self.clear_edited_painted();
         Some((rect, bounds))
     }
@@ -845,7 +868,7 @@ impl Split {
         };
         Some(Blending {
             original: surface.clone(),
-            mirrored: Vec::new(),
+            mirrored: BlendDamage::default(),
             shown: None,
         })
     }
@@ -859,13 +882,13 @@ impl Split {
         clip: Option<&ugu_core::store::Mask>,
         (mode, strength, stretch): (ugu_core::ops::BlendBrushMode, f32, f32),
     ) -> Vec<PixelRect> {
-        let mut previous = blending.mirrored.iter().copied();
-        if blending.mirrored.iter().any(Option::is_some) {
+        let mut changed = std::mem::take(&mut blending.mirrored);
+        if !changed.cells.is_empty() {
             let Held::Tiles(surface) = &mut self.sources[self.edited.expect("blend layer")] else {
                 unreachable!("a paint layer's pixels are tiles");
             };
             let surface = Arc::make_mut(surface);
-            for &rect in blending.mirrored.iter().flatten() {
+            for rect in changed.rects() {
                 for (y, line) in surface.rows_mut(rect) {
                     line.fill([0; 4]);
                     for (x, part) in blending.original.row(y, rect[0], rect[2]) {
@@ -876,24 +899,15 @@ impl Split {
             }
             self.clear_edited_painted();
         }
-        let mut changed = Vec::new();
-        let mut current = Vec::with_capacity(blending.mirrored.len());
         for (template, points) in paths {
-            let stroke = ugu_core::store::Stroke {
-                points: points.into(),
-                ..template.clone()
-            };
-            let rect = self
-                .apply_blend(&stroke, clip, mode, strength, stretch)
-                .map(|(rect, _)| rect);
-            // Keep a slot even for off-canvas paths so only matching footprints merge.
-            current.push(rect);
-            let old = previous.next().flatten();
-            changed.extend(old.into_iter().chain(rect).reduce(union_rect));
+            self.apply_blend(template, points, clip, (mode, strength, stretch), |rect| {
+                blending.mirrored.add(rect)
+            });
         }
-        changed.extend(previous.flatten());
-        blending.mirrored = current;
-        changed
+        for rect in blending.mirrored.rects() {
+            changed.add(rect);
+        }
+        changed.rects().collect()
     }
 
     /// Steps a live blend tracker onto the edited layer surface, returning the
@@ -927,7 +941,7 @@ impl Split {
         self.clear_edited_painted();
         blending
             .shown
-            .or_else(|| blending.mirrored.into_iter().flatten().reduce(union_rect))
+            .or_else(|| blending.mirrored.rects().reduce(union_rect))
     }
 
     /// The pixels of the shown image that a change to the edited layer
@@ -2147,6 +2161,185 @@ mod tests {
                 .layers
                 .is_empty()
         );
+    }
+
+    fn blend_fixture(size: u32) -> (Split, Pixmap) {
+        let doc = Document::new([size, size]);
+        let mut display = canvas(&doc);
+        let mut split = DocumentRenderer::new(8)
+            .split(&doc, LayerId(1), 0, None, &mut display)
+            .unwrap();
+        let Held::Tiles(surface) = &mut split.sources[split.edited.unwrap()] else {
+            unreachable!()
+        };
+        let surface = Arc::make_mut(surface);
+        let rect = whole(&doc);
+        surface.ensure(rect);
+        for (y, row) in surface.rows_mut(rect) {
+            for (x, px) in row.iter_mut().enumerate() {
+                let v = (x as u32 * 13 + y * 7) as u8;
+                *px = [v, 255 - v, v / 2, 255];
+            }
+        }
+        composite(&split, &[], rect, &mut display);
+        (split, display)
+    }
+
+    fn radial_blends(size: u32, count: usize) -> Vec<Stroke> {
+        let mid = size as f32 / 2.;
+        (0..count)
+            .map(|i| {
+                let angle =
+                    std::f32::consts::FRAC_PI_4 + std::f32::consts::TAU * i as f32 / count as f32;
+                let (sin, cos) = angle.sin_cos();
+                let mut path = stroke([0.; 2], [1.; 2], [255; 4], i as u64);
+                path.width = 24.;
+                path.brush.spacing = 0.25;
+                path.brush.size_dynamics = 0.;
+                path.points = (0..=256)
+                    .map(|k| {
+                        let t = mid * (k as f32 / 128. - 1.) * 0.94;
+                        Point {
+                            x: mid + cos * t,
+                            y: mid + sin * t,
+                            pressure: 1.,
+                        }
+                    })
+                    .collect();
+                path
+            })
+            .collect()
+    }
+
+    fn preview_paths(
+        split: &mut Split,
+        b: &mut Blending,
+        strokes: &[Stroke],
+        n: usize,
+        mode: ugu_core::ops::BlendBrushMode,
+    ) -> Vec<PixelRect> {
+        split.preview_mirrored_blend(
+            b,
+            strokes.iter().map(|s| (s, &s.points[..n])),
+            None,
+            (mode, 0.8, 0.6),
+        )
+    }
+
+    #[test]
+    #[ignore = "4096px mirrored Blend timing probe"]
+    fn mirrored_blend_benchmark() {
+        use std::time::Instant;
+        use ugu_core::ops::BlendBrushMode::{Blur, Mix, Smear};
+        for (count, mode) in [(2, Mix), (8, Mix), (8, Smear), (8, Blur)] {
+            let (mut split, mut display) = blend_fixture(4096);
+            let strokes = radial_blends(4096, count);
+            let mut samples = Vec::new();
+            let mut b = split.begin_blend().unwrap();
+            for n in (177..=257).step_by(4) {
+                let start = Instant::now();
+                let rects = preview_paths(&mut split, &mut b, &strokes, n, mode);
+                let preview = start.elapsed();
+                for &r in &rects {
+                    composite(
+                        &split,
+                        &[],
+                        split.shown(r, [4096; 2]).unwrap(),
+                        &mut display,
+                    );
+                }
+                let total = start.elapsed();
+                if n > 177 {
+                    let area: u64 = rects
+                        .iter()
+                        .map(|r| u64::from((r[2] - r[0]) * (r[3] - r[1])))
+                        .sum();
+                    samples.push([
+                        preview.as_secs_f64() * 1000.,
+                        (total - preview).as_secs_f64() * 1000.,
+                        total.as_secs_f64() * 1000.,
+                        area as f64 / 1e6,
+                    ]);
+                }
+            }
+            let median = |i: usize| {
+                let mut v: Vec<_> = samples.iter().map(|r| r[i]).collect();
+                v.sort_by(f64::total_cmp);
+                let mid = v.len() / 2;
+                (v[mid - 1] + v[mid]) * 0.5
+            };
+            let mut expected = Pixmap::new(4096, 4096);
+            split.end_blend(b);
+            for s in &strokes {
+                split.stamp_blend(s, None, mode, 0.8, 0.6).unwrap();
+            }
+            composite(&split, &[], [0, 0, 4096, 4096], &mut expected);
+            assert!(expected.data_as_u8_slice() == display.data_as_u8_slice());
+            let hash = display
+                .data_as_u8_slice()
+                .iter()
+                .fold(0u64, |v, &b| v.wrapping_mul(31).wrapping_add(u64::from(b)));
+            println!(
+                "paths={count} {mode:?} blend={:.3} composite={:.3} total={:.3} MP={:.3} hash={hash:x}",
+                median(0),
+                median(1),
+                median(2),
+                median(3)
+            );
+        }
+    }
+
+    #[test]
+    fn mirrored_diagonals_only_redraw_near_dabs_and_match_commit() {
+        use ugu_core::ops::BlendBrushMode::{Blur, Mix, Smear};
+        for mode in [Mix, Smear, Blur] {
+            let (mut split, mut display) = blend_fixture(1024);
+            let strokes = radial_blends(1024, 4);
+            let mut b = split.begin_blend().unwrap();
+            for n in [61, 177, 257] {
+                let rects = preview_paths(&mut split, &mut b, &strokes, n, mode);
+                assert!(
+                    !rects
+                        .iter()
+                        .any(|&[l, t, r, b]| l <= 512 && r > 512 && t <= 195 && b > 195),
+                    "unchanged space between diagonals"
+                );
+                for r in rects {
+                    composite(&split, &[], r, &mut display);
+                }
+            }
+            split.end_blend(b);
+            let mut expected = canvas(&Document::new([1024, 1024]));
+            for s in &strokes {
+                split.stamp_blend(s, None, mode, 0.8, 0.6).unwrap();
+            }
+            composite(&split, &[], [0, 0, 1024, 1024], &mut expected);
+            assert!(
+                display.data_as_u8_slice() == expected.data_as_u8_slice(),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mirrored_preview_restores_disappearing_paths_in_the_same_cell() {
+        let (mut split, mut display) = blend_fixture(256);
+        let original = display.clone();
+        let left = stroke([10., 80.], [60., 80.], [255; 4], 1);
+        let right = stroke([190., 80.], [235., 80.], [255; 4], 2);
+        let mut b = split.begin_blend().unwrap();
+        let mode = ugu_core::ops::BlendBrushMode::Mix;
+        let paths = [left, right];
+        let changed = preview_paths(&mut split, &mut b, &paths, paths[0].points.len(), mode);
+        assert_eq!(changed.len(), 2);
+        for rect in changed {
+            composite(&split, &[], rect, &mut display);
+        }
+        assert!(display.data_as_u8_slice() != original.data_as_u8_slice());
+        for rect in preview_paths(&mut split, &mut b, &[], 0, mode) {
+            composite(&split, &[], rect, &mut display);
+        }
+        assert!(display.data_as_u8_slice() == original.data_as_u8_slice());
     }
 
     #[test]
