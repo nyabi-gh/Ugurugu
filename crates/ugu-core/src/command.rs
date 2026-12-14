@@ -645,9 +645,10 @@ pub fn raster_merge_position(
         if ancestor.cels().is_some() || !ancestor.keys().is_empty() {
             return Err(EditError::Merge(MergeRefusal::Animated));
         }
-        if ancestor.blend() == Blend::Through
-            && !ancestor.clip_to_below()
-            && ancestor.opacity() == 1.0
+        if ancestor
+            .blend()
+            .effective(ancestor.opacity(), ancestor.clip_to_below())
+            == Blend::Through
         {
             let (outer, index) = document
                 .position(ancestor.id)
@@ -1127,15 +1128,7 @@ pub fn ungroup(document: &Document, group: LayerId) -> Result<Vec<Change>, EditE
         .position(group)
         .ok_or(EditError::NoSuchLayer(group))?;
     let source = document.layer(group).ok_or(EditError::NoSuchLayer(group))?;
-    let LayerKind::Group(content) = &source.kind else {
-        return Err(EditError::NotGroup(group));
-    };
-    if source.mask.is_some() {
-        return Err(EditError::Merge(ops::MergeRefusal::Mask));
-    }
-    if content.clip_to_below && content.children.iter().any(Layer::clip_to_below) {
-        return Err(EditError::NestedClipping(group));
-    }
+    let content = ungroup_target(source)?;
     // The layers a locked group locked stay locked without it.
     let locked = source.locked;
     let mut changes: Vec<Change> = unexpose(document, group, None).into_iter().collect();
@@ -1157,6 +1150,20 @@ pub fn ungroup(document: &Document, group: LayerId) -> Result<Vec<Change>, EditE
         }
     }));
     Ok(changes)
+}
+
+/// Checks the same constraints for the menu and the edit without copying children.
+pub fn ungroup_target(source: &Layer) -> Result<&Group, EditError> {
+    let LayerKind::Group(content) = &source.kind else {
+        return Err(EditError::NotGroup(source.id));
+    };
+    if source.mask.is_some() {
+        return Err(EditError::Merge(ops::MergeRefusal::Mask));
+    }
+    if content.clip_to_below && content.children.iter().any(Layer::clip_to_below) {
+        return Err(EditError::NestedClipping(source.id));
+    }
+    Ok(content)
 }
 
 /// Moves `id` to the top of `group`, or with `None` to the top level right

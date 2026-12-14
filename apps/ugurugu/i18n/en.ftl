@@ -459,6 +459,7 @@ merge-motion-title = Merge as a still image?
 merge-motion-detail = Only the current frame is merged, without wobble. Replacing the originals removes their keyframes, cels and motion. Merge a copy to keep the originals.
 merge-color = Keeping the merged layer’s transparency changes some colors on this background. Merge a copy to keep the originals.
 merge-motion-color = Only the current frame is merged, without wobble. Some colors will change on this background. Replacing the originals removes keyframes, cels and motion. Merge a copy to keep them.
+merge-down-color = Merging down changes some colors on the current frame. Cancel to keep both layers.
 merge-replace = Replace originals
 merge-copy = Merge a copy
 merge-mask = Merging down or ungrouping would lose a layer mask. Remove the mask first or merge a copy.

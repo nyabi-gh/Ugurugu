@@ -346,7 +346,7 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
         | LayerAction::AddGaussianBlur
         | LayerAction::ShowOrHide
         | LayerAction::Lock => true,
-        LayerAction::Ungroup => single && matches!(layer.kind, LayerKind::Group(_)),
+        LayerAction::Ungroup => single && command::ungroup_target(layer).is_ok(),
         LayerAction::Duplicate => single && session.can_duplicate_layer(),
         LayerAction::MergeDown => single && merge_refusal(document, current).is_none(),
         LayerAction::Up => session.can_move_layer(1),
@@ -390,7 +390,7 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
         }
         LayerAction::Ungroup => canvas.edit(Session::ungroup),
         LayerAction::Duplicate => canvas.edit(|session| session.duplicate_layer(copy_name)),
-        LayerAction::MergeDown => canvas.edit(Session::merge_down),
+        LayerAction::MergeDown => return canvas.merge_down(),
         LayerAction::Up => canvas.edit(|session| session.move_layer(1)),
         LayerAction::Down => canvas.edit(|session| session.move_layer(-1)),
         LayerAction::ShowOrHide => {
@@ -2072,6 +2072,71 @@ mod tests {
     }
 
     #[test]
+    fn merge_down_confirms_rounding_before_replacing_editable_layers() {
+        use crate::canvas::MergeChoice;
+        let mut doc = Document::new([8, 8]);
+        doc.background = Rgba8([16, 16, 16, 255]);
+        let mut session = Session::new(doc, true);
+        session.select_all().unwrap();
+        session
+            .fill_selection(&ugu_session::Tools {
+                color: Rgba8([255; 4]),
+                ..Default::default()
+            })
+            .unwrap();
+        session.duplicate_layer(|_| "copy".into()).unwrap();
+        let mut doc = session.document().clone();
+        for layer in &mut doc.layers {
+            let LayerKind::Paint(paint) = &mut layer.kind else {
+                unreachable!()
+            };
+            paint.opacity = 8.0 / 255.0;
+        }
+        let mut canvas = Canvas::new(doc.clone(), |_| {});
+        canvas.edit(|s| s.select_layer(LayerId(2))).unwrap();
+        run(LayerAction::MergeDown, &mut canvas);
+        assert!(canvas.merge_warning().is_some());
+        assert_eq!(canvas.session().document(), &doc);
+        canvas.finish_merge(MergeChoice::Cancel);
+        assert_eq!(canvas.session().document(), &doc);
+        run(LayerAction::MergeDown, &mut canvas);
+        canvas.finish_merge(MergeChoice::Replace);
+        assert_eq!(canvas.session().document().layers.len(), 1);
+        assert!(canvas.edit(Session::undo).unwrap());
+        assert_eq!(canvas.session().document(), &doc);
+    }
+
+    #[test]
+    fn ungroup_availability_tracks_the_group_mask() {
+        let mut canvas = Canvas::new(Document::new([8, 8]), |_| {});
+        let child = canvas.session().current_layer();
+        canvas.edit(Session::add_group).unwrap();
+        let id = canvas
+            .session()
+            .document()
+            .position(child)
+            .unwrap()
+            .0
+            .unwrap();
+        canvas.edit(|s| s.select_layer(id)).unwrap();
+        let check = |canvas: &Canvas| {
+            assert_eq!(
+                can(LayerAction::Ungroup, canvas),
+                command::ungroup(canvas.session().document(), id).is_ok()
+            );
+        };
+        assert!(can(LayerAction::Ungroup, &canvas));
+        canvas.edit(|s| s.create_layer_mask(false, true)).unwrap();
+        check(&canvas);
+        canvas.edit(Session::toggle_layer_mask).unwrap();
+        check(&canvas);
+        canvas.edit(Session::delete_layer_mask).unwrap();
+        check(&canvas);
+        canvas.edit(Session::undo).unwrap();
+        check(&canvas);
+    }
+
+    #[test]
     fn a_refused_layer_action_says_why_in_the_status_bar() {
         // A clipped group holding a clipped layer cannot be ungrouped; the
         // layers panel is not shown.
@@ -2097,7 +2162,7 @@ mod tests {
                 session.select_layer(group)
             })
             .unwrap();
-        assert!(can(LayerAction::Ungroup, &canvas));
+        assert!(!can(LayerAction::Ungroup, &canvas));
         run(LayerAction::Ungroup, &mut canvas);
         assert_eq!(canvas.notice(), Some(tr("ungroup-nested-clipping")));
     }

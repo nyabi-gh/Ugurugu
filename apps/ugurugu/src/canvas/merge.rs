@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
-//! Flattening visible or selected layers on the current frame.
+//! Previewing editable merges and flattening layers on the current frame.
 
 use super::*;
 use ugu_core::command;
+use ugu_core::history::{History, LayerRevisions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scope {
+    Down,
     Visible,
     Selected,
 }
@@ -30,12 +32,21 @@ pub enum MergeChoice {
 
 pub(super) struct PendingMerge {
     request: Request,
+    operation: Operation,
+    moves: bool,
+    changes_color: bool,
+}
+
+enum Operation {
+    Down,
+    Raster(RasterMerge),
+}
+
+struct RasterMerge {
     parent: Option<LayerId>,
     insert_at: usize,
     asset_id: ugu_core::ops::AssetId,
     asset: ugu_core::store::Asset,
-    moves: bool,
-    changes_color: bool,
 }
 
 // Rounding each layer over the paper and compositing a single merged layer
@@ -56,31 +67,33 @@ fn foreground(shown: [u8; 4], mut paper: [u8; 4], alpha: u8) -> Option<[u8; 4]> 
     Some(pixel)
 }
 
-fn flatten(document: &mut Document, plan: RenderPlan) -> (Pixmap, bool) {
+fn preview_renderer() -> impl FnMut(&Document, &RenderPlan, &LayerRevisions) -> Pixmap {
     let mut renderer = ugu_render::document::DocumentRenderer::new(crate::cache::worker_threads());
-    let revisions = ugu_core::history::LayerRevisions::default();
-    let [w, h] = document.canvas.map(|v| v as u16);
-    let mut render = |doc: &Document| {
+    move |doc, plan, revisions| {
+        let [w, h] = doc.canvas.map(|v| v as u16);
         let mut pixels = Pixmap::new(w, h);
-        // This local renderer has no stop flag. Reuse the same layer surfaces
-        // for the two backgrounds, with the same pose and stroke sampling.
         let complete = renderer.render_plan(
             doc,
-            &plan,
+            plan,
             i64::from(plan.frame),
-            Some(&revisions),
+            Some(revisions),
             &mut pixels,
         );
         debug_assert!(complete);
         pixels
-    };
+    }
+}
+
+fn flatten(document: &mut Document, plan: RenderPlan) -> (Pixmap, bool) {
+    let mut render = preview_renderer();
+    let revisions = LayerRevisions::default();
     let paper = plan.background(document);
-    let mut visible = render(document);
+    let mut visible = render(document, &plan, &revisions);
     if paper[3] == 0 {
         return (visible, false);
     }
     document.background = ugu_core::ops::Rgba8([0; 4]);
-    let clear = render(document);
+    let clear = render(document, &plan, &revisions);
     for (shown, isolated) in visible
         .data_as_u8_slice_mut()
         .as_chunks_mut::<4>()
@@ -96,7 +109,53 @@ fn flatten(document: &mut Document, plan: RenderPlan) -> (Pixmap, bool) {
     (visible, false)
 }
 
+impl PendingMerge {
+    // Clipping can read the composite below the selection. Even normal
+    // source-over rounds differently when the stack is flattened first.
+    fn changes_composite(&self, doc: &Document) -> Result<bool, EditError> {
+        let changes = match &self.operation {
+            Operation::Down => command::merge_down(doc, self.request.targets[0])?,
+            Operation::Raster(merge) => {
+                command::merge_into_image_layer(
+                    doc,
+                    &self.request.targets,
+                    merge.parent,
+                    merge.insert_at,
+                    String::new(),
+                    merge.asset_id,
+                    merge.asset.clone(),
+                )
+                .1
+            }
+        };
+        // Merge down reuses the lower layer ID. Track its new revision so
+        // the preview can safely reuse all unchanged layer surfaces.
+        let mut after = History::new(doc.clone(), true);
+        let before_revisions = after.layer_revisions().clone();
+        after.edit("Merge preview", |_| changes)?;
+        let mut render = preview_renderer();
+        let plans = |purpose| {
+            [doc, after.document()]
+                .map(|d| RenderPlan::new(d, purpose, self.request.frame).without_wobble())
+        };
+        let mut differs = |[before, proposed]: &[RenderPlan; 2]| {
+            render(doc, before, &before_revisions).data_as_u8_slice()
+                != render(after.document(), proposed, after.layer_revisions()).data_as_u8_slice()
+        };
+        let export = plans(Purpose::Export);
+        if differs(&export) {
+            return Ok(true);
+        }
+        let display = plans(Purpose::Display);
+        Ok(display.iter().zip(&export).any(|(a, b)| a.steps != b.steps) && differs(&display))
+    }
+}
+
 impl Canvas {
+    pub fn merge_down(&mut self) {
+        self.request_merge(Scope::Down, false);
+    }
+
     pub fn merge_visible(&mut self, keep_originals: bool) {
         self.request_merge(Scope::Visible, keep_originals);
     }
@@ -108,6 +167,7 @@ impl Canvas {
     fn merge_request(&self, scope: Scope) -> Request {
         let session = self.session();
         let targets = match scope {
+            Scope::Down => session.selected_layers().to_vec(),
             Scope::Visible => session
                 .document()
                 .layers
@@ -148,11 +208,32 @@ impl Canvas {
         {
             return;
         }
-        self.rasterize_merge(request, keep_originals);
+        if scope == Scope::Down {
+            if request.targets.len() == 1 {
+                let merge = PendingMerge {
+                    request,
+                    operation: Operation::Down,
+                    moves: false,
+                    changes_color: false,
+                };
+                self.replace_or_confirm(merge, true);
+            }
+        } else {
+            self.rasterize_merge(request, keep_originals);
+        }
+    }
+
+    pub fn confirming_merge_down(&self) -> bool {
+        self.pending_merge
+            .as_ref()
+            .is_some_and(|m| matches!(m.operation, Operation::Down))
     }
 
     pub fn merge_warning(&self) -> Option<&'static str> {
         let pending = self.pending_merge.as_ref()?;
+        if matches!(pending.operation, Operation::Down) {
+            return Some(tr("merge-down-color"));
+        }
         Some(match (pending.moves, pending.changes_color) {
             (true, true) => tr("merge-motion-color"),
             (false, true) => tr("merge-color"),
@@ -196,13 +277,14 @@ impl Canvas {
         // Render in the common parent's local stack. Its opacity, masks and
         // compositing are applied once, when the replacement is displayed.
         let mut isolated = doc.clone();
+        let mut external_backdrop = false;
         if request.scope == Scope::Selected {
             let bottom = doc.position(targets[0]).expect("validated layer").1;
-            if parent.is_some()
+            external_backdrop = parent.is_some()
                 || doc.layers[..bottom]
                     .iter()
-                    .any(|layer| layer.visible && !layer.reference)
-            {
+                    .any(|layer| layer.visible && !layer.reference);
+            if external_backdrop {
                 isolated.background = ugu_core::ops::Rgba8([0; 4]);
             }
             let siblings = command::siblings(doc, parent).expect("validated parent");
@@ -220,6 +302,7 @@ impl Canvas {
         let moves = plan.has_motion();
         let [w, h] = isolated.canvas;
         let (pixels, changes_color) = flatten(&mut isolated, plan.without_wobble());
+        drop(isolated);
         let straight: Vec<u8> = pixels
             .data_as_u8_slice()
             .as_chunks::<4>()
@@ -234,36 +317,62 @@ impl Canvas {
                 return;
             }
         };
+        drop(pixels);
         let merge = PendingMerge {
             request,
-            parent,
-            insert_at,
-            asset_id,
-            asset,
+            operation: Operation::Raster(RasterMerge {
+                parent,
+                insert_at,
+                asset_id,
+                asset,
+            }),
             moves,
             changes_color,
         };
-        if (moves || changes_color) && !keep_originals {
+        if keep_originals {
+            self.commit_merge(merge, true);
+        } else {
+            let check = external_backdrop || doc.layers.iter().any(|l| l.visible && l.reference);
+            self.replace_or_confirm(merge, check);
+        }
+    }
+
+    fn replace_or_confirm(&mut self, mut merge: PendingMerge, check_composite: bool) {
+        if check_composite && !merge.changes_color {
+            match merge.changes_composite(self.session().document()) {
+                Ok(changed) => merge.changes_color = changed,
+                Err(error) => {
+                    self.report(Err(error));
+                    return;
+                }
+            }
+        }
+        if merge.moves || merge.changes_color {
             self.pending_merge = Some(merge);
         } else {
-            self.commit_merge(merge, keep_originals);
+            self.commit_merge(merge, false);
         }
     }
 
     fn commit_merge(&mut self, merge: PendingMerge, keep_originals: bool) {
-        let PendingMerge {
-            request,
+        let Operation::Raster(RasterMerge {
             parent,
             insert_at,
             asset_id,
             asset,
-            ..
-        } = merge;
+        }) = merge.operation
+        else {
+            if !keep_originals {
+                let result = self.edit(Session::merge_down);
+                self.report(result);
+            }
+            return;
+        };
         let name = tr("layer-merged").to_owned();
         let remove: &[LayerId] = if keep_originals {
             &[]
         } else {
-            &request.targets
+            &merge.request.targets
         };
         let result = self.edit(|session| {
             session.merge_into_image_layer(remove, parent, insert_at, name, asset_id, asset)
@@ -520,6 +629,168 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn partial_stack(rounding: bool) -> Document {
+        let mut doc = Document::new([8, 8]);
+        doc.background = Rgba8([0; 4]);
+        let mut s = Session::new(doc, true);
+        let colors = if rounding {
+            [[16, 16, 16, 255], [255; 4], [255; 4]]
+        } else {
+            [[0, 0, 255, 255], [255, 0, 0, 255], [0, 255, 0, 255]]
+        };
+        s.select_all().unwrap();
+        for (index, color) in colors.into_iter().enumerate() {
+            if index != 0 {
+                s.add_layer().unwrap();
+            }
+            s.fill_selection(&Tools {
+                color: Rgba8(color),
+                ..Tools::default()
+            })
+            .unwrap();
+        }
+        let mut doc = s.document().clone();
+        for layer in &mut doc.layers[1..] {
+            let LayerKind::Paint(paint) = &mut layer.kind else {
+                unreachable!()
+            };
+            paint.opacity = if rounding {
+                8.0 / 255.0
+            } else if layer.id == LayerId(2) {
+                0.5
+            } else {
+                1.0
+            };
+        }
+        doc
+    }
+
+    fn opaque_still_png(doc: &Document) -> Vec<u8> {
+        let mut renderer = ugu_render::document::DocumentRenderer::new(8);
+        let mut render = |purpose| {
+            let plan = RenderPlan::new(doc, purpose, 0).without_wobble();
+            renderer.render_isolated(doc, &plan).unwrap()
+        };
+        let displayed = render(Purpose::Display);
+        let exported = render(Purpose::Export);
+        let mut png = Vec::new();
+        ugu_io::image::encode_png(exported.data_as_u8_slice(), doc.canvas, &mut png).unwrap();
+        let pixels = image::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw();
+        assert_eq!(displayed.data_as_u8_slice(), pixels);
+        pixels
+    }
+
+    fn expect_partial_warning(doc: Document) {
+        let before = opaque_still_png(&doc);
+        let mut canvas = Canvas::new(doc.clone(), |_| {});
+        select(&mut canvas, 2, 3);
+        canvas.merge_selected();
+        assert_eq!(canvas.merge_warning(), Some(tr("merge-color")));
+        assert_eq!(canvas.session().document(), &doc);
+        canvas.finish_merge(MergeChoice::Cancel);
+        assert_eq!(canvas.session().document(), &doc);
+        canvas.merge_selected();
+        canvas.finish_merge(MergeChoice::Replace);
+        let replaced = opaque_still_png(canvas.session().document());
+        assert!(
+            replaced
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(before.as_chunks::<4>().0)
+                .all(|(a, b)| a != b)
+        );
+        assert!(canvas.edit(Session::undo).unwrap());
+        assert_eq!(canvas.session().document(), &doc);
+        canvas.merge_visible(false);
+        assert_eq!(canvas.session().document().layers.len(), 1);
+        assert_eq!(opaque_still_png(canvas.session().document()), before);
+    }
+
+    #[test]
+    fn partial_merge_checks_clipped_multiply_against_lower_layers() {
+        let mut doc = partial_stack(false);
+        let LayerKind::Paint(top) = &mut doc.layers[2].kind else {
+            unreachable!()
+        };
+        top.blend = ugu_core::ops::Blend::Multiply;
+        top.clip_to_below = true;
+        assert_eq!(still_pixel(&doc), [64, 0, 63, 255]);
+        expect_partial_warning(doc.clone());
+        let (_, changes) =
+            command::wrap_layers_in_group(&doc, &[LayerId(2), LayerId(3)], "through".into())
+                .unwrap();
+        commit(&mut doc, changes).unwrap();
+        let LayerKind::Group(group) = &mut doc.layers[1].kind else {
+            unreachable!()
+        };
+        group.blend = ugu_core::ops::Blend::Through;
+        expect_partial_warning(doc);
+    }
+
+    #[test]
+    fn partial_merge_checks_display_with_reference_below() {
+        let mut doc = partial_stack(false);
+        doc.layers[0].reference = true;
+        let LayerKind::Paint(top) = &mut doc.layers[2].kind else {
+            unreachable!()
+        };
+        top.blend = ugu_core::ops::Blend::Multiply;
+        top.clip_to_below = true;
+        let mut canvas = Canvas::new(doc.clone(), |_| {});
+        select(&mut canvas, 2, 3);
+        canvas.merge_selected();
+        assert_eq!(canvas.merge_warning(), Some(tr("merge-color")));
+        assert_eq!(canvas.session().document(), &doc);
+    }
+
+    #[test]
+    fn partial_merge_checks_clipped_filter_against_lower_layers() {
+        use ugu_core::filter::{BrightnessContrast, Effect};
+        let mut doc = partial_stack(false);
+        doc.layers.pop();
+        let (_, changes) = command::add_filter_layer(
+            &doc,
+            None,
+            2,
+            "bright".into(),
+            Effect::BrightnessContrast(BrightnessContrast {
+                brightness: 100,
+                contrast: 0,
+            }),
+        );
+        commit(&mut doc, changes).unwrap();
+        let LayerKind::Filter(top) = &mut doc.layers[2].kind else {
+            unreachable!()
+        };
+        top.clip_to_below = true;
+        expect_partial_warning(doc);
+    }
+
+    #[test]
+    fn partial_merge_checks_normal_rounding_but_allows_exact_results() {
+        let doc = partial_stack(false);
+        let mut down = Canvas::new(doc.clone(), |_| {});
+        down.edit(|s| s.select_layer(LayerId(3))).unwrap();
+        down.merge_down();
+        assert_eq!(down.session().document().layers.len(), 2);
+        assert_eq!(
+            opaque_still_png(down.session().document()),
+            opaque_still_png(&doc)
+        );
+        let mut canvas = Canvas::new(doc.clone(), |_| {});
+        select(&mut canvas, 2, 3);
+        canvas.merge_selected();
+        assert_eq!(canvas.session().document().layers.len(), 2);
+        assert_eq!(still_pixel(canvas.session().document()), still_pixel(&doc));
+        let doc = partial_stack(true);
+        assert_eq!(still_pixel(&doc), [32, 32, 32, 255]);
+        expect_partial_warning(doc);
     }
 
     fn still_pixel(doc: &Document) -> [u8; 4] {

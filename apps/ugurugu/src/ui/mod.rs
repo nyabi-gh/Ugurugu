@@ -313,12 +313,17 @@ fn confirm_merge(ctx: &egui::Context, canvas: &mut Canvas) {
     let Some(detail) = canvas.merge_warning() else {
         return;
     };
+    let down = canvas.confirming_merge_down();
     let mut choice = None;
     let modal = widgets::dialog(
         ctx,
         "merge as still",
         480.0,
-        tr("merge-motion-title"),
+        tr(if down {
+            "layer-merge"
+        } else {
+            "merge-motion-title"
+        }),
         Some(detail),
         |ui| {
             widgets::dialog_buttons(ui, |ui| {
@@ -329,7 +334,7 @@ fn confirm_merge(ctx: &egui::Context, canvas: &mut Canvas) {
                 if button(ui, tr("merge-replace"), Emphasis::Secondary, true).clicked() {
                     choice = Some(MergeChoice::Replace);
                 }
-                if button(ui, tr("merge-copy"), Emphasis::Primary, true).clicked() {
+                if !down && button(ui, tr("merge-copy"), Emphasis::Primary, true).clicked() {
                     choice = Some(MergeChoice::Copy);
                 }
             })
