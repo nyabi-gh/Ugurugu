@@ -17,7 +17,7 @@
 <p align="center"><a href="README.md">KR</a> · <a href="README.en.md">EN</a> · <b>JP</b></p>
 
 <p align="center">
-  <img src="wiggle.gif" width="640" alt="ゆらぎを使った手描きアニメーションの例">
+  <img src="docs/images/nyabi.gif" width="640" alt="ゆらぎを使った手描きアニメーションの例">
 </p>
 
 ## ダウンロード

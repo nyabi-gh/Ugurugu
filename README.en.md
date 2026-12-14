@@ -17,7 +17,7 @@
 <p align="center"><a href="README.md">KR</a> · <b>EN</b> · <a href="README.ja.md">JP</a></p>
 
 <p align="center">
-  <img src="wiggle.gif" width="640" alt="A hand-drawn animation using the Wobble effect">
+  <img src="docs/images/nyabi.gif" width="640" alt="A hand-drawn animation using the Wobble effect">
 </p>
 
 ## Download

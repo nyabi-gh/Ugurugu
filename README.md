@@ -17,7 +17,7 @@
 <p align="center"><b>KR</b> · <a href="README.en.md">EN</a> · <a href="README.ja.md">JP</a></p>
 
 <p align="center">
-  <img src="wiggle.gif" width="640" alt="우글거림 효과로 움직이는 손그림 예시">
+  <img src="docs/images/nyabi.gif" width="640" alt="우글거림 효과로 움직이는 손그림 예시">
 </p>
 
 ## 다운로드
