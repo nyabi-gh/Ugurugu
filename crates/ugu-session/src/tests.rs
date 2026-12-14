@@ -2633,6 +2633,31 @@ fn boxed_text() -> Arc<ugu_core::text::Outline> {
 }
 
 #[test]
+fn history_jump_cancels_pending_edits_without_counting_them_as_history_steps() {
+    let mut s = session();
+    let tools = Tools::default();
+    draw(&mut s, &tools, 5., 25.);
+    draw(&mut s, &tools, 10., 30.);
+    s.select_all().unwrap();
+    assert_eq!(s.undo_labels().len(), 3);
+    s.begin_transform().unwrap();
+    s.set_transform(Affine::translation(10., 0.));
+    assert!(s.jump_history(0).unwrap());
+    assert!(s.pending().is_none());
+    assert!(s.undo_labels().is_empty());
+    assert!(ops(&s, s.current_layer()).is_empty());
+    s.place_text(&tools, [12., 20.], boxed_text()).unwrap();
+    assert!(s.jump_history(3).unwrap());
+    assert!(s.placed_text().is_none());
+    assert_eq!(s.undo_labels().len(), 3);
+    assert!(s.selection().is_some());
+    s.begin_free_transform().unwrap();
+    assert!(s.jump_history(3).unwrap());
+    assert!(s.pending().is_none());
+    assert!(!s.jump_history(3).unwrap());
+}
+
+#[test]
 fn placed_text_is_applied_as_one_step_in_the_pen_colour() {
     let mut session = session();
     let mut tools = Tools::default();

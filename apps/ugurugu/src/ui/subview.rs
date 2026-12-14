@@ -24,7 +24,42 @@ pub struct SubView {
     zoom: f32,
     offset: Vec2,
     flipped: bool,
-    pending: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
+    pending: Option<std::sync::mpsc::Receiver<LoadResult>>,
+    failure: Option<Failure>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    Dialog,
+    Read(PathBuf),
+    Decode(PathBuf),
+    TooLarge(PathBuf),
+    Worker,
+}
+
+type LoadResult = Result<Option<Loaded>, Failure>;
+
+fn load(chosen: Result<Option<PathBuf>, impl std::fmt::Display>) -> LoadResult {
+    let Some(path) = chosen.map_err(|error| {
+        tracing::warn!(%error,"Sub View file dialog failed");
+        Failure::Dialog
+    })?
+    else {
+        return Ok(None);
+    };
+    let file = std::fs::File::open(&path).map_err(|error| {
+        tracing::warn!(%error,"Sub View image could not be opened");
+        Failure::Read(path.clone())
+    })?;
+    let (size, rgba) =
+        ugu_io::import::read_rgba(std::io::BufReader::new(file)).map_err(|error| {
+            tracing::warn!(%error,"Sub View image could not be decoded");
+            match error {
+                ugu_io::import::ImportError::TooLarge => Failure::TooLarge(path),
+                _ => Failure::Decode(path),
+            }
+        })?;
+    Ok(Some(Loaded { size, rgba }))
 }
 
 struct Loaded {
@@ -37,33 +72,36 @@ impl SubView {
         self.texture = None;
     }
 
-    /// Loads an image file from disk into the Sub View.
-    pub fn load_file(&mut self, ctx: &egui::Context, path: &std::path::Path) {
-        let Ok(bytes) = std::fs::read(path) else {
-            return;
-        };
-        let Ok((size, rgba)) = ugu_io::import::decode_rgba(&bytes) else {
-            return;
-        };
-        let color_image =
-            egui::ColorImage::from_rgba_unmultiplied([size[0] as usize, size[1] as usize], &rgba);
-        self.texture =
-            Some(ctx.load_texture("subview-image", color_image, egui::TextureOptions::LINEAR));
-        self.image = Some(Loaded { size, rgba });
-        self.zoom = 1.0;
-        self.offset = Vec2::ZERO;
-        self.flipped = false;
+    fn accept(&mut self, result: LoadResult) {
+        self.failure = None;
+        match result {
+            Ok(Some(image)) => {
+                self.image = Some(image);
+                self.texture = None;
+                self.zoom = 1.;
+                self.offset = Vec2::ZERO;
+                self.flipped = false;
+            }
+            Ok(None) => {}
+            Err(failure) => self.failure = Some(failure),
+        }
+    }
+
+    fn poll(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.pending {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err(Failure::Worker),
+            };
+            self.pending = None;
+            self.accept(result);
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
-        if let Some(rx) = &self.pending
-            && let Ok(chosen) = rx.try_recv()
-        {
-            self.pending = None;
-            if let Some(path) = chosen {
-                self.load_file(ui.ctx(), &path);
-            }
-        }
+        self.poll();
         if self.texture.is_none()
             && let Some(loaded) = &self.image
         {
@@ -90,11 +128,12 @@ impl SubView {
                     name: tr("type-image"),
                     extensions: &["png", "jpg", "jpeg", "webp"],
                 };
+                self.failure = None;
+                let ctx = ui.ctx().clone();
                 std::thread::spawn(move || {
-                    let chosen = ugu_platform::dialog::pick(0, &Dialog::Open(filter))
-                        .ok()
-                        .flatten();
-                    let _ = tx.send(chosen);
+                    let result = load(ugu_platform::dialog::pick(0, &Dialog::Open(filter)));
+                    let _ = tx.send(result);
+                    ctx.request_repaint();
                 });
             }
             if self.image.is_some() {
@@ -119,10 +158,25 @@ impl SubView {
                 {
                     self.image = None;
                     self.texture = None;
+                    self.failure = None;
                 }
             }
         });
         ui.add_space(theme::space::XS);
+
+        if let Some(error) = &self.failure {
+            let (message, path) = match error {
+                Failure::Dialog => (tr("dialog-failed"), None),
+                Failure::Read(path) => (tr("subview-read-failed"), Some(path)),
+                Failure::Decode(path) => (tr("subview-decode-failed"), Some(path)),
+                Failure::TooLarge(path) => (tr("subview-large"), Some(path)),
+                Failure::Worker => (tr("subview-interrupted"), None),
+            };
+            if let Some(name) = path.and_then(|path| path.file_name()) {
+                ui.strong(name.to_string_lossy());
+            }
+            ui.label(message);
+        }
 
         let avail = ui.available_size();
         let viewport_h = (avail.y - 30.0).max(96.0);
@@ -197,5 +251,42 @@ impl SubView {
         if bar.show(ui, &mut pct, 25.0..=800.0).changed() {
             self.zoom = (pct / 100.0).clamp(0.25, 8.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_load_errors_retain_the_previous_reference_and_view() {
+        let open = |path| load(Ok::<_, String>(Some(path)));
+        let mut view = SubView::default();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        view.accept(open(dir.join("../../resources/icons/Ugurugu.png")));
+        assert!(view.failure.is_none());
+        let size = view.image.as_ref().unwrap().size;
+        view.flipped = true;
+        view.zoom = 2.;
+        view.offset = vec2(30., 45.);
+        let missing = dir.join("missing-subview-image.png");
+        view.accept(open(missing.clone()));
+        assert_eq!(view.failure, Some(Failure::Read(missing)));
+        let damaged = dir.join("Cargo.toml");
+        view.accept(open(damaged.clone()));
+        assert_eq!(view.failure, Some(Failure::Decode(damaged)));
+        view.accept(load(Err("file dialog failed")));
+        assert_eq!(view.failure, Some(Failure::Dialog));
+        view.accept(load(Ok::<_, String>(None)));
+        assert_eq!(view.failure, None);
+        let (tx, rx) = std::sync::mpsc::channel();
+        view.pending = Some(rx);
+        drop(tx);
+        view.poll();
+        assert!(view.pending.is_none());
+        assert_eq!(view.failure, Some(Failure::Worker));
+        assert_eq!(view.image.as_ref().unwrap().size, size);
+        assert!(view.flipped);
+        assert_eq!((view.zoom, view.offset), (2., vec2(30., 45.)));
     }
 }

@@ -1135,18 +1135,29 @@ impl Session {
         self.history.redo_labels()
     }
 
-    /// Jumps the history stack so `target_undo_len` steps remain on the undo stack.
+    pub fn history_trimmed(&self) -> bool {
+        self.history.trimmed()
+    }
+
+    /// A pending edit has no history row, so discard it independently of
+    /// the number of recorded steps between the current and requested rows.
     pub fn jump_history(&mut self, target_undo_len: usize) -> Result<bool, EditError> {
-        let mut changed = false;
-        let current = self.history.undo_labels().len();
-        if target_undo_len < current {
-            for _ in 0..(current - target_undo_len) {
-                changed |= self.undo()?;
+        self.drop_live();
+        self.lasso = None;
+        self.posing.clear();
+        let mut changed = self.cancel_transform();
+        changed |= self.cancel_text();
+        let current = self.history.undo_len();
+        for _ in 0..current.abs_diff(target_undo_len) {
+            let applied = if target_undo_len < current {
+                self.undo()?
+            } else {
+                self.redo()?
+            };
+            if !applied {
+                break;
             }
-        } else if target_undo_len > current {
-            for _ in 0..(target_undo_len - current) {
-                changed |= self.redo()?;
-            }
+            changed = true;
         }
         Ok(changed)
     }

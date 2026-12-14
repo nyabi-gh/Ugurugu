@@ -995,9 +995,50 @@ color-set-add | Add current color | 현재 색 추가 | 現在の色を追加 | 
 color-set-remove-tip | Right-click to remove | 우클릭으로 삭제 | 右クリックで削除 | 右键删除
 undo-history | History | 작업 내역 | ヒストリー | 历史记录
 undo-history-initial | Initial state | 초기 상태 | 初期状態 | 初始状态
+undo-history-earliest | Oldest available state | 가장 오래된 상태 | 最も古い状態 | 最早可用状态
+history-add-group | Add layer group | 레이어 그룹 추가 | レイヤーグループを追加 | 添加图层组
+history-add-text | Add text | 텍스트 추가 | テキストを追加 | 添加文本
+history-select-add | Add to selection | 선택에 추가 | 選択範囲に追加 | 添加到选区
+history-animation | Animation settings | 애니메이션 설정 | アニメーション設定 | 动画设置
+history-filter | Change filter | 필터 변경 | フィルターを変更 | 更改滤镜
+history-blend | Change layer blend mode | 레이어 합성 모드 변경 | 合成モードを変更 | 更改图层混合模式
+history-clip | Change layer clipping | 레이어 클리핑 변경 | クリッピングを変更 | 更改图层剪贴
+history-delete-layers | Delete layers | 여러 레이어 삭제 | 複数のレイヤーを削除 | 删除多个图层
+history-erase | Erase | 지우기 | 消去 | 擦除
+history-erase-mask | Erase mask | 마스크 지우기 | マスクを消去 | 擦除蒙版
+history-key-ease | Key easing | 키 보간 변경 | キー補間を変更 | 更改关键帧缓动
+history-opacity | Layer opacity | 레이어 불투명도 | レイヤーの不透明度 | 图层不透明度
+history-outline | Layer outline | 레이어 외곽선 | レイヤーの輪郭 | 图层描边
+history-wobble | Layer wobble | 레이어 우글거림 | レイヤーのゆらぎ | 图层抖动
+history-folder | Make animation folder | 애니메이션 폴더 만들기 | アニメーションフォルダーを作成 | 创建动画文件夹
+history-mask-gradient | Mask gradient | 마스크 그라데이션 | マスクのグラデーション | 蒙版渐变
+history-merge | Merge layers | 레이어 결합 | レイヤーを結合 | 合并图层
+history-move-key | Move key | 키 이동 | キーを移動 | 移动关键帧
+history-into-group | Move layer into group | 그룹 안으로 레이어 이동 | グループ内にレイヤーを移動 | 将图层移入组
+history-pose | Move layer on this frame | 현재 프레임의 레이어 이동 | 現在のフレームでレイヤーを移動 | 在当前帧移动图层
+history-out-of-group | Move layer out of groups | 그룹 밖으로 레이어 이동 | グループ外にレイヤーを移動 | 将图层移出组
+history-move-layers | Move layers | 여러 레이어 이동 | 複数のレイヤーを移動 | 移动多个图层
+history-poses | Move layers on this frame | 현재 프레임의 여러 레이어 이동 | 現在のフレームで複数のレイヤーを移動 | 在当前帧移动多个图层
+history-pivot | Move pivot | 중심점 이동 | 回転中心を移動 | 移动中心点
+history-cel | New cel | 새 셀 | 新規セル | 新建动画单元
+history-paint-mask | Paint mask | 마스크 그리기 | マスクを描画 | 绘制蒙版
+history-paste | Paste | 붙여넣기 | 貼り付け | 粘贴
+history-image | Place image | 이미지 삽입 | 画像を配置 | 置入图像
+history-rename | Rename layer | 레이어 이름 변경 | レイヤー名を変更 | 重命名图层
+history-select-area | Select area | 영역 선택 | 範囲を選択 | 选择区域
+history-select-layer | Select layer content | 레이어의 그림 선택 | 描画部分を選択 | 选择图层内容
+history-show-cel | Show cel | 셀 표시 | セルを表示 | 显示动画单元
+history-select-subtract | Subtract from selection | 선택에서 빼기 | 選択範囲から削除 | 从选区中减去
+history-toggle-mask | Toggle layer mask | 레이어 마스크 켜기 또는 끄기 | レイヤーマスクの切り替え | 切换图层蒙版
+history-transform | Transform selection | 선택 영역 변형 | 選択範囲を変形 | 变换选区
+history-ungroup | Ungroup | 그룹 해제 | グループを解除 | 取消编组
 subview | Sub View | 서브 뷰 | サブビュー | 子视图
 subview-load | Load image | 이미지 열기 | 画像を読み込む | 加载参考图
 subview-clear | Clear | 지우기 | クリア | 清除
+subview-read-failed | Could not open this image. Check the file location and read permission, then try again. | 이미지를 열 수 없습니다. 파일 위치와 읽기 권한을 확인한 후 다시 시도하세요. | 画像を開けません。ファイルの場所と読み取り権限を確認してから再試行してください。 | 无法打开图像。请检查文件位置和读取权限后重试。
+subview-decode-failed | Could not decode this image. Try another image or save it as a PNG. | 이미지를 해석할 수 없습니다. 다른 이미지를 선택하거나 PNG로 저장해 다시 시도하세요. | 画像を読み取れません。別の画像を選ぶか、PNGで保存し直してください。 | 无法解码图像。请选择其他图像，或将图像另存为 PNG 后重试。
+subview-large | This image is too large. Try a smaller copy. | 이미지가 너무 큽니다. 크기를 줄인 사본을 열어 보세요. | 画像が大きすぎます。縮小したコピーを開いてください。 | 图像过大。请尝试打开较小的副本。
+subview-interrupted | Loading stopped. Choose the image again. | 불러오기가 중단됐습니다. 이미지를 다시 선택하세요. | 読み込みが中断されました。画像を選び直してください。 | 加载已中断。请重新选择图像。
 subview-empty | Load a reference image to view and pick colors from it | 레퍼런스 이미지를 불러와 보고 색을 추출할 수 있습니다 | 参考画像を読み込んで表示・スポイトできます | 加载参考图像以浏览并直接吸色
 subview-pick-tip | Click to pick color, drag to pan | 클릭하여 색 추출, 드래그하여 이동 | クリックで色を取得、ドラッグで移動 | 点击吸色，拖动平移
 subview-zoom | Zoom | 확대/축소 | 拡大率 | 缩放

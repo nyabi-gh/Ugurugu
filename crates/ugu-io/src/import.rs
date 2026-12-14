@@ -52,7 +52,12 @@ impl std::error::Error for ImportError {}
 /// Decodes a png, jpg, webp, bmp, gif or tiff file into upright straight RGBA8
 /// pixels for display (such as the Sub View reference image panel).
 pub fn decode_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), ImportError> {
-    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+    read_rgba(std::io::Cursor::new(bytes))
+}
+
+/// Decodes a reference image directly from a reader without buffering its whole file.
+pub fn read_rgba(file: impl BufRead + Seek) -> Result<([u32; 2], Vec<u8>), ImportError> {
+    let mut reader = ImageReader::new(file)
         .with_guessed_format()
         .map_err(|error| ImportError::Damaged(error.to_string()))?;
     reader.limits(bounds());
@@ -60,7 +65,7 @@ pub fn decode_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), ImportError> {
     let orientation = decoder.orientation().map_err(error)?;
     let mut image = DynamicImage::from_decoder(decoder).map_err(error)?;
     image.apply_orientation(orientation);
-    let rgba = image.to_rgba8();
+    let rgba = image.into_rgba8();
     Ok(([rgba.width(), rgba.height()], rgba.into_raw()))
 }
 

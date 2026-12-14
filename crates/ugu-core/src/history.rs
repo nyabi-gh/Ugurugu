@@ -184,6 +184,7 @@ pub struct History {
     document: Document,
     selection: Option<Arc<Selection>>,
     undo: VecDeque<Entry>,
+    trimmed: bool,
     redo: Vec<Entry>,
     /// The redo steps the newest step cleared, for `retract` to give back.
     cleared: Option<Vec<Entry>>,
@@ -205,6 +206,7 @@ impl History {
             document,
             selection: None,
             undo: VecDeque::new(),
+            trimmed: false,
             redo: Vec::new(),
             cleared: None,
             undo_bytes: 0,
@@ -256,6 +258,15 @@ impl History {
 
     pub fn state(&self) -> StateId {
         self.state
+    }
+
+    /// Whether the earliest accessible state is later than opening the document.
+    pub fn trimmed(&self) -> bool {
+        self.trimmed
+    }
+
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
     }
 
     /// Labels of the undo stack from oldest to newest.
@@ -444,6 +455,7 @@ impl History {
         {
             let dropped = self.undo.pop_front().expect("more than one");
             self.undo_bytes -= dropped.bytes;
+            self.trimmed = true;
         }
     }
 
@@ -665,11 +677,13 @@ mod tests {
     #[test]
     fn only_the_newest_steps_are_kept() {
         let mut history = History::new(Document::new([64, 64]), true);
+        assert!(!history.trimmed());
         for step in 0..limits::STEPS + 20 {
             draw_at(&mut history, step as f32 % 60.0);
         }
         let all = history.document().clone();
         assert_eq!(undo_count(&mut history), limits::STEPS);
+        assert!(history.trimmed());
         // The 20 oldest strokes stay, as they can no longer be undone.
         let LayerKind::Paint(paint) = &history.document().layers[0].kind else {
             panic!("a paint layer");
@@ -694,6 +708,7 @@ mod tests {
             assert!(history.select("Select", next));
         }
         assert!(history.undo_bytes <= limits::BYTES);
+        assert!(history.trimmed());
         let kept = undo_count(&mut history);
         // Every other step holds a whole-canvas selection.
         assert!(
