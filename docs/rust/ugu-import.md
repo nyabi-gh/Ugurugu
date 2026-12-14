@@ -1,12 +1,14 @@
 # 2.x `.ugu` schema 13 가져오기 대응표 (M5-18, 2026-10-11)
 
-이 표는 2.1.0 이후 저장한 **`.ugu` 스키마 13**을 3.x의 새 프로젝트로 가져올 때 적용한다. 원본을 덮어쓰지 않고 `.ugurugu`로 저장한다. [일반 사용 절차](../manual/ko/README.md#저장과-복구), [3.x 문서 스키마](adr-operations-and-format.md), [PSD 교환](../manual/ko/README.md#psd로-주고받기)은 별도로 설명한다.
+이 표는 2.1.0부터 저장한 **`.ugu` 스키마 13**을 3.x의 새 프로젝트로 가져올 때 적용한다. 이전 스키마는 2.2.13에서 먼저 다시 저장한다. 3.x에서는 원본을 덮어쓰지 않고 `.ugurugu`로 저장한다. [일반 사용 절차](../manual/ko/README.md#저장과-복구), [3.x 문서 스키마](adr-operations-and-format.md), [PSD 교환](../manual/ko/README.md#psd로-주고받기)은 별도로 설명한다.
 
-[현재 가져오기 구현](../../crates/ugu-io/src/legacy.rs)과 [검증 사례](../../crates/ugu-io/src/legacy/tests.rs)를 기준으로 읽는다. 2.2.13 writer는 `src/io/serializer/DocumentJsonCodec.cpp`이고, reader는 `DocumentSerializer.cpp`와 `DocumentValidation.cpp`다. 3.0 쪽은 `crates/ugu-core`(document.rs, ops.rs, store.rs)다.
+[현재 가져오기 구현](../../crates/ugu-io/src/legacy.rs)과 [검증 사례](../../crates/ugu-io/src/legacy/tests.rs)를 기준으로 읽는다. 2.2.13 writer는 `src/io/serializer/DocumentJsonCodec.cpp`이고, reader는 `DocumentSerializer.cpp`와 `DocumentValidation.cpp`다. 3.x의 대응 자료형은 [문서](../../crates/ugu-core/src/document.rs), [편집 연산](../../crates/ugu-core/src/ops.rs), [공유 자원](../../crates/ugu-core/src/store.rs)에 있다.
 
 ## 1. 대응
 
-| 2.2.13 (schema 13) | 3.0 | 변환 |
+가져오기 전에 원본 파일 크기(`FILE_BYTES`, 최대 128MiB), 스키마 버전(`schemaVersion`, 13), 알고리즘 버전(`algorithmVersion`, 3)을 검사한다. 변환한 뒤에는 3.x의 [`Document::validate`](../../crates/ugu-core/src/document.rs)로 문서와 자원을 검사한다.
+
+| 2.2.13 (schema 13) | 3.x | 변환 |
 |---|---|---|
 | `canvas{width,height,background "#AARRGGBB"}` | `Document.canvas`, `background` | 배경은 ARGB를 straight `Rgba8([r,g,b,a])`로 바꾼다 |
 | `animation{frames,fps,wobble,motion}` | `frames`, `frames_per_second`, 문서 `Wobble{amount, Motion}` | `poseCount`→`poses`, `brokenLine`→`broken`. 값 범위는 2.2.13 검사(`isValidMotionSettings`)와 같게 다시 검사 |

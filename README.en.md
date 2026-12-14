@@ -61,9 +61,10 @@ The following features are in the [upcoming release notes](release-notes/3.10.0.
 
 - The five buttons on the right of the **Layers panel** add a layer, group the selection, merge down, add a mask and delete a layer. Open **⋯** on the left to duplicate, ungroup, move up or down, or add a filter. A new mask reveals the selection or, if nothing is selected, the entire layer.
 - Artwork clipped to a **Pass Through group** follows the combined painted area of its children. If the group contains only reference layers, the clipped artwork disappears from exports.
+- If merging layers would change colors on the current frame, Ugurugu asks before replacing the originals. Choose **Merge visible to new layer** to make a still copy and keep the animation.
 - **Drawing tools** include color blending, stroke taper, free transform and a selection pen.
-- **History** lets you jump between edits. **Sub View** keeps a reference image beside your canvas. Use masks to limit the area affected by color adjustments or blur.
-- **Layered PSD** exchanges the current frame with other apps. With filters applied, a rendered frame sits above hidden editable layers. Save an `.ugurugu` project for animation and filter settings. Keep a separate copy for 3.9.2 before using new file features.
+- **History** lets you jump between edits. If the mask you were editing disappears, you return to painting on the layer. **Sub View** keeps your previous reference image and view settings if a new image fails to load.
+- Use **PSD** to exchange layers from the current frame. If a color adjustment or blur filter is active, the rendered frame sits above hidden editable layers. Save an `.ugurugu` project for animation and filter settings. Keep a separate copy for 3.9.2 before using new file features.
 
 ## Handy shortcuts (default preset, Like Clip Studio Paint)
 
@@ -73,6 +74,7 @@ The following features are in the [upcoming release notes](release-notes/3.10.0.
 | Pick a layer while drawing | `Ctrl`+click | `Ctrl+Shift`+click |
 | Select and transform | `M` Select · `Ctrl+T` Transform | Same keys, plus `Ctrl+Shift+T` for Free Transform |
 | Move a layer | Enable Animation tools, then use `K` to edit keyframes | `K` moves artwork directly, or edits keyframes with Animation tools on |
+| Merge layers | `Ctrl+E` merges with the layer below | `Ctrl+E` merges down · `Ctrl+Shift+E` merges visible layers |
 | Drag while drawing | `Space`+drag pans the view | `Ctrl`+drag moves artwork · `Space`+drag pans the view |
 
 In both versions, use `E` to erase, `I` to pick a color, `Ctrl+Z` to undo and `Ctrl+Y` to redo. On macOS, use ⌘ for Ctrl in these commands.

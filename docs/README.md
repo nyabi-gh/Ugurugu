@@ -10,14 +10,15 @@
 
 ## 3.10.0 개발판
 
-[사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [다음 버전 변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증) · [레이어 편집과 파일 교환 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14)
+[사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [다음 버전 변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증) · [PR #293 병합 확인](rust/evidence-log.md#pr-293-병합-확인)
 
 이 저장소의 사용 설명서와 F1 도움말은 개발 중인 기능까지 다룹니다. 빌드에 표시되는 버전은 [작업 공간의 버전](../Cargo.toml)을 따릅니다. 3.9.2에서 계속 편집할 원본은 다른 이름으로 보관하세요.
 
 | 찾는 내용 | 바로 가기 |
 | --- | --- |
 | 처음 만들기 | [움직이는 꽃](manual/ko/README.md#움직이는-꽃) · [튀는 공](manual/ko/README.md#튀는-공) · [눈 깜빡이기](manual/ko/README.md#눈-깜빡이기) |
-| 그리기와 변형 | [도구와 작업 내역](manual/ko/README.md#그리기) · [선택 영역과 자유 변형](manual/ko/README.md#일부만-골라-변형하기) · [선화 안쪽 채우기](manual/ko/README.md#선화-아래에-색-넣기) |
+| 그리기와 변형 | [도구](manual/ko/README.md#그리기) · [선택 영역과 자유 변형](manual/ko/README.md#일부만-골라-변형하기) · [선화 안쪽 채우기](manual/ko/README.md#선화-아래에-색-넣기) |
+| 보조 패널 | [작업 내역에서 단계 이동](manual/ko/README.md#작업-내역) · [서브 뷰에서 색 뽑기](manual/ko/README.md#서브-뷰) |
 | 레이어 패널 | [버튼 그림](manual/ko/README.md#레이어-하단-버튼) · [레이어 고르기](manual/ko/README.md#레이어를-고르는-방법) · [마스크](manual/ko/README.md#레이어-마스크) · [결합](manual/ko/README.md#레이어-결합) |
 | 단축키가 달라졌을 때 | [기본과 기존 배열 비교](manual/ko/README.md#단축키) · [정지 그림과 키프레임 이동](manual/ko/README.md#레이어-이동) · [문제 해결](manual/ko/README.md#문제-해결) |
 | 파일을 열고 다른 앱으로 보내기 | [저장과 복구](manual/ko/README.md#저장과-복구) · [정지 그림과 애니메이션 출력](manual/ko/README.md#내보내기) · [PSD 호환 범위](manual/ko/README.md#psd로-주고받기) |
@@ -30,8 +31,8 @@
 | [설계 결정](rust/decisions.md) | 동작을 정한 이유와 2.2.13에서 바뀐 점. 코드 주석의 옛 ID는 출처 칸에서 찾는다. |
 | [편집 연산과 파일 형식](rust/adr-operations-and-format.md) | [레이어 마스크](rust/adr-operations-and-format.md#레이어-마스크), [병합과 결합](rust/adr-operations-and-format.md#3-병합과-결합), [필수 기능과 버전 호환성](rust/adr-operations-and-format.md#8-키프레임애니메이션-폴더와-필수-기능) |
 | [2.x 파일 가져오기](rust/ugu-import.md) | `.ugu` 스키마 13 변환, 거절 조건, 시험 파일 |
-| [측정 근거](rust/evidence.md) | [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
-| [지난 검증 기록](rust/evidence-log.md) | 출시, 시제품, PR, Windows Sandbox 확인 기록 |
+| [측정 근거](rust/evidence.md) | [레이어·마스크·PSD·서브 뷰·입력·접근성 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14) · [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
+| [지난 검증 기록](rust/evidence-log.md) | 출시, 시제품, PR, Windows Sandbox 확인 기록 · [레이어와 파일 교환 회귀 시험 실행](../BUILDING.md#layer-editing-and-file-exchange) |
 | [남은 일](rust/backlog.md) | 알려진 한계, 미룬 결정, 플랫폼별 미검증 항목과 개선 후보 |
 
 결정과 근거, 열린 일은 위 표의 해당 문서 한 곳에 기록하고 다른 곳에서는 연결한다. 일을 닫으면 `backlog.md`의 행과 다른 문서의 해당 ID도 함께 지운다. [문서 검사](../tools/check_docs.py)가 상대 링크, 제목으로 가는 링크, 근거 절 번호와 남은 일 ID를 확인한다.

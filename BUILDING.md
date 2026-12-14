@@ -115,6 +115,22 @@ following tests. They include a layout test rendered in memory.
 cargo test -p ugurugu --locked --bin ugurugu -- ui::help:: ui::keyboard::help_opens shortcuts:: i18n::
 ```
 
+#### Layer editing and file exchange
+
+Run these [regression tests](docs/rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14)
+to check partial merges, mask targeting, PSD round trips, Sub View, repeated
+keystrokes and the accessibility tree for History.
+
+```sh
+cargo test -p ugurugu --locked --bin ugurugu -- canvas::merge merge_down_confirms ungroup_availability repeated_shortcuts history_accessibility ui::subview export::psd_tests
+cargo test -p ugu-session --locked --lib -- mask_editing_does_not_follow restoring_a_mask
+cargo test -p ugu-io --locked --lib -- psd_composite reference_
+```
+
+The PSD tests read back both the layers and the composite image. Testing
+with another editor and listening to a screen reader are separate manual
+checks.
+
 #### Local checks without opening a native window
 
 On macOS, the full workspace suite includes
@@ -137,14 +153,16 @@ cargo test --workspace --locked --release --doc
 ```
 
 Use Windows Sandbox for screenshots, focus checks or synthetic pointer
-input. The [Help window step](tools/sandbox/gui.ps1) presses F1 and
-records the result.
+input. The [GUI steps](tools/sandbox/gui.ps1) below check F1 and the layer
+panel. The layer check adds a layer, opens **More layer commands** to
+choose **Duplicate layer**, merges down and deletes the layer. It checks
+the names in the panel after each action.
 
 ```powershell
 cargo build --release --locked -p ugurugu -p ugu-doc
 if ($LASTEXITCODE) { throw "Build failed" }
 $work = Join-Path $env:TEMP "ugu-gui-$([guid]::NewGuid())"
-.\tools\sandbox\prepare.ps1 -Work $work -Scenario gui -Only 'Help window'
+.\tools\sandbox\prepare.ps1 -Work $work -Scenario gui -Only 'Help window','Layer buttons'
 Start-Process (Join-Path $work "sandbox.wsb")
 ```
 

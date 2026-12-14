@@ -34,7 +34,7 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 | 편집 | Ctrl+Z 취소, Ctrl+Y·Ctrl+Shift+Z 다시 실행, Ctrl+X·C·V 및 F2·F3·F4 잘라내기·복사·붙여넣기, Ctrl+U 색조·채도·명도 레이어 추가. 레이어 행에 포커스가 있으면 F2는 이름 변경 |
 | 선택 | Ctrl+A 전체, Ctrl+D 해제, Ctrl+Shift+I·Shift+F7 반전, Ctrl+T 확대·축소·회전, Ctrl+Shift+T 자유 변형(Ctrl+모서리 드래그 포함) |
 | 지우기·채우기 | Delete·Backspace에 Ctrl을 붙이거나 단독으로 지우기, Shift+Delete·Shift+Backspace 선택 밖 지우기, Alt+Delete·Alt+Backspace 채우기 |
-| 레이어 | Ctrl+Shift+N 새 레이어, Ctrl+G 그룹, Ctrl+Shift+G 그룹 해제, Ctrl+E 아래 레이어와 병합, Ctrl+Shift+E 표시 레이어 결합, Alt+[ 또는 ] 아래·위 레이어 선택, Ctrl+Alt+G 아래 레이어에 클리핑, Ctrl+드래그 임시 이동(설정에서 변경 가능), Ctrl+Shift+클릭 [그림의 레이어 선택](README.md#레이어를-고르는-방법) |
+| 레이어 | Ctrl+Shift+N 새 레이어, Ctrl+G 그룹, Ctrl+Shift+G 그룹 해제, Ctrl+E [아래 레이어와 병합](README.md#레이어-결합), Ctrl+Shift+E [표시 레이어 결합](README.md#레이어-결합), Alt+[ 또는 ] 아래·위 레이어 선택, Ctrl+Alt+G 아래 레이어에 클리핑, Ctrl+드래그 임시 이동(설정에서 변경 가능), Ctrl+Shift+클릭 [그림의 레이어 선택](README.md#레이어를-고르는-방법) |
 | 보기 | Ctrl+0 화면 맞춤, Ctrl+Alt+0 실제 크기, Ctrl+세미콜론 확대, Ctrl+빼기 축소, 빼기 왼쪽 회전 |
 | 환경 | Ctrl+K 설정, Ctrl+Alt+Shift+K 단축키 설정, Ctrl+Tab 다음 탭, Ctrl+Shift+Tab 이전 탭, F1 도움말 |
 
@@ -45,7 +45,7 @@ M을 다시 누르면 선택 모양이 바뀌고 X를 다시 누르면 두 색�
 - R을 누르고 끌면 화면이 회전한다. /를 누르고 끌면 확대·축소한다. 쉼표와 마침표는 도구 막대를 따라 이동한다. 0은 페인트 통과 자동 선택에서 복수 참조를 전환하고 Ctrl+[ 또는 Ctrl+]는 그리기 도구의 불투명도를 조절한다.
 - O와 L은 기본 배정이 없다. 재생, 어니언 스킨, 이전·다음 프레임도 키가 비어 있어 필요하면 직접 지정한다.
 - Ctrl+J(복제), Ctrl+Shift+A(애니메이션 도구), F5~F8(패널), F11(패널 숨기기/보이기) 등은 위 공식 표에서 같은 기본 배정을 확인할 수 없어 Ugurugu 추가 키로 분류했다. 공식 표에 없는 키를 다른 제품에서도 비어 있다고 단정할 수 없다.
-- [PSD 내보내기](README.md#psd로-주고받기), 문서 캔버스 반전·90°/180° 회전, [레이어 마스크](README.md#레이어-마스크) 추가·반전·활성화·삭제, 작업 내역·서브 뷰 패널은 기본 키가 비어 있다. 설정 → 단축키에서 원하는 키를 지정한다. Shift+H와 Shift+V는 선택 영역 좌우·상하 반전에 쓴다.
+- [PSD 내보내기](README.md#psd로-주고받기), 문서 캔버스 반전·90°/180° 회전, [레이어 마스크](README.md#레이어-마스크) 추가·반전·활성화·삭제, [선택한 레이어 결합과 표시 레이어 복사본 결합](README.md#레이어-결합), [작업 내역](README.md#작업-내역)·[서브 뷰](README.md#서브-뷰) 패널은 기본 키가 비어 있다. 설정 → 단축키에서 원하는 키를 지정한다. Shift+H와 Shift+V는 선택 영역 좌우·상하 반전에 쓴다.
 - 펜을 쓰다가 Ctrl+클릭으로 레이어를 선택하던 방식으로 돌아가려면 **설정 → 그리기 → 수식키 설정 → Ctrl + 클릭 → 레이어 선택**을 고른다. 같은 설정에서 우클릭 동작도 바꿀 수 있다. [레이어 하단 버튼](README.md#레이어-하단-버튼) 위에 포인터를 올리면 현재 단축키가 나온다.
 
 재현하려면 Ugurugu의 기존 개인 설정을 바꾸지 않고 저장소에서 `cargo test -p ugurugu --release --locked -- shortcuts:: ui::help`로 두 기본 키 세트와 도움말 표시를 검사할 수 있다. 이 테스트는 CELSYS의 문서 변경을 자동 추적하지 않는다.
