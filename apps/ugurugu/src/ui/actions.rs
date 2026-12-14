@@ -800,16 +800,11 @@ pub fn run(
     clipboard: &mut Clipboard,
     panels: &mut Panels,
 ) {
-    if action == A::Pen || action == A::Brush {
-        let pixel = canvas.session().pixel_mode();
-        canvas.choose_tool(Tool::Pen);
-        canvas
-            .tools_mut()
-            .choose_pen_or_brush(pixel, action == A::Pen);
-        return;
-    }
     if let Some(tool) = tool(action) {
-        canvas.choose_tool(tool);
+        if canvas.choose_tool(tool) && tool == Tool::Pen {
+            let pixel = canvas.session().pixel_mode();
+            canvas.tools_mut().recall_preset(pixel, action == A::Pen);
+        }
         return;
     }
     if let Some(layer) = layer_action(action) {
@@ -1254,6 +1249,7 @@ fn take_shortcuts(
                                     | A::AddToneCurve
                                     | A::AddColorBalance
                                     | A::AddGaussianBlur
+                                    | A::MergeDown
                                     | A::MergeVisible
                                     | A::MergeVisibleNew
                                     | A::MergeSelected

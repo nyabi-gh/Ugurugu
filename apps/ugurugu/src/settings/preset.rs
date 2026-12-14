@@ -276,6 +276,22 @@ mod tests {
     }
 
     #[test]
+    fn brush_preset_transfer_keeps_spray_details_and_both_shortcuts() {
+        let mut tools = Tools::default();
+        let pen = *brush::find("g-pen").unwrap();
+        tools.choose_preset(false, Tool::Pen, *brush::find("dust-spray").unwrap());
+        tools.plain.pen.preset.brush.density = 3.5;
+        tools.plain.pen.preset.brush.animated_jitter = true;
+        let spray = tools.plain.pen.preset;
+        tools.choose_preset(false, Tool::Pen, pen);
+        let (mut restored, _) = read(&write(&tools, wobble()), Tools::default(), wobble()).unwrap();
+        restored.recall_preset(false, false);
+        assert_eq!(restored.plain.pen.preset, spray);
+        restored.recall_preset(false, true);
+        assert_eq!(restored.plain.pen.preset, pen);
+    }
+
+    #[test]
     fn a_brush_of_the_user_s_is_not_in_a_preset() {
         let asset = ugu_io::import::from_rgba([1, 1], vec![0, 0, 0, 255], [8, 8]).unwrap();
         let mine = crate::canvas::brush_tip::brush_of(2, "Mine".to_owned(), asset);
@@ -296,12 +312,14 @@ mod tests {
         // Nor does one a preset names, written by hand.
         let mut edited: Value = serde_json::from_str(&written).unwrap();
         edited["tools"]["brush"]["preset"] = "mine-2".into();
+        edited["tools"]["lastPresets"] = json!(["mine-2"]);
         edited["tools"]["presets"]["mine-2"] = json!({ "width": 77.0 });
         let (read, _) =
             super::read(edited.to_string().as_bytes(), reader.clone(), wobble()).unwrap();
         assert_eq!(read.plain.pen.preset, reader.plain.pen.preset);
         assert_eq!(read.plain.pen.width, reader.plain.pen.width);
         assert!(!read.plain.remembered.contains_key(&mine.preset.id));
+        assert_eq!(read.last_brush_preset, reader.last_brush_preset);
     }
 
     #[test]

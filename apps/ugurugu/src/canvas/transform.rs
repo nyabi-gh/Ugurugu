@@ -486,10 +486,12 @@ impl Canvas {
 
     /// Changes the tool, saying why when a pending transform or placed text
     /// the document cannot take keeps it.
-    pub fn choose_tool(&mut self, tool: ugu_session::Tool) {
+    pub fn choose_tool(&mut self, tool: ugu_session::Tool) -> bool {
         if self.set_tool(tool).is_err() {
             self.notice = Some(tr("restyle-pending").to_owned());
+            return false;
         }
+        true
     }
 
     pub fn cancel_transform(&mut self) {

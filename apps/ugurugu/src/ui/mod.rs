@@ -529,6 +529,19 @@ fn slider_row(
     .show(ui, value, range)
 }
 
+fn brush_percent(
+    ui: &mut egui::Ui,
+    key: &'static str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) {
+    let mut percent = *value * 100.0;
+    let bounds = *range.start() * 100.0..=*range.end() * 100.0;
+    if slider_row(ui, tr(key), tr(key), &mut percent, bounds, "%", 0).changed() {
+        *value = percent / 100.0;
+    }
+}
+
 pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
     let tool = canvas.tool();
     ui.add_space(theme::space::XS);
@@ -708,70 +721,21 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
             .default_open(false)
             .show(ui, |ui| {
                 let b = &mut settings.preset.brush;
-                let mut flow = b.flow * 100.0;
-                slider_row(
-                    ui,
-                    tr("brush-flow"),
-                    tr("brush-flow"),
-                    &mut flow,
-                    1.0..=100.0,
-                    "%",
-                    0,
-                );
-                b.flow = (flow / 100.0).clamp(0.01, 1.0);
-
-                if b.engine == ugu_core::store::BrushEngine::Airbrush {
-                    let mut hardness = b.hardness * 100.0;
-                    slider_row(
-                        ui,
-                        tr("brush-hardness"),
-                        tr("brush-hardness"),
-                        &mut hardness,
-                        0.0..=100.0,
-                        "%",
-                        0,
-                    );
-                    b.hardness = (hardness / 100.0).clamp(0.0, 1.0);
+                use ugu_core::store::{BrushEngine, limits};
+                brush_percent(ui, "brush-flow", &mut b.flow, 0.01..=1.0);
+                if b.engine == BrushEngine::Airbrush {
+                    brush_percent(ui, "brush-hardness", &mut b.hardness, 0.0..=1.0);
                 }
-                if matches!(
-                    b.engine,
-                    ugu_core::store::BrushEngine::Airbrush | ugu_core::store::BrushEngine::Spray
-                ) {
-                    let mut spacing = b.spacing * 100.0;
-                    slider_row(
-                        ui,
-                        tr("brush-spacing"),
-                        tr("brush-spacing"),
-                        &mut spacing,
-                        5.0..=200.0,
-                        "%",
-                        0,
-                    );
-                    b.spacing = (spacing / 100.0).clamp(0.05, 2.0);
+                if matches!(b.engine, BrushEngine::Airbrush | BrushEngine::Spray) {
+                    brush_percent(ui, "brush-spacing", &mut b.spacing, limits::SPACING);
                 }
-                let mut size_dyn = b.size_dynamics * 100.0;
-                slider_row(
+                brush_percent(ui, "brush-size-pressure", &mut b.size_dynamics, 0.0..=1.0);
+                brush_percent(
                     ui,
-                    tr("brush-size-pressure"),
-                    tr("brush-size-pressure"),
-                    &mut size_dyn,
-                    0.0..=100.0,
-                    "%",
-                    0,
+                    "brush-opacity-pressure",
+                    &mut b.opacity_dynamics,
+                    0.0..=1.0,
                 );
-                b.size_dynamics = (size_dyn / 100.0).clamp(0.0, 1.0);
-
-                let mut opa_dyn = b.opacity_dynamics * 100.0;
-                slider_row(
-                    ui,
-                    tr("brush-opacity-pressure"),
-                    tr("brush-opacity-pressure"),
-                    &mut opa_dyn,
-                    0.0..=100.0,
-                    "%",
-                    0,
-                );
-                b.opacity_dynamics = (opa_dyn / 100.0).clamp(0.0, 1.0);
 
                 slider_row(
                     ui,
@@ -792,66 +756,22 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
                     0,
                 );
 
-                let mut wobble = b.wobble_scale * 100.0;
-                slider_row(
+                brush_percent(
                     ui,
-                    tr("brush-wobble-scale"),
-                    tr("brush-wobble-scale"),
-                    &mut wobble,
-                    0.0..=300.0,
-                    "%",
-                    0,
+                    "brush-wobble-scale",
+                    &mut b.wobble_scale,
+                    limits::WOBBLE_SCALE,
                 );
-                b.wobble_scale = (wobble / 100.0).clamp(0.0, 3.0);
-
-                if b.engine == ugu_core::store::BrushEngine::Spray {
-                    let mut scatter = b.scatter * 100.0;
-                    slider_row(
+                if b.engine == BrushEngine::Spray {
+                    brush_percent(ui, "brush-scatter", &mut b.scatter, limits::SCATTER);
+                    brush_percent(
                         ui,
-                        tr("brush-scatter"),
-                        tr("brush-scatter"),
-                        &mut scatter,
-                        10.0..=300.0,
-                        "%",
-                        0,
+                        "brush-particle-size",
+                        &mut b.particle_size,
+                        limits::PARTICLE_SIZE,
                     );
-                    b.scatter = (scatter / 100.0).clamp(0.1, 3.0);
-
-                    let mut particle = b.particle_size * 100.0;
-                    slider_row(
-                        ui,
-                        tr("brush-particle-size"),
-                        tr("brush-particle-size"),
-                        &mut particle,
-                        5.0..=100.0,
-                        "%",
-                        0,
-                    );
-                    b.particle_size = (particle / 100.0).clamp(0.05, 1.0);
-
-                    let mut density = b.density * 100.0;
-                    slider_row(
-                        ui,
-                        tr("brush-density"),
-                        tr("brush-density"),
-                        &mut density,
-                        5.0..=100.0,
-                        "%",
-                        0,
-                    );
-                    b.density = (density / 100.0).clamp(0.05, 1.0);
-
-                    let mut jitter = b.size_jitter * 100.0;
-                    slider_row(
-                        ui,
-                        tr("brush-size-jitter"),
-                        tr("brush-size-jitter"),
-                        &mut jitter,
-                        0.0..=100.0,
-                        "%",
-                        0,
-                    );
-                    b.size_jitter = (jitter / 100.0).clamp(0.0, 1.0);
+                    brush_percent(ui, "brush-density", &mut b.density, limits::DENSITY);
+                    brush_percent(ui, "brush-size-jitter", &mut b.size_jitter, 0.0..=1.0);
 
                     widgets::check_row(
                         ui,
@@ -2989,6 +2909,34 @@ pub fn status_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brush_details_leave_builtin_presets_unchanged() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let mut panels = Panels::default();
+        for preset in ugu_core::brush::BRUSHES {
+            canvas.choose_preset(Tool::Pen, preset);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                tool_settings(ui, &mut canvas, &mut panels)
+            });
+            output.textures_delta.clear();
+            if preset.category == ugu_core::brush::Category::Spray {
+                assert!(
+                    output
+                        .platform_output
+                        .accesskit_update
+                        .unwrap()
+                        .nodes
+                        .iter()
+                        .any(|(_, n)| n.label() == Some(tr("brush-density")))
+                );
+            }
+            assert_eq!(canvas.brushes().pen.preset, preset, "{:?}", preset.id);
+        }
+    }
 
     #[test]
     fn the_tool_settings_show_what_the_brush_draws_with() {

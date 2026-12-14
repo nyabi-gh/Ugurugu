@@ -11,7 +11,7 @@ use ugu_core::filter::{Dither, Gradient, Quantize, Stop, UNIT, limits as filter_
 use ugu_core::gradient::{Shape as GradientShape, Spread};
 use ugu_core::ops::{Rgba8, Sampling};
 use ugu_core::pattern::Pattern;
-use ugu_core::store::limits::{FADE, STROKE_WIDTH};
+use ugu_core::store::limits::{self, FADE, STROKE_WIDTH};
 use ugu_session::{
     Brushes, ColorHistory, FillSettings, Kept, PickSource, Reads, SavedGradient, Shape, ShapeKind,
     ShapePaint, ShapeSettings, TextSettings, Tool, ToolSettings, Tools, is_pixel,
@@ -219,7 +219,7 @@ fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool, mine: &[P
             if let Some(hardness) = number(kept, "hardness", 0.0..=1.0) {
                 brush.hardness = hardness;
             }
-            if let Some(spacing) = number(kept, "spacing", 0.05..=2.0) {
+            if let Some(spacing) = number(kept, "spacing", limits::SPACING) {
                 brush.spacing = spacing;
             }
             if let Some(sd) = number(kept, "sizeDynamics", 0.0..=1.0) {
@@ -234,8 +234,17 @@ fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool, mine: &[P
             if let Some(te) = number(kept, "taperEnd", ugu_core::store::limits::TAPER) {
                 brush.taper_end = te;
             }
-            if let Some(ws) = number(kept, "wobbleScale", 0.0..=3.0) {
+            if let Some(ws) = number(kept, "wobbleScale", limits::WOBBLE_SCALE) {
                 brush.wobble_scale = ws;
+            }
+            if brush.engine == ugu_core::store::BrushEngine::Spray {
+                brush.scatter = number(kept, "scatter", limits::SCATTER).unwrap_or(brush.scatter);
+                brush.particle_size = number(kept, "particleSize", limits::PARTICLE_SIZE)
+                    .unwrap_or(brush.particle_size);
+                brush.density = number(kept, "density", limits::DENSITY).unwrap_or(brush.density);
+                brush.size_jitter =
+                    number(kept, "sizeJitter", 0.0..=1.0).unwrap_or(brush.size_jitter);
+                boolean(kept, "animatedJitter", &mut brush.animated_jitter);
             }
             let kept = Kept {
                 width: number(kept, "width", STROKE_WIDTH).unwrap_or(own.width),
@@ -349,6 +358,7 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
         }
     }
     let mine: Vec<Preset> = tools.mine.iter().map(|mine| mine.preset).collect();
+    let previous = tools.plain.pen.preset.id;
     tools.plain = read_brushes(value, tools.plain, false, &mine);
     if let Some(pixel) = top.get("pixel") {
         tools.pixel = read_brushes(pixel, tools.pixel, true, &mine);
@@ -477,6 +487,19 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     if let Some(before) = object(value, "beforePixel") {
         read_before_pixel(before, &mut tools);
     }
+    // Older files only identify the active family. A partial import may leave it alone.
+    if tools.plain.pen.preset.id != previous {
+        tools.remember_preset(tools.plain.pen.preset);
+    }
+    if let Some(last) = top.get("lastPresets").and_then(Value::as_array) {
+        for key in last {
+            if let Some(id) = key.as_str().and_then(PresetId::parse)
+                && let Some(preset) = brush::BRUSHES.iter().chain(&mine).find(|p| p.id == id)
+            {
+                tools.remember_preset(*preset);
+            }
+        }
+    }
     tools
 }
 
@@ -513,6 +536,13 @@ fn brushes_to_json(brushes: &Brushes) -> Map<String, Value> {
                 obj.insert("taperEnd".to_owned(), b.taper_end.into());
             }
             obj.insert("wobbleScale".to_owned(), b.wobble_scale.into());
+            if b.engine == ugu_core::store::BrushEngine::Spray {
+                obj.insert("scatter".to_owned(), b.scatter.into());
+                obj.insert("particleSize".to_owned(), b.particle_size.into());
+                obj.insert("density".to_owned(), b.density.into());
+                obj.insert("sizeJitter".to_owned(), b.size_jitter.into());
+                obj.insert("animatedJitter".to_owned(), b.animated_jitter.into());
+            }
         }
         presets.insert(id.key(), entry);
     }
@@ -540,6 +570,9 @@ fn brushes_to_json(brushes: &Brushes) -> Map<String, Value> {
 /// mode has none of them.
 pub(super) fn leave_out_mine(value: &mut Value) {
     let is_mine = |key: &str| matches!(PresetId::parse(key), Some(PresetId::Mine(_)));
+    if let Some(last) = value.get_mut("lastPresets").and_then(Value::as_array_mut) {
+        last.retain(|key| !key.as_str().is_some_and(is_mine));
+    }
     if let Some(brush) = value.get_mut("brush").and_then(Value::as_object_mut)
         && brush
             .get("preset")
@@ -657,6 +690,7 @@ pub(super) fn to_json(tools: &Tools) -> Value {
     text.insert("filled".to_owned(), tools.text.filled.into());
     let mut value = json!({
         "tool": name(&TOOLS, tools.tool),
+        "lastPresets": [tools.last_pen_preset.key(), tools.last_brush_preset.key()],
         "pixel": brushes_to_json(&tools.pixel),
         "selection": {
             "shape": name(&SHAPES, tools.selection_shape),
@@ -785,6 +819,65 @@ pub(super) fn gradients_to_json(gradients: &[SavedGradient]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brush_limits_from_old_settings_allow_committing_strokes() {
+        use ugu_session::{InputPoint, Session};
+        for (wobble, scatter) in [(3.0_f32, 0.0_f32), (0.0, 3.0)] {
+            let tools = parse(&json!({
+                "brush": {"preset":"dust-spray"},
+                "presets": {"dust-spray": {"wobbleScale":wobble, "scatter":scatter}}
+            }));
+            let b = tools.plain.pen.preset.brush;
+            let mut session = Session::new(ugu_core::document::Document::new([64, 64]), true);
+            let point = |x| InputPoint {
+                position: [x, 20.],
+                pressure: None,
+                time: x,
+            };
+            session.begin_stroke(&tools, point(12.)).unwrap();
+            session.end_stroke(point(40.)).unwrap();
+            assert_eq!(session.document().store.strokes.len(), 1);
+            assert_eq!(
+                (b.wobble_scale, b.scatter),
+                (wobble.min(2.), scatter.min(2.))
+            );
+        }
+    }
+
+    #[test]
+    fn brush_spray_details_survive_settings_for_current_and_remembered_presets() {
+        let mut tools = Tools::default();
+        tools.choose_preset(false, Tool::Pen, *brush::find("dust-spray").unwrap());
+        let b = &mut tools.plain.pen.preset.brush;
+        b.scatter = 0.4;
+        b.particle_size = 0.2;
+        b.density = 2.8;
+        b.size_jitter = 0.3;
+        b.animated_jitter = true;
+        let expected = *b;
+        assert_eq!(parse(&to_json(&tools)).plain.pen.preset.brush, expected);
+        tools.choose_preset(false, Tool::Pen, brush::BRUSHES[0]);
+        let mut restored = parse(&to_json(&tools));
+        restored.choose_preset(false, Tool::Pen, *brush::find("dust-spray").unwrap());
+        assert_eq!(restored.plain.pen.preset.brush, expected);
+    }
+
+    #[test]
+    fn brush_shortcuts_remember_both_families_and_infer_old_settings() {
+        let mut tools = Tools::default();
+        let pen = *brush::find("highlighter").unwrap();
+        let spray = *brush::find("dust-spray").unwrap();
+        tools.choose_preset(false, Tool::Pen, pen);
+        tools.choose_preset(false, Tool::Pen, spray);
+        let mut restored = parse(&to_json(&tools));
+        restored.recall_preset(false, true);
+        assert_eq!(restored.plain.pen.preset, pen);
+        restored.recall_preset(false, false);
+        assert_eq!(restored.plain.pen.preset, spray);
+        let old = parse(&json!({"brush":{"preset":"dust-spray"}}));
+        assert_eq!(old.last_brush_preset, spray.id);
+    }
 
     fn changed() -> Tools {
         let mut tools = Tools {

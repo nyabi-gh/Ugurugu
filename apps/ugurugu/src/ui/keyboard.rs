@@ -1003,6 +1003,65 @@ fn selection_launcher_buttons_follow_clip_studio_order() {
 }
 
 #[test]
+fn brush_shortcuts_leave_a_refused_transform_and_tool_intact() {
+    use crate::shortcuts::Action;
+    use ugu_core::document::{Document, LayerKind, limits};
+    use ugu_core::ops::{Affine, Op};
+    let mut window = Window::new();
+    let mut doc = Document::new([8, 8]);
+    let LayerKind::Paint(paint) = &mut doc.layers[0].kind else {
+        unreachable!()
+    };
+    paint.ops = vec![
+        Op::Crop {
+            offset: [0, 0],
+            size: [8, 8]
+        };
+        limits::OPERATIONS
+    ];
+    window.canvas.replace(doc, true);
+    window.canvas.choose_tool(ugu_session::Tool::Select);
+    window.canvas.edit(|s| {
+        s.select_all().unwrap();
+        s.begin_transform().unwrap();
+        assert!(s.set_transform(Affine::translation(1., 0.)));
+    });
+    let before = window.canvas.tools().clone();
+    for action in [Action::Brush, Action::Pen] {
+        super::actions::run(
+            action,
+            &mut window.canvas,
+            &mut window.files,
+            &mut window.clipboard,
+            &mut window.panels,
+        );
+        assert!(window.canvas.session().pending().is_some());
+        assert_eq!(window.canvas.tools(), &before);
+    }
+}
+
+#[test]
+fn repeated_shortcuts_do_not_merge_another_layer() {
+    let mut window = Window::new();
+    window.canvas.edit(Session::add_layer).unwrap();
+    window.canvas.edit(Session::add_layer).unwrap();
+    let key = |pressed, repeat| Event::Key {
+        key: Key::E,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: Modifiers::CTRL,
+    };
+    window.frame(vec![key(true, false)]);
+    assert_eq!(window.canvas.session().document().layers.len(), 2);
+    window.frame(vec![key(true, true)]);
+    assert_eq!(window.canvas.session().document().layers.len(), 2);
+    window.frame(vec![key(false, false)]);
+    window.key(Modifiers::CTRL, Key::E);
+    assert_eq!(window.canvas.session().document().layers.len(), 1);
+}
+
+#[test]
 fn repeated_shortcuts_do_not_cycle_selection_again() {
     check_repeat(Key::M);
 }

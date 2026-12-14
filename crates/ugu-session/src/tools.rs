@@ -375,6 +375,8 @@ pub struct MyBrush {
     pub tip: Asset,
 }
 
+const DEFAULT_BRUSH: PresetId = brush::BRUSHES[8].id;
+
 impl Default for Tools {
     /// 2.2.13's on a fresh install.
     fn default() -> Self {
@@ -386,7 +388,7 @@ impl Default for Tools {
             plain: Brushes::plain(),
             pixel: Brushes::pixel(),
             last_pen_preset: brush::BRUSHES[0].id,
-            last_brush_preset: brush::BRUSHES[8].id,
+            last_brush_preset: DEFAULT_BRUSH,
             blend: BlendSettings::DEFAULT,
             selection_shape: ShapeKind::default(),
             selection_pen_width: 24.0,
@@ -445,7 +447,9 @@ impl Tools {
             follow,
         };
         if self.plain.pen.preset.id == id {
-            self.plain.pen.preset = mine.preset;
+            self.plain.pen.preset.brush.tip = mine.preset.brush.tip;
+        } else if let Some(kept) = self.plain.remembered.get_mut(&id) {
+            kept.brush.tip = mine.preset.brush.tip;
         }
     }
 
@@ -461,6 +465,9 @@ impl Tools {
     /// their documents hold.
     pub fn delete_mine(&mut self, id: PresetId) {
         self.mine.retain(|mine| mine.preset.id != id);
+        if self.last_brush_preset == id {
+            self.last_brush_preset = DEFAULT_BRUSH;
+        }
         self.plain.remembered.remove(&id);
         if self.plain.pen.preset.id == id {
             self.plain.choose(Tool::Pen, brush::BRUSHES[0]);
@@ -489,13 +496,7 @@ impl Tools {
         }
         self.brushes_mut(pixel_mode).choose(tool, preset);
         if !pixel_mode && tool != Tool::Eraser {
-            match preset.category {
-                Category::Pen | Category::Marker => self.last_pen_preset = preset.id,
-                Category::Airbrush | Category::Spray | Category::Mine => {
-                    self.last_brush_preset = preset.id;
-                }
-                Category::Pixel => {}
-            }
+            self.remember_preset(preset);
         }
         // Pixel art fills without blending edges too; it can be turned on
         // again. Pixel mode never blends them.
@@ -516,11 +517,19 @@ impl Tools {
         }
     }
 
-    /// Switches to `Tool::Pen` with the last Pen/Marker preset (`pen_group = true`,
-    /// CSP `P`) or the last Brush/Airbrush/Spray/Mine preset (`pen_group = false`,
-    /// CSP `B`).
-    pub fn choose_pen_or_brush(&mut self, pixel_mode: bool, pen_group: bool) {
-        self.tool = Tool::Pen;
+    /// Remember a drawing preset without changing the active brush.
+    pub fn remember_preset(&mut self, preset: Preset) {
+        match preset.category {
+            Category::Pen | Category::Marker => self.last_pen_preset = preset.id,
+            Category::Airbrush | Category::Spray | Category::Mine => {
+                self.last_brush_preset = preset.id
+            }
+            Category::Pixel => {}
+        }
+    }
+
+    /// Recall the P or B preset after the canvas accepts the tool change.
+    pub fn recall_preset(&mut self, pixel_mode: bool, pen_group: bool) {
         if pixel_mode {
             return;
         }

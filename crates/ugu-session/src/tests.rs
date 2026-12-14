@@ -1009,8 +1009,7 @@ fn a_brush_of_the_user_s_brings_its_tip_image_with_its_first_stroke() {
     assert!(session.document().store.assets.is_empty());
 }
 
-#[test]
-fn a_brush_of_the_user_s_turns_is_renamed_and_deleted_with_the_brush_in_use() {
+fn custom_brush_tools() -> Tools {
     let tip = ugu_core::ops::AssetId([7; 32]);
     let preset = ugu_core::brush::Preset {
         id: ugu_core::brush::PresetId::Mine(4),
@@ -1035,7 +1034,30 @@ fn a_brush_of_the_user_s_turns_is_renamed_and_deleted_with_the_brush_in_use() {
         },
     });
     tools.choose_preset(false, Tool::Pen, preset);
+    tools
+}
+
+#[test]
+fn brush_shortcuts_fall_back_after_deleting_a_custom_brush() {
+    let mut tools = custom_brush_tools();
+    let id = tools.plain.pen.preset.id;
+    tools.recall_preset(false, true);
+    tools.delete_mine(id);
+    tools.recall_preset(false, false);
+    assert_eq!(
+        tools.plain.pen.preset.id,
+        Tools::default().last_brush_preset
+    );
+}
+
+#[test]
+fn a_brush_of_the_user_s_turns_is_renamed_and_deleted_with_the_brush_in_use() {
+    let mut tools = custom_brush_tools();
+    let preset = tools.plain.pen.preset;
+    let tip = preset.brush.tip_image().unwrap();
+    tools.plain.pen.preset.brush.flow = 0.35;
     tools.turn_tip(preset.id, -90.0, true);
+    assert_eq!(tools.plain.pen.preset.brush.flow, 0.35);
     let turned = ugu_core::store::TipShape::Image {
         asset: tip,
         angle: 270.0,
@@ -1049,6 +1071,11 @@ fn a_brush_of_the_user_s_turns_is_renamed_and_deleted_with_the_brush_in_use() {
     assert!(tools.mine.is_empty());
     assert_eq!(tools.plain.pen.preset, ugu_core::brush::BRUSHES[0]);
     assert!(!tools.plain.remembered.contains_key(&preset.id));
+    tools.recall_preset(false, false);
+    assert_eq!(
+        tools.plain.pen.preset.id,
+        Tools::default().last_brush_preset
+    );
 }
 
 #[test]
