@@ -1264,7 +1264,7 @@ impl Raster {
                         area.origin,
                         shrink,
                         mask,
-                        *corners,
+                        crate::free_warp::Warp::Stored(*corners),
                         *sampling,
                         *keep_source,
                     );
@@ -1451,15 +1451,14 @@ impl Raster {
                         self.context
                             .push_layer(Some(&ready.area), None, None, None, None);
                         let placed = moved * here.inverse();
-                        if covers(ready, here, area.size) {
-                            self.context.set_transform(placed);
-                            self.put_image(source, *quality);
+                        let mut image = if covers(ready, here, area.size) {
+                            (**source).clone()
                         } else {
-                            let mut image = ready.runs.isolated(source, area.origin, shrink);
-                            let offset = crate::mask::trim_samples(&mut image);
-                            self.context.set_transform(placed * offset);
-                            self.put_image(&Arc::new(image), *quality);
-                        }
+                            ready.runs.isolated(source, area.origin, shrink)
+                        };
+                        let offset = crate::mask::trim_samples(&mut image);
+                        self.context.set_transform(placed * offset);
+                        self.put_image(&Arc::new(image), *quality);
                         self.context.pop_layer();
                         self.context.set_transform(here);
                     }
@@ -1700,7 +1699,11 @@ impl Raster {
                     }
                     index += 1;
                 }
-                Step::Move { .. } | Step::Canvas(_) | Step::Alpha(_) => break,
+                Step::Move { .. }
+                | Step::FreeMove { .. }
+                | Step::Blend { .. }
+                | Step::Canvas(_)
+                | Step::Alpha(_) => break,
                 _ => {}
             }
         }
@@ -2035,7 +2038,7 @@ fn step_bounds(steps: &[Step<'_>], out: &mut Vec<[f64; 4]>) {
                 out.push(ops::quad_bounds(*corners));
             }
             Step::Blend { stroke, pen, .. } => {
-                out.push(stroke::bounds(&stroke.points, pen));
+                out.push(crate::blend_stroke::bounds(&stroke.points, pen));
             }
             Step::Section { steps, .. } => step_bounds(steps, out),
             Step::FillWhite([w, h]) => {
@@ -2045,6 +2048,27 @@ fn step_bounds(steps: &[Step<'_>], out: &mut Vec<[f64; 4]>) {
             _ => {}
         }
     }
+}
+
+/// Conservative layer-local extent across all frames, including moving fills.
+pub fn paint_reach(document: &Document, paint: &ops::PaintLayer) -> Option<[u32; 4]> {
+    paint_bounds(document, paint)
+        .into_iter()
+        .filter_map(|rect| crate::compose::clamp(rect, document.canvas))
+        .reduce(crate::compose::union_rect)
+}
+
+fn paint_bounds(document: &Document, paint: &ops::PaintLayer) -> Vec<[f64; 4]> {
+    let mut bounds = Vec::new();
+    let mut size = paint.initial_size;
+    op_bounds(
+        &paint.ops,
+        document,
+        paint.wobble.unwrap_or(document.wobble),
+        &mut size,
+        &mut bounds,
+    );
+    bounds
 }
 
 /// Where `ops` may add pixels, from stroke bounds and mask bounds alone,
@@ -2144,7 +2168,7 @@ fn op_bounds(
             }
             Op::Blend { stroke, .. } => {
                 if let Some(stroke) = store.strokes.get(stroke) {
-                    out.push(stroke::bounds(
+                    out.push(crate::blend_stroke::bounds(
                         &stroke.points,
                         &Pen::new(stroke, wobble, document.frames),
                     ));
@@ -2242,15 +2266,7 @@ pub fn surface_estimate(document: &Document, plan: &RenderPlan, shrink: u32, edg
             _ => None,
         })
         .map(|paint| {
-            let mut bounds = Vec::new();
-            let mut size = paint.initial_size;
-            op_bounds(
-                &paint.ops,
-                document,
-                paint.wobble.unwrap_or(document.wobble),
-                &mut size,
-                &mut bounds,
-            );
+            let bounds = paint_bounds(document, paint);
             let (span, _) = reach(bounds.into_iter(), shrink, &empty);
             if span[0] >= span[2] {
                 return 0;
@@ -5603,6 +5619,234 @@ mod tests {
             }
             assert!(max_difference(&display, &full) <= 1);
         }
+    }
+
+    #[test]
+    fn whole_layer_affine_transform_split_matches_full_render() {
+        use ugu_core::ops::Sampling;
+        let mut doc = document();
+        let red = solid(&mut doc, [40, 20, 12, 10], [220, 40, 40, 255]);
+        paint_layer(&mut doc).ops = vec![red];
+        let all = add_mask(&mut doc, [0, 0, 96, 48], |_, _| true);
+        let transform = ops::Affine::translation(0.35, 0.25)
+            .then(ops::Affine::rotation_about(0.18, [46.0, 25.0]));
+        let mut display = Pixmap::new(96, 48);
+        let mut split = DocumentRenderer::new(0)
+            .split(&doc, LayerId(1), 0, None, &mut display)
+            .unwrap();
+        let mut moving = split.begin_move(&doc.store.masks[&all], 0).unwrap();
+        split
+            .show_move(&mut moving, transform, Sampling::Smooth, false)
+            .unwrap();
+        split.end_move(moving, true);
+        crate::compose::composite(&split, &[], [0, 0, 96, 48], &mut display);
+
+        let mut after = doc.clone();
+        paint_layer(&mut after).ops.push(Op::TransformSelection {
+            mask: all,
+            transform,
+            sampling: Sampling::Smooth,
+            keep_source: false,
+        });
+        let full = render(&after, 0, 0);
+        assert_eq!(display.data_as_u8_slice(), full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn free_transform_end_move_records_expanded_tile_reach() {
+        use ugu_core::ops::Sampling;
+        let mut doc = document();
+        doc.wobble = Wobble::classic(0.0);
+        doc.canvas = [256, 256];
+        paint_layer(&mut doc).initial_size = [256, 256];
+        let red = solid(&mut doc, [160, 160, 20, 20], [220, 40, 40, 255]);
+        paint_layer(&mut doc).ops = vec![red];
+        let mask = add_mask(&mut doc, [160, 160, 20, 20], |_, _| true);
+        let corners = [[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]];
+
+        let mut display = Pixmap::new(256, 256);
+        let mut split = DocumentRenderer::new(0)
+            .split(&doc, LayerId(1), 0, None, &mut display)
+            .unwrap();
+        assert!(!split.redraw);
+        let mut moving = split.begin_move(&doc.store.masks[&mask], 0).unwrap();
+        split
+            .show_free_move(&mut moving, corners, Sampling::Smooth, false)
+            .unwrap();
+        split.end_move(moving, true);
+        assert!(split.redraw);
+    }
+
+    #[test]
+    fn paint_ahead_stops_at_blend_and_free_move_with_airbrush_strokes() {
+        use ugu_core::ops::{BlendBrushMode, Rgba8, Sampling, StrokeId};
+        use ugu_core::store::{Brush, BrushEngine, Point, Stroke};
+
+        let make_airbrush = |y: f32, color: [u8; 4]| Stroke {
+            points: Arc::from([
+                Point {
+                    x: 10.0,
+                    y,
+                    pressure: 1.0,
+                },
+                Point {
+                    x: 50.0,
+                    y,
+                    pressure: 1.0,
+                },
+            ]),
+            color: Rgba8(color),
+            width: 8.0,
+            brush: Brush {
+                engine: BrushEngine::Airbrush,
+                hardness: 0.5,
+                spacing: 0.25,
+                ..Brush::DEFAULT
+            },
+            seed: 1,
+            pattern: None,
+        };
+        let push_stroke = |doc: &mut Document, stroke: Stroke| {
+            let id = StrokeId(doc.store.strokes.len() as u32);
+            doc.store.strokes.insert(id, stroke);
+            id
+        };
+
+        // Airbrush -> Blend -> Airbrush
+        let mut doc = document();
+        let s1 = push_stroke(&mut doc, make_airbrush(16.0, [255, 0, 0, 255]));
+        let sb = push_stroke(&mut doc, make_airbrush(16.0, [0, 0, 0, 255]));
+        let s2 = push_stroke(&mut doc, make_airbrush(28.0, [0, 0, 255, 255]));
+        paint_layer(&mut doc).ops = vec![
+            Op::Paint {
+                stroke: s1,
+                clip: None,
+            },
+            Op::Blend {
+                stroke: sb,
+                clip: None,
+                mode: BlendBrushMode::Mix,
+                strength: 0.5,
+                stretch: 0.5,
+            },
+            Op::Paint {
+                stroke: s2,
+                clip: None,
+            },
+        ];
+        let out = render(&doc, 0, 8);
+        assert!(at(&out, 30, 28)[2] > 0);
+
+        // Airbrush -> FreeTransform -> Airbrush
+        let mut doc2 = document();
+        let a1 = push_stroke(&mut doc2, make_airbrush(16.0, [255, 0, 0, 255]));
+        let mask = add_mask(&mut doc2, [8, 8, 48, 20], |_, _| true);
+        let a2 = push_stroke(&mut doc2, make_airbrush(30.0, [0, 255, 0, 255]));
+        paint_layer(&mut doc2).ops = vec![
+            Op::Paint {
+                stroke: a1,
+                clip: None,
+            },
+            Op::FreeTransform {
+                mask,
+                corners: [[10.0, 8.0], [54.0, 8.0], [56.0, 28.0], [8.0, 28.0]],
+                sampling: Sampling::Smooth,
+                keep_source: false,
+            },
+            Op::Paint {
+                stroke: a2,
+                clip: None,
+            },
+        ];
+        let out2 = render(&doc2, 0, 8);
+        assert!(at(&out2, 30, 30)[1] > 0);
+    }
+
+    #[test]
+    fn small_blend_stroke_split_matches_full_render_and_updates_reach() {
+        use ugu_core::ops::{BlendBrushMode, Rgba8, StrokeId};
+        use ugu_core::store::{Brush, BrushEngine, Point, Stroke};
+
+        let mut doc = document();
+        doc.wobble = Wobble::classic(0.0);
+        doc.canvas = [256, 256];
+        paint_layer(&mut doc).initial_size = [256, 256];
+        let red = solid(&mut doc, [140, 140, 20, 20], [240, 20, 20, 255]);
+        let blue = solid(&mut doc, [150, 140, 20, 20], [20, 20, 240, 255]);
+        paint_layer(&mut doc).ops = vec![red, blue];
+
+        let blend = Stroke {
+            points: Arc::from([
+                Point {
+                    x: 148.0,
+                    y: 150.0,
+                    pressure: 1.0,
+                },
+                Point {
+                    x: 152.0,
+                    y: 150.0,
+                    pressure: 1.0,
+                },
+            ]),
+            color: Rgba8([0, 0, 0, 255]),
+            width: 1.0,
+            brush: Brush {
+                engine: BrushEngine::Airbrush,
+                hardness: 0.5,
+                spacing: 0.25,
+                ..Brush::DEFAULT
+            },
+            seed: 1,
+            pattern: None,
+        };
+        for mode in [
+            BlendBrushMode::Mix,
+            BlendBrushMode::Blur,
+            BlendBrushMode::Smear,
+        ] {
+            let mut display = Pixmap::new(256, 256);
+            let mut split = DocumentRenderer::new(0)
+                .split(&doc, LayerId(1), 0, None, &mut display)
+                .unwrap();
+            split
+                .stamp_blend(&blend, None, mode, 0.8, 0.7)
+                .expect("changed");
+            crate::compose::composite(&split, &[], [0, 0, 256, 256], &mut display);
+
+            let mut after = doc.clone();
+            let id = StrokeId(after.store.strokes.len() as u32);
+            after.store.strokes.insert(id, blend.clone());
+            paint_layer(&mut after).ops.push(Op::Blend {
+                stroke: id,
+                clip: None,
+                mode,
+                strength: 0.8,
+                stretch: 0.7,
+            });
+            let full = render(&after, 0, 0);
+            assert_eq!(
+                display.data_as_u8_slice(),
+                full.data_as_u8_slice(),
+                "mode={mode:?}"
+            );
+        }
+
+        // Expanding to a lower tile via stamp_blend marks redraw.
+        let mut display = Pixmap::new(256, 256);
+        let mut split = DocumentRenderer::new(0)
+            .split(&doc, LayerId(1), 0, None, &mut display)
+            .unwrap();
+        assert!(!split.redraw);
+        let far = Stroke {
+            points: Arc::from([Point {
+                x: 10.0,
+                y: 10.0,
+                pressure: 1.0,
+            }]),
+            ..blend
+        };
+        split.stamp_blend(&far, None, BlendBrushMode::Mix, 0.5, 0.5);
+        assert!(split.redraw);
     }
 
     #[test]

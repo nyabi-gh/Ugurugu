@@ -974,6 +974,33 @@ fn manifest_of(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn earlier_free_transform_quads_survive_roundtrip() {
+    let mut doc = Document::new([8, 8]);
+    doc.store.masks.insert(
+        MaskId(0),
+        ugu_core::selection::Selection::all(doc.canvas)
+            .unwrap()
+            .mask()
+            .clone(),
+    );
+    let LayerKind::Paint(paint) = &mut doc.layers[0].kind else {
+        unreachable!()
+    };
+    for corners in [
+        [[0., 0.], [8., 0.], [1., 1.], [0., 8.]],
+        [[0., 0.], [8., 8.], [8., 0.], [0., 8.]],
+    ] {
+        paint.ops.push(Op::FreeTransform {
+            mask: MaskId(0),
+            corners,
+            sampling: Sampling::Smooth,
+            keep_source: false,
+        });
+    }
+    assert_eq!(read_bytes(written(&doc)).unwrap().0, doc);
+}
+
+#[test]
 fn serialized_blend_free_transform_and_orientation_match_the_format_reference() {
     use ugu_core::ops::{BlendBrushMode, Orientation};
     let mut doc = Document::new([16, 16]);

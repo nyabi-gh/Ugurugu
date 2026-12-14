@@ -40,8 +40,8 @@ pub struct Moving {
     cover: Pixmap,
     /// What differs from `original` now.
     shown: Option<PixelRect>,
-    /// The transform shown, unless it moves nothing.
-    transform: Option<Affine>,
+    /// Document bounds reached by the shown transform (affine or free), if any.
+    reached_bounds: Option<[f64; 4]>,
     threads: u16,
     context: RenderContext,
     resources: Resources,
@@ -77,6 +77,10 @@ fn copy(surface: &TiledSurface, rect: PixelRect) -> Pixmap {
 }
 
 impl Moving {
+    pub fn mask(&self) -> &Mask {
+        &self.mask
+    }
+
     /// Draws the selected part of `original` moved by `transform` into
     /// `self.moved` and how much of each pixel the moved selection covers
     /// into `self.cover`, both then covering `rect`; `false` when no pixel of
@@ -161,7 +165,7 @@ impl Split {
             moved: Pixmap::new(1, 1),
             cover: Pixmap::new(1, 1),
             shown: None,
-            transform: None,
+            reached_bounds: None,
             context: crate::raster::context(document_level(), threads),
             threads,
             resources: Resources::new(),
@@ -338,7 +342,7 @@ impl Split {
     ) -> Option<PixelRect> {
         let size = moving.original.size();
         let transformed = transform != ops::Affine::IDENTITY;
-        moving.transform = transformed.then(|| affine(transform));
+        moving.reached_bounds = transformed.then(|| moved_bounds(moving.bounds, affine(transform)));
         // Where the part lands on the canvas; nowhere when it is moved off it.
         let moved = transformed
             .then(|| {
@@ -433,7 +437,7 @@ impl Split {
         let now = union(moved, cleared);
         let rect = union(moving.shown, now)?;
         moving.shown = now;
-        moving.transform = None;
+        moving.reached_bounds = Some(ops::quad_bounds(corners));
         let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
             unreachable!("a paint layer's pixels are tiles");
         };
@@ -448,7 +452,7 @@ impl Split {
             [0, 0],
             1,
             &moving.mask,
-            corners,
+            crate::free_warp::Warp::Preview(corners),
             sampling,
             keep_source,
         );
@@ -469,8 +473,8 @@ impl Split {
     /// otherwise the layer as it was comes back. Returns the pixels changed.
     pub fn end_move(&mut self, moving: Moving, applied: bool) -> Option<PixelRect> {
         if applied {
-            if let Some(transform) = moving.transform {
-                self.reaches(moved_bounds(moving.bounds, transform));
+            if let Some(bounds) = moving.reached_bounds {
+                self.reaches(bounds);
             }
             self.clear_edited_painted();
             return None;

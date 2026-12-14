@@ -188,6 +188,7 @@ impl Session {
     /// shows over that cel.
     pub fn begin_gradient(&mut self) -> Result<(), FillError> {
         self.drop_live();
+        self.lasso = None;
         self.settle()?;
         self.draw_on_cel()?;
         let paintable = self.can_fill();

@@ -2306,6 +2306,107 @@ fn free_transform_flips_swap_the_corners_of_the_current_quad() {
 }
 
 #[test]
+fn whole_layer_free_transform_with_steep_perspective_does_not_cross_horizon() {
+    // Ink sits near the center of the canvas; tilting the top edge sharply puts
+    // the vanishing line inside the canvas well above the artwork.
+    let mut s = session();
+    let ink = [80, 40, 110, 80];
+    assert!(s.begin_layer_free_transform(ink).unwrap());
+    let trapezoid = [[92.0, 40.0], [98.0, 40.0], [110.0, 80.0], [80.0, 80.0]];
+    assert!(s.set_free_corners(trapezoid));
+    let (sel, mapped) = s
+        .pending()
+        .unwrap()
+        .free_mask_corners(s.layer_transform())
+        .expect("whole-layer free transform must keep a finite mask warp");
+    assert_eq!(sel.mask().bounds, [80, 40, 30, 40]);
+    let (again, _) = s
+        .pending()
+        .unwrap()
+        .free_mask_corners(s.layer_transform())
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&sel, &again));
+    assert_eq!(mapped, trapezoid);
+    assert!(matches!(s.apply_transform(), Ok(Outcome::Committed(_))));
+    assert!(s.document().validate().is_ok());
+    assert!(matches!(
+        ops(&s, s.current_layer()).last(),
+        Some(Op::FreeTransform { corners, .. }) if *corners == trapezoid
+    ));
+}
+
+#[test]
+fn free_transform_rejects_concave_quad() {
+    let mut s = session();
+    s.select_all().unwrap();
+    s.begin_free_transform().unwrap();
+    let concave = [[0.0, 0.0], [180.0, 0.0], [20.0, 20.0], [0.0, 100.0]];
+    assert!(!s.set_free_corners(concave));
+}
+
+#[test]
+fn blend_tool_is_refused_in_pixel_mode() {
+    let mut s = session();
+    s.set_pixel_mode(true).unwrap();
+    let tools = Tools {
+        tool: Tool::Blend,
+        ..Tools::default()
+    };
+    assert_eq!(
+        s.begin_stroke(&tools, at(10.0, 10.0, 0.0)),
+        Err(StrokeRefused::PixelMode)
+    );
+    assert!(ops(&s, s.current_layer()).is_empty());
+}
+
+#[test]
+fn enclose_and_fill_on_posed_layer_with_current_reference_stays_in_layer_space() {
+    let mut s = session();
+    let layer = s.current_layer();
+    // Pose the layer translated by (+30, +20).
+    let pose = ugu_core::keys::Pose {
+        offset: [30.0, 20.0],
+        ..ugu_core::keys::Pose::REST
+    };
+    s.set_pose(layer, pose, [0.0, 0.0]).unwrap();
+
+    // Build a layer-local reference pixmap with a closed opaque box at [10..30, 10..30].
+    let [w, h] = s.document().canvas.map(|v| v as usize);
+    let mut reference = vec![[0u8; 4]; w * h];
+    for y in 10..30 {
+        for x in 10..30 {
+            if x == 10 || x == 29 || y == 10 || y == 29 {
+                reference[y * w + x] = [0, 0, 0, 255];
+            }
+        }
+    }
+
+    // User encloses the box where it appears on screen: [35..65, 25..55].
+    let mut tools = Tools {
+        lasso_paints: true,
+        ..Tools::default()
+    };
+    tools.fill.enclose_and_fill = true;
+    tools.fill.reads = Reads::Current;
+    tools.fill.by_colour = true;
+    let screen_box = Selection::of_shape(
+        &ugu_core::selection::Shape::Rectangle([35.0, 25.0], [65.0, 55.0]),
+        s.document().canvas,
+    );
+    let outcome = s
+        .enclose_and_fill_shape(&tools, screen_box, Some(&reference))
+        .unwrap();
+    assert!(matches!(outcome, Outcome::Committed(_)));
+    let Some(Op::Fill { coverage, .. }) = ops(&s, layer).last().cloned() else {
+        panic!("expected committed Op::Fill");
+    };
+    let mask = &s.document().store.masks[&coverage];
+    // Interior of layer-local [10..30, 10..30] is filled, not shifted away.
+    assert!(mask.contains(20, 20));
+    assert!(!mask.contains(50, 40));
+}
+
+#[test]
 fn nudging_follows_the_same_selection_as_dragging() {
     let mut s = session();
     drag(

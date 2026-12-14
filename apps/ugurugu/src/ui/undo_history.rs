@@ -188,6 +188,9 @@ fn history_row(ui: &mut Ui, label: &str, active: bool, dimmed: bool) -> egui::Re
         galley,
         ink,
     );
+    if response.has_focus() {
+        crate::widgets::focus_ring(&painter, rect, theme::radius::SMALL);
+    }
     response
 }
 

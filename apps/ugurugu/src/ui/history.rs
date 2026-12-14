@@ -18,6 +18,7 @@ use super::args;
 /// 2.2.13's swatch size and gap.
 const SWATCH: f32 = 22.0;
 const GAP: f32 = 2.0;
+const MAX_CUSTOM_PALETTE: usize = 256;
 
 /// Built-in CSP-style standard colour palette.
 const STANDARD_SET: &[[u8; 3]] = &[
@@ -142,9 +143,15 @@ impl HistoryDock {
         ui.add_space(theme::space::XS);
         if self.set_index == 2 {
             ui.horizontal(|ui| {
-                if widgets::button(ui, tr("color-set-add"), widgets::Emphasis::Secondary, true)
-                    .clicked()
-                    && !self.custom_palette.contains(&current)
+                let can_add = self.custom_palette.len() < MAX_CUSTOM_PALETTE
+                    && !self.custom_palette.contains(&current);
+                if widgets::button(
+                    ui,
+                    tr("color-set-add"),
+                    widgets::Emphasis::Secondary,
+                    can_add,
+                )
+                .clicked()
                 {
                     self.custom_palette.push(current);
                 }
@@ -191,6 +198,14 @@ impl HistoryDock {
                         if response.has_focus() {
                             widgets::focus_ring(ui.painter(), rect, theme::radius::SMALL);
                         }
+                        let name = tr_with("color-history-swatch", &args([("color", hex(color))]));
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                response.enabled(),
+                                name.clone(),
+                            )
+                        });
                         let tip = if editable {
                             format!("{}\n{}", hex(color), tr("color-set-remove-tip"))
                         } else {

@@ -346,7 +346,13 @@ impl Canvas {
         let result = if self.tab.session.selection().is_some() {
             self.edit(Session::begin_transform)
         } else if let Some(bounds) = self.ink_bounds() {
-            self.edit(|session| session.begin_layer_transform(bounds))
+            self.edit(|session| {
+                session.begin_layer_transform_with_reach(
+                    bounds,
+                    false,
+                    ugu_render::document::paint_reach,
+                )
+            })
         } else {
             self.notice = Some(tr("transform-empty").to_owned());
             return;
@@ -375,7 +381,13 @@ impl Canvas {
         let result = if self.tab.session.selection().is_some() {
             self.edit(Session::begin_free_transform)
         } else if let Some(bounds) = self.ink_bounds() {
-            self.edit(|session| session.begin_layer_free_transform(bounds))
+            self.edit(|session| {
+                session.begin_layer_transform_with_reach(
+                    bounds,
+                    true,
+                    ugu_render::document::paint_reach,
+                )
+            })
         } else {
             self.notice = Some(tr("transform-empty").to_owned());
             return;
@@ -396,7 +408,13 @@ impl Canvas {
         let result = if self.tab.session.selection().is_some() {
             self.edit(Session::begin_transform)
         } else if let Some(bounds) = self.ink_bounds() {
-            self.edit(|session| session.begin_layer_transform(bounds))
+            self.edit(|session| {
+                session.begin_layer_transform_with_reach(
+                    bounds,
+                    false,
+                    ugu_render::document::paint_reach,
+                )
+            })
         } else {
             return;
         };
@@ -669,6 +687,16 @@ impl Canvas {
             let Some((selection, corners)) = pending.free_mask_corners(layer_moved) else {
                 return;
             };
+            let mut restored = None;
+            if self
+                .tab
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.moving.mask() != selection.mask())
+                && let Some(old) = self.tab.preview.take()
+            {
+                restored = split.end_move(old.moving, false);
+            }
             if self.tab.preview.is_none() {
                 let Some(moving) = split.begin_move(selection.mask(), threads) else {
                     return;
@@ -684,12 +712,15 @@ impl Canvas {
             let sampling = self.tab.session.sampling(self.tools.transform_sampling);
             let wanted = Shown::Free(corners, sampling, pending.keep_source);
             if preview.shown == Some(wanted) {
+                if restored.is_some() {
+                    self.recomposite(restored);
+                }
                 return;
             }
             let rect =
                 split.show_free_move(&mut preview.moving, corners, sampling, pending.keep_source);
             preview.shown = Some(wanted);
-            self.recomposite(rect);
+            self.recomposite(union(restored, rect));
             return;
         }
         // On a layer moved on this frame, in its own pixels.

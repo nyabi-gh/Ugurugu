@@ -957,7 +957,7 @@ filter-preserve-lum | Preserve luminosity | 명도 유지 | 輝度を保持 | �
 filter-blur-radius | Radius | 반경 | 範囲 | 半径
 filter-reset | Reset | 초기화 | リセット | 重置
 brush-details | Brush details | 브러시 세부 설정 | ブラシ詳細設定 | 画笔详细设置
-brush-flow | Density | 농도 | ブラシ濃度 | 浓度
+brush-flow | Flow | 농도 | ブラシ濃度 | 浓度
 brush-hardness | Hardness | 경도 | 硬さ | 硬度
 brush-spacing | Spacing | 간격 | 間隔 | 间距
 brush-size-pressure | Size pressure | 필압 크기 | 筆圧サイズ | 压感大小
@@ -976,6 +976,7 @@ blend-tool-blur | Blur | 흐리기 | ぼかし | 模糊
 blend-tool-smear | Fingertip | 손가락 끝 | 指先 | 指尖
 blend-strength | Amount of paint | 물감량 | 絵の具量 | 颜料量
 blend-stretch | Color stretch | 색 늘이기 | 色延び | 色彩延伸
+blend-pixel-mode | Blend is unavailable in pixel mode. | 픽셀 모드에서는 블렌드 도구를 사용할 수 없습니다. | ピクセルモードではブレンドツールを使用できません。 | 像素模式下无法使用混合工具。
 color-sliders | Sliders | 슬라이더 | スライダー | 滑块
 settings-pressure-curve | Pen pressure curve | 필압 감지 수준 | 筆圧検知レベル | 压感曲线
 pressure-curve-soft | Soft | 부드럽게 | 柔らかめ | 偏软

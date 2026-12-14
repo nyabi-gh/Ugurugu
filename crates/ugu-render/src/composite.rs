@@ -994,12 +994,34 @@ fn blur_block(
                         }
                     }
                     let blurred = acc.map(|v| ((v + 32_768) >> 16).min(255) as u8);
-                    let changed = if matches!(composite.blend, Blend::Normal | Blend::Through) {
+                    let changed = if matches!(composite.blend, Blend::Normal | Blend::Through)
+                        || target[3] == 0
+                    {
                         blurred
+                    } else if blurred[3] == 0 {
+                        [0; 4]
                     } else {
-                        let mut blended = *target;
-                        blend(composite.blend, &mut blended, blurred);
-                        blended
+                        let ba = u32::from(target[3]);
+                        let sa = u32::from(blurred[3]);
+                        let mut opaque = [
+                            ((u32::from(target[0]) * 255 + ba / 2) / ba).min(255) as u8,
+                            ((u32::from(target[1]) * 255 + ba / 2) / ba).min(255) as u8,
+                            ((u32::from(target[2]) * 255 + ba / 2) / ba).min(255) as u8,
+                            255,
+                        ];
+                        let src = [
+                            ((u32::from(blurred[0]) * 255 + sa / 2) / sa).min(255) as u8,
+                            ((u32::from(blurred[1]) * 255 + sa / 2) / sa).min(255) as u8,
+                            ((u32::from(blurred[2]) * 255 + sa / 2) / sa).min(255) as u8,
+                            255,
+                        ];
+                        blend(composite.blend, &mut opaque, src);
+                        [
+                            div255(u32::from(opaque[0]) * sa),
+                            div255(u32::from(opaque[1]) * sa),
+                            div255(u32::from(opaque[2]) * sa),
+                            blurred[3],
+                        ]
                     };
                     if share == 255 {
                         *target = changed;
@@ -1811,5 +1833,31 @@ mod tests {
                 true, false, false, false, false, true, false, false, false, false, false
             ]
         );
+    }
+
+    #[test]
+    fn gaussian_blur_non_normal_blend_preserves_uniform_semitransparent_alpha() {
+        let kernel = ugu_core::filter::Effect::GaussianBlur { radius: 20 }.kernel(1);
+        let weights = kernel.blur_weights().unwrap();
+        for mode in [Blend::Multiply, Blend::Screen, Blend::Overlay] {
+            let mut pixels = vec![[128u8, 64, 0, 128]; 16 * 16];
+            blur_block(
+                &mut pixels,
+                None,
+                16,
+                16,
+                weights,
+                Composite {
+                    blend: mode,
+                    opacity: 1.0,
+                    clipped: false,
+                    moved: None,
+                },
+                1,
+            );
+            let center = pixels[8 * 16 + 8];
+            assert_eq!(center[3], 128, "{mode:?} inflated alpha to {}", center[3]);
+            assert!(center[0] <= center[3] && center[1] <= center[3] && center[2] <= center[3]);
+        }
     }
 }

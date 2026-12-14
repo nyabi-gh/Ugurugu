@@ -58,6 +58,8 @@ pub enum ToRender {
     SessionEnding(std::sync::mpsc::Sender<()>),
     /// Ends the render thread immediately (used on abnormal shutdown).
     Stop,
+    /// Off-thread `egui::Context::request_repaint*` notification.
+    Repaint(Duration),
 }
 
 /// How long to sleep when nothing is scheduled; any message wakes it earlier.
@@ -383,6 +385,14 @@ impl RenderThread {
         let display = Display::open_any(first, early, &surface_source, adapter_choice, size)?;
         egui_state
             .set_max_texture_side(display.gpu.device.limits().max_texture_dimension_2d as usize);
+        {
+            let wake = to_self.clone();
+            egui_ctx.set_request_repaint_callback(move |info| {
+                let _ = wake.send(ToRender::Repaint(info.delay));
+            });
+        }
+        let mut panels = Panels::with_native_menu(cfg!(target_os = "macos"));
+        panels.subview.set_owner(hwnd);
         let mut render = Self {
             window,
             hwnd,
@@ -421,7 +431,7 @@ impl RenderThread {
             title: String::new(),
             cursor: None,
             ime: ImeProbe::default(),
-            panels: Panels::with_native_menu(cfg!(target_os = "macos")),
+            panels,
             #[cfg(target_os = "macos")]
             menu_bar: None,
             present_latency: LatencyLog::default(),
@@ -637,6 +647,7 @@ impl RenderThread {
     #[cfg(target_os = "macos")]
     fn dialog_is_up(&self) -> bool {
         self.files.asking()
+            || self.panels.subview.asking()
             || self
                 .egui_ctx
                 .memory(|memory| memory.top_modal_layer().is_some())
@@ -674,6 +685,13 @@ impl RenderThread {
                 self.files.keep_for_session_end(&mut self.canvas, written);
             }
             ToRender::Stop => return false,
+            ToRender::Repaint(delay) => {
+                if delay.is_zero() {
+                    self.needs_frame = true;
+                } else if let Some(at) = Instant::now().checked_add(delay) {
+                    self.repaint_at = Some(self.repaint_at.map_or(at, |was| was.min(at)));
+                }
+            }
             ToRender::Open(path) => {
                 tracing::info!("opening a document handed over from outside");
                 self.files.open_path(path, &mut self.canvas);

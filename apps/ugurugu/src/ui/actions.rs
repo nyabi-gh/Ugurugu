@@ -532,9 +532,10 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
             pending
                 || session.placed_text().is_some()
                 || canvas.sizing().is_some()
-                || session.lasso().is_some_and(|l| {
-                    l.kind == ugu_session::ShapeKind::Polyline && l.points.len() >= 3
-                })
+                || (canvas.tool() == Tool::Select
+                    && session.lasso().is_some_and(|l| {
+                        l.kind == ugu_session::ShapeKind::Polyline && l.points.len() >= 3
+                    }))
         }
         A::CancelTransform => pending,
         // As 2.2.13: without the animation there is nothing to animate.
@@ -1071,6 +1072,10 @@ pub fn shortcuts(
                 canvas.release_tool_hold(key, now);
                 continue;
             }
+            Shortcut::ClearHold(key) => {
+                canvas.drop_tool_hold(key);
+                continue;
+            }
         };
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
@@ -1104,6 +1109,7 @@ pub fn shortcuts(
                 ShapeKind::Ellipse => ShapeKind::Polyline,
                 ShapeKind::Polyline | ShapeKind::Pen | ShapeKind::Erase => ShapeKind::Freehand,
             };
+            canvas.cancel_selection();
             continue;
         }
         // Record plain single-key tool presses for CSP temporary tool hold.
@@ -1174,6 +1180,38 @@ fn presses_focused(focused: bool, action: Action, canvas: &Canvas) -> bool {
 enum Shortcut {
     Press(Chord, Action),
     Release(egui::Key),
+    ClearHold(egui::Key),
+}
+
+/// Only stepping and navigation actions repeat while a key is held down.
+fn repeatable(action: Action) -> bool {
+    matches!(
+        action,
+        A::Undo
+            | A::Redo
+            | A::SmallerBrush
+            | A::LargerBrush
+            | A::LessOpacity
+            | A::MoreOpacity
+            | A::LessDensity
+            | A::MoreDensity
+            | A::ZoomIn
+            | A::ZoomOut
+            | A::TurnLeft
+            | A::TurnRight
+            | A::PreviousFrame
+            | A::NextFrame
+            | A::PreviousKey
+            | A::NextKey
+            | A::NextTab
+            | A::PreviousTab
+            | A::LayerUp
+            | A::LayerDown
+            | A::SelectAbove
+            | A::SelectBelow
+            | A::PreviousTool
+            | A::NextTool
+    )
 }
 
 /// Takes the keys of actions that can run out of this frame's input, unless
@@ -1211,7 +1249,11 @@ fn take_shortcuts(
                 return true;
             };
             if !pressed {
-                shortcuts.push(Shortcut::Release(key));
+                shortcuts.push(if blocked {
+                    Shortcut::ClearHold(key)
+                } else {
+                    Shortcut::Release(key)
+                });
                 return true;
             }
             if blocked {
@@ -1230,58 +1272,16 @@ fn take_shortcuts(
             let Some(action) = (if ends_drag {
                 Some(A::Escape)
             } else {
-                keys.action(chord).filter(|&action| {
-                    !matches!(event, egui::Event::Key { repeat: true, .. })
-                        || !(keys.cycles_fill(chord)
-                            || matches!(
-                                action,
-                                A::New
-                                    | A::Open
-                                    | A::CloseTab
-                                    | A::Quit
-                                    | A::AddLayer
-                                    | A::AddGroup
-                                    | A::AddGradientMap
-                                    | A::AddScreentone
-                                    | A::AddHueSaturation
-                                    | A::AddBrightnessContrast
-                                    | A::AddLevelCorrection
-                                    | A::AddToneCurve
-                                    | A::AddColorBalance
-                                    | A::AddGaussianBlur
-                                    | A::MergeDown
-                                    | A::MergeVisible
-                                    | A::MergeVisibleNew
-                                    | A::MergeSelected
-                                    | A::HidePanels
-                                    | A::DuplicateLayer
-                                    | A::DeleteLayer
-                                    | A::AnimationFolder
-                                    | A::NewCel
-                                    | A::ToggleKey
-                                    | A::OnionSkin
-                                    | A::Animate
-                                    | A::Mirror
-                                    | A::Symmetry
-                                    | A::PixelMode
-                                    | A::TransparentColor
-                                    | A::Select
-                                    | A::SwapColors
-                                    | A::ShowLayer
-                                    | A::LockLayer
-                                    | A::ClipBelow
-                                    | A::MultipleReference
-                                    | A::FlipHorizontal
-                                    | A::FlipVertical
-                                    | A::InvertSelection
-                            ))
-                })
+                keys.action(chord)
             })
             .filter(|&action| enabled(action, canvas, layout))
             .filter(|&action| !presses_focused(focused, action, canvas)) else {
                 return true;
             };
-            shortcuts.push(Shortcut::Press(chord, action));
+            let is_repeat = matches!(event, egui::Event::Key { repeat: true, .. });
+            if !is_repeat || repeatable(action) {
+                shortcuts.push(Shortcut::Press(chord, action));
+            }
             false
         });
     });
@@ -1457,7 +1457,7 @@ mod tests {
     fn pressed_action(shortcut: Shortcut) -> Option<Action> {
         match shortcut {
             Shortcut::Press(_, action) => Some(action),
-            Shortcut::Release(_) => None,
+            Shortcut::Release(_) | Shortcut::ClearHold(_) => None,
         }
     }
 
@@ -1476,6 +1476,13 @@ mod tests {
                 key,
                 physical_key: None,
                 pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: false,
                 repeat: false,
                 modifiers,
             });

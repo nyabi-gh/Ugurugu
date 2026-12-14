@@ -176,6 +176,8 @@ pub enum StrokeRefused {
     /// The selection covers none of the current layer's own pixels on this
     /// frame.
     OutsideSelection,
+    /// The tool cannot be used in pixel mode.
+    PixelMode,
     /// Where it begins is past the farthest of the layer's own pixels a
     /// point can be stored at, as on a layer shrunk far.
     OutOfReach,
@@ -796,6 +798,7 @@ impl Session {
         repeated: bool,
     ) -> Result<(), StrokeRefused> {
         self.drop_live();
+        self.lasso = None;
         let on_mask = self.editing_mask();
         if on_mask {
             self.can_paint()?;
@@ -804,6 +807,9 @@ impl Session {
             }
             self.settle().map_err(|_| StrokeRefused::Pending)?;
         } else {
+            if tools.tool == Tool::Blend && self.pixel_mode() {
+                return Err(StrokeRefused::PixelMode);
+            }
             // A folder draws on its cel, which may not be there yet.
             if self.folder() != Some(self.layer) {
                 self.can_paint()?;
@@ -828,7 +834,7 @@ impl Session {
                 .and_then(|transform| transform.inverse())
         };
         let settings = *tools.stroke(self.pixel_mode());
-        let is_blend = !on_mask && tools.tool == Tool::Blend && !self.pixel_mode();
+        let is_blend = !on_mask && tools.tool == Tool::Blend;
         let erase = !is_blend && (tools.tool == Tool::Eraser || tools.transparent);
         if !on_mask && erase && self.document().alpha_locked(self.layer) {
             self.drop_cel();

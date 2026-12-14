@@ -978,6 +978,7 @@ blend-tool-blur = 흐리기
 blend-tool-smear = 손가락 끝
 blend-strength = 물감량
 blend-stretch = 색 늘이기
+blend-pixel-mode = 픽셀 모드에서는 블렌드 도구를 사용할 수 없습니다.
 color-sliders = 슬라이더
 settings-pressure-curve = 필압 감지 수준
 pressure-curve-soft = 부드럽게

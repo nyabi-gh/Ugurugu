@@ -1195,3 +1195,40 @@ fn transform_without_selection_targets_layer() {
     window.click_named(tr("transform-cancel"));
     assert!(window.canvas.session().pending().is_none());
 }
+
+#[test]
+fn non_stepping_shortcuts_do_not_repeat_while_undo_and_brush_size_do() {
+    let mut window = Window::new();
+    // Stepping action (LargerBrush) repeats while held.
+    let prev_width = window.canvas.brushes().pen.width;
+    let larger = |pressed, repeat| Event::Key {
+        key: Key::CloseBracket,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: NONE,
+    };
+    window.frame(vec![larger(true, false)]);
+    let after_one = window.canvas.brushes().pen.width;
+    assert!(after_one > prev_width);
+    window.frame(vec![larger(true, true)]);
+    assert!(window.canvas.brushes().pen.width > after_one);
+    window.frame(vec![larger(false, false)]);
+
+    // Non-stepping actions (FillSelection, Ungroup) must not repeat across held frames.
+    window.canvas.edit(Session::select_all).unwrap();
+    let rev_before = window.canvas.session().revision();
+    let fill = |pressed, repeat| Event::Key {
+        key: Key::Delete,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: Modifiers::ALT,
+    };
+    window.frame(vec![fill(true, false)]);
+    let rev_after_one = window.canvas.session().revision();
+    assert_ne!(rev_after_one, rev_before);
+    window.frame(vec![fill(true, true)]);
+    assert_eq!(window.canvas.session().revision(), rev_after_one);
+    window.frame(vec![fill(false, false)]);
+}

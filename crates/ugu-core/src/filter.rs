@@ -520,6 +520,7 @@ impl Effect {
             Self::GaussianBlur { radius } => {
                 let shrunk_tenths = (*radius / shrink.max(1) as u16).max(1);
                 Kernel::Blur {
+                    radius: shrunk_tenths,
                     weights: gaussian_weights(shrunk_tenths),
                 }
             }
@@ -780,6 +781,7 @@ pub enum Kernel {
     /// Spatial separable Gaussian blur; `weights[0]` is centre and
     /// `weights[1..]` are symmetric offsets, summing to 65536.
     Blur {
+        radius: u16,
         weights: Vec<u32>,
     },
 }
@@ -788,7 +790,7 @@ impl Kernel {
     /// Symmetric half-kernel weights when this kernel is a spatial Gaussian blur.
     pub fn blur_weights(&self) -> Option<&[u32]> {
         match self {
-            Self::Blur { weights } => Some(weights),
+            Self::Blur { weights, .. } => Some(weights),
             _ => None,
         }
     }
@@ -801,12 +803,12 @@ impl Kernel {
             Self::Tone { cell, .. } => {
                 *cell = (*cell / i64::from(shrink.max(1))).max(1);
             }
-            Self::Blur { weights } => {
-                let s = shrink.max(1) as usize;
+            Self::Blur { radius, weights } => {
+                let s = shrink.max(1);
                 if s > 1 {
-                    let approx_radius = (weights.len().saturating_sub(1) as f64) / 3.0;
-                    let tenths = ((approx_radius / s as f64) * 10.0).round().max(1.0) as u16;
-                    *weights = gaussian_weights(tenths);
+                    let shrunk_tenths = (*radius / s.min(u32::from(u16::MAX)) as u16).max(1);
+                    *radius = shrunk_tenths;
+                    *weights = gaussian_weights(shrunk_tenths);
                 }
             }
             _ => {}
@@ -991,10 +993,12 @@ fn apply_hsl(rgb: [u8; 3], hsl: HueSaturation) -> [u8; 3] {
     };
     h = (h + f64::from(hsl.hue)).rem_euclid(360.0);
     let sat = f64::from(hsl.saturation) / 100.0;
-    if sat >= 0.0 {
-        s = (s + (1.0 - s) * sat).clamp(0.0, 1.0);
-    } else {
-        s = (s * (1.0 + sat)).clamp(0.0, 1.0);
+    if d > 0.0 {
+        if sat >= 0.0 {
+            s = (s + (1.0 - s) * sat).clamp(0.0, 1.0);
+        } else {
+            s = (s * (1.0 + sat)).clamp(0.0, 1.0);
+        }
     }
     let lum = f64::from(hsl.luminosity) / 100.0;
     if lum >= 0.0 {
@@ -1405,5 +1409,38 @@ mod tests {
         let kernel = map(full, Quantize::PerSegment(1), Dither::None);
         assert_eq!(kernel.apply(0, 0, [60, 60, 60, 255]), [0, 0, 0, 255]);
         assert_eq!(kernel.apply(0, 0, [200, 200, 200, 255]), [255; 4]);
+    }
+
+    #[test]
+    fn hue_saturation_keeps_achromatic_greys_neutral() {
+        let boosted = Effect::HueSaturation(HueSaturation {
+            hue: 120,
+            saturation: 100,
+            luminosity: 0,
+        })
+        .kernel(1);
+        assert_eq!(
+            boosted.apply(0, 0, [128, 128, 128, 255]),
+            [128, 128, 128, 255]
+        );
+        assert_eq!(boosted.apply(0, 0, [0, 0, 0, 255]), [0, 0, 0, 255]);
+        assert_eq!(
+            boosted.apply(0, 0, [255, 255, 255, 255]),
+            [255, 255, 255, 255]
+        );
+    }
+
+    #[test]
+    fn shrunk_blur_kernel_matches_effect_kernel_at_shrink() {
+        for radius in [10, 25, 40, 120, 400] {
+            let full = Effect::GaussianBlur { radius }.kernel(1);
+            for shrink in [2, 4, 8] {
+                assert_eq!(
+                    full.shrunk(shrink),
+                    Effect::GaussianBlur { radius }.kernel(shrink),
+                    "radius {radius}, shrink {shrink}"
+                );
+            }
+        }
     }
 }

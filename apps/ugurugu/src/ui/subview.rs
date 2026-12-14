@@ -6,6 +6,8 @@
 //! the drawing color on click, as in Clip Studio Paint's Sub View palette.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use ugu_core::ops::Rgba8;
@@ -26,6 +28,8 @@ pub struct SubView {
     flipped: bool,
     pending: Option<std::sync::mpsc::Receiver<LoadResult>>,
     failure: Option<Failure>,
+    owner: isize,
+    asking: Arc<AtomicBool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,6 +88,14 @@ impl Loaded {
 }
 
 impl SubView {
+    pub fn set_owner(&mut self, owner: isize) {
+        self.owner = owner;
+    }
+
+    pub fn asking(&self) -> bool {
+        self.asking.load(Ordering::Relaxed)
+    }
+
     pub fn forget_textures(&mut self) {
         self.texture = None;
     }
@@ -124,7 +136,7 @@ impl SubView {
 
         // Toolbar row.
         ui.horizontal(|ui| {
-            let busy = self.pending.is_some();
+            let busy = self.pending.is_some() || self.asking();
             if widgets::button(ui, tr("subview-load"), widgets::Emphasis::Secondary, !busy)
                 .clicked()
             {
@@ -137,11 +149,21 @@ impl SubView {
                 self.failure = None;
                 let ctx = ui.ctx().clone();
                 let max_side = ui.input(|input| input.max_texture_side);
+                let owner = self.owner;
+                let asking = self.asking.clone();
+                asking.store(true, Ordering::Relaxed);
                 std::thread::spawn(move || {
-                    let result = load(
-                        ugu_platform::dialog::pick(0, &Dialog::Open(filter)),
-                        max_side,
-                    );
+                    struct Reset(Arc<AtomicBool>);
+                    impl Drop for Reset {
+                        fn drop(&mut self) {
+                            self.0.store(false, Ordering::Relaxed);
+                        }
+                    }
+                    let chosen = {
+                        let _guard = Reset(asking);
+                        ugu_platform::dialog::pick(owner, &Dialog::Open(filter))
+                    };
+                    let result = load(chosen, max_side);
                     let _ = tx.send(result);
                     ctx.request_repaint();
                 });
@@ -169,6 +191,7 @@ impl SubView {
                     self.image = None;
                     self.texture = None;
                     self.failure = None;
+                    self.pending = None;
                 }
             }
         });
@@ -251,9 +274,11 @@ impl SubView {
             let x = if self.flipped { width - 1 - x } else { x };
             let idx = (y * width + x) * 4;
             let ch = &loaded.rgba[idx..idx + 4];
-            canvas
-                .tools_mut()
-                .choose_color(Rgba8([ch[0], ch[1], ch[2], 255]));
+            if ch[3] != 0 {
+                canvas
+                    .tools_mut()
+                    .choose_color(Rgba8([ch[0], ch[1], ch[2], 255]));
+            }
         }
         response.on_hover_text(tr("subview-pick-tip"));
 
@@ -458,5 +483,94 @@ mod tests {
         assert_eq!(view.image.as_ref().unwrap().size, size);
         assert!(view.flipped);
         assert_eq!((view.zoom, view.offset), (2., vec2(30., 45.)));
+    }
+
+    #[test]
+    fn clearing_subview_drops_pending_load_and_transparent_pixels_are_not_picked() {
+        let ctx = egui::Context::default();
+        let mut canvas = Canvas::new(Document::new([16, 16]), |_| {});
+        let mut view = SubView::default();
+        let loaded = Loaded {
+            path: PathBuf::from("alpha.png"),
+            size: [2, 1],
+            // Left pixel transparent black; right pixel opaque green.
+            rgba: vec![0, 0, 0, 0, 20, 200, 40, 255],
+        };
+        view.accept(Ok(Some(loaded)), &ctx);
+
+        // Clicking a fully transparent pixel leaves the current drawing color unchanged.
+        let before = Rgba8([180, 30, 50, 255]);
+        canvas.tools_mut().choose_color(before);
+        let out = frame(&ctx, &mut view, &mut canvas, None, Vec::new());
+        let rect = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(shape.shape.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect("image mesh");
+        let left_px = pos2(rect.left() + rect.width() * 0.25, rect.center().y);
+        let click = |pos| {
+            vec![
+                vec![Event::PointerMoved(pos)],
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            ]
+        };
+        for events in click(left_px) {
+            frame(&ctx, &mut view, &mut canvas, None, events);
+        }
+        assert_eq!(canvas.tools().color, before);
+
+        // Queue an in-flight load, then click Clear; a late arrival must not repopulate.
+        let (tx, rx) = std::sync::mpsc::channel();
+        view.pending = Some(rx);
+        ctx.enable_accesskit();
+        let out = frame(&ctx, &mut view, &mut canvas, None, Vec::new());
+        let clear_label = tr("subview-clear");
+        let clear_rect = out
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .and_then(|u| {
+                u.nodes.iter().find_map(|(_, node)| {
+                    (node.label() == Some(clear_label)).then(|| node.bounds())
+                })
+            })
+            .flatten()
+            .expect("clear button");
+        let clear_center = pos2(
+            ((clear_rect.x0 + clear_rect.x1) * 0.5) as f32,
+            ((clear_rect.y0 + clear_rect.y1) * 0.5) as f32,
+        );
+        for events in click(clear_center) {
+            frame(&ctx, &mut view, &mut canvas, None, events);
+        }
+        assert!(view.image.is_none());
+        assert!(view.pending.is_none());
+        // Late send from the old background worker is discarded.
+        assert!(
+            tx.send(Ok(Some(Loaded {
+                path: PathBuf::from("late.png"),
+                size: [1, 1],
+                rgba: vec![255, 0, 0, 255],
+            })))
+            .is_err()
+        );
+        view.poll(&ctx);
+        assert!(view.image.is_none());
     }
 }

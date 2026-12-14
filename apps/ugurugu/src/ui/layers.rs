@@ -598,6 +598,7 @@ impl LayerDock {
             (
                 canvas.session().revision(),
                 canvas.session().current_layer(),
+                canvas.session().editing_mask(),
                 canvas.session().selected_layers().len(),
                 dock.folded.len(),
                 dock.renaming.as_ref().map(|(id, _)| *id),
@@ -942,13 +943,36 @@ impl LayerDock {
                 Stroke::new(ring_width, ring_color),
                 egui::StrokeKind::Inside,
             );
+            let editable = !(row.locked || row.locked_by_group);
             let mask_resp = ui
                 .interact(badge, response.id.with("mask-badge"), Sense::click())
-                .on_hover_text(tr("layer-mask-edit-tip"));
+                .on_hover_text(if editable {
+                    tr("layer-mask-edit-tip")
+                } else {
+                    tr("edit-locked")
+                });
+            toggles_hit |= mask_resp.hovered()
+                || mask_resp.clicked()
+                || ui.ctx().is_being_dragged(mask_resp.id);
+            if mask_resp.has_focus() {
+                crate::widgets::focus_ring(&painter, badge, theme::radius::SMALL);
+            }
+            mask_resp.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Checkbox,
+                    editable,
+                    editing_this_mask,
+                    tr("layer-mask-editing"),
+                )
+            });
             if mask_resp.clicked() {
-                if canvas.session().current_layer() != row.id {
-                    let _ = canvas.edit(|session| session.select_layer(row.id));
-                    canvas.set_editing_mask(true);
+                if !editable {
+                    canvas.report(Err(EditError::Locked(row.id)));
+                } else if canvas.session().current_layer() != row.id {
+                    canvas.edit_settled(|session| session.select_layer(row.id));
+                    if canvas.session().current_layer() == row.id {
+                        canvas.set_editing_mask(true);
+                    }
                 } else {
                     canvas.set_editing_mask(!canvas.session().editing_mask());
                 }

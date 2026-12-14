@@ -167,6 +167,11 @@ impl Resampler {
     pub fn settled(&self) -> usize {
         self.samples.len()
     }
+
+    /// Samples already fixed along the stroke so far.
+    pub fn settled_samples(&self) -> &[Sample] {
+        &self.samples
+    }
 }
 
 fn position(point: &Point) -> [f64; 2] {

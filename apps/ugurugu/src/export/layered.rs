@@ -91,7 +91,7 @@ impl Stack<'_> {
         folder: Option<&ugu_core::document::Group>,
         hide: bool,
     ) -> Result<(), Outcome> {
-        let mut base_omitted = false;
+        let mut has_base = false;
         for layer in layers {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(Outcome::Cancelled);
@@ -101,7 +101,7 @@ impl Stack<'_> {
             }
             let exposed = folder.is_none_or(|group| group.shows(layer.id, self.cycle));
             if !layer.clip_to_below() && exposed {
-                base_omitted = layer.reference;
+                has_base = !layer.reference;
             }
             if layer.reference {
                 continue;
@@ -132,7 +132,7 @@ impl Stack<'_> {
             let clipped = layer.clip_to_below();
             self.push(PsdLayer {
                 name: layer.name.clone(),
-                visible: !hide && exposed && layer.visible && !(clipped && base_omitted),
+                visible: !hide && exposed && layer.visible && !(clipped && !has_base),
                 opacity: (opacity * 255.).round() as u8,
                 blend: layer.blend().effective(opacity, clipped),
                 clipped,
@@ -222,5 +222,31 @@ pub fn psd(
         Ok(()) => Outcome::Done,
         Err(_) if cancelled() => Outcome::Cancelled,
         Err(error) => Outcome::Failed(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ugu_core::document::LayerKind;
+
+    #[test]
+    fn bottom_clipped_layer_exports_hidden_above_synthetic_background() {
+        let mut doc = Document::new([8, 8]);
+        if let LayerKind::Paint(paint) = &mut doc.layers[0].kind {
+            paint.clip_to_below = true;
+        }
+        let composite = vec![255u8; 8 * 8 * 4];
+        let cancel = AtomicBool::new(false);
+        let layers = encode_layers(&doc, 0, &cancel, false, &composite).unwrap();
+        let mut out = Vec::new();
+        layers.write(&composite, &mut out).unwrap();
+        let imported = ugu_io::psd::import_psd(&out).unwrap();
+        assert_eq!(imported.layers.len(), 1);
+        assert!(imported.layers[0].clip_to_below());
+        assert!(
+            !imported.layers[0].visible,
+            "a bottom-most clipped layer must not become visible by clipping to Background"
+        );
     }
 }

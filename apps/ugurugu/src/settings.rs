@@ -208,6 +208,7 @@ impl Settings {
             layout: self.layout.clone(),
             window: self.window,
             recent_files: self.recent_files.clone(),
+            custom_palette: self.custom_palette.clone(),
             unknown: self.unknown.clone(),
             ..Self::default()
         }
@@ -1416,5 +1417,14 @@ mod tests {
         std::fs::create_dir_all(&gone).unwrap();
         assert_eq!(save_folder(Some(&gone)), Some(gone));
         assert_eq!(save_folder(None), ugu_platform::folder::documents());
+    }
+
+    #[test]
+    fn restoring_settings_preserves_custom_palette() {
+        let mut settings = Settings::default();
+        let swatch = ugu_core::ops::Rgba8([12, 34, 56, 255]);
+        settings.custom_palette = vec![swatch];
+        let restored = settings.restored();
+        assert_eq!(restored.custom_palette, vec![swatch]);
     }
 }

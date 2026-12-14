@@ -26,8 +26,7 @@ use std::sync::Arc;
 use ugu_core::document::{Document, Layer, LayerId, LayerKind};
 use ugu_core::filter::{Effect, Kernel};
 use ugu_core::motion::frame_in_cycle;
-use ugu_core::ops::{Affine, Blend, Op, Wobble};
-use ugu_core::store::Store;
+use ugu_core::ops::{Affine, Blend, moves};
 
 use crate::document::Purpose;
 use crate::transform::Moved;
@@ -546,42 +545,12 @@ fn collect_folders(layers: &[Layer], animated: &mut bool, cels: &mut Vec<LayerId
     }
 }
 
-/// Whether any stroke in `ops` moves with the frame.
-fn moves(ops: &[Op], store: &Store, document: Wobble, wobble: Wobble) -> bool {
-    ops.iter().any(|op| match op {
-        Op::Paint { stroke, .. } | Op::Erase { stroke, .. } | Op::Blend { stroke, .. } => {
-            store.strokes.get(stroke).is_some_and(|stroke| {
-                wobble.motion.broken
-                    || (wobble.amount > 0.0 && stroke.brush.wobble_scale > 0.0)
-                    || stroke.brush.scatters_each_frame()
-            })
-        }
-        Op::Fill {
-            follow:
-                Some(
-                    ugu_core::ops::FillMotion::Marked
-                    | ugu_core::ops::FillMotion::Visible
-                    | ugu_core::ops::FillMotion::Sources { .. }
-                    | ugu_core::ops::FillMotion::Ranges { .. },
-                ),
-            ..
-        } => true,
-        Op::Isolated(section) => moves(
-            &section.ops,
-            store,
-            document,
-            section.wobble.unwrap_or(document),
-        ),
-        _ => false,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use ugu_core::document::Group;
-    use ugu_core::ops::{PaintLayer, Rgba8, Section, StrokeId};
+    use ugu_core::ops::{Op, PaintLayer, Rgba8, Section, StrokeId, Wobble};
     use ugu_core::store::{Brush, BrushEngine, Point, Stroke};
 
     fn paint(id: u32) -> Layer {

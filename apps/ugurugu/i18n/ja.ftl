@@ -978,6 +978,7 @@ blend-tool-blur = ぼかし
 blend-tool-smear = 指先
 blend-strength = 絵の具量
 blend-stretch = 色延び
+blend-pixel-mode = ピクセルモードではブレンドツールを使用できません。
 color-sliders = スライダー
 settings-pressure-curve = 筆圧検知レベル
 pressure-curve-soft = 柔らかめ

@@ -387,24 +387,44 @@ impl Session {
         };
         let reference = reference.ok_or(FillError::NoReference)?;
         let behind = !tools.fill.by_colour;
-        let Some(mut enclosed) = shape.enclose_and_fill(reference, tools.fill.compare()) else {
-            return Ok(Outcome::NoChange);
-        };
-        if behind {
-            enclosed = enclosed.under_lines(reference, UNDER_LINES);
-        }
-        if tools.fill.area_scaling != 0 {
-            let Some(scaled) = enclosed.scale_area(tools.fill.area_scaling) else {
-                return Ok(Outcome::NoChange);
-            };
-            enclosed = scaled;
-        }
+        let own = tools.fill.reads == Reads::Current;
         self.settle()?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
             session.can_fill()?;
-            let Some(coverage) = session.in_target(&Arc::new(enclosed)) else {
+            let shape_in_ref = if own {
+                let Some(local) = session.in_layer(&Arc::new(shape)) else {
+                    return Ok(Outcome::NoChange);
+                };
+                local
+            } else {
+                Arc::new(shape)
+            };
+            let Some(mut enclosed) = shape_in_ref.enclose_and_fill(reference, tools.fill.compare())
+            else {
                 return Ok(Outcome::NoChange);
+            };
+            if behind {
+                enclosed = enclosed.under_lines(reference, UNDER_LINES);
+            }
+            if tools.fill.area_scaling != 0 {
+                let Some(scaled) = enclosed.scale_area(tools.fill.area_scaling) else {
+                    return Ok(Outcome::NoChange);
+                };
+                enclosed = scaled;
+            }
+            let coverage = if own && session.editing_mask() {
+                let Some(shown) = session.shown_from_layer(enclosed) else {
+                    return Ok(Outcome::NoChange);
+                };
+                Arc::new(shown)
+            } else if own {
+                Arc::new(enclosed)
+            } else {
+                let Some(target) = session.in_target(&Arc::new(enclosed)) else {
+                    return Ok(Outcome::NoChange);
+                };
+                target
             };
             let clip = session.layer_clip()?;
             session.commit_fill(tools, &coverage, clip, behind, None)
@@ -479,7 +499,9 @@ impl Session {
             crate::StrokeRefused::LockedLayer => FillError::LockedLayer,
             crate::StrokeRefused::Pending => FillError::Pending,
             crate::StrokeRefused::OutsideSelection => FillError::OutsideSelection,
-            crate::StrokeRefused::OutOfReach => unreachable!("can_paint looks at no point"),
+            crate::StrokeRefused::PixelMode | crate::StrokeRefused::OutOfReach => {
+                unreachable!("can_paint looks at no tool or point")
+            }
         })
     }
 

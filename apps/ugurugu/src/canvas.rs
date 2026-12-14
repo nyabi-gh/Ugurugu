@@ -134,6 +134,14 @@ enum Interaction {
         /// Stroke targets the current layer's mask rather than its paint surface.
         on_mask: bool,
     },
+    /// Dragging a live Blend tool stroke directly over a copy-on-write snapshot
+    /// of the edited layer's tiles.
+    Blending {
+        tracker: Option<Box<ugu_render::blend_stroke::BlendTracker>>,
+        blending: Option<ugu_render::compose::Blending>,
+        rect: Option<PixelRect>,
+        moved: bool,
+    },
     Panning {
         last: [f64; 2],
     },
@@ -365,6 +373,9 @@ struct HeldTool {
     previous_tool: Tool,
     previous_preset: Option<ugu_core::brush::Preset>,
     used: bool,
+    /// Key was released while a gesture was in progress; revert once it ends.
+    pending_release: bool,
+    revert_on_end: bool,
 }
 
 pub struct Canvas {
@@ -439,6 +450,31 @@ fn open_session(document: Document, saved: bool) -> Session {
 fn worker(done: &Arc<dyn Fn(Rendered) + Send + Sync>) -> std::io::Result<CacheWorker> {
     let done = done.clone();
     CacheWorker::start(move |rendered| done(rendered))
+}
+
+fn preview_blend(
+    split: &mut Split,
+    b: &mut ugu_render::compose::Blending,
+    tracker: &mut Option<Box<ugu_render::blend_stroke::BlendTracker>>,
+    live: &ugu_session::LiveStroke,
+) -> Vec<PixelRect> {
+    if let Some(tracker) = tracker {
+        return split
+            .step_blend(b, tracker, &live.points)
+            .into_iter()
+            .collect();
+    }
+    let paths = std::iter::once((&live.template, live.points.as_slice())).chain(
+        live.copies
+            .iter()
+            .map(|c| (&c.template, c.points.as_slice())),
+    );
+    split.preview_mirrored_blend(
+        b,
+        paths,
+        live.clip.as_ref().map(|s| s.mask()),
+        live.blend.expect("blend stroke"),
+    )
 }
 
 fn union(a: Option<PixelRect>, b: Option<PixelRect>) -> Option<PixelRect> {
@@ -537,11 +573,20 @@ impl Canvas {
     /// Changes the tool; a pending transform or placed text is applied
     /// first, as changing tools ends it.
     pub fn set_tool(&mut self, tool: Tool) -> Result<(), EditError> {
+        self.clear_tool_hold();
         if tool != self.tools.tool {
             self.edit(Session::settle)?;
+            if tool != Tool::Select {
+                self.tab.session.cancel_selection();
+            }
             self.tools.tool = tool;
         }
         Ok(())
+    }
+
+    /// Cancels any unfinished selection lasso (such as an open polyline).
+    pub fn cancel_selection(&mut self) {
+        self.tab.session.cancel_selection();
     }
 
     /// The brush and eraser the document shown draws with: the pixel ones in
@@ -557,6 +602,7 @@ impl Canvas {
     /// Makes `preset` the brush, or with `Tool::Eraser` the eraser, of the
     /// document's mode.
     pub fn choose_preset(&mut self, tool: Tool, preset: ugu_core::brush::Preset) {
+        self.clear_tool_hold();
         let pixel_mode = self.tab.session.pixel_mode();
         self.tools.choose_preset(pixel_mode, tool, preset);
     }
@@ -564,7 +610,11 @@ impl Canvas {
     /// Takes over `tools`, as from the settings or a tool preset file; a
     /// pending transform or placed text is applied first.
     pub fn set_tools(&mut self, tools: Tools) -> Result<(), EditError> {
+        self.clear_tool_hold();
         self.edit(Session::settle)?;
+        if tools.tool != Tool::Select || tools.selection_shape != self.tools.selection_shape {
+            self.tab.session.cancel_selection();
+        }
         self.tools = tools;
         Ok(())
     }
@@ -1028,7 +1078,12 @@ impl Canvas {
     /// Asks for the thumbnails of layers whose pixels changed since theirs
     /// were drawn, unless some are already on their way.
     fn sync_thumbnails(&mut self) {
-        if self.tab.thumbnails_asked || matches!(self.interaction, Interaction::Drawing { .. }) {
+        if self.tab.thumbnails_asked
+            || matches!(
+                self.interaction,
+                Interaction::Drawing { .. } | Interaction::Blending { .. }
+            )
+        {
             return;
         }
         let revisions = self.tab.session.layer_revisions();
@@ -1126,6 +1181,19 @@ impl Canvas {
                     Interaction::Drawing { rect, .. } => {
                         let rect = *rect;
                         self.recomposite(rect);
+                    }
+                    Interaction::Blending {
+                        tracker,
+                        blending,
+                        rect,
+                        moved,
+                    } => {
+                        if let Some(tracker) = tracker {
+                            tracker.reset();
+                        }
+                        *blending = None;
+                        *rect = None;
+                        *moved = true;
                     }
                     // Its preview is made for the edited layer of the split
                     // shown, which a cel added as the drag began changes.
@@ -1445,6 +1513,10 @@ impl Canvas {
     }
 
     pub fn apply(&mut self, input: CanvasInput) {
+        let finishing = matches!(
+            input,
+            CanvasInput::End(_) | CanvasInput::Cancel | CanvasInput::PinchEnd
+        );
         if matches!(input, CanvasInput::Begin(..)) {
             self.tab.layer_pick = None;
             if let Some(held) = self.held_tool.as_mut() {
@@ -1609,7 +1681,9 @@ impl Canvas {
                         *last = sample.position;
                     }
                     Interaction::Drawing { shape: true, .. } => self.drag_shape(&sample),
-                    Interaction::Drawing { .. } => self.extend_stroke(&sample),
+                    Interaction::Drawing { .. } | Interaction::Blending { .. } => {
+                        self.extend_stroke(&sample)
+                    }
                     Interaction::Selecting => {
                         let point = self.to_document(sample.position);
                         self.tab.session.extend_selection(point);
@@ -1651,6 +1725,19 @@ impl Canvas {
                             self.tab.session.end_stroke(point)
                         };
                         self.end_drawing(before, had, outcome, live, copies, rect);
+                    }
+                    Interaction::Blending { blending, rect, .. } => {
+                        let restored = blending.and_then(|b| {
+                            self.tab
+                                .split
+                                .as_mut()
+                                .and_then(|(_, split)| split.end_blend(b))
+                        });
+                        let before = self.key();
+                        let had = Some(layer_ops(self.tab.session.document(), before.layer).len());
+                        let point = self.input_point(&sample);
+                        let outcome = self.tab.session.end_stroke(point);
+                        self.end_blending(before, had, outcome, union(rect, restored));
                     }
                     Interaction::Selecting => {
                         let is_polyline = self
@@ -1743,6 +1830,9 @@ impl Canvas {
                 }
             }
         }
+        if finishing {
+            self.finish_pending_tool_hold();
+        }
     }
 
     /// Ends a drawing, panning or selecting gesture without its result;
@@ -1753,6 +1843,16 @@ impl Canvas {
             Interaction::Drawing { rect, .. } => {
                 self.tab.session.cancel_stroke();
                 self.recomposite(rect);
+            }
+            Interaction::Blending { blending, rect, .. } => {
+                let restored = blending.and_then(|b| {
+                    self.tab
+                        .split
+                        .as_mut()
+                        .and_then(|(_, split)| split.end_blend(b))
+                });
+                self.tab.session.cancel_stroke();
+                self.recomposite(union(rect, restored));
             }
             Interaction::Selecting => {
                 self.tab.session.cancel_selection();
@@ -1807,6 +1907,7 @@ impl Canvas {
     /// sizing the canvas, else deselects.
     pub fn escape(&mut self) {
         if self.cancel_gesture() {
+            self.finish_pending_tool_hold();
             return;
         }
         if self.sizing.is_some() {
@@ -1868,13 +1969,19 @@ impl Canvas {
     }
 
     fn finish_selection(&mut self, point: [f64; 2]) {
+        let lasso_kind = self.tab.session.lasso().map(|l| l.kind);
+        let paints = self.tools.lasso_paints
+            && lasso_kind.is_some_and(|kind| {
+                !matches!(
+                    kind,
+                    ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
+                )
+            });
+        let need_reference = paints && self.tools.fill.enclose_and_fill;
+        if need_reference && !self.apply_pending() {
+            return;
+        }
         let before = self.key();
-        let need_reference = self.tools.lasso_paints
-            && self.tools.fill.enclose_and_fill
-            && !matches!(
-                self.tools.selection_shape,
-                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
-            );
         let ended = if need_reference {
             let reference = match self.tools.fill.reads {
                 Reads::Current => Reference::Layer(self.tab.session.current_layer()),
@@ -1905,12 +2012,7 @@ impl Canvas {
             self.tab.session.end_selection(&self.tools, point)
         };
         self.record_colors();
-        if self.tools.lasso_paints
-            && !matches!(
-                self.tools.selection_shape,
-                ugu_session::ShapeKind::Pen | ugu_session::ShapeKind::Erase
-            )
-        {
+        if paints {
             self.after_fill(before, ended);
         }
     }
@@ -1970,11 +2072,14 @@ impl Canvas {
             previous_tool,
             previous_preset,
             used: false,
+            pending_release: false,
+            revert_on_end: false,
         });
     }
 
     /// Releases a held tool key; if held >= 200ms or used during the hold,
-    /// reverts to the tool (and brush preset) that was active before.
+    /// reverts to the tool (and brush preset) that was active before. If a
+    /// drag/stroke is under way, defers reverting until the gesture finishes.
     pub fn release_tool_hold(&mut self, key: egui::Key, now: Instant) {
         let Some(held) = self.held_tool.as_ref() else {
             return;
@@ -1982,12 +2087,45 @@ impl Canvas {
         if held.key != key {
             return;
         }
+        let should_revert =
+            held.used || now.duration_since(held.pressed_at) >= Duration::from_millis(200);
+        if self.dragging() {
+            let held = self.held_tool.as_mut().expect("checked");
+            held.pending_release = true;
+            held.revert_on_end = true;
+            return;
+        }
         let held = self.held_tool.take().expect("checked");
-        if held.used || now.duration_since(held.pressed_at) >= Duration::from_millis(200) {
-            self.choose_tool(held.previous_tool);
-            if let Some(preset) = held.previous_preset {
-                self.choose_preset(held.previous_tool, preset);
-            }
+        if should_revert {
+            self.revert_held_tool(held);
+        }
+    }
+
+    /// Drops a held tool for `key` without reverting (for releases received
+    /// while a modal dialog, popup, or text field has focus).
+    pub fn drop_tool_hold(&mut self, key: egui::Key) {
+        if self.held_tool.as_ref().is_some_and(|h| h.key == key) {
+            self.held_tool = None;
+        }
+    }
+
+    fn revert_held_tool(&mut self, held: HeldTool) {
+        if self.choose_tool(held.previous_tool)
+            && let Some(preset) = held.previous_preset
+        {
+            self.choose_preset(held.previous_tool, preset);
+        }
+    }
+
+    fn finish_pending_tool_hold(&mut self) {
+        if self.dragging() {
+            return;
+        }
+        if self.held_tool.as_ref().is_some_and(|h| h.pending_release)
+            && let Some(held) = self.held_tool.take()
+            && held.revert_on_end
+        {
+            self.revert_held_tool(held);
         }
     }
 
@@ -2400,10 +2538,54 @@ impl Canvas {
                 self.notice = Some(tr("draw-outside-selection").to_owned());
                 return;
             }
+            Err(StrokeRefused::PixelMode) => {
+                self.notice = Some(tr("blend-pixel-mode").to_owned());
+                return;
+            }
             Err(StrokeRefused::OutOfReach) => {
                 self.notice = Some(tr("draw-out-of-reach").to_owned());
                 return;
             }
+        }
+        if let Some((mode, strength, stretch)) = self.tab.session.live().and_then(|l| l.blend) {
+            let key = self.key();
+            let document = self.tab.session.document();
+            let frames = document.frames;
+            let frame = ugu_core::motion::frame_in_cycle(self.tab.session.frame(), frames);
+            let live = self.tab.session.live().expect("a stroke has begun");
+            let clip = live.clip.as_ref().map(|selection| selection.mask().clone());
+            let mut tracker = live.copies.is_empty().then(|| {
+                Box::new(ugu_render::blend_stroke::BlendTracker::new(
+                    &live.template,
+                    frames,
+                    frame,
+                    mode,
+                    strength,
+                    stretch,
+                    clip,
+                ))
+            });
+            let mut blending = self
+                .tab
+                .split
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .and_then(|(_, split)| split.begin_blend());
+            let mut rect = None;
+            if let (Some(b), Some((_, split))) = (blending.as_mut(), self.tab.split.as_mut()) {
+                let live = self.tab.session.live().expect("a stroke has begun");
+                for c in preview_blend(split, b, &mut tracker, live) {
+                    rect = union(rect, Some(c));
+                }
+            }
+            self.interaction = Interaction::Blending {
+                tracker,
+                blending,
+                rect,
+                moved: false,
+            };
+            self.recomposite(rect);
+            return;
         }
         let spare = self.spare_coverage.pop();
         let mut stroke = self.live_stroke(spare).drawn_whole(shape);
@@ -2526,10 +2708,13 @@ impl Canvas {
     /// Adds `sample` to the stroke; the next frame shows it.
     fn extend_stroke(&mut self, sample: &PointerSample) {
         let point = self.input_point(sample);
-        if self.tab.session.extend_stroke(point)
-            && let Interaction::Drawing { moved, .. } = &mut self.interaction
-        {
-            *moved = true;
+        if self.tab.session.extend_stroke(point) {
+            match &mut self.interaction {
+                Interaction::Drawing { moved, .. } | Interaction::Blending { moved, .. } => {
+                    *moved = true;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -2537,6 +2722,34 @@ impl Canvas {
     /// a sample redraws the stroke's end as wide as the brush, and Windows
     /// hands over every sample of a 1000 Hz mouse (evidence.md section 121).
     fn show_stroke(&mut self) {
+        let key = self.key();
+        if let Interaction::Blending {
+            tracker,
+            blending,
+            rect,
+            moved: moved @ true,
+        } = &mut self.interaction
+        {
+            *moved = false;
+            let mut changed = Vec::new();
+            if let Some((split_key, split)) = self.tab.split.as_mut()
+                && *split_key == key
+            {
+                if blending.is_none() {
+                    *blending = split.begin_blend();
+                }
+                if let (Some(b), Some(session)) = (blending.as_mut(), self.tab.session.live()) {
+                    changed = preview_blend(split, b, tracker, session);
+                }
+            }
+            for &c in &changed {
+                *rect = union(*rect, Some(c));
+            }
+            for c in changed {
+                self.recomposite(Some(c));
+            }
+            return;
+        }
         let Interaction::Drawing {
             live,
             copies,
@@ -2573,6 +2786,18 @@ impl Canvas {
     /// came out.
     /// Shows what a stroke or a shape committed: the operations after the
     /// layer's first `had`, a filled shape's fill under its stroke.
+    fn end_blending(
+        &mut self,
+        before: Key,
+        had: Option<usize>,
+        outcome: Result<Outcome, ugu_core::edit::EditError>,
+        rect: Option<PixelRect>,
+    ) {
+        let started = Instant::now();
+        self.record_colors();
+        self.finish_committed_ops(before, had, outcome, rect, started);
+    }
+
     fn end_drawing(
         &mut self,
         before: Key,
@@ -2587,6 +2812,17 @@ impl Canvas {
         self.spare_coverage.push(live.into_spare());
         self.spare_coverage
             .extend(copies.into_iter().map(LiveStroke::into_spare));
+        self.finish_committed_ops(before, had, outcome, rect, started);
+    }
+
+    fn finish_committed_ops(
+        &mut self,
+        before: Key,
+        had: Option<usize>,
+        outcome: Result<Outcome, ugu_core::edit::EditError>,
+        rect: Option<PixelRect>,
+        started: Instant,
+    ) {
         match outcome {
             Ok(Outcome::Committed(_)) => {}
             Ok(Outcome::NoChange) => return self.recomposite(rect),
@@ -6890,5 +7126,234 @@ mod tests {
         canvas.apply(CanvasInput::End(press(x, y)));
         canvas.release_tool_hold(egui::Key::E, now);
         assert_eq!(canvas.tool(), Tool::Pen);
+    }
+
+    #[test]
+    fn whole_layer_free_move_translates_every_wobble_frame() {
+        use ugu_session::InputPoint;
+        let mut doc = Document::new([128, 128]);
+        doc.wobble = ugu_core::ops::Wobble::classic(8.);
+        let mut s = Session::new(doc, true);
+        let pt = |x| InputPoint {
+            position: [x, 36.],
+            pressure: None,
+            time: x,
+        };
+        s.begin_stroke(&Tools::default(), pt(28.)).unwrap();
+        for x in 29..90 {
+            s.extend_stroke(pt(f64::from(x)));
+        }
+        s.end_stroke(pt(90.)).unwrap();
+        let mut doc = s.document().clone();
+        for stroke in doc.store.strokes.values_mut() {
+            stroke.seed = 123;
+        }
+        let mut canvas = Canvas::new(doc.clone(), |_| {});
+        canvas.begin_free_transform();
+        let mut corners = canvas.session().pending().unwrap().display_corners();
+        // The horizon at x=120 crosses only empty canvas, beyond all stroke frames.
+        let tilted = corners.map(|[x, y]| {
+            let w = (120. - x) / 90.;
+            [28. + (x - 28.) / w, 36. + (y - 36.) / w]
+        });
+        assert!(canvas.edit(|s| s.set_free_corners(tilted)));
+        for point in &mut corners {
+            point[1] += 50.;
+        }
+        canvas.edit(|s| {
+            assert!(s.set_free_corners(corners));
+            s.apply_transform().unwrap();
+        });
+        let mut renderer = ugu_render::document::DocumentRenderer::new(8);
+        for frame in 0..i64::from(doc.frames) {
+            let render = |renderer: &mut ugu_render::document::DocumentRenderer, d: &Document| {
+                renderer.render_alone(d, doc.layers[0].id, frame).unwrap()
+            };
+            let before = render(&mut renderer, &doc);
+            let after = render(&mut renderer, canvas.session().document());
+            let shift = 50 * 128 * 4;
+            assert!(
+                after.data_as_u8_slice()[..shift].iter().all(|&x| x == 0),
+                "frame {frame} left ink behind"
+            );
+            assert!(
+                after.data_as_u8_slice()[shift..] == before.data_as_u8_slice()[..78 * 128 * 4],
+                "frame {frame} lost ink"
+            );
+        }
+    }
+
+    #[test]
+    fn symmetric_blend_preview_is_independent_of_input_batches() {
+        use ugu_core::ops::BlendBrushMode;
+        for mode in [
+            BlendBrushMode::Mix,
+            BlendBrushMode::Blur,
+            BlendBrushMode::Smear,
+        ] {
+            let (mut canvas, renders) = animated_canvas();
+            canvas.edit(|s| {
+                colored_rect(s, [0., 0.], [60., 90.], [255, 0, 0, 255]);
+                colored_rect(s, [60., 0.], [120., 90.], [0, 0, 255, 255]);
+            });
+            canvas.set_symmetry(ugu_session::Symmetry {
+                on: true,
+                centre: [60., 45.],
+                angle: 0.,
+                lines: 1,
+                mirror: true,
+            });
+            canvas.choose_tool(Tool::Blend);
+            canvas.tools_mut().blend.width = 16.;
+            canvas.tools_mut().blend.strength = 0.8;
+            canvas.tools_mut().blend.stabilizer = 0.;
+            settle(&mut canvas, &renders);
+            let original = canvas.tab.display.data_as_u8_slice().to_vec();
+            canvas.tools_mut().blend.mode = mode;
+            let [one, many] = [48, 4].map(|batch| {
+                let at = |x| {
+                    let [x, y] = canvas.to_client([x, 45.]);
+                    press(x, y)
+                };
+                let samples: Vec<_> = (36..=84).map(|x| at(f64::from(x))).collect();
+                canvas.apply(CanvasInput::Begin(
+                    Gesture::Draw,
+                    PointerKind::Mouse,
+                    samples[0],
+                ));
+                assert_eq!(canvas.session().live().unwrap().copies.len(), 1);
+                for (i, sample) in samples.into_iter().enumerate().skip(1) {
+                    canvas.apply(CanvasInput::Extend(sample));
+                    if i % batch == 0 {
+                        canvas.show_stroke();
+                    }
+                }
+                let preview = canvas.tab.display.data_as_u8_slice().to_vec();
+                if batch == 48 {
+                    canvas.apply(CanvasInput::Cancel);
+                    assert!(canvas.tab.display.data_as_u8_slice() == original);
+                } else {
+                    let [x, y] = canvas.to_client([84., 45.]);
+                    canvas.apply(CanvasInput::End(press(x, y)));
+                    settle(&mut canvas, &renders);
+                    assert!(
+                        canvas.tab.display.data_as_u8_slice() == preview,
+                        "{mode:?} differs after commit"
+                    );
+                    assert!(
+                        full_render(&canvas).data_as_u8_slice() == preview,
+                        "{mode:?} differs on replay"
+                    );
+                }
+                preview
+            });
+            assert!(one != original, "{mode:?} had no effect");
+            assert!(one == many, "{mode:?} depends on batching");
+        }
+    }
+
+    #[test]
+    fn blend_tool_live_preview_blends_without_black_dabs_and_restores_on_cancel() {
+        let (mut canvas, renders) = animated_canvas();
+        canvas.tools_mut().color = ugu_core::ops::Rgba8([255, 0, 0, 255]);
+        canvas.brushes_mut().pen.width = 24.0;
+        stroke_through(&mut canvas, &[[30.0, 40.0], [80.0, 40.0]]);
+        settle(&mut canvas, &renders);
+
+        let before = canvas.tab.display.data_as_u8_slice().to_vec();
+        let width = canvas.tab.display.width() as usize;
+        let red_before = before[(40 * width + 55) * 4..(40 * width + 55) * 4 + 4].to_vec();
+        assert!(red_before[0] > 200 && red_before[1] < 20 && red_before[2] < 20);
+
+        canvas.set_tool(Tool::Blend).unwrap();
+        canvas.tools_mut().blend.width = 16.0;
+        canvas.tools_mut().blend.strength = 0.8;
+        let [x0, y0] = canvas.to_client([45.0, 40.0]);
+        let [x1, y1] = canvas.to_client([65.0, 40.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x0, y0),
+        ));
+        canvas.apply(CanvasInput::Extend(press(x1, y1)));
+        canvas.show_stroke();
+
+        // Mid-drag preview must NOT paint opaque black airbrush dabs over the red stroke.
+        let mid = canvas.tab.display.data_as_u8_slice();
+        let mid_px = &mid[(40 * width + 55) * 4..(40 * width + 55) * 4 + 4];
+        assert!(
+            mid_px[0] > 200 && mid_px[1] < 20 && mid_px[2] < 20,
+            "mid-drag blend pixel turned dark/black: {mid_px:?}"
+        );
+
+        // Cancelling the blend drag restores exact pre-drag pixels.
+        canvas.apply(CanvasInput::Cancel);
+        assert_eq!(canvas.tab.display.data_as_u8_slice(), before.as_slice());
+    }
+
+    #[test]
+    fn releasing_held_tool_mid_stroke_defers_revert_until_stroke_ends() {
+        let (mut canvas, renders) = animated_canvas();
+        stroke_through(&mut canvas, &[[20.0, 20.0], [50.0, 20.0]]);
+        settle(&mut canvas, &renders);
+        let layer = canvas.session().current_layer();
+        let ops_before = layer_ops(canvas.session().document(), layer).len();
+
+        canvas.choose_tool(Tool::Pen);
+        canvas.choose_tool(Tool::Eraser);
+        let now = Instant::now();
+        canvas.begin_tool_hold(egui::Key::E, Tool::Pen, None, now);
+
+        let [x0, y0] = canvas.to_client([25.0, 20.0]);
+        let [x1, y1] = canvas.to_client([45.0, 20.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x0, y0),
+        ));
+        assert!(canvas.dragging());
+
+        // Releasing E mid-stroke must NOT cancel the stroke or switch tools yet.
+        canvas.release_tool_hold(egui::Key::E, now + Duration::from_millis(300));
+        assert!(canvas.dragging());
+        assert_eq!(canvas.tool(), Tool::Eraser);
+
+        canvas.apply(CanvasInput::Extend(press(x1, y1)));
+        canvas.apply(CanvasInput::End(press(x1, y1)));
+        // Stroke committed, and tool reverted cleanly after pen-up.
+        assert!(!canvas.dragging());
+        assert_eq!(canvas.tool(), Tool::Pen);
+        assert_eq!(
+            layer_ops(canvas.session().document(), layer).len(),
+            ops_before + 1
+        );
+
+        // Manually switching tools cancels any pending tool hold.
+        canvas.choose_tool(Tool::Eraser);
+        canvas.begin_tool_hold(egui::Key::E, Tool::Pen, None, now);
+        canvas.choose_tool(Tool::Fill);
+        canvas.release_tool_hold(egui::Key::E, now + Duration::from_millis(300));
+        assert_eq!(canvas.tool(), Tool::Fill);
+    }
+
+    #[test]
+    fn switching_tool_cancels_unfinished_polyline_selection() {
+        let (mut canvas, renders) = animated_canvas();
+        settle(&mut canvas, &renders);
+        canvas.choose_tool(Tool::Select);
+        canvas.tools_mut().selection_shape = ugu_session::ShapeKind::Polyline;
+        for pt in [[10.0, 10.0], [40.0, 10.0], [40.0, 40.0]] {
+            let [x, y] = canvas.to_client(pt);
+            canvas.apply(CanvasInput::Begin(
+                Gesture::Draw,
+                PointerKind::Mouse,
+                press(x, y),
+            ));
+            canvas.apply(CanvasInput::End(press(x, y)));
+        }
+        assert!(canvas.session().lasso().is_some());
+        canvas.choose_tool(Tool::Pen);
+        assert!(canvas.session().lasso().is_none());
+        assert!(!canvas.commit_polyline());
     }
 }

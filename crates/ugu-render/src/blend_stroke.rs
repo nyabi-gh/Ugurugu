@@ -4,16 +4,45 @@
 //! Deterministic CPU evaluation of [`ugu_core::ops::Op::Blend`] (Mix, Blur,
 //! Smear) over premultiplied RGBA8 surfaces along a wobbled stroke path.
 
-use ugu_core::ops::BlendBrushMode;
-use ugu_core::store::{Mask, Stroke};
+use ugu_core::ops::{BlendBrushMode, Wobble};
+use ugu_core::store::{Mask, Point, Stroke};
 use vello_cpu::Pixmap;
 
-use crate::stroke::{self, Pen};
-use crate::tile::Pixel;
+use crate::raster::PixelRect;
+use crate::stroke::{self, Pen, Sample};
+use crate::tile::{Pixel, TiledSurface};
 
 fn lerp_u8(a: u8, b: u8, w: u32) -> u8 {
     // w in 0..=256
     ((u32::from(a) * (256 - w) + u32::from(b) * w + 128) >> 8) as u8
+}
+
+fn unpremul(px: Pixel) -> [f64; 3] {
+    let a = f64::from(px[3]);
+    if a == 0.0 {
+        return [0.0; 3];
+    }
+    let inv = 255.0 / a;
+    [
+        (f64::from(px[0]) * inv).min(255.0),
+        (f64::from(px[1]) * inv).min(255.0),
+        (f64::from(px[2]) * inv).min(255.0),
+    ]
+}
+
+fn lerp_alpha_locked(dst: &mut Pixel, target_straight: [f64; 3], w: u32) {
+    let orig_a = dst[3];
+    if orig_a == 0 || w == 0 {
+        return;
+    }
+    let cur = unpremul(*dst);
+    let wf = f64::from(w) / 256.0;
+    let scale = f64::from(orig_a) / 255.0;
+    for c in 0..3 {
+        let straight = cur[c] * (1.0 - wf) + target_straight[c] * wf;
+        dst[c] = (straight * scale).round().clamp(0.0, f64::from(orig_a)) as u8;
+    }
+    dst[3] = orig_a;
 }
 
 /// Soft radial falloff weight in `0..=256` at distance^2 `d2` inside `r2`.
@@ -32,6 +61,284 @@ fn falloff(d2: f64, r2: f64, hardness: f64) -> u32 {
         inv * inv * (3.0 - 2.0 * inv)
     };
     (t * 256.0).round().clamp(0.0, 256.0) as u32
+}
+
+/// Conservative document-space bounds reached by a blend stroke, including the
+/// minimum 0.75px dab radius and integer pixel rounding used by `apply_on_pixmap`.
+pub fn bounds(points: &[Point], pen: &Pen) -> [f64; 4] {
+    let [left, top, right, bottom] = stroke::bounds(points, pen);
+    if !left.is_finite() {
+        return [left, top, right, bottom];
+    }
+    let pad = (0.75 - pen.reach()).max(0.0) + 2.0;
+    [left - pad, top - pad, right + pad, bottom + pad]
+}
+
+struct BlendParams<'a> {
+    origin: [u32; 2],
+    shrink: u32,
+    clip: Option<&'a Mask>,
+    alpha_locked: bool,
+    mode: BlendBrushMode,
+    strength: f64,
+    stretch: f64,
+    hardness: f64,
+    opacity_dynamics: f32,
+}
+
+#[derive(Default)]
+struct BlendState {
+    carried: Option<[f64; 4]>,
+    prev_center_doc: Option<[f64; 2]>,
+    scratch: Vec<Pixel>,
+}
+
+impl BlendState {
+    fn reset(&mut self) {
+        self.carried = None;
+        self.prev_center_doc = None;
+        self.scratch.clear();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_dab(
+        &mut self,
+        pixels: &mut [Pixel],
+        width: usize,
+        height: usize,
+        params: &BlendParams<'_>,
+        sample: &Sample,
+        center_doc: [f64; 2],
+        base_width: f64,
+        pen: &Pen,
+    ) {
+        let shrink_u = params.shrink.max(1);
+        let shrink_f = f64::from(shrink_u);
+        let ox = f64::from(params.origin[0]);
+        let oy = f64::from(params.origin[1]);
+        let cx = center_doc[0] / shrink_f - ox;
+        let cy = center_doc[1] / shrink_f - oy;
+        let radius = ((base_width * pen.size_scale(sample) * 0.5) / shrink_f).max(0.75);
+        let r_ceil = radius.ceil() as isize;
+        let x0 = (cx.floor() as isize - r_ceil).max(0) as usize;
+        let y0 = (cy.floor() as isize - r_ceil).max(0) as usize;
+        let x1 = ((cx.ceil() as isize + r_ceil).min(width as isize)).max(0) as usize;
+        let y1 = ((cy.ceil() as isize + r_ceil).min(height as isize)).max(0) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            self.prev_center_doc = Some(center_doc);
+            return;
+        }
+        let r2 = radius * radius;
+        let p_strength = (params.strength
+            * stroke::pressure_scale(params.opacity_dynamics, sample.pressure))
+        .clamp(0.0, 1.0);
+        let in_clip = |px: usize, py: usize| -> bool {
+            let Some(mask) = params.clip else {
+                return true;
+            };
+            let doc_x = ((params.origin[0] + px as u32) * shrink_u) as i32;
+            let doc_y = ((params.origin[1] + py as u32) * shrink_u) as i32;
+            mask.contains(doc_x, doc_y)
+        };
+
+        match params.mode {
+            BlendBrushMode::Mix => {
+                let mut sum = [0.0f64; 4];
+                let mut w_total = 0.0f64;
+                for y in y0..y1 {
+                    let dy = (y as f64 + 0.5) - cy;
+                    for x in x0..x1 {
+                        let dx = (x as f64 + 0.5) - cx;
+                        let w = falloff(dx * dx + dy * dy, r2, params.hardness);
+                        if w == 0 {
+                            continue;
+                        }
+                        let wf = f64::from(w);
+                        let px = pixels[y * width + x];
+                        for c in 0..4 {
+                            sum[c] += f64::from(px[c]) * wf;
+                        }
+                        w_total += wf;
+                    }
+                }
+                if params.alpha_locked {
+                    if sum[3] > 0.0 {
+                        let sampled = [
+                            (sum[0] / sum[3] * 255.0).clamp(0.0, 255.0),
+                            (sum[1] / sum[3] * 255.0).clamp(0.0, 255.0),
+                            (sum[2] / sum[3] * 255.0).clamp(0.0, 255.0),
+                            255.0,
+                        ];
+                        let carry = match self.carried {
+                            Some(prev) => {
+                                let keep = params.stretch * 0.92;
+                                std::array::from_fn(|c| prev[c] * keep + sampled[c] * (1.0 - keep))
+                            }
+                            None => sampled,
+                        };
+                        self.carried = Some(carry);
+                    }
+                    if let Some(carry) = self.carried {
+                        let target = [carry[0], carry[1], carry[2]];
+                        for y in y0..y1 {
+                            let dy = (y as f64 + 0.5) - cy;
+                            for x in x0..x1 {
+                                if !in_clip(x, y) {
+                                    continue;
+                                }
+                                let dx = (x as f64 + 0.5) - cx;
+                                let fw = falloff(dx * dx + dy * dy, r2, params.hardness);
+                                if fw == 0 {
+                                    continue;
+                                }
+                                let w = ((f64::from(fw) * p_strength).round() as u32).min(256);
+                                lerp_alpha_locked(&mut pixels[y * width + x], target, w);
+                            }
+                        }
+                    }
+                } else if w_total > 0.0 {
+                    let sampled = sum.map(|v| v / w_total);
+                    let carry = match self.carried {
+                        Some(prev) => {
+                            let keep = params.stretch * 0.92;
+                            std::array::from_fn(|c| prev[c] * keep + sampled[c] * (1.0 - keep))
+                        }
+                        None => sampled,
+                    };
+                    self.carried = Some(carry);
+                    let mix_px = carry.map(|v| v.round().clamp(0.0, 255.0) as u8);
+                    for y in y0..y1 {
+                        let dy = (y as f64 + 0.5) - cy;
+                        for x in x0..x1 {
+                            if !in_clip(x, y) {
+                                continue;
+                            }
+                            let dx = (x as f64 + 0.5) - cx;
+                            let fw = falloff(dx * dx + dy * dy, r2, params.hardness);
+                            if fw == 0 {
+                                continue;
+                            }
+                            let w = ((f64::from(fw) * p_strength).round() as u32).min(256);
+                            let dst = &mut pixels[y * width + x];
+                            for c in 0..4 {
+                                dst[c] = lerp_u8(dst[c], mix_px[c], w);
+                            }
+                        }
+                    }
+                }
+            }
+            BlendBrushMode::Blur => {
+                let bw = x1 - x0;
+                let bh = y1 - y0;
+                self.scratch.clear();
+                self.scratch.resize(bw * bh, [0; 4]);
+                for y in y0..y1 {
+                    let src_row = &pixels[y * width + x0..y * width + x1];
+                    self.scratch[(y - y0) * bw..(y - y0 + 1) * bw].copy_from_slice(src_row);
+                }
+                let kr = (radius * 0.35).round().clamp(1.0, 6.0) as isize;
+                for y in y0..y1 {
+                    let dy = (y as f64 + 0.5) - cy;
+                    for x in x0..x1 {
+                        if !in_clip(x, y) {
+                            continue;
+                        }
+                        let dx = (x as f64 + 0.5) - cx;
+                        let fw = falloff(dx * dx + dy * dy, r2, params.hardness);
+                        if fw == 0 {
+                            continue;
+                        }
+                        let dst = &mut pixels[y * width + x];
+                        if params.alpha_locked && dst[3] == 0 {
+                            continue;
+                        }
+                        let mut acc = [0u32; 4];
+                        let mut count = 0u32;
+                        let ly = (y - y0) as isize;
+                        let lx = (x - x0) as isize;
+                        for oy_k in -kr..=kr {
+                            let sy = (ly + oy_k).clamp(0, bh as isize - 1) as usize;
+                            for ox_k in -kr..=kr {
+                                let sx = (lx + ox_k).clamp(0, bw as isize - 1) as usize;
+                                let sp = self.scratch[sy * bw + sx];
+                                for c in 0..4 {
+                                    acc[c] += u32::from(sp[c]);
+                                }
+                                count += 1;
+                            }
+                        }
+                        let w = ((f64::from(fw) * p_strength).round() as u32).min(256);
+                        if params.alpha_locked {
+                            if acc[3] > 0 {
+                                let inv_a = 255.0 / f64::from(acc[3]);
+                                let target = [
+                                    (f64::from(acc[0]) * inv_a).min(255.0),
+                                    (f64::from(acc[1]) * inv_a).min(255.0),
+                                    (f64::from(acc[2]) * inv_a).min(255.0),
+                                ];
+                                lerp_alpha_locked(dst, target, w);
+                            }
+                        } else {
+                            let blurred = acc.map(|v| ((v + count / 2) / count) as u8);
+                            for c in 0..4 {
+                                dst[c] = lerp_u8(dst[c], blurred[c], w);
+                            }
+                        }
+                    }
+                }
+            }
+            BlendBrushMode::Smear => {
+                if let Some([px_doc, py_doc]) = self.prev_center_doc {
+                    let shift_x = (center_doc[0] - px_doc) / shrink_f;
+                    let shift_y = (center_doc[1] - py_doc) / shrink_f;
+                    let bw = x1 - x0;
+                    let bh = y1 - y0;
+                    self.scratch.clear();
+                    self.scratch.resize(bw * bh, [0; 4]);
+                    let smear_w = p_strength * (0.25 + 0.75 * params.stretch);
+                    for y in y0..y1 {
+                        let dy = (y as f64 + 0.5) - cy;
+                        for x in x0..x1 {
+                            let cur = pixels[y * width + x];
+                            let out = &mut self.scratch[(y - y0) * bw + (x - x0)];
+                            *out = cur;
+                            if !in_clip(x, y) || (params.alpha_locked && cur[3] == 0) {
+                                continue;
+                            }
+                            let dx = (x as f64 + 0.5) - cx;
+                            let fw = falloff(dx * dx + dy * dy, r2, params.hardness);
+                            if fw == 0 {
+                                continue;
+                            }
+                            let sx = (x as f64 - shift_x).round() as isize;
+                            let sy = (y as f64 - shift_y).round() as isize;
+                            if sx < 0 || sy < 0 || sx >= width as isize || sy >= height as isize {
+                                continue;
+                            }
+                            let sampled = pixels[sy as usize * width + sx as usize];
+                            let w = ((f64::from(fw) * smear_w).round() as u32).min(256);
+                            if params.alpha_locked {
+                                if sampled[3] == 0 {
+                                    continue;
+                                }
+                                let w_eff = ((w * u32::from(sampled[3]) + 127) / 255).min(256);
+                                lerp_alpha_locked(out, unpremul(sampled), w_eff);
+                            } else {
+                                for c in 0..4 {
+                                    out[c] = lerp_u8(cur[c], sampled[c], w);
+                                }
+                            }
+                        }
+                    }
+                    for y in y0..y1 {
+                        let dst_row = &mut pixels[y * width + x0..y * width + x1];
+                        dst_row.copy_from_slice(&self.scratch[(y - y0) * bw..(y - y0 + 1) * bw]);
+                    }
+                }
+            }
+        }
+        self.prev_center_doc = Some(center_doc);
+    }
 }
 
 /// Applies a blend stroke in place on `pixmap`, whose `(0, 0)` lies at `origin`
@@ -57,220 +364,274 @@ pub fn apply_on_pixmap(
     }
     let centers = stroke::displaced(&samples, pen, frame);
     let base_width = pen.width_on(frame);
-    let shrink_f = f64::from(shrink.max(1));
-    let ox = f64::from(origin[0]);
-    let oy = f64::from(origin[1]);
     let width = usize::from(pixmap.width());
     let height = usize::from(pixmap.height());
     if width == 0 || height == 0 {
         return;
     }
     let strength_f = f64::from(strength.clamp(0.0, 1.0));
-    let stretch_f = f64::from(stretch.clamp(0.0, 1.0));
-    let hardness = f64::from(stroke.brush.hardness.clamp(0.0, 1.0));
     if strength_f <= 0.0 {
         return;
     }
-
-    let pixels = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
-    let in_clip = |px: usize, py: usize| -> bool {
-        let Some(mask) = clip else {
-            return true;
-        };
-        let doc_x = ((origin[0] + px as u32) * shrink.max(1)) as i32;
-        let doc_y = ((origin[1] + py as u32) * shrink.max(1)) as i32;
-        mask.contains(doc_x, doc_y)
+    let params = BlendParams {
+        origin,
+        shrink,
+        clip,
+        alpha_locked,
+        mode,
+        strength: strength_f,
+        stretch: f64::from(stretch.clamp(0.0, 1.0)),
+        hardness: f64::from(stroke.brush.hardness.clamp(0.0, 1.0)),
+        opacity_dynamics: stroke.brush.opacity_dynamics,
     };
+    let pixels = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+    let mut state = BlendState::default();
+    for (sample, &center_doc) in samples.iter().zip(&centers) {
+        state.apply_dab(
+            pixels, width, height, &params, sample, center_doc, base_width, pen,
+        );
+    }
+}
 
-    let mut carried: Option<[f64; 4]> = None;
-    let mut prev_center: Option<[f64; 2]> = None;
-    let mut scratch: Vec<Pixel> = Vec::new();
+/// Incremental evaluator for live Blend tool previews while dragging.
+pub struct BlendTracker {
+    spacing: f64,
+    resampler: stroke::Resampler,
+    fed: usize,
+    applied: usize,
+    pen: Pen,
+    frame: u32,
+    base_width: f64,
+    opacity_dynamics: f32,
+    hardness: f64,
+    mode: BlendBrushMode,
+    strength: f64,
+    stretch: f64,
+    clip: Option<Mask>,
+    state: BlendState,
+    work: Pixmap,
+}
 
-    for (sample, &[cx_doc, cy_doc]) in samples.iter().zip(&centers) {
-        let cx = cx_doc / shrink_f - ox;
-        let cy = cy_doc / shrink_f - oy;
-        let radius = ((base_width * pen.size_scale(sample) * 0.5) / shrink_f).max(0.75);
-        let r_ceil = radius.ceil() as isize;
-        let x0 = (cx.floor() as isize - r_ceil).max(0) as usize;
-        let y0 = (cy.floor() as isize - r_ceil).max(0) as usize;
-        let x1 = ((cx.ceil() as isize + r_ceil).min(width as isize)).max(0) as usize;
-        let y1 = ((cy.ceil() as isize + r_ceil).min(height as isize)).max(0) as usize;
-        if x0 >= x1 || y0 >= y1 {
-            prev_center = Some([cx, cy]);
-            continue;
+impl BlendTracker {
+    pub fn new(
+        template: &Stroke,
+        frames: u32,
+        frame: u32,
+        mode: BlendBrushMode,
+        strength: f32,
+        stretch: f32,
+        clip: Option<Mask>,
+    ) -> Self {
+        let pen = Pen::new(template, Wobble::classic(0.0), frames);
+        let spacing = pen.dab_spacing(frame).max(1.0);
+        let base_width = pen.width_on(frame);
+        Self {
+            spacing,
+            resampler: stroke::Resampler::new(spacing),
+            fed: 0,
+            applied: 0,
+            pen,
+            frame,
+            base_width,
+            opacity_dynamics: template.brush.opacity_dynamics,
+            hardness: f64::from(template.brush.hardness.clamp(0.0, 1.0)),
+            mode,
+            strength: f64::from(strength.clamp(0.0, 1.0)),
+            stretch: f64::from(stretch.clamp(0.0, 1.0)),
+            clip,
+            state: BlendState::default(),
+            work: Pixmap::new(1, 1),
         }
-        let r2 = radius * radius;
-        let p_strength = (strength_f
-            * stroke::pressure_scale(stroke.brush.opacity_dynamics, sample.pressure))
-        .clamp(0.0, 1.0);
+    }
 
-        match mode {
-            BlendBrushMode::Mix => {
-                // Sample weighted average color under current dab.
-                let mut sum = [0.0f64; 4];
-                let mut w_total = 0.0f64;
-                for y in y0..y1 {
-                    let dy = (y as f64 + 0.5) - cy;
-                    for x in x0..x1 {
-                        let dx = (x as f64 + 0.5) - cx;
-                        let w = falloff(dx * dx + dy * dy, r2, hardness);
-                        if w == 0 {
-                            continue;
-                        }
-                        let wf = f64::from(w);
-                        let px = pixels[y * width + x];
-                        for c in 0..4 {
-                            sum[c] += f64::from(px[c]) * wf;
-                        }
-                        w_total += wf;
-                    }
-                }
-                if w_total > 0.0 {
-                    let sampled = sum.map(|v| v / w_total);
-                    let carry = match carried {
-                        Some(prev) => {
-                            let keep = stretch_f * 0.92;
-                            std::array::from_fn(|c| prev[c] * keep + sampled[c] * (1.0 - keep))
-                        }
-                        None => sampled,
-                    };
-                    carried = Some(carry);
-                    let mix_px = carry.map(|v| v.round().clamp(0.0, 255.0) as u8);
-                    for y in y0..y1 {
-                        let dy = (y as f64 + 0.5) - cy;
-                        for x in x0..x1 {
-                            if !in_clip(x, y) {
-                                continue;
-                            }
-                            let dx = (x as f64 + 0.5) - cx;
-                            let fw = falloff(dx * dx + dy * dy, r2, hardness);
-                            if fw == 0 {
-                                continue;
-                            }
-                            let w = ((f64::from(fw) * p_strength).round() as u32).min(256);
-                            let dst = &mut pixels[y * width + x];
-                            if alpha_locked && dst[3] == 0 {
-                                continue;
-                            }
-                            let orig_a = dst[3];
-                            for c in 0..4 {
-                                dst[c] = lerp_u8(dst[c], mix_px[c], w);
-                            }
-                            if alpha_locked {
-                                dst[3] = orig_a;
-                                for ch in &mut dst[..3] {
-                                    *ch = (*ch).min(orig_a);
-                                }
-                            }
-                        }
-                    }
+    pub fn reset(&mut self) {
+        self.resampler = stroke::Resampler::new(self.spacing);
+        self.fed = 0;
+        self.applied = 0;
+        self.state.reset();
+    }
+
+    /// Feeds any new stroke `points` and applies newly settled dabs directly
+    /// onto `surface`, returning the modified pixel rectangle.
+    pub fn step(
+        &mut self,
+        surface: &mut TiledSurface,
+        points: &[Point],
+        alpha_locked: bool,
+    ) -> Option<PixelRect> {
+        if self.strength <= 0.0 || points.len() < self.fed {
+            return None;
+        }
+        for &pt in &points[self.fed..] {
+            self.resampler.push(pt);
+        }
+        self.fed = points.len();
+        let settled = self.resampler.settled_samples();
+        if self.applied >= settled.len() {
+            return None;
+        }
+        let [sw, sh] = surface.size();
+        if sw == 0 || sh == 0 {
+            self.applied = settled.len();
+            return None;
+        }
+        let new_samples: Vec<Sample> = settled[self.applied..].to_vec();
+        self.applied = settled.len();
+        let centers = stroke::displaced(&new_samples, &self.pen, self.frame);
+        let mut changed: Option<PixelRect> = None;
+
+        for (sample, center_doc) in new_samples.iter().zip(centers) {
+            let radius = (self.base_width * self.pen.size_scale(sample) * 0.5).max(0.75);
+            let r_ceil = radius.ceil() as isize;
+            let wx0 = (center_doc[0].floor() as isize - r_ceil).clamp(0, sw as isize) as u32;
+            let wy0 = (center_doc[1].floor() as isize - r_ceil).clamp(0, sh as isize) as u32;
+            let wx1 = (center_doc[0].ceil() as isize + r_ceil).clamp(0, sw as isize) as u32;
+            let wy1 = (center_doc[1].ceil() as isize + r_ceil).clamp(0, sh as isize) as u32;
+            if wx0 >= wx1 || wy0 >= wy1 {
+                self.state.prev_center_doc = Some(center_doc);
+                continue;
+            }
+            let (mut rx0, mut ry0, mut rx1, mut ry1) = (wx0, wy0, wx1, wy1);
+            if self.mode == BlendBrushMode::Smear
+                && let Some([px, py]) = self.state.prev_center_doc
+            {
+                let shift_x = center_doc[0] - px;
+                let shift_y = center_doc[1] - py;
+                let sx0 =
+                    ((f64::from(wx0) - shift_x).floor() as isize - 1).clamp(0, sw as isize) as u32;
+                let sy0 =
+                    ((f64::from(wy0) - shift_y).floor() as isize - 1).clamp(0, sh as isize) as u32;
+                let sx1 =
+                    ((f64::from(wx1) - shift_x).ceil() as isize + 1).clamp(0, sw as isize) as u32;
+                let sy1 =
+                    ((f64::from(wy1) - shift_y).ceil() as isize + 1).clamp(0, sh as isize) as u32;
+                rx0 = rx0.min(sx0);
+                ry0 = ry0.min(sy0);
+                rx1 = rx1.max(sx1);
+                ry1 = ry1.max(sy1);
+            }
+            let rw = (rx1 - rx0) as usize;
+            let rh = (ry1 - ry0) as usize;
+            self.work.resize(rw as u16, rh as u16);
+            let pix = self.work.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+            pix.fill([0; 4]);
+            for y in ry0..ry1 {
+                let row_start = (y - ry0) as usize * rw;
+                for (x, part) in surface.row(y, rx0, rx1) {
+                    let offset = (x - rx0) as usize;
+                    pix[row_start + offset..row_start + offset + part.len()].copy_from_slice(part);
                 }
             }
-            BlendBrushMode::Blur => {
-                // Local box-weighted blur inside the dab bounding box.
-                let bw = x1 - x0;
-                let bh = y1 - y0;
-                scratch.clear();
-                scratch.resize(bw * bh, [0; 4]);
-                for y in y0..y1 {
-                    let src_row = &pixels[y * width + x0..y * width + x1];
-                    scratch[(y - y0) * bw..(y - y0 + 1) * bw].copy_from_slice(src_row);
-                }
-                let kr = (radius * 0.35).round().clamp(1.0, 6.0) as isize;
-                for y in y0..y1 {
-                    let dy = (y as f64 + 0.5) - cy;
-                    for x in x0..x1 {
-                        if !in_clip(x, y) {
-                            continue;
-                        }
-                        let dx = (x as f64 + 0.5) - cx;
-                        let fw = falloff(dx * dx + dy * dy, r2, hardness);
-                        if fw == 0 {
-                            continue;
-                        }
-                        let dst = &mut pixels[y * width + x];
-                        if alpha_locked && dst[3] == 0 {
-                            continue;
-                        }
-                        let mut acc = [0u32; 4];
-                        let mut count = 0u32;
-                        let ly = (y - y0) as isize;
-                        let lx = (x - x0) as isize;
-                        for oy_k in -kr..=kr {
-                            let sy = (ly + oy_k).clamp(0, bh as isize - 1) as usize;
-                            for ox_k in -kr..=kr {
-                                let sx = (lx + ox_k).clamp(0, bw as isize - 1) as usize;
-                                let sp = scratch[sy * bw + sx];
-                                for c in 0..4 {
-                                    acc[c] += u32::from(sp[c]);
-                                }
-                                count += 1;
-                            }
-                        }
-                        let blurred = acc.map(|v| ((v + count / 2) / count) as u8);
-                        let w = ((f64::from(fw) * p_strength).round() as u32).min(256);
-                        let orig_a = dst[3];
-                        for c in 0..4 {
-                            dst[c] = lerp_u8(dst[c], blurred[c], w);
-                        }
-                        if alpha_locked {
-                            dst[3] = orig_a;
-                            for ch in &mut dst[..3] {
-                                *ch = (*ch).min(orig_a);
-                            }
-                        }
-                    }
+            let params = BlendParams {
+                origin: [rx0, ry0],
+                shrink: 1,
+                clip: self.clip.as_ref(),
+                alpha_locked,
+                mode: self.mode,
+                strength: self.strength,
+                stretch: self.stretch,
+                hardness: self.hardness,
+                opacity_dynamics: self.opacity_dynamics,
+            };
+            self.state.apply_dab(
+                pix,
+                rw,
+                rh,
+                &params,
+                sample,
+                center_doc,
+                self.base_width,
+                &self.pen,
+            );
+            let write_rect = [wx0, wy0, wx1, wy1];
+            surface.ensure(write_rect);
+            let out = self.work.data_as_u8_slice().as_chunks::<4>().0;
+            let x_off = (wx0 - rx0) as usize;
+            let w_len = (wx1 - wx0) as usize;
+            for (y, line) in surface.rows_mut(write_rect) {
+                let row_start = (y - ry0) as usize * rw + x_off;
+                line.copy_from_slice(&out[row_start..row_start + w_len]);
+            }
+            changed = Some(match changed {
+                Some([l, t, r, b]) => [l.min(wx0), t.min(wy0), r.max(wx1), b.max(wy1)],
+                None => write_rect,
+            });
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use ugu_core::ops::Rgba8;
+    use ugu_core::store::{Brush, BrushEngine};
+
+    fn blend_stroke(points: &[[f32; 2]], width: f32) -> Stroke {
+        Stroke {
+            points: Arc::from(
+                points
+                    .iter()
+                    .map(|&[x, y]| Point {
+                        x,
+                        y,
+                        pressure: 1.0,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            color: Rgba8([0, 0, 0, 255]),
+            width,
+            brush: Brush {
+                engine: BrushEngine::Airbrush,
+                hardness: 0.5,
+                spacing: 0.25,
+                ..Brush::DEFAULT
+            },
+            seed: 1,
+            pattern: None,
+        }
+    }
+
+    #[test]
+    fn alpha_locked_blend_does_not_darken_opaque_pixels_near_transparency() {
+        for mode in [
+            BlendBrushMode::Mix,
+            BlendBrushMode::Blur,
+            BlendBrushMode::Smear,
+        ] {
+            let mut pix = Pixmap::new(32, 32);
+            let px = pix.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+            // Right half is pure opaque red; left half is transparent.
+            for y in 0..32 {
+                for x in 16..32 {
+                    px[y * 32 + x] = [255, 0, 0, 255];
                 }
             }
-            BlendBrushMode::Smear => {
-                if let Some([px, py]) = prev_center {
-                    let shift_x = cx - px;
-                    let shift_y = cy - py;
-                    let bw = x1 - x0;
-                    let bh = y1 - y0;
-                    scratch.clear();
-                    scratch.resize(bw * bh, [0; 4]);
-                    let smear_w = p_strength * (0.25 + 0.75 * stretch_f);
-                    for y in y0..y1 {
-                        let dy = (y as f64 + 0.5) - cy;
-                        for x in x0..x1 {
-                            let cur = pixels[y * width + x];
-                            let out = &mut scratch[(y - y0) * bw + (x - x0)];
-                            *out = cur;
-                            if !in_clip(x, y) || (alpha_locked && cur[3] == 0) {
-                                continue;
-                            }
-                            let dx = (x as f64 + 0.5) - cx;
-                            let fw = falloff(dx * dx + dy * dy, r2, hardness);
-                            if fw == 0 {
-                                continue;
-                            }
-                            let sx = (x as f64 - shift_x).round() as isize;
-                            let sy = (y as f64 - shift_y).round() as isize;
-                            if sx < 0 || sy < 0 || sx >= width as isize || sy >= height as isize {
-                                continue;
-                            }
-                            let sampled = pixels[sy as usize * width + sx as usize];
-                            let w = ((f64::from(fw) * smear_w).round() as u32).min(256);
-                            let orig_a = cur[3];
-                            for c in 0..4 {
-                                out[c] = lerp_u8(cur[c], sampled[c], w);
-                            }
-                            if alpha_locked {
-                                out[3] = orig_a;
-                                for ch in &mut out[..3] {
-                                    *ch = (*ch).min(orig_a);
-                                }
-                            }
-                        }
-                    }
-                    for y in y0..y1 {
-                        let dst_row = &mut pixels[y * width + x0..y * width + x1];
-                        dst_row.copy_from_slice(&scratch[(y - y0) * bw..(y - y0 + 1) * bw]);
-                    }
+            let stroke = blend_stroke(&[[10.0, 16.0], [20.0, 16.0]], 14.0);
+            let pen = Pen::new(&stroke, Wobble::classic(0.0), 1);
+            apply_on_pixmap(
+                &mut pix,
+                [0, 0],
+                1,
+                &stroke,
+                &pen,
+                0,
+                None,
+                true,
+                mode,
+                1.0,
+                0.8,
+            );
+            let out = pix.data_as_u8_slice().as_chunks::<4>().0;
+            for y in 0..32 {
+                for x in 0..16 {
+                    assert_eq!(out[y * 32 + x], [0, 0, 0, 0], "mode={mode:?} ({x},{y})");
+                }
+                for x in 16..32 {
+                    assert_eq!(out[y * 32 + x], [255, 0, 0, 255], "mode={mode:?} ({x},{y})");
                 }
             }
         }
-        prev_center = Some([cx, cy]);
     }
 }

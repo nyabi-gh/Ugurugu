@@ -33,6 +33,9 @@ pub struct Pending {
     /// Duplicates: the selected part stays where it was too.
     pub keep_source: bool,
     layer_bounds: Option<[f64; 4]>,
+    /// Layer-local source stays fixed as the handles move. An animated layer
+    /// can paint beyond the still frame's handle rectangle.
+    free_source: Option<Arc<Selection>>,
 }
 
 /// How a pending transform ended.
@@ -60,7 +63,7 @@ impl Session {
         if self.pending.is_some() {
             return Ok(false);
         }
-        self.start_transform(None, false)
+        self.start_transform(None, None, false)
     }
 
     /// Starts projective Free Transform (`Ctrl+Shift+T`) on the active selection.
@@ -69,13 +72,13 @@ impl Session {
             pending.upgrade_to_free();
             return Ok(true);
         }
-        self.start_transform(None, true)
+        self.start_transform(None, None, true)
     }
 
     /// Use the full layer as the source on every frame, with handles around
     /// the ink visible on this frame. No selection enters the undo history.
     pub fn begin_layer_transform(&mut self, bounds: [u32; 4]) -> Result<bool, FillError> {
-        self.begin_layer_transform_mode(bounds, false)
+        self.begin_layer_transform_with_reach(bounds, false, |_, _| None)
     }
 
     /// Like `begin_layer_transform`, starting directly in projective Free Transform mode.
@@ -84,13 +87,16 @@ impl Session {
             pending.upgrade_to_free();
             return Ok(true);
         }
-        self.begin_layer_transform_mode(bounds, true)
+        self.begin_layer_transform_with_reach(bounds, true, |_, _| None)
     }
 
-    fn begin_layer_transform_mode(
+    /// Keep the handles at the visible ink, but include every frame in the
+    /// source. Without a known motion extent the entire canvas can be painted.
+    pub fn begin_layer_transform_with_reach(
         &mut self,
         bounds: [u32; 4],
         free: bool,
+        reach: impl FnOnce(&Document, &ugu_core::ops::PaintLayer) -> Option<[u32; 4]>,
     ) -> Result<bool, FillError> {
         if self.pending.is_some() || self.selection().is_some() {
             return Ok(false);
@@ -102,12 +108,34 @@ impl Session {
         let [l, t, r, b] = corners.iter().fold([x, y, x, y], |[l, t, r, b], &[x, y]| {
             [l.min(x), t.min(y), r.max(x), b.max(y)]
         });
-        self.start_transform(Some([l, t, r - l, b - t]), free)
+        let doc = self.document();
+        let source = match doc.layer(self.layer).map(|layer| &layer.kind) {
+            Some(ugu_core::document::LayerKind::Paint(paint))
+                if ugu_core::ops::moves(
+                    &paint.ops,
+                    &doc.store,
+                    doc.wobble,
+                    paint.wobble.unwrap_or(doc.wobble),
+                ) =>
+            {
+                let [w, h] = doc.canvas;
+                let [x0, y0, x1, y1] = reach(doc, paint).unwrap_or([0, 0, w, h]);
+                [
+                    x0.min(bounds[0]),
+                    y0.min(bounds[1]),
+                    x1.max(bounds[2]),
+                    y1.max(bounds[3]),
+                ]
+            }
+            _ => bounds,
+        };
+        self.start_transform(Some([l, t, r - l, b - t]), Some(source), free)
     }
 
     fn start_transform(
         &mut self,
         layer_bounds: Option<[f64; 4]>,
+        layer_source_bounds: Option<[u32; 4]>,
         free: bool,
     ) -> Result<bool, FillError> {
         self.drop_live();
@@ -119,6 +147,16 @@ impl Session {
             self.selection().cloned().ok_or(FillError::NoSelection)?
         };
         self.can_change_alpha()?;
+        let free_source = if let Some(ink) = layer_source_bounds {
+            let [w, h] = self.document().canvas;
+            if ink == [0, 0, w, h] {
+                Some(selection.clone())
+            } else {
+                Selection::rect(ink, [w, h]).map(Arc::new)
+            }
+        } else {
+            self.in_layer(&selection)
+        };
         let mut pending = Pending {
             layer: self.layer,
             selection,
@@ -126,6 +164,7 @@ impl Session {
             free_corners: None,
             keep_source: false,
             layer_bounds,
+            free_source,
         };
         if free {
             pending.upgrade_to_free();
@@ -137,7 +176,7 @@ impl Session {
     /// Moves corner `index` (`0=TL, 1=TR, 2=BR, 3=BL`) of the pending transform
     /// into projective Free Transform mode; returns `false` if degenerate.
     pub fn set_free_corner(&mut self, index: usize, pos: [f64; 2]) -> bool {
-        let Some(pending) = self.pending.as_mut() else {
+        let Some(pending) = self.pending.as_ref() else {
             return false;
         };
         if index >= 4
@@ -147,22 +186,15 @@ impl Session {
         {
             return false;
         }
-        pending.upgrade_to_free();
-        let Some(mut corners) = pending.free_corners else {
-            return false;
-        };
+        let mut corners = pending.display_corners();
         corners[index] = pos;
-        let [l, t, w, h] = pending.bounds();
-        if Homography::from_rect_to_quad([l, t, l + w, t + h], corners).is_none() {
-            return false;
-        }
-        pending.free_corners = Some(corners);
-        true
+        self.set_free_corners(corners)
     }
 
     /// Replaces all 4 corners of the pending projective Free Transform;
     /// returns `false` if out of range or degenerate.
     pub fn set_free_corners(&mut self, corners: [[f64; 2]; 4]) -> bool {
+        let moved = self.layer_transform();
         let Some(pending) = self.pending.as_mut() else {
             return false;
         };
@@ -177,7 +209,12 @@ impl Session {
         if Homography::from_rect_to_quad([l, t, l + w, t + h], corners).is_none() {
             return false;
         }
+        let previous = pending.free_corners;
         pending.free_corners = Some(corners);
+        if pending.free_source.is_some() && pending.free_mask_corners(moved).is_none() {
+            pending.free_corners = previous;
+            return false;
+        }
         true
     }
 
@@ -208,6 +245,7 @@ impl Session {
             free_corners: None,
             keep_source: false,
             layer_bounds,
+            free_source: self.selection().and_then(|sel| self.in_layer(sel)),
         };
         let sampling = self.transform_sampling();
         let moved = self.layer_transform();
@@ -437,37 +475,36 @@ impl Pending {
         moved: Option<Affine>,
     ) -> Option<(Arc<Selection>, [[f64; 2]; 4])> {
         let corners = self.free_corners?;
-        if moved.is_none() && self.layer_bounds.is_none() {
-            return Some((self.selection.clone(), corners));
+        let selection = self.free_source.clone()?;
+        if moved.is_none() && selection.mask().bounds.map(f64::from) == self.bounds() {
+            return Some((selection, corners));
         }
         let [l, t, w, h] = self.bounds();
         let hom = Homography::from_rect_to_quad([l, t, l + w, t + h], corners)?;
-        let (selection, back) = match moved {
-            Some(m) => {
-                let b = m.inverse()?;
-                let sel = if self.layer_bounds.is_some() {
-                    self.selection.clone()
-                } else {
-                    Arc::new(self.selection.transformed(b)?)
-                };
-                (sel, Some((m, b)))
-            }
-            None => (self.selection.clone(), None),
+        let back = match moved {
+            Some(m) => Some((m, m.inverse()?)),
+            None => None,
         };
         let [ml, mt, mw, mh] = selection.mask().bounds.map(f64::from);
         let mask_rect = [[ml, mt], [ml + mw, mt], [ml + mw, mt + mh], [ml, mt + mh]];
+        let limit = f64::from(limits::COORDINATE);
         let mut out = [[0.0; 2]; 4];
         for (slot, pt) in out.iter_mut().zip(mask_rect) {
             let screen = match back {
                 Some((m, _)) => m.apply(pt),
                 None => pt,
             };
-            let warped = hom.apply(screen)?;
-            *slot = match back {
+            let warped = hom.apply_positive(screen)?;
+            let mapped = match back {
                 Some((_, b)) => b.apply(warped),
                 None => warped,
             };
+            if !mapped.iter().all(|v| v.is_finite() && v.abs() <= limit) {
+                return None;
+            }
+            *slot = mapped;
         }
+        selection.mask().inverse_warp(out)?;
         Some((selection, out))
     }
 
@@ -483,7 +520,7 @@ impl Pending {
         let selection = if self.layer_bounds.is_some() {
             self.selection.clone()
         } else {
-            Arc::new(self.selection.transformed(back)?)
+            self.free_source.clone()?
         };
         Some((selection, moved.then(self.transform).then(back)))
     }

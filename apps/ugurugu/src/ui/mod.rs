@@ -737,24 +737,26 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
                     0.0..=1.0,
                 );
 
-                slider_row(
-                    ui,
-                    tr("brush-taper-start"),
-                    tr("brush-taper-start"),
-                    &mut b.taper_start,
-                    ugu_core::store::limits::TAPER,
-                    " px",
-                    0,
-                );
-                slider_row(
-                    ui,
-                    tr("brush-taper-end"),
-                    tr("brush-taper-end"),
-                    &mut b.taper_end,
-                    ugu_core::store::limits::TAPER,
-                    " px",
-                    0,
-                );
+                if tool == Tool::Pen {
+                    slider_row(
+                        ui,
+                        tr("brush-taper-start"),
+                        tr("brush-taper-start"),
+                        &mut b.taper_start,
+                        ugu_core::store::limits::TAPER,
+                        " px",
+                        0,
+                    );
+                    slider_row(
+                        ui,
+                        tr("brush-taper-end"),
+                        tr("brush-taper-end"),
+                        &mut b.taper_end,
+                        ugu_core::store::limits::TAPER,
+                        " px",
+                        0,
+                    );
+                }
 
                 brush_percent(
                     ui,
@@ -807,88 +809,98 @@ fn blend_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
     let mut blend = canvas.tools().blend;
     let before = blend;
     widgets::panel_heading(ui, tr("tool-blend-rail"));
-    widgets::segmented(
-        ui,
-        &mut blend.mode,
-        &[
-            (BlendBrushMode::Mix, tr("blend-tool-mix")),
-            (BlendBrushMode::Blur, tr("blend-tool-blur")),
-            (BlendBrushMode::Smear, tr("blend-tool-smear")),
-        ],
-        3,
-    );
-    ui.add_space(theme::space::XS);
-    let range = BRUSH_SIZES[0]..=BRUSH_SIZES[BRUSH_SIZES.len() - 1];
-    widgets::ValueBar {
-        label: tr("size"),
-        name: tr("brush-size"),
-        suffix: " px",
-        decimals: 0,
-        scale: widgets::Scale::Ratio,
+    if canvas.session().pixel_mode() {
+        ui.label(
+            egui::RichText::new(tr("blend-pixel-mode"))
+                .size(theme::SMALL)
+                .color(theme::muted()),
+        );
+        ui.add_space(theme::space::XS);
     }
-    .show(ui, &mut blend.width, range);
+    ui.add_enabled_ui(!canvas.session().pixel_mode(), |ui| {
+        widgets::segmented(
+            ui,
+            &mut blend.mode,
+            &[
+                (BlendBrushMode::Mix, tr("blend-tool-mix")),
+                (BlendBrushMode::Blur, tr("blend-tool-blur")),
+                (BlendBrushMode::Smear, tr("blend-tool-smear")),
+            ],
+            3,
+        );
+        ui.add_space(theme::space::XS);
+        let range = BRUSH_SIZES[0]..=BRUSH_SIZES[BRUSH_SIZES.len() - 1];
+        widgets::ValueBar {
+            label: tr("size"),
+            name: tr("brush-size"),
+            suffix: " px",
+            decimals: 0,
+            scale: widgets::Scale::Ratio,
+        }
+        .show(ui, &mut blend.width, range);
 
-    let mut strength = blend.strength * 100.0;
-    slider_row(
-        ui,
-        tr("blend-strength"),
-        tr("blend-strength"),
-        &mut strength,
-        1.0..=100.0,
-        "%",
-        0,
-    );
-    blend.strength = (strength / 100.0).clamp(0.01, 1.0);
-
-    if blend.mode != BlendBrushMode::Blur {
-        let mut stretch = blend.stretch * 100.0;
+        let mut strength = blend.strength * 100.0;
         slider_row(
             ui,
-            tr("blend-stretch"),
-            tr("blend-stretch"),
-            &mut stretch,
+            tr("blend-strength"),
+            tr("blend-strength"),
+            &mut strength,
+            1.0..=100.0,
+            "%",
+            0,
+        );
+        blend.strength = (strength / 100.0).clamp(0.01, 1.0);
+
+        if blend.mode != BlendBrushMode::Blur {
+            let mut stretch = blend.stretch * 100.0;
+            slider_row(
+                ui,
+                tr("blend-stretch"),
+                tr("blend-stretch"),
+                &mut stretch,
+                0.0..=100.0,
+                "%",
+                0,
+            );
+            blend.stretch = (stretch / 100.0).clamp(0.0, 1.0);
+        }
+
+        let mut hardness = blend.hardness * 100.0;
+        slider_row(
+            ui,
+            tr("brush-hardness"),
+            tr("brush-hardness"),
+            &mut hardness,
             0.0..=100.0,
             "%",
             0,
         );
-        blend.stretch = (stretch / 100.0).clamp(0.0, 1.0);
-    }
+        blend.hardness = (hardness / 100.0).clamp(0.0, 1.0);
 
-    let mut hardness = blend.hardness * 100.0;
-    slider_row(
-        ui,
-        tr("brush-hardness"),
-        tr("brush-hardness"),
-        &mut hardness,
-        0.0..=100.0,
-        "%",
-        0,
-    );
-    blend.hardness = (hardness / 100.0).clamp(0.0, 1.0);
+        let mut spacing = blend.spacing * 100.0;
+        slider_row(
+            ui,
+            tr("brush-spacing"),
+            tr("brush-spacing"),
+            &mut spacing,
+            5.0..=100.0,
+            "%",
+            0,
+        );
+        blend.spacing = (spacing / 100.0).clamp(0.05, 1.0);
 
-    let mut spacing = blend.spacing * 100.0;
-    slider_row(
-        ui,
-        tr("brush-spacing"),
-        tr("brush-spacing"),
-        &mut spacing,
-        5.0..=100.0,
-        "%",
-        0,
-    );
-    blend.spacing = (spacing / 100.0).clamp(0.05, 1.0);
-
-    let mut stab = blend.stabilizer * 100.0;
-    slider_row(
-        ui,
-        tr("stabilization"),
-        tr("stabilization-name"),
-        &mut stab,
-        0.0..=100.0,
-        "%",
-        0,
-    );
-    blend.stabilizer = (stab / 100.0).clamp(0.0, 1.0);
+        let mut stab = blend.stabilizer * 100.0;
+        slider_row(
+            ui,
+            tr("stabilization"),
+            tr("stabilization-name"),
+            &mut stab,
+            0.0..=100.0,
+            "%",
+            0,
+        );
+        blend.stabilizer = (stab / 100.0).clamp(0.0, 1.0);
+    });
 
     if blend != before {
         canvas.tools_mut().blend = blend;
@@ -1113,6 +1125,7 @@ fn selection_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
     );
     if current != canvas.tools().selection_shape {
         canvas.tools_mut().selection_shape = current;
+        canvas.cancel_selection();
     }
     let tip = match current {
         ShapeKind::Freehand => tr("shape-freehand-tip"),

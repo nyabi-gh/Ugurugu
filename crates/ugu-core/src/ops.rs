@@ -122,6 +122,33 @@ impl Homography {
     /// top-left, top-right, bottom-right, bottom-left) onto `corners`.
     /// Returns `None` if `rect` is empty or the mapping is degenerate.
     pub fn from_rect_to_quad(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Option<Self> {
+        // Require a strictly convex quad (allowing flipped winding) so the
+        // projective horizon never crosses the source rectangle.
+        let mut winding = 0.0_f64;
+        for i in 0..4 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 4];
+            let c = corners[(i + 2) % 4];
+            let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+            if !cross.is_finite() || cross.abs() < 1e-12 {
+                return None;
+            }
+            if winding == 0.0 {
+                winding = cross;
+            } else if winding * cross <= 0.0 {
+                return None;
+            }
+        }
+        Self::solve(rect, corners, true)
+    }
+
+    /// Earlier 3.10 development builds allowed invertible quads crossing the horizon.
+    /// Only use this to validate and replay operations already in a document.
+    pub fn from_stored_quad(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Option<Self> {
+        Self::solve(rect, corners, false)
+    }
+
+    fn solve(rect: [f64; 4], corners: [[f64; 2]; 4], require_positive: bool) -> Option<Self> {
         let [left, top, right, bottom] = rect;
         let (w, h) = (right - left, bottom - top);
         if w <= 0.0 || h <= 0.0 || !rect.iter().all(|v| v.is_finite()) {
@@ -144,6 +171,11 @@ impl Homography {
         }
         let g = (dx3 * dy2 - dx2 * dy3) / det;
         let h_coeff = (dx1 * dy3 - dx3 * dy1) / det;
+        if require_positive
+            && ((1.0 + g) <= 1e-9 || (1.0 + h_coeff) <= 1e-9 || (1.0 + g + h_coeff) <= 1e-9)
+        {
+            return None;
+        }
         let a = x1 - x0 + g * x1;
         let b = x3 - x0 + h_coeff * x3;
         let c = x0;
@@ -210,6 +242,17 @@ impl Homography {
         let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.0;
         let w = m6 * x + m7 * y + m8;
         if w.abs() < 1e-12 || !w.is_finite() {
+            return None;
+        }
+        let out = [(m0 * x + m1 * y + m2) / w, (m3 * x + m4 * y + m5) / w];
+        (out[0].is_finite() && out[1].is_finite()).then_some(out)
+    }
+
+    /// Maps `[x, y]` only on the positive side of the projective horizon (`w > 0`).
+    pub fn apply_positive(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.0;
+        let w = m6 * x + m7 * y + m8;
+        if !(w > 1e-12 && w.is_finite()) {
             return None;
         }
         let out = [(m0 * x + m1 * y + m2) / w, (m3 * x + m4 * y + m5) / w];
@@ -370,6 +413,36 @@ impl Wobble {
             motion: Motion::DEFAULT,
         }
     }
+}
+
+/// Whether any stroke in `ops` moves with the frame.
+pub fn moves(ops: &[Op], store: &crate::store::Store, document: Wobble, wobble: Wobble) -> bool {
+    ops.iter().any(|op| match op {
+        Op::Paint { stroke, .. } | Op::Erase { stroke, .. } | Op::Blend { stroke, .. } => {
+            store.strokes.get(stroke).is_some_and(|stroke| {
+                wobble.motion.broken
+                    || (wobble.amount > 0.0 && stroke.brush.wobble_scale > 0.0)
+                    || stroke.brush.scatters_each_frame()
+            })
+        }
+        Op::Fill {
+            follow:
+                Some(
+                    FillMotion::Marked
+                    | FillMotion::Visible
+                    | FillMotion::Sources { .. }
+                    | FillMotion::Ranges { .. },
+                ),
+            ..
+        } => true,
+        Op::Isolated(section) => moves(
+            &section.ops,
+            store,
+            document,
+            section.wobble.unwrap_or(document),
+        ),
+        _ => false,
+    })
 }
 
 /// Paint operations in drawing order, including those inside merged sections.
@@ -782,4 +855,28 @@ pub fn merge_down(
         initial_size: below.initial_size,
         keys: crate::keys::Keys::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn homography_rejects_concave_and_self_intersecting_quads_and_keeps_flipped() {
+        let rect = [0.0, 0.0, 100.0, 100.0];
+        let trapezoid = [[20.0, 0.0], [80.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
+        assert!(Homography::from_rect_to_quad(rect, trapezoid).is_some());
+        let flipped = [[80.0, 0.0], [20.0, 0.0], [0.0, 100.0], [100.0, 100.0]];
+        let hom = Homography::from_rect_to_quad(rect, flipped).unwrap();
+        assert!(
+            hom.inverse()
+                .unwrap()
+                .apply_positive([50.0, 50.0])
+                .is_some()
+        );
+        let concave = [[0.0, 0.0], [100.0, 0.0], [20.0, 20.0], [0.0, 100.0]];
+        assert!(Homography::from_rect_to_quad(rect, concave).is_none());
+        let bowtie = [[0.0, 0.0], [100.0, 0.0], [0.0, 100.0], [100.0, 100.0]];
+        assert!(Homography::from_rect_to_quad(rect, bowtie).is_none());
+    }
 }

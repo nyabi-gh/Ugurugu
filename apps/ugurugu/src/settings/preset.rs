@@ -103,10 +103,12 @@ pub fn read(bytes: &[u8], tools: Tools, wobble: Wobble) -> Result<(Tools, Wobble
             let mut found = found.clone();
             tools::leave_out_mine(&mut found);
             let uses_pressure = tools.uses_pressure;
+            let pressure_curve = tools.pressure_curve;
             let stabilize_by_speed = tools.stabilize_by_speed;
             let read = tools::read(&found, tools);
             Tools {
                 uses_pressure,
+                pressure_curve,
                 stabilize_by_speed,
                 // `write` names a pattern only when there is one, and 3.7
                 // wrote none: a preset that names none paints without one.
@@ -425,5 +427,14 @@ mod tests {
             Err(PresetError::Unreadable(_))
         ));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn reading_a_preset_preserves_the_user_pressure_curve() {
+        let mut current = tools();
+        current.pressure_curve = ugu_session::PressureCurve::HARD;
+        let bytes = write(&tools(), wobble());
+        let (loaded, _) = read(&bytes, current, wobble()).unwrap();
+        assert_eq!(loaded.pressure_curve, ugu_session::PressureCurve::HARD);
     }
 }

@@ -978,6 +978,7 @@ blend-tool-blur = 模糊
 blend-tool-smear = 指尖
 blend-strength = 颜料量
 blend-stretch = 色彩延伸
+blend-pixel-mode = 像素模式下无法使用混合工具。
 color-sliders = 滑块
 settings-pressure-curve = 压感曲线
 pressure-curve-soft = 偏软

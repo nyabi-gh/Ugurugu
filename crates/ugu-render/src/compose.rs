@@ -131,6 +131,22 @@ pub fn premultiplied([r, g, b, a]: [u8; 4]) -> [u8; 4] {
     [color.r, color.g, color.b, color.a]
 }
 
+pub(crate) fn union_rect(a: PixelRect, b: PixelRect) -> PixelRect {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+/// Snapshot of the edited layer's tiles taken before a live blend drag.
+pub struct Blending {
+    original: Arc<TiledSurface>,
+    mirrored: Vec<PixelRect>,
+    shown: Option<PixelRect>,
+}
+
 pub struct Split {
     pub(crate) alpha_locked: bool,
     on_mask: bool,
@@ -284,6 +300,9 @@ impl Split {
         let Some(mask) = layer.mask.as_ref().filter(|mask| mask.enabled) else {
             return true;
         };
+        if !point[0].is_finite() || !point[1].is_finite() || point[0] < 0.0 || point[1] < 0.0 {
+            return false;
+        }
         let [x, y] = point.map(|v| v.floor() as u32);
         let kind = SourceKind::Mask(layer.id);
         let edited = self.on_mask && self.layer == layer.id;
@@ -763,7 +782,7 @@ impl Split {
         stretch: f32,
     ) -> Option<PixelRect> {
         let pen = crate::stroke::Pen::new(stroke, ugu_core::ops::Wobble::classic(0.0), 1);
-        let bounds = crate::stroke::bounds(&stroke.points, &pen);
+        let bounds = crate::blend_stroke::bounds(&stroke.points, &pen);
         let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
             unreachable!("a paint layer's pixels are tiles");
         };
@@ -789,7 +808,7 @@ impl Split {
             1,
             stroke,
             &pen,
-            0,
+            self.frame,
             clip,
             self.alpha_locked,
             mode,
@@ -801,8 +820,101 @@ impl Split {
             let row_start = (y - top) as usize * width;
             line.copy_from_slice(&out[row_start..row_start + width]);
         }
+        self.reaches(bounds);
         self.clear_edited_painted();
         Some(rect)
+    }
+
+    /// Snapshots the edited layer surface before a live blend drag so the
+    /// original pixels can be restored on cancel or before final commit.
+    pub fn begin_blend(&self) -> Option<Blending> {
+        let Held::Tiles(surface) = &self.sources[self.edited?] else {
+            return None;
+        };
+        Some(Blending {
+            original: surface.clone(),
+            mirrored: Vec::new(),
+            shown: None,
+        })
+    }
+
+    /// Mirror paths can read each other's writes. Replay in commit order from
+    /// the original pixels, restoring only the previous paths' footprints.
+    pub fn preview_mirrored_blend<'a>(
+        &mut self,
+        blending: &mut Blending,
+        paths: impl Iterator<Item = (&'a ugu_core::store::Stroke, &'a [ugu_core::store::Point])>,
+        clip: Option<&ugu_core::store::Mask>,
+        (mode, strength, stretch): (ugu_core::ops::BlendBrushMode, f32, f32),
+    ) -> Vec<PixelRect> {
+        let mut changed = std::mem::take(&mut blending.mirrored);
+        if !changed.is_empty() {
+            let Held::Tiles(surface) = &mut self.sources[self.edited.expect("blend layer")] else {
+                unreachable!("a paint layer's pixels are tiles");
+            };
+            let surface = Arc::make_mut(surface);
+            for &rect in &changed {
+                for (y, line) in surface.rows_mut(rect) {
+                    line.fill([0; 4]);
+                    for (x, part) in blending.original.row(y, rect[0], rect[2]) {
+                        let offset = (x - rect[0]) as usize;
+                        line[offset..offset + part.len()].copy_from_slice(part);
+                    }
+                }
+            }
+            self.clear_edited_painted();
+        }
+        for (template, points) in paths {
+            let stroke = ugu_core::store::Stroke {
+                points: points.into(),
+                ..template.clone()
+            };
+            if let Some(rect) = self.stamp_blend(&stroke, clip, mode, strength, stretch) {
+                blending.mirrored.push(rect);
+            }
+        }
+        for (i, &rect) in blending.mirrored.iter().enumerate() {
+            if let Some(old) = changed.get_mut(i) {
+                *old = union_rect(*old, rect);
+            } else {
+                changed.push(rect);
+            }
+        }
+        changed
+    }
+
+    /// Steps a live blend tracker onto the edited layer surface, returning the
+    /// pixel rectangle changed by this step.
+    pub fn step_blend(
+        &mut self,
+        blending: &mut Blending,
+        tracker: &mut crate::blend_stroke::BlendTracker,
+        points: &[ugu_core::store::Point],
+    ) -> Option<PixelRect> {
+        let alpha_locked = self.alpha_locked;
+        let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
+            return None;
+        };
+        let surface = Arc::make_mut(surface);
+        let changed = tracker.step(surface, points, alpha_locked)?;
+        blending.shown = Some(
+            blending
+                .shown
+                .map_or(changed, |old| union_rect(old, changed)),
+        );
+        self.clear_edited_painted();
+        Some(changed)
+    }
+
+    /// Restores the edited layer surface to how it was before the live blend
+    /// drag began. Returns the pixels that had been modified during the drag.
+    pub fn end_blend(&mut self, blending: Blending) -> Option<PixelRect> {
+        let edited = self.edited?;
+        self.sources[edited] = Held::Tiles(blending.original);
+        self.clear_edited_painted();
+        blending
+            .shown
+            .or_else(|| blending.mirrored.into_iter().reduce(union_rect))
     }
 
     /// The pixels of the shown image that a change to the edited layer

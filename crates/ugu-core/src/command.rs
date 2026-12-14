@@ -673,6 +673,9 @@ pub fn raster_merge_position(
                     MergeRefusal::Position
                 }));
             }
+            if skipped.clip_to_below() && base {
+                return Err(EditError::Merge(MergeRefusal::Clipping));
+            }
             if !skipped.clip_to_below() && !matches!(skipped.kind, LayerKind::Filter(_)) {
                 base = false;
             }
@@ -2630,5 +2633,35 @@ mod tests {
             out.is_empty(),
             "unclipped unmarked group must clear has_base: {out:?}"
         );
+    }
+
+    #[test]
+    fn raster_merge_rejects_hidden_clipped_layer_skipped_between_targets() {
+        let mut document = Document::new([32, 32]);
+        let l0 = document.layers[0].id;
+        let (l1, add_l1) = add_paint_layer(&document, None, 1, "Clipped".to_owned());
+        commit(&mut document, add_l1).unwrap();
+        let (l2, add_l2) = add_paint_layer(&document, None, 2, "Top".to_owned());
+        commit(&mut document, add_l2).unwrap();
+        let mut hidden_clip = document.layer(l1).unwrap().clone();
+        hidden_clip.visible = false;
+        if let LayerKind::Paint(paint) = &mut hidden_clip.kind {
+            paint.clip_to_below = true;
+        }
+        commit(&mut document, vec![Change::ReplaceLayer(hidden_clip)]).unwrap();
+
+        assert_eq!(
+            raster_merge_position(&document, &[l0, l2]),
+            Err(EditError::Merge(crate::ops::MergeRefusal::Clipping))
+        );
+
+        // If a hidden unclipped layer sits between l0 and the hidden clipped
+        // layer, the clipped layer belongs to that hidden base, not l0.
+        let (mid, add_mid) = add_paint_layer(&document, None, 1, "Mid".to_owned());
+        commit(&mut document, add_mid).unwrap();
+        let mut hidden_mid = document.layer(mid).unwrap().clone();
+        hidden_mid.visible = false;
+        commit(&mut document, vec![Change::ReplaceLayer(hidden_mid)]).unwrap();
+        assert!(raster_merge_position(&document, &[l0, l2]).is_ok());
     }
 }

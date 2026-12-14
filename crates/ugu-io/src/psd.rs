@@ -519,6 +519,11 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Maximum pixel count per decoded PSD channel plane (64M pixels = 64 MiB),
+/// preventing single-layer memory exhaustion while allowing overhanging layers
+/// that are clipped to the canvas when they exceed `limits::ASSET_PIXELS`.
+const MAX_CHANNEL_PIXELS: u64 = 64 * 1024 * 1024;
+
 /// A layer and its user mask can have different origins and extents.
 fn dimensions([top, left, bottom, right]: [i32; 4]) -> Result<[usize; 2], PsdError> {
     let width = right.checked_sub(left);
@@ -529,7 +534,11 @@ fn dimensions([top, left, bottom, right]: [i32; 4]) -> Result<[usize; 2], PsdErr
             .map(|v| v as usize)
             .ok_or_else(|| PsdError::Format("invalid PSD channel bounds".into()))
     };
-    Ok([edge(width)?, edge(height)?])
+    let [w, h] = [edge(width)?, edge(height)?];
+    if (w as u64).saturating_mul(h as u64) > MAX_CHANNEL_PIXELS {
+        return Err(PsdError::Format("PSD layer exceeds decoding limits".into()));
+    }
+    Ok([w, h])
 }
 
 struct MaskRecord {
@@ -680,6 +689,27 @@ fn read_layers(
         let section = rec.section.map(|(kind, _)| kind);
         let folder = matches!(section, Some(1 | 2));
         let [lw, lh] = dimensions(rec.rect)?;
+        // Layers larger than a single document asset are clipped to the canvas
+        // instead of being silently downscaled by `from_rgba`.
+        let clip_to_canvas = (lw as u64) * (lh as u64) > ugu_core::store::limits::ASSET_PIXELS;
+        let (dst_at, dst_w, dst_h) = if clip_to_canvas {
+            let [top, left, bottom, right] = rec.rect.map(i64::from);
+            let x0 = left.clamp(0, i64::from(width));
+            let y0 = top.clamp(0, i64::from(height));
+            let x1 = right.clamp(0, i64::from(width));
+            let y1 = bottom.clamp(0, i64::from(height));
+            if x1 > x0 && y1 > y0 {
+                (
+                    [x0 as i32, y0 as i32],
+                    (x1 - x0) as usize,
+                    (y1 - y0) as usize,
+                )
+            } else {
+                ([0, 0], 0, 0)
+            }
+        } else {
+            ([rec.rect[1], rec.rect[0]], lw, lh)
+        };
         let mut mask = None;
         let mut rgba = None;
         for &(ch_id, ch_len) in &rec.channels {
@@ -698,9 +728,25 @@ fn read_layers(
             }
             let channel = if ch_id == -1 { 3 } else { ch_id as usize };
             let values = decode_channel_data(blob, lw, lh)?;
-            let pixels = rgba.get_or_insert_with(|| vec![[0, 0, 0, 255]; lw * lh]);
-            for (pixel, value) in pixels.iter_mut().zip(values) {
-                pixel[channel] = value;
+            if dst_w == 0 || dst_h == 0 {
+                continue;
+            }
+            let pixels = rgba.get_or_insert_with(|| vec![[0, 0, 0, 255]; dst_w * dst_h]);
+            if clip_to_canvas {
+                let src_x0 = (i64::from(dst_at[0]) - i64::from(rec.rect[1])) as usize;
+                let src_y0 = (i64::from(dst_at[1]) - i64::from(rec.rect[0])) as usize;
+                for y in 0..dst_h {
+                    let src_row =
+                        &values[(src_y0 + y) * lw + src_x0..(src_y0 + y) * lw + src_x0 + dst_w];
+                    let dst_row = &mut pixels[y * dst_w..(y + 1) * dst_w];
+                    for (pixel, &value) in dst_row.iter_mut().zip(src_row) {
+                        pixel[channel] = value;
+                    }
+                }
+            } else {
+                for (pixel, value) in pixels.iter_mut().zip(values) {
+                    pixel[channel] = value;
+                }
             }
         }
         if section == Some(3) {
@@ -757,9 +803,9 @@ fn read_layers(
             if let Some(pixels) = rgba {
                 ops.push(place(
                     document,
-                    [lw as u32, lh as u32],
+                    [dst_w as u32, dst_h as u32],
                     pixels.into_flattened(),
-                    [rec.rect[1], rec.rect[0]],
+                    dst_at,
                 )?);
             }
             LayerKind::Paint(PaintLayer {
@@ -1254,5 +1300,11 @@ mod tests {
         assert!(!group.children[0].visible);
         assert!(group.children[0].clip_to_below());
         assert_eq!(group.children[0].blend(), Blend::Multiply);
+    }
+
+    #[test]
+    fn psd_dimensions_reject_oversized_channel_planes() {
+        assert!(dimensions([0, 0, 16_384, 16_384]).is_err());
+        assert!(dimensions([0, 0, 4096, 4096]).is_ok());
     }
 }

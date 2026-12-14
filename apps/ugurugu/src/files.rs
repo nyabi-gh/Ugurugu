@@ -4087,7 +4087,16 @@ fn open(path: &Path) -> Result<Opened, String> {
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("psd"))
     {
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        use std::io::Read;
+        let file = File::open(path).map_err(|error| error.to_string())?;
+        let limit = ugu_io::read::limits::FILE_BYTES;
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > limit {
+            return Err(format!("PSD file exceeds the {} MiB limit", limit >> 20));
+        }
         let document = ugu_io::psd::import_psd(&bytes).map_err(|error| error.to_string())?;
         return Ok(Opened::Imported(Box::new(ugu_io::legacy::Imported {
             document,

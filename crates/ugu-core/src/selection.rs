@@ -174,10 +174,21 @@ impl Selection {
 
     /// Every pixel of a canvas of `canvas`; `None` for an empty canvas.
     pub fn all(canvas: [u32; 2]) -> Option<Self> {
-        let [width, height] = canvas.map(|edge| edge as i32);
-        if width <= 0 || height <= 0 {
+        Self::rect([0, 0, canvas[0], canvas[1]], canvas)
+    }
+
+    /// Every pixel in `[left, top, right, bottom]` clipped to `canvas`;
+    /// `None` when empty.
+    pub fn rect(bounds: [u32; 4], canvas: [u32; 2]) -> Option<Self> {
+        let left = bounds[0].min(canvas[0]);
+        let top = bounds[1].min(canvas[1]);
+        let right = bounds[2].min(canvas[0]);
+        let bottom = bounds[3].min(canvas[1]);
+        if right <= left || bottom <= top {
             return None;
         }
+        let width = (right - left) as i32;
+        let height = (bottom - top) as i32;
         let row_bytes = Mask::row_bytes(width);
         let mut row = vec![0xffu8; row_bytes];
         if width % 8 != 0 {
@@ -186,7 +197,7 @@ impl Selection {
         Some(Self {
             canvas,
             mask: Mask {
-                bounds: [0, 0, width, height],
+                bounds: [left as i32, top as i32, width, height],
                 bits: Arc::from(row.repeat(height as usize)),
             },
         })
@@ -960,12 +971,15 @@ impl Selection {
         let [l, t, r, b] = crate::ops::quad_bounds(corners);
         let [width, height] = self.canvas.map(|v| v as usize);
         let mut pixels = Canvas::empty(self.canvas);
-        let right = (r.ceil() as usize).min(width);
-        for y in t.floor() as usize..(b.ceil() as usize).min(height) {
+        let left = l.floor().max(0.0) as usize;
+        let top = t.floor().max(0.0) as usize;
+        let right = (r.ceil().max(0.0) as usize).min(width);
+        let bottom = (b.ceil().max(0.0) as usize).min(height);
+        for y in top..bottom {
             let mut start = None;
-            for x in l.floor() as usize..right {
+            for x in left..right {
                 let inside = inv
-                    .apply([x as f64 + 0.5, y as f64 + 0.5])
+                    .apply_positive([x as f64 + 0.5, y as f64 + 0.5])
                     .is_some_and(|[sx, sy]| {
                         self.mask.contains(sx.floor() as i32, sy.floor() as i32)
                     });

@@ -200,6 +200,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                 .filter(|pointer| area.contains(*pointer))
                 .map(|pointer| [f64::from(pointer.x) * ppp, f64::from(pointer.y) * ppp]);
             if let Some(phys) = hover_phys
+                && canvas.tool() == ugu_session::Tool::Select
                 && canvas
                     .session()
                     .lasso()

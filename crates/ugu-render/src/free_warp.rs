@@ -61,6 +61,11 @@ fn sample_bilinear(
     })
 }
 
+pub enum Warp {
+    Preview([[f64; 2]; 4]),
+    Stored([[f64; 2]; 4]),
+}
+
 /// Warps the masked pixels of `source` (positioned at `origin` in `1/shrink`
 /// scaled coordinates) into `target` (same size & origin) using the projective
 /// mapping from `mask.bounds` to `corners`.
@@ -71,14 +76,11 @@ pub fn warp_on_pixmap(
     origin: [u32; 2],
     shrink: u32,
     mask: &Mask,
-    corners: [[f64; 2]; 4],
+    warp: Warp,
     sampling: Sampling,
     keep_source: bool,
 ) {
     let [_, mt, _, mh] = mask.bounds;
-    let Some(inv) = mask.inverse_warp(corners) else {
-        return;
-    };
     let width = usize::from(target.width());
     let height = usize::from(target.height());
     let sw = usize::from(source.width());
@@ -89,8 +91,24 @@ pub fn warp_on_pixmap(
     let ox = f64::from(origin[0]);
     let oy = f64::from(origin[1]);
 
-    // Copy source to target, clearing masked source pixels if !keep_source.
+    // Copy source to target first so a degenerate warp stays a no-op.
     dst_pixels.copy_from_slice(src_pixels);
+    let corners = match warp {
+        Warp::Preview(c) | Warp::Stored(c) => c,
+    };
+    let (inv, legacy) = if let Some(inv) = mask.inverse_warp(corners) {
+        (inv, false)
+    } else if matches!(warp, Warp::Stored(_)) {
+        let [l, t, w, h] = mask.bounds.map(f64::from);
+        let Some(inv) = ugu_core::ops::Homography::from_stored_quad([l, t, l + w, t + h], corners)
+            .and_then(|hom| hom.inverse())
+        else {
+            return;
+        };
+        (inv, true)
+    } else {
+        return;
+    };
     if !keep_source {
         for y in 0..height {
             let doc_y = ((oy + y as f64 + 0.5) * shrink_f).floor() as i32;
@@ -117,7 +135,13 @@ pub fn warp_on_pixmap(
         let doc_y = (oy + y as f64 + 0.5) * shrink_f;
         for x in x0..x1 {
             let doc_x = (ox + x as f64 + 0.5) * shrink_f;
-            let Some([sx_doc, sy_doc]) = inv.apply([doc_x, doc_y]) else {
+            let point = [doc_x, doc_y];
+            let mapped = if legacy {
+                inv.apply(point)
+            } else {
+                inv.apply_positive(point)
+            };
+            let Some([sx_doc, sy_doc]) = mapped else {
                 continue;
             };
             let mask_x = sx_doc.floor() as i32;
@@ -140,5 +164,48 @@ pub fn warp_on_pixmap(
                 src_over(&mut dst_pixels[y * width + x], &sampled);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn degenerate_warp_preserves_source_pixels() {
+        let mut src = Pixmap::new(8, 8);
+        for px in src.data_as_u8_slice_mut().as_chunks_mut::<4>().0 {
+            *px = [200, 40, 20, 255];
+        }
+        let mut dst = Pixmap::new(8, 8);
+        let mask = Mask {
+            bounds: [0, 0, 8, 8],
+            bits: std::sync::Arc::from(vec![0xffu8; 8]),
+        };
+        let concave = [[0.0, 0.0], [8.0, 0.0], [1.0, 1.0], [0.0, 8.0]];
+        warp_on_pixmap(
+            &src,
+            &mut dst,
+            [0, 0],
+            1,
+            &mask,
+            Warp::Preview(concave),
+            Sampling::Smooth,
+            false,
+        );
+        assert_eq!(dst.data_as_u8_slice(), src.data_as_u8_slice());
+        warp_on_pixmap(
+            &src,
+            &mut dst,
+            [0, 0],
+            1,
+            &mask,
+            Warp::Stored(concave),
+            Sampling::Smooth,
+            false,
+        );
+        let pixels = dst.data_as_u8_slice().as_chunks::<4>().0;
+        assert_eq!(pixels[0], [0; 4]);
+        assert_eq!(pixels[63], [200, 40, 20, 255]);
     }
 }

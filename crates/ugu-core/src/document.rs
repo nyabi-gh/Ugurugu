@@ -530,7 +530,7 @@ impl Walk<'_> {
                     .iter()
                     .flatten()
                     .all(|v| v.is_finite() && v.abs() <= limit)
-                    || crate::ops::Homography::from_rect_to_quad(rect, *corners).is_none()
+                    || crate::ops::Homography::from_stored_quad(rect, *corners).is_none()
                 {
                     return Err(DocumentError::Transform(id));
                 }
