@@ -27,6 +27,8 @@ pub mod limits {
     pub const DENSITY: std::ops::RangeInclusive<f32> = 0.05..=4.0;
     /// A stroke's fade length in pixels; 0 is none.
     pub const FADE: std::ops::RangeInclusive<f32> = 0.0..=2000.0;
+    /// Starting / ending taper length in pixels; 0 is none.
+    pub const TAPER: std::ops::RangeInclusive<f32> = 0.0..=500.0;
     /// An image tip's turn, in degrees clockwise.
     pub const TIP_ANGLE: std::ops::Range<f32> = 0.0..360.0;
     pub const ASSET_PIXELS: u64 = 4096 * 4096;
@@ -108,6 +110,10 @@ pub struct Brush {
     /// Over how many pixels from its start the stroke narrows to nothing,
     /// and ends; 0 for a stroke that does not. See `limits::FADE`.
     pub fade: f32,
+    /// Smoothly narrows the start of the stroke over this many pixels; 0 is off.
+    pub taper_start: f32,
+    /// Smoothly narrows the end of the stroke over this many pixels; 0 is off.
+    pub taper_end: f32,
 }
 
 impl Brush {
@@ -128,6 +134,8 @@ impl Brush {
         wobble_scale: 1.0,
         antialias: false,
         fade: 0.0,
+        taper_start: 0.0,
+        taper_end: 0.0,
     };
 
     /// The stored image the tip is, if it is one.
@@ -440,8 +448,11 @@ pub fn brush_in_range(brush: &Brush) -> bool {
         && unit.contains(&brush.size_jitter)
         && limits::WOBBLE_SCALE.contains(&brush.wobble_scale)
         && limits::FADE.contains(&brush.fade)
+        && limits::TAPER.contains(&brush.taper_start)
+        && limits::TAPER.contains(&brush.taper_end)
         // Its blocks are one size along the stroke, so it could only stop.
-        && (brush.engine != BrushEngine::Pixel || brush.fade == 0.0)
+        && (brush.engine != BrushEngine::Pixel
+            || (brush.fade == 0.0 && brush.taper_start == 0.0 && brush.taper_end == 0.0))
         && match brush.tip {
             TipShape::Round | TipShape::Square => true,
             TipShape::Image { angle, .. } => {

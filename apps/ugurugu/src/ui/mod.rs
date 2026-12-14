@@ -167,18 +167,38 @@ pub fn menu_bar(
 ) {
     let (go_to, open) = menu_keys(ui.ctx(), &panels.menus);
     let mut chosen = None;
+    let mut open_recent: Option<std::path::PathBuf> = None;
     egui::MenuBar::new().ui(ui, |ui| {
         for (index, (title, _, entries)) in actions::MENUS.iter().enumerate() {
-            let title = ui.menu_button(tr(title), |ui| {
+            let title_resp = ui.menu_button(tr(title), |ui| {
                 chosen = chosen.or(actions::items(ui, entries, canvas, panels));
+                if *title == "menu-file" && !files.recent_files().is_empty() {
+                    ui.separator();
+                    ui.menu_button(tr("file-open-recent"), |ui| {
+                        for path in files.recent_files() {
+                            let label = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.display().to_string());
+                            if ui
+                                .button(label)
+                                .on_hover_text(path.display().to_string())
+                                .clicked()
+                            {
+                                open_recent = Some(path.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                }
             });
-            let id = title.response.id;
+            let id = title_resp.response.id;
             panels.menus[index] = Some(id);
             if go_to == Some(index) {
-                title.response.request_focus();
+                title_resp.response.request_focus();
                 // Not also to the control the arrow points at.
                 ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-                let popup = egui::Popup::default_response_id(&title.response);
+                let popup = egui::Popup::default_response_id(&title_resp.response);
                 if open && !egui::Popup::is_id_open(ui.ctx(), popup) {
                     egui::Popup::open_id(ui.ctx(), popup);
                 } else if !open {
@@ -188,6 +208,9 @@ pub fn menu_bar(
         }
         quick_buttons(ui, canvas, files, clipboard, panels);
     });
+    if let Some(path) = open_recent {
+        files.open_path(path, canvas);
+    }
     if let Some(action) = chosen {
         actions::run(action, canvas, files, clipboard, panels);
     }
@@ -404,6 +427,7 @@ fn undo_and_redo(ui: &mut egui::Ui, canvas: &mut Canvas, glyph: f32) {
 
 const TOOL_RAIL: &[(Tool, Action, &str)] = &[
     (Tool::Pen, Action::Brush, "tool-brush"),
+    (Tool::Blend, Action::Blend, "tool-blend-rail"),
     (Tool::Eraser, Action::Eraser, "tool-eraser"),
     (Tool::Select, Action::Select, "tool-select"),
     (Tool::Wand, Action::Wand, "tool-wand"),
@@ -416,21 +440,17 @@ const TOOL_RAIL: &[(Tool, Action, &str)] = &[
     (Tool::Eyedropper, Action::Eyedropper, "tool-eyedropper-rail"),
 ];
 
-/// The tool rail; the move layer tool only with the animation tools. With
-/// no menu bar in the window, undo and redo sit at its foot.
+/// The tool rail; with no menu bar in the window, undo and redo sit at its foot.
 pub fn rail(
     ui: &mut egui::Ui,
     canvas: &mut Canvas,
     keys: &Keymap,
-    animation_tools: bool,
+    _animation_tools: bool,
     undo_buttons: bool,
 ) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let tool = canvas.tool();
     for &(each, action, key) in TOOL_RAIL {
-        if each == Tool::Move && !animation_tools {
-            continue;
-        }
         let shortcut = keys.text(action);
         let glyph = actions::button_glyph(action);
         if widgets::tool_button(ui, glyph, tr(key), &shortcut, tool == each).clicked() {
@@ -481,6 +501,7 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         Tool::Text => return text::settings(ui, canvas),
         Tool::Move => return motion::settings(ui, canvas, &panels.keys),
         Tool::Symmetry => return symmetry_settings(ui, canvas),
+        Tool::Blend => return blend_settings(ui, canvas),
         Tool::Eyedropper => {
             ui.label(
                 egui::RichText::new(tr("eyedropper-hint"))
@@ -509,7 +530,8 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         | Tool::Eyedropper
         | Tool::Shape
         | Tool::Move
-        | Tool::Symmetry => tr("brush-size"),
+        | Tool::Symmetry
+        | Tool::Blend => tr("brush-size"),
     };
     let range = BRUSH_SIZES[0]..=BRUSH_SIZES[BRUSH_SIZES.len() - 1];
     widgets::ValueBar {
@@ -617,6 +639,175 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         )
         .on_hover_text(tr("antialiasing-tip"));
     }
+    if !pixel {
+        ui.add_space(theme::space::XS);
+        egui::CollapsingHeader::new(tr("brush-details"))
+            .id_salt("brush-details")
+            .default_open(false)
+            .show(ui, |ui| {
+                let b = &mut settings.preset.brush;
+                let mut flow = b.flow * 100.0;
+                slider_row(
+                    ui,
+                    tr("brush-flow"),
+                    tr("brush-flow"),
+                    &mut flow,
+                    1.0..=100.0,
+                    "%",
+                    0,
+                );
+                b.flow = (flow / 100.0).clamp(0.01, 1.0);
+
+                if b.engine == ugu_core::store::BrushEngine::Airbrush {
+                    let mut hardness = b.hardness * 100.0;
+                    slider_row(
+                        ui,
+                        tr("brush-hardness"),
+                        tr("brush-hardness"),
+                        &mut hardness,
+                        0.0..=100.0,
+                        "%",
+                        0,
+                    );
+                    b.hardness = (hardness / 100.0).clamp(0.0, 1.0);
+                }
+                if matches!(
+                    b.engine,
+                    ugu_core::store::BrushEngine::Airbrush | ugu_core::store::BrushEngine::Spray
+                ) {
+                    let mut spacing = b.spacing * 100.0;
+                    slider_row(
+                        ui,
+                        tr("brush-spacing"),
+                        tr("brush-spacing"),
+                        &mut spacing,
+                        5.0..=200.0,
+                        "%",
+                        0,
+                    );
+                    b.spacing = (spacing / 100.0).clamp(0.05, 2.0);
+                }
+                let mut size_dyn = b.size_dynamics * 100.0;
+                slider_row(
+                    ui,
+                    tr("brush-size-pressure"),
+                    tr("brush-size-pressure"),
+                    &mut size_dyn,
+                    0.0..=100.0,
+                    "%",
+                    0,
+                );
+                b.size_dynamics = (size_dyn / 100.0).clamp(0.0, 1.0);
+
+                let mut opa_dyn = b.opacity_dynamics * 100.0;
+                slider_row(
+                    ui,
+                    tr("brush-opacity-pressure"),
+                    tr("brush-opacity-pressure"),
+                    &mut opa_dyn,
+                    0.0..=100.0,
+                    "%",
+                    0,
+                );
+                b.opacity_dynamics = (opa_dyn / 100.0).clamp(0.0, 1.0);
+
+                slider_row(
+                    ui,
+                    tr("brush-taper-start"),
+                    tr("brush-taper-start"),
+                    &mut b.taper_start,
+                    ugu_core::store::limits::TAPER,
+                    " px",
+                    0,
+                );
+                slider_row(
+                    ui,
+                    tr("brush-taper-end"),
+                    tr("brush-taper-end"),
+                    &mut b.taper_end,
+                    ugu_core::store::limits::TAPER,
+                    " px",
+                    0,
+                );
+
+                let mut wobble = b.wobble_scale * 100.0;
+                slider_row(
+                    ui,
+                    tr("brush-wobble-scale"),
+                    tr("brush-wobble-scale"),
+                    &mut wobble,
+                    0.0..=300.0,
+                    "%",
+                    0,
+                );
+                b.wobble_scale = (wobble / 100.0).clamp(0.0, 3.0);
+
+                if b.engine == ugu_core::store::BrushEngine::Spray {
+                    let mut scatter = b.scatter * 100.0;
+                    slider_row(
+                        ui,
+                        tr("brush-scatter"),
+                        tr("brush-scatter"),
+                        &mut scatter,
+                        10.0..=300.0,
+                        "%",
+                        0,
+                    );
+                    b.scatter = (scatter / 100.0).clamp(0.1, 3.0);
+
+                    let mut particle = b.particle_size * 100.0;
+                    slider_row(
+                        ui,
+                        tr("brush-particle-size"),
+                        tr("brush-particle-size"),
+                        &mut particle,
+                        5.0..=100.0,
+                        "%",
+                        0,
+                    );
+                    b.particle_size = (particle / 100.0).clamp(0.05, 1.0);
+
+                    let mut density = b.density * 100.0;
+                    slider_row(
+                        ui,
+                        tr("brush-density"),
+                        tr("brush-density"),
+                        &mut density,
+                        5.0..=100.0,
+                        "%",
+                        0,
+                    );
+                    b.density = (density / 100.0).clamp(0.05, 1.0);
+
+                    let mut jitter = b.size_jitter * 100.0;
+                    slider_row(
+                        ui,
+                        tr("brush-size-jitter"),
+                        tr("brush-size-jitter"),
+                        &mut jitter,
+                        0.0..=100.0,
+                        "%",
+                        0,
+                    );
+                    b.size_jitter = (jitter / 100.0).clamp(0.0, 1.0);
+
+                    widgets::check_row(
+                        ui,
+                        tr("brush-animated-jitter"),
+                        tr("brush-animated-jitter"),
+                        &mut b.animated_jitter,
+                    );
+                }
+
+                if let Some(default_preset) = canvas.tools().find_preset(settings.preset.id)
+                    && *b != default_preset.brush
+                    && widgets::button(ui, tr("brush-reset"), widgets::Emphasis::Secondary, true)
+                        .clicked()
+                {
+                    *b = default_preset.brush;
+                }
+            });
+    }
     if settings != before {
         *canvas.brushes_mut().get_mut(tool) = settings;
     }
@@ -625,6 +816,100 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
     // A preset chosen sets the width and stabilizer shown above it.
     if *canvas.brushes().get(tool) != settings {
         ui.ctx().request_repaint();
+    }
+}
+
+/// Settings for the Blend tool (`J`): Mix / Blur / Smear.
+fn blend_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
+    use ugu_core::ops::BlendBrushMode;
+    let mut blend = canvas.tools().blend;
+    let before = blend;
+    widgets::panel_heading(ui, tr("tool-blend-rail"));
+    widgets::segmented(
+        ui,
+        &mut blend.mode,
+        &[
+            (BlendBrushMode::Mix, tr("blend-tool-mix")),
+            (BlendBrushMode::Blur, tr("blend-tool-blur")),
+            (BlendBrushMode::Smear, tr("blend-tool-smear")),
+        ],
+        3,
+    );
+    ui.add_space(theme::space::XS);
+    let range = BRUSH_SIZES[0]..=BRUSH_SIZES[BRUSH_SIZES.len() - 1];
+    widgets::ValueBar {
+        label: tr("size"),
+        name: tr("brush-size"),
+        suffix: " px",
+        decimals: 0,
+        scale: widgets::Scale::Ratio,
+    }
+    .show(ui, &mut blend.width, range);
+
+    let mut strength = blend.strength * 100.0;
+    slider_row(
+        ui,
+        tr("blend-strength"),
+        tr("blend-strength"),
+        &mut strength,
+        1.0..=100.0,
+        "%",
+        0,
+    );
+    blend.strength = (strength / 100.0).clamp(0.01, 1.0);
+
+    if blend.mode != BlendBrushMode::Blur {
+        let mut stretch = blend.stretch * 100.0;
+        slider_row(
+            ui,
+            tr("blend-stretch"),
+            tr("blend-stretch"),
+            &mut stretch,
+            0.0..=100.0,
+            "%",
+            0,
+        );
+        blend.stretch = (stretch / 100.0).clamp(0.0, 1.0);
+    }
+
+    let mut hardness = blend.hardness * 100.0;
+    slider_row(
+        ui,
+        tr("brush-hardness"),
+        tr("brush-hardness"),
+        &mut hardness,
+        0.0..=100.0,
+        "%",
+        0,
+    );
+    blend.hardness = (hardness / 100.0).clamp(0.0, 1.0);
+
+    let mut spacing = blend.spacing * 100.0;
+    slider_row(
+        ui,
+        tr("brush-spacing"),
+        tr("brush-spacing"),
+        &mut spacing,
+        5.0..=100.0,
+        "%",
+        0,
+    );
+    blend.spacing = (spacing / 100.0).clamp(0.05, 1.0);
+
+    let mut stab = blend.stabilizer * 100.0;
+    slider_row(
+        ui,
+        tr("stabilization"),
+        tr("stabilization-name"),
+        &mut stab,
+        0.0..=100.0,
+        "%",
+        0,
+    );
+    blend.stabilizer = (stab / 100.0).clamp(0.0, 1.0);
+
+    if blend != before {
+        canvas.tools_mut().blend = blend;
     }
 }
 

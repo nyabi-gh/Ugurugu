@@ -14,7 +14,7 @@ use ugu_core::document::Document;
 use ugu_core::document::LayerId;
 use ugu_core::edit::{EditError, Outcome};
 use ugu_core::history::{Group, History};
-use ugu_core::ops::{Affine, Sampling};
+use ugu_core::ops::{Affine, Homography, Sampling};
 use ugu_core::selection::Selection;
 use ugu_core::store::limits;
 
@@ -27,6 +27,9 @@ pub struct Pending {
     /// The selection when the edit began; the transform moves it.
     pub selection: Arc<Selection>,
     pub transform: Affine,
+    /// When `Some`, the transform is a projective Free Transform mapping
+    /// `bounds()` corners `[TL, TR, BR, BL]` to these document coordinates.
+    pub free_corners: Option<[[f64; 2]; 4]>,
     /// Duplicates: the selected part stays where it was too.
     pub keep_source: bool,
     layer_bounds: Option<[f64; 4]>,
@@ -52,12 +55,38 @@ impl Session {
         if self.pending.is_some() {
             return Ok(false);
         }
-        self.start_transform(None)
+        self.start_transform(None, false)
+    }
+
+    /// Starts projective Free Transform (`Ctrl+Shift+T`) on the active selection.
+    pub fn begin_free_transform(&mut self) -> Result<bool, FillError> {
+        if let Some(pending) = self.pending.as_mut() {
+            pending.upgrade_to_free();
+            return Ok(true);
+        }
+        self.start_transform(None, true)
     }
 
     /// Use the full layer as the source on every frame, with handles around
     /// the ink visible on this frame. No selection enters the undo history.
     pub fn begin_layer_transform(&mut self, bounds: [u32; 4]) -> Result<bool, FillError> {
+        self.begin_layer_transform_mode(bounds, false)
+    }
+
+    /// Like `begin_layer_transform`, starting directly in projective Free Transform mode.
+    pub fn begin_layer_free_transform(&mut self, bounds: [u32; 4]) -> Result<bool, FillError> {
+        if let Some(pending) = self.pending.as_mut() {
+            pending.upgrade_to_free();
+            return Ok(true);
+        }
+        self.begin_layer_transform_mode(bounds, true)
+    }
+
+    fn begin_layer_transform_mode(
+        &mut self,
+        bounds: [u32; 4],
+        free: bool,
+    ) -> Result<bool, FillError> {
         if self.pending.is_some() || self.selection().is_some() {
             return Ok(false);
         }
@@ -68,10 +97,14 @@ impl Session {
         let [l, t, r, b] = corners.iter().fold([x, y, x, y], |[l, t, r, b], &[x, y]| {
             [l.min(x), t.min(y), r.max(x), b.max(y)]
         });
-        self.start_transform(Some([l, t, r - l, b - t]))
+        self.start_transform(Some([l, t, r - l, b - t]), free)
     }
 
-    fn start_transform(&mut self, layer_bounds: Option<[f64; 4]>) -> Result<bool, FillError> {
+    fn start_transform(
+        &mut self,
+        layer_bounds: Option<[f64; 4]>,
+        free: bool,
+    ) -> Result<bool, FillError> {
         self.drop_live();
         self.lasso = None;
         self.settle()?;
@@ -81,14 +114,88 @@ impl Session {
             self.selection().cloned().ok_or(FillError::NoSelection)?
         };
         self.can_change_alpha()?;
-        self.pending = Some(Pending {
+        let mut pending = Pending {
             layer: self.layer,
             selection,
             transform: Affine::IDENTITY,
+            free_corners: None,
             keep_source: false,
             layer_bounds,
-        });
+        };
+        if free {
+            pending.upgrade_to_free();
+        }
+        self.pending = Some(pending);
         Ok(true)
+    }
+
+    /// Moves corner `index` (`0=TL, 1=TR, 2=BR, 3=BL`) of the pending transform
+    /// into projective Free Transform mode; returns `false` if degenerate.
+    pub fn set_free_corner(&mut self, index: usize, pos: [f64; 2]) -> bool {
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        if index >= 4
+            || !pos
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= f64::from(limits::COORDINATE))
+        {
+            return false;
+        }
+        pending.upgrade_to_free();
+        let Some(mut corners) = pending.free_corners else {
+            return false;
+        };
+        corners[index] = pos;
+        let [l, t, w, h] = pending.bounds();
+        if Homography::from_rect_to_quad([l, t, l + w, t + h], corners).is_none() {
+            return false;
+        }
+        pending.free_corners = Some(corners);
+        true
+    }
+
+    /// Replaces all 4 corners of the pending projective Free Transform;
+    /// returns `false` if out of range or degenerate.
+    pub fn set_free_corners(&mut self, corners: [[f64; 2]; 4]) -> bool {
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        if !corners
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && v.abs() <= f64::from(limits::COORDINATE))
+        {
+            return false;
+        }
+        let [l, t, w, h] = pending.bounds();
+        if Homography::from_rect_to_quad([l, t, l + w, t + h], corners).is_none() {
+            return false;
+        }
+        pending.free_corners = Some(corners);
+        true
+    }
+
+    /// Translates the entire current paint layer by `(dx, dy)` in one undo step
+    /// without creating animation keyframes (for still-image `K` move & arrow nudges).
+    pub fn translate_layer(&mut self, dx: f64, dy: f64) -> Result<Outcome, FillError> {
+        if dx == 0.0 && dy == 0.0 {
+            return Ok(Outcome::NoChange);
+        }
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
+        self.can_change_alpha()?;
+        let selection = Selection::all(self.document().canvas).ok_or(FillError::NothingThere)?;
+        let layer = self.layer;
+        let transform = Affine::translation(dx, dy);
+        let sampling = self.sampling(self.style.sampling);
+        Ok(self.history.group("Move layer", |group| {
+            let mask = selecting::stored_mask(group, &selection)?;
+            group.apply(|document| {
+                command::transform_selection(document, layer, mask, transform, sampling, false)
+            })
+        })?)
     }
 
     /// Replaces the pending transform; `false` when there is none, or the
@@ -129,7 +236,7 @@ impl Session {
         let Some(pending) = self.pending.take() else {
             return Ok(Outcome::NoChange);
         };
-        if pending.transform == Affine::IDENTITY {
+        if pending.is_identity() {
             self.ended = Some(Ended::Dropped);
             return Ok(Outcome::NoChange);
         }
@@ -236,7 +343,7 @@ impl Session {
         }
         let mut scratch = History::new(self.document().clone(), true);
         if let Some(pending) = &self.pending
-            && pending.transform != Affine::IDENTITY
+            && !pending.is_identity()
         {
             let sampling = self.sampling(self.style.sampling);
             let moved = self.layer_transform();
@@ -256,6 +363,73 @@ impl Pending {
     pub fn bounds(&self) -> [f64; 4] {
         self.layer_bounds
             .unwrap_or_else(|| self.selection.mask().bounds.map(f64::from))
+    }
+
+    pub fn base_corners(&self) -> [[f64; 2]; 4] {
+        let [l, t, w, h] = self.bounds();
+        [[l, t], [l + w, t], [l + w, t + h], [l, t + h]]
+    }
+
+    /// Current display corners (`[TL, TR, BR, BL]`), either from free corners or
+    /// from applying the affine transform to `base_corners()`.
+    pub fn display_corners(&self) -> [[f64; 2]; 4] {
+        self.free_corners
+            .unwrap_or_else(|| self.base_corners().map(|c| self.transform.apply(c)))
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.free_corners.is_some()
+    }
+
+    pub fn upgrade_to_free(&mut self) {
+        if self.free_corners.is_none() {
+            self.free_corners = Some(self.display_corners());
+        }
+    }
+
+    pub fn is_identity(&self) -> bool {
+        match self.free_corners {
+            Some(corners) => corners == self.base_corners(),
+            None => self.transform == Affine::IDENTITY,
+        }
+    }
+
+    /// Destination corners of the underlying mask's bounding box in layer
+    /// coordinates when `free_corners` is active.
+    pub fn free_mask_corners(
+        &self,
+        moved: Option<Affine>,
+    ) -> Option<(Arc<Selection>, [[f64; 2]; 4])> {
+        let corners = self.free_corners?;
+        let [l, t, w, h] = self.bounds();
+        let hom = Homography::from_rect_to_quad([l, t, l + w, t + h], corners)?;
+        let (selection, back) = match moved {
+            Some(m) => {
+                let b = m.inverse()?;
+                let sel = if self.layer_bounds.is_some() {
+                    self.selection.clone()
+                } else {
+                    Arc::new(self.selection.transformed(b)?)
+                };
+                (sel, Some((m, b)))
+            }
+            None => (self.selection.clone(), None),
+        };
+        let [ml, mt, mw, mh] = selection.mask().bounds.map(f64::from);
+        let mask_rect = [[ml, mt], [ml + mw, mt], [ml + mw, mt + mh], [ml, mt + mh]];
+        let mut out = [[0.0; 2]; 4];
+        for (slot, pt) in out.iter_mut().zip(mask_rect) {
+            let screen = match back {
+                Some((m, _)) => m.apply(pt),
+                None => pt,
+            };
+            let warped = hom.apply(screen)?;
+            *slot = match back {
+                Some((_, b)) => b.apply(warped),
+                None => warped,
+            };
+        }
+        Some((selection, out))
     }
 
     /// The selection and transform in the pixels of a layer that `moved`
@@ -284,6 +458,29 @@ fn transform_into(
     sampling: Sampling,
     moved: Option<Affine>,
 ) -> Result<(), EditError> {
+    if pending.is_free() {
+        if let Some((selection, corners)) = pending.free_mask_corners(moved) {
+            let mask = selecting::stored_mask(group, &selection)?;
+            group.apply(|document| {
+                command::free_transform_selection(
+                    document,
+                    pending.layer,
+                    mask,
+                    corners,
+                    sampling,
+                    pending.keep_source,
+                )
+            })?;
+        }
+        if pending.layer_bounds.is_none()
+            && let Some(corners) = pending.free_corners
+        {
+            let canvas = group.document().canvas;
+            let quad_sel = Selection::of_contours(&[corners.to_vec()], canvas);
+            group.select(quad_sel);
+        }
+        return Ok(());
+    }
     if let Some((selection, transform)) = pending.in_layer(moved) {
         let mask = selecting::stored_mask(group, &selection)?;
         group.apply(|document| {

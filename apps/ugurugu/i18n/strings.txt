@@ -860,3 +860,92 @@ mac-show-all | Show All | 모두 보기 | すべてを表示 | 全部显示
 mac-minimize | Minimize | 최소화 | しまう | 最小化
 mac-zoom | Zoom | 확대/축소 | 拡大/縮小 | 缩放
 mac-bring-to-front | Bring All to Front | 모두 앞으로 가져오기 | すべてを手前に移動 | 前置全部窗口
+
+# CSP parity P0: tools, blend modes, tonal filters, brush details, settings
+file-open-recent | Open recent | 최근 파일 열기 | 最近使ったファイル | 打开最近文件
+free-transform | Free transform | 자유 변형 | 自由変形 | 自由变换
+layer-add-hue-saturation | Add Hue/Saturation/Luminosity layer | 색조·채도·명도 레이어 추가 | 色相・彩度・明度レイヤーを追加 | 添加色相/饱和度/明度图层
+layer-add-brightness-contrast | Add Brightness/Contrast layer | 밝기·대비 레이어 추가 | 明るさ・コントラストレイヤーを追加 | 添加亮度/对比度图层
+layer-add-level-correction | Add Level correction layer | 레벨 보정 레이어 추가 | レベル補正レイヤーを追加 | 添加色阶校正图层
+layer-add-tone-curve | Add Tone curve layer | 톤 커브 레이어 추가 | トーンカーブレイヤーを追加 | 添加色调曲线图层
+layer-add-color-balance | Add Color balance layer | 컬러 밸런스 레이어 추가 | カラーバランスレイヤーを追加 | 添加色彩平衡图层
+layer-add-gaussian-blur | Add Gaussian blur layer | 가우시안 흐림 레이어 추가 | ガウスぼかしレイヤーを追加 | 添加高斯模糊图层
+layer-merge-visible | Merge visible layers | 표시 레이어 결합 | 表示レイヤーを結合 | 合并可见图层
+layer-merge-visible-new | Merge visible to new layer | 표시 레이어 복사본 결합 | 表示レイヤーのコピーを結合 | 合并可见图层到新图层
+layer-merge-selected | Merge selected layers | 선택한 레이어 결합 | 選択中のレイヤーを結合 | 合并所选图层
+layer-merged | Merged layer | 결합된 레이어 | 結合レイヤー | 合并图层
+hue-saturation-name | Hue/Saturation %1 | 색조·채도·명도 %1 | 色相・彩度・明度 %1 | 色相/饱和度 %1 | args=number
+brightness-contrast-name | Brightness/Contrast %1 | 밝기·대비 %1 | 明るさ・コントラスト %1 | 亮度/对比度 %1 | args=number
+level-correction-name | Level correction %1 | 레벨 보정 %1 | レベル補正 %1 | 色阶校正 %1 | args=number
+tone-curve-name | Tone curve %1 | 톤 커브 %1 | トーンカーブ %1 | 色调曲线 %1 | args=number
+color-balance-name | Color balance %1 | 컬러 밸런스 %1 | カラーバランス %1 | 色彩平衡 %1 | args=number
+gaussian-blur-name | Gaussian blur %1 | 가우시안 흐림 %1 | ガウスぼかし %1 | 高斯模糊 %1 | args=number
+shortcut-less-density | Decrease brush density | 브러시 농도 낮추기 | ブラシ濃度を下げる | 降低画笔浓度
+shortcut-more-density | Increase brush density | 브러시 농도 높이기 | ブラシ濃度を上げる | 提高画笔浓度
+tool-pen | &Pen | 펜(&P) | ペン(&P) | 蘸水笔(&P)
+tool-blend | &Blend | 색 혼합(&J) | 色混ぜ(&J) | 混色(&J)
+tool-blend-rail | Blend | 색 혼합 | 色混ぜ | 混色
+window-hide-panels | Hide panels | 팔레트 숨기기 | パレットを隠す | 隐藏面板
+blend-darken | Darken | 어둡게 | 比較(暗) | 变暗
+blend-color-burn | Color burn | 색상 번 | 焼き込みカラー | 颜色加深
+blend-linear-burn | Linear burn | 선형 번 | 焼き込み(リニア) | 线性加深
+blend-lighten | Lighten | 밝게 | 比較(明) | 变亮
+blend-color-dodge | Color dodge | 색상 닷지 | 覆い焼きカラー | 颜色减淡
+blend-add | Add | 더하기 | 加算 | 添加
+blend-add-glow | Add (Glow) | 더하기(발광) | 加算(発光) | 添加(发光)
+blend-soft-light | Soft light | 소프트 라이트 | ソフトライト | 柔光
+blend-hard-light | Hard light | 하드 라이트 | ハードライト | 强光
+blend-hue | Hue | 색조 | 色相 | 色相
+blend-saturation | Saturation | 채도 | 彩度 | 饱和度
+blend-color | Color | 색상 | カラー | 颜色
+blend-luminosity | Luminosity | 명도 | 輝度 | 亮度
+blend-through | Through | 통과 | 通過 | 穿透
+filter-hue | Hue | 색조 | 色相 | 色相
+filter-saturation | Saturation | 채도 | 彩度 | 饱和度
+filter-luminosity | Luminosity | 명도 | 明度 | 明度
+filter-brightness | Brightness | 밝기 | 明るさ | 亮度
+filter-contrast | Contrast | 대비 | コントラスト | 对比度
+filter-in-black | Input black | 입력 최솟값 | 入力シャドウ | 输入暗部
+filter-gamma | Gamma | 감마 | ガンマ | 伽马
+filter-in-white | Input white | 입력 최댓값 | 入力ハイライト | 输入亮部
+filter-out-black | Output black | 출력 최솟값 | 出力シャドウ | 输出暗部
+filter-out-white | Output white | 출력 최댓값 | 出力ハイライト | 输出亮部
+filter-channel-rgb | RGB | RGB | RGB | RGB
+filter-channel-r | R | R | R | R
+filter-channel-g | G | G | G | G
+filter-channel-b | B | B | B | B
+filter-shadows | Shadows | 어두운 영역 | シャドウ | 阴影
+filter-midtones | Midtones | 중간 영역 | ハーフトーン | 中间调
+filter-highlights | Highlights | 밝은 영역 | ハイライト | 高光
+filter-cyan-red | Cyan - Red | 시안 - 레드 | シアン - レッド | 青色 - 红色
+filter-magenta-green | Magenta - Green | 마젠타 - 그린 | マゼンタ - グリーン | 洋红 - 绿色
+filter-yellow-blue | Yellow - Blue | 옐로 - 블루 | イエロー - ブルー | 黄色 - 蓝色
+filter-preserve-lum | Preserve luminosity | 명도 유지 | 輝度を保持 | 保持亮度
+filter-blur-radius | Radius | 반경 | 範囲 | 半径
+filter-reset | Reset | 초기화 | リセット | 重置
+brush-details | Brush details | 브러시 세부 설정 | ブラシ詳細設定 | 画笔详细设置
+brush-flow | Density | 농도 | ブラシ濃度 | 浓度
+brush-hardness | Hardness | 경도 | 硬さ | 硬度
+brush-spacing | Spacing | 간격 | 間隔 | 间距
+brush-size-pressure | Size pressure | 필압 크기 | 筆圧サイズ | 压感大小
+brush-opacity-pressure | Opacity pressure | 필압 불투명도 | 筆圧不透明度 | 压感不透明度
+brush-taper-start | Start taper | 시작 가늘게 | 入り | 起笔渐细
+brush-taper-end | End taper | 끝 가늘게 | 抜き | 收笔渐细
+brush-wobble-scale | Wobble scale | 우글거림 배율 | ゆらぎ倍率 | 抖动倍率
+brush-scatter | Scatter | 흩뿌리기 | 散布 | 散布
+brush-particle-size | Particle size | 입자 크기 | 粒子サイズ | 粒子大小
+brush-density | Density | 입자 밀도 | 粒子密度 | 粒子密度
+brush-size-jitter | Size jitter | 크기 무작위 | サイズのランダム | 大小随机
+brush-animated-jitter | Animated jitter | 프레임마다 흩뿌리기 | フレームごとに散布 | 逐帧散布
+brush-reset | Reset preset | 프리셋 초기화 | プリセット初期化 | 重置预设
+blend-tool-mix | Blend | 색 혼합 | 混色 | 混色
+blend-tool-blur | Blur | 흐리기 | ぼかし | 模糊
+blend-tool-smear | Fingertip | 손가락 끝 | 指先 | 指尖
+blend-strength | Amount of paint | 물감량 | 絵の具量 | 颜料量
+blend-stretch | Color stretch | 색 늘이기 | 色延び | 色彩延伸
+color-sliders | Sliders | 슬라이더 | スライダー | 滑块
+settings-pressure-curve | Pen pressure curve | 필압 감지 수준 | 筆圧検知レベル | 压感曲线
+pressure-curve-soft | Soft | 부드럽게 | 柔らかめ | 偏软
+pressure-curve-default | Default | 기본 | 標準 | 默认
+pressure-curve-hard | Hard | 단단하게 | 硬め | 偏硬
+settings-shortcuts-reset | Reset shortcuts | 단축키 초기화 | ショートカットを初期化 | 重置快捷键

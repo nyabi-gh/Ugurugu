@@ -38,36 +38,203 @@ fn opacity_level(opacity: f32) -> u8 {
     (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Unpremultiplies channel `c` (0..=255) given alpha `a` (1..=255) into 0.0..=1.0.
+#[inline]
+fn unpremul(c: u8, a: u32) -> f64 {
+    if a == 0 {
+        0.0
+    } else {
+        (f64::from(c) / f64::from(a)).clamp(0.0, 1.0)
+    }
+}
+
+/// W3C Compositing Level 1 non-separable helpers (Lum, ClipColor, SetLum, Sat, SetSat).
+fn w3c_lum(c: [f64; 3]) -> f64 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+fn w3c_clip(mut c: [f64; 3]) -> [f64; 3] {
+    let l = w3c_lum(c);
+    let n = c[0].min(c[1]).min(c[2]);
+    let x = c[0].max(c[1]).max(c[2]);
+    if n < 0.0 {
+        let denom = (l - n).max(1e-12);
+        for v in &mut c {
+            *v = l + ((*v - l) * l) / denom;
+        }
+    }
+    if x > 1.0 {
+        let denom = (x - l).max(1e-12);
+        for v in &mut c {
+            *v = l + ((*v - l) * (1.0 - l)) / denom;
+        }
+    }
+    c.map(|v| v.clamp(0.0, 1.0))
+}
+
+fn w3c_set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
+    let d = l - w3c_lum(c);
+    w3c_clip([c[0] + d, c[1] + d, c[2] + d])
+}
+
+fn w3c_sat(c: [f64; 3]) -> f64 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+fn w3c_set_sat(c: [f64; 3], s: f64) -> [f64; 3] {
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|&a, &b| c[a].total_cmp(&c[b]));
+    let (min_i, mid_i, max_i) = (idx[0], idx[1], idx[2]);
+    let mut out = [0.0; 3];
+    if c[max_i] > c[min_i] {
+        out[mid_i] = ((c[mid_i] - c[min_i]) * s) / (c[max_i] - c[min_i]);
+        out[max_i] = s;
+    }
+    out
+}
+
 /// Premultiplied `source` over `target` with `mode`.
 pub fn blend(mode: Blend, target: &mut Pixel, source: Pixel) {
     if source[3] == 0 {
         return;
     }
-    if mode == Blend::Normal {
+    if matches!(mode, Blend::Normal | Blend::Through) {
         src_over(target, &source);
         return;
     }
     let (sa, ba) = (u32::from(source[3]), u32::from(target[3]));
     let alpha = div255(255 * sa + 255 * ba - sa * ba);
-    for channel in 0..3 {
-        let (s, b) = (u32::from(source[channel]), u32::from(target[channel]));
-        // Each term stays within 255², and the sum is at most 255·alpha.
-        let value = match mode {
-            Blend::Normal => unreachable!(),
-            Blend::Multiply => s * (255 - ba) + b * (255 - sa) + s * b,
-            Blend::Screen => 255 * s + 255 * b - s * b,
-            Blend::Overlay => {
-                let rest = s * (255 - ba) + b * (255 - sa);
-                if 2 * b <= ba {
-                    rest + 2 * s * b
-                } else {
-                    rest + sa * ba - 2 * (ba - b) * (sa - s)
-                }
-            }
-        };
-        target[channel] = div255(value).min(alpha);
+    if ba == 0 {
+        // Backdrop is fully transparent: every W3C mode yields source itself.
+        *target = source;
+        return;
     }
-    target[3] = alpha;
+    match mode {
+        Blend::Normal | Blend::Through => unreachable!(),
+        Blend::Multiply | Blend::Screen | Blend::Overlay => {
+            for channel in 0..3 {
+                let (s, b) = (u32::from(source[channel]), u32::from(target[channel]));
+                // Each term stays within 255², and the sum is at most 255·alpha.
+                let value = match mode {
+                    Blend::Multiply => s * (255 - ba) + b * (255 - sa) + s * b,
+                    Blend::Screen => 255 * s + 255 * b - s * b,
+                    Blend::Overlay => {
+                        let rest = s * (255 - ba) + b * (255 - sa);
+                        if 2 * b <= ba {
+                            rest + 2 * s * b
+                        } else {
+                            rest + sa * ba - 2 * (ba - b) * (sa - s)
+                        }
+                    }
+                    _ => unreachable!(),
+                };
+                target[channel] = div255(value).min(alpha);
+            }
+            target[3] = alpha;
+        }
+        Blend::Darken | Blend::Lighten | Blend::Add | Blend::AddGlow => {
+            for channel in 0..3 {
+                let (s, b) = (u32::from(source[channel]), u32::from(target[channel]));
+                let rest = s * (255 - ba) + b * (255 - sa);
+                let value = match mode {
+                    Blend::Darken => rest + (s * ba).min(b * sa),
+                    Blend::Lighten => rest + (s * ba).max(b * sa),
+                    Blend::Add => rest + (s * ba + b * sa).min(sa * ba),
+                    // CSP Add (Glow): luminous additive glow preserving backdrop brightness.
+                    Blend::AddGlow => (255 * b + 255 * s).min(255 * u32::from(alpha)),
+                    _ => unreachable!(),
+                };
+                target[channel] = div255(value).min(alpha);
+            }
+            target[3] = alpha;
+        }
+        Blend::ColorBurn
+        | Blend::LinearBurn
+        | Blend::ColorDodge
+        | Blend::SoftLight
+        | Blend::HardLight => {
+            let sa_f = f64::from(sa) / 255.0;
+            let ba_f = f64::from(ba) / 255.0;
+            for channel in 0..3 {
+                let cs = unpremul(source[channel], sa);
+                let cb = unpremul(target[channel], ba);
+                let blended = match mode {
+                    Blend::ColorBurn => {
+                        if cb >= 1.0 {
+                            1.0
+                        } else if cs <= 0.0 {
+                            0.0
+                        } else {
+                            1.0 - ((1.0 - cb) / cs).min(1.0)
+                        }
+                    }
+                    Blend::LinearBurn => (cb + cs - 1.0).max(0.0),
+                    Blend::ColorDodge => {
+                        if cb <= 0.0 {
+                            0.0
+                        } else if cs >= 1.0 {
+                            1.0
+                        } else {
+                            (cb / (1.0 - cs)).min(1.0)
+                        }
+                    }
+                    Blend::SoftLight => {
+                        if cs <= 0.5 {
+                            cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+                        } else {
+                            let d = if cb <= 0.25 {
+                                ((16.0 * cb - 12.0) * cb + 4.0) * cb
+                            } else {
+                                cb.sqrt()
+                            };
+                            cb + (2.0 * cs - 1.0) * (d - cb)
+                        }
+                    }
+                    Blend::HardLight => {
+                        if cs <= 0.5 {
+                            2.0 * cb * cs
+                        } else {
+                            1.0 - 2.0 * (1.0 - cb) * (1.0 - cs)
+                        }
+                    }
+                    _ => unreachable!(),
+                };
+                let out = (1.0 - ba_f) * (f64::from(source[channel]) / 255.0)
+                    + (1.0 - sa_f) * (f64::from(target[channel]) / 255.0)
+                    + sa_f * ba_f * blended;
+                target[channel] = ((out * 255.0).round().clamp(0.0, 255.0) as u8).min(alpha);
+            }
+            target[3] = alpha;
+        }
+        Blend::Hue | Blend::Saturation | Blend::Color | Blend::Luminosity => {
+            let sa_f = f64::from(sa) / 255.0;
+            let ba_f = f64::from(ba) / 255.0;
+            let cs = [
+                unpremul(source[0], sa),
+                unpremul(source[1], sa),
+                unpremul(source[2], sa),
+            ];
+            let cb = [
+                unpremul(target[0], ba),
+                unpremul(target[1], ba),
+                unpremul(target[2], ba),
+            ];
+            let blended = match mode {
+                Blend::Hue => w3c_set_lum(w3c_set_sat(cs, w3c_sat(cb)), w3c_lum(cb)),
+                Blend::Saturation => w3c_set_lum(w3c_set_sat(cb, w3c_sat(cs)), w3c_lum(cb)),
+                Blend::Color => w3c_set_lum(cs, w3c_lum(cb)),
+                Blend::Luminosity => w3c_set_lum(cb, w3c_lum(cs)),
+                _ => unreachable!(),
+            };
+            for channel in 0..3 {
+                let out = (1.0 - ba_f) * (f64::from(source[channel]) / 255.0)
+                    + (1.0 - sa_f) * (f64::from(target[channel]) / 255.0)
+                    + sa_f * ba_f * blended[channel];
+                target[channel] = ((out * 255.0).round().clamp(0.0, 255.0) as u8).min(alpha);
+            }
+            target[3] = alpha;
+        }
+    }
 }
 
 /// One step of putting sources together. A program is made from a render
@@ -304,9 +471,32 @@ fn run(
     origin: [usize; 2],
 ) -> bool {
     let width = usize::from(out.width());
+    let height = usize::from(out.height());
     let [left, top, right, bottom] = rect.map(|value| value as usize);
     if left >= right || top >= bottom {
         return true;
+    }
+    let blur_pad: usize = puts
+        .iter()
+        .filter_map(|put| match put {
+            Put::Filter(kernel, _) => kernel.blur_weights().map(|w| w.len().saturating_sub(1)),
+            _ => None,
+        })
+        .sum();
+    if blur_pad > 0 {
+        return run_spatial(
+            puts,
+            background,
+            sources,
+            [left, top, right, bottom],
+            [width, height],
+            blur_pad,
+            out,
+            threads,
+            stop,
+            overlay,
+            origin,
+        );
     }
     let needed = bases_needed(puts);
     let row_bytes = width * 4;
@@ -359,6 +549,315 @@ fn run(
         });
     }
     !stopped.load(Ordering::Relaxed)
+}
+
+/// Whole-rect evaluation used when `puts` includes a spatial filter (such as
+/// Gaussian blur) that reads neighbouring rows/columns. Expands `rect` by
+/// `pad` clamped to `canvas`, runs each step identically to `Stream`, and
+/// copies `rect` into `out`.
+#[allow(clippy::too_many_arguments)]
+fn run_spatial(
+    puts: &[Put],
+    background: Option<Pixel>,
+    sources: &[Source<'_>],
+    rect: [usize; 4],
+    canvas: [usize; 2],
+    pad: usize,
+    out: &mut Pixmap,
+    threads: usize,
+    stop: Option<&AtomicBool>,
+    overlay: Option<&Overlay<'_>>,
+    origin: [usize; 2],
+) -> bool {
+    let [left, top, right, bottom] = rect;
+    let wl = left.saturating_sub(pad);
+    let wt = top.saturating_sub(pad);
+    let wr = (right + pad).min(canvas[0]);
+    let wb = (bottom + pad).min(canvas[1]);
+    let ww = wr - wl;
+    let wh = wb - wt;
+    let needed = bases_needed(puts);
+    let bg = background.unwrap_or([0; 4]);
+    type SpatialLevel = (Vec<Pixel>, Option<(Vec<Pixel>, u8)>);
+    let mut levels: Vec<SpatialLevel> = vec![(vec![bg; ww * wh], None)];
+    let mut next = 0usize;
+
+    for (index, put) in puts.iter().enumerate() {
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return false;
+        }
+        let keep = needed[index];
+        match put {
+            Put::Begin => {
+                levels.push((vec![[0; 4]; ww * wh], None));
+            }
+            Put::End(composite) => {
+                let (group, _) = levels.pop().expect("a group was begun");
+                let (dst, base) = levels.last_mut().expect("the document level");
+                composite_block(dst, base, &group, ww, wh, *composite, keep);
+            }
+            Put::Over(composite) => {
+                let source = sources[next];
+                let touch = overlay
+                    .filter(|overlay| overlay.source == next)
+                    .map(|overlay| overlay.apply);
+                let mut buf = vec![[0; 4]; ww * wh];
+                for ly in 0..wh {
+                    let y = wt + ly;
+                    let row_out = &mut buf[ly * ww..(ly + 1) * ww];
+                    if let Some(moved) = &composite.moved {
+                        let row = transform::row(source, moved, y, wl, wr, touch);
+                        row_out.copy_from_slice(&row);
+                    } else {
+                        source.parts_into(y, wl, row_out);
+                        if let Some(apply) = touch {
+                            for (lx, px) in row_out.iter_mut().enumerate() {
+                                apply(wl + lx, y, px);
+                            }
+                        }
+                    }
+                }
+                let (dst, base) = levels.last_mut().expect("the document level");
+                composite_block(dst, base, &buf, ww, wh, *composite, keep);
+                next += 1;
+            }
+            Put::Backdrop => {
+                let source = sources[next];
+                let (dst, _) = levels.last_mut().expect("the document level");
+                dst.fill([0; 4]);
+                for ly in 0..wh {
+                    let row_out = &mut dst[ly * ww..(ly + 1) * ww];
+                    source.parts_into(wt + ly, wl, row_out);
+                }
+                next += 1;
+            }
+            Put::Base(opacity) => {
+                let source = sources[next];
+                let mut buf = vec![[0; 4]; ww * wh];
+                for ly in 0..wh {
+                    let row_out = &mut buf[ly * ww..(ly + 1) * ww];
+                    source.parts_into(wt + ly, wl, row_out);
+                }
+                levels.last_mut().expect("the document level").1 =
+                    Some((buf, opacity_level(*opacity)));
+                next += 1;
+            }
+            Put::Filter(kernel, composite) => {
+                let (dst, base) = levels.last_mut().expect("the document level");
+                let base_ref = base.as_ref().filter(|_| composite.clipped);
+                if let Some(weights) = kernel.blur_weights() {
+                    blur_block(dst, base_ref, ww, wh, weights, *composite, threads);
+                } else {
+                    for ly in 0..wh {
+                        let y = wt + ly + origin[1];
+                        let x = wl + origin[0];
+                        let row = &mut dst[ly * ww..(ly + 1) * ww];
+                        let base_row =
+                            base_ref.map(|(b, bo)| (b[ly * ww..(ly + 1) * ww].to_vec(), *bo));
+                        filter(row, base_row.as_ref(), kernel, *composite, x, y);
+                    }
+                }
+            }
+        }
+    }
+
+    let final_buf = &levels[0].0;
+    let out_w = canvas[0];
+    let out_pixels = out.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+    for y in top..bottom {
+        let sy = y - wt;
+        let sx = left - wl;
+        out_pixels[y * out_w + left..y * out_w + right]
+            .copy_from_slice(&final_buf[sy * ww + sx..sy * ww + sx + (right - left)]);
+    }
+    true
+}
+
+fn composite_block(
+    dst: &mut [Pixel],
+    base: &mut Option<(Vec<Pixel>, u8)>,
+    src: &[Pixel],
+    width: usize,
+    height: usize,
+    composite: Composite,
+    keep: bool,
+) {
+    let opacity = opacity_level(composite.opacity);
+    let active_base = if composite.clipped { base.take() } else { None };
+    for y in 0..height {
+        let row_start = y * width;
+        let row_end = row_start + width;
+        for (idx, (target, &pixel)) in dst[row_start..row_end]
+            .iter_mut()
+            .zip(&src[row_start..row_end])
+            .enumerate()
+        {
+            if pixel[3] == 0 {
+                continue;
+            }
+            let mut pixel = pixel;
+            if let Some((b, bo)) = &active_base {
+                let cover = mul(b[row_start + idx][3], *bo);
+                pixel = pixel.map(|v| mul(v, cover));
+            }
+            blend(composite.blend, target, pixel.map(|v| mul(v, opacity)));
+        }
+    }
+    *base = if composite.clipped {
+        active_base
+    } else if keep {
+        Some((src.to_vec(), opacity))
+    } else {
+        None
+    };
+}
+
+/// Deterministic separable integer Gaussian blur on premultiplied RGBA8.
+fn blur_block(
+    dst: &mut [Pixel],
+    base: Option<&(Vec<Pixel>, u8)>,
+    width: usize,
+    height: usize,
+    weights: &[u32],
+    composite: Composite,
+    threads: usize,
+) {
+    let opacity = opacity_level(composite.opacity);
+    if opacity == 0 || width == 0 || height == 0 || weights.is_empty() {
+        return;
+    }
+    let radius = weights.len() - 1;
+    let mut temp = vec![[0u8; 4]; width * height];
+    let src_ref: &[Pixel] = dst;
+
+    // Horizontal pass.
+    let h_stripes: Vec<std::sync::Mutex<(usize, &mut [Pixel])>> = temp
+        .chunks_mut(STRIPE * width)
+        .enumerate()
+        .map(|(i, rows)| std::sync::Mutex::new((i * STRIPE, rows)))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let h_work = || {
+        loop {
+            let idx = next.fetch_add(1, Ordering::Relaxed);
+            let Some(stripe) = h_stripes.get(idx) else {
+                return;
+            };
+            let mut guard = stripe.lock().expect("one thread per stripe");
+            let (first, rows) = &mut *guard;
+            for (dy, out_row) in rows.chunks_mut(width).enumerate() {
+                let y = *first + dy;
+                let in_row = &src_ref[y * width..(y + 1) * width];
+                for (x, out_px) in out_row.iter_mut().enumerate() {
+                    let mut acc = [0u64; 4];
+                    let w0 = u64::from(weights[0]);
+                    let p0 = in_row[x];
+                    for c in 0..4 {
+                        acc[c] = u64::from(p0[c]) * w0;
+                    }
+                    for (k, &wk) in weights.iter().enumerate().skip(1) {
+                        let w = u64::from(wk);
+                        let lx = x.saturating_sub(k);
+                        let rx = (x + k).min(width - 1);
+                        let pl = in_row[lx];
+                        let pr = in_row[rx];
+                        for c in 0..4 {
+                            acc[c] += (u64::from(pl[c]) + u64::from(pr[c])) * w;
+                        }
+                    }
+                    *out_px = acc.map(|v| ((v + 32_768) >> 16).min(255) as u8);
+                }
+            }
+        }
+    };
+    if threads <= 1 || h_stripes.len() < 2 {
+        h_work();
+    } else {
+        std::thread::scope(|scope| {
+            for _ in 0..threads.min(h_stripes.len()) {
+                scope.spawn(h_work);
+            }
+        });
+    }
+    drop(h_stripes);
+
+    // Vertical pass + composite/opacity/clipping directly back into `dst`.
+    let temp_ref: &[Pixel] = &temp;
+    let v_stripes: Vec<std::sync::Mutex<(usize, &mut [Pixel])>> = dst
+        .chunks_mut(STRIPE * width)
+        .enumerate()
+        .map(|(i, rows)| std::sync::Mutex::new((i * STRIPE, rows)))
+        .collect();
+    let next_v = AtomicUsize::new(0);
+    let v_work = || {
+        loop {
+            let idx = next_v.fetch_add(1, Ordering::Relaxed);
+            let Some(stripe) = v_stripes.get(idx) else {
+                return;
+            };
+            let mut guard = stripe.lock().expect("one thread per stripe");
+            let (first, rows) = &mut *guard;
+            for (dy, out_row) in rows.chunks_mut(width).enumerate() {
+                let y = *first + dy;
+                for (x, target) in out_row.iter_mut().enumerate() {
+                    let share = match base {
+                        Some((b, bo)) => mul(mul(b[y * width + x][3], *bo), opacity),
+                        None if composite.clipped => 0,
+                        None => opacity,
+                    };
+                    if share == 0 {
+                        continue;
+                    }
+                    let mut acc = [0u64; 4];
+                    let w0 = u64::from(weights[0]);
+                    let p0 = temp_ref[y * width + x];
+                    for c in 0..4 {
+                        acc[c] = u64::from(p0[c]) * w0;
+                    }
+                    for (k, &wk) in weights.iter().enumerate().skip(1) {
+                        let w = u64::from(wk);
+                        let uy = y.saturating_sub(k);
+                        let ly = (y + k).min(height - 1);
+                        let pu = temp_ref[uy * width + x];
+                        let pd = temp_ref[ly * width + x];
+                        for c in 0..4 {
+                            acc[c] += (u64::from(pu[c]) + u64::from(pd[c])) * w;
+                        }
+                    }
+                    let blurred = acc.map(|v| ((v + 32_768) >> 16).min(255) as u8);
+                    let changed = if matches!(composite.blend, Blend::Normal | Blend::Through) {
+                        blurred
+                    } else {
+                        let mut blended = *target;
+                        blend(composite.blend, &mut blended, blurred);
+                        blended
+                    };
+                    if share == 255 {
+                        *target = changed;
+                    } else {
+                        let (s, r) = (u32::from(share), u32::from(255 - share));
+                        for c in 0..4 {
+                            target[c] =
+                                div255(u32::from(changed[c]) * s + u32::from(target[c]) * r);
+                        }
+                        for c in 0..3 {
+                            target[c] = target[c].min(target[3]);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let _ = radius;
+    if threads <= 1 || v_stripes.len() < 2 {
+        v_work();
+    } else {
+        std::thread::scope(|scope| {
+            for _ in 0..threads.min(v_stripes.len()) {
+                scope.spawn(v_work);
+            }
+        });
+    }
 }
 
 /// Something drawn on one source's pixels as they are put together, such as
@@ -681,9 +1180,35 @@ impl Stream {
 
     fn filter(&mut self, kernel: &Kernel, composite: Composite) {
         let width = self.size[0] as usize;
+        let height = self.size[1] as usize;
         let threads = self.threads;
         let (target, base) = self.levels.last_mut().expect("the document level");
         let base = base.as_ref().filter(|_| composite.clipped);
+        if let Some(weights) = kernel.blur_weights() {
+            let base_pixels = base.map(|base| {
+                let mut buf = vec![[0; 4]; width * height];
+                let source = base.kept.source();
+                for y in 0..height {
+                    let row = match &base.moved {
+                        Some(moved) => transform::row(source, moved, y, 0, width, None),
+                        None => source.row(y, 0, width),
+                    };
+                    buf[y * width..(y + 1) * width].copy_from_slice(&row);
+                }
+                (buf, base.opacity)
+            });
+            let dst = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+            blur_block(
+                dst,
+                base_pixels.as_ref(),
+                width,
+                height,
+                weights,
+                composite,
+                threads,
+            );
+            return;
+        }
         let stripes: Vec<std::sync::Mutex<(usize, &mut [Pixel])>> = target
             .data_as_u8_slice_mut()
             .as_chunks_mut::<4>()
@@ -826,6 +1351,7 @@ mod tests {
                 Blend::Screen => s[c] * ba + b[c] * sa - s[c] * b[c],
                 Blend::Overlay if 2.0 * b[c] <= ba => 2.0 * s[c] * b[c],
                 Blend::Overlay => sa * ba - 2.0 * (ba - b[c]) * (sa - s[c]),
+                _ => s[c] * ba,
             };
             out[c] = s[c] * (1.0 - ba) + b[c] * (1.0 - sa) + mixed;
         }

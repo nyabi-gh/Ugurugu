@@ -15,8 +15,8 @@ use crate::{theme, widgets};
 
 /// The picture is not made lower than this.
 const PICTURE_LEAST: f32 = 80.0;
-/// The zoom and angle rows under the picture.
-const ROWS: f32 = 2.0 * theme::CONTROL_HEIGHT + 2.0 * theme::space::S;
+/// The zoom, angle, and quick-action rows under the picture.
+const ROWS: f32 = 3.0 * theme::CONTROL_HEIGHT + 3.0 * theme::space::S;
 
 #[derive(Default)]
 pub struct Navigator {
@@ -51,6 +51,42 @@ pub fn show(ui: &mut Ui, canvas: &mut Canvas, navigator: &mut Navigator, room: O
     ui.add_space(theme::space::S);
     ui.horizontal(|ui| super::zoom_controls(ui, canvas, (width - 80.0).max(40.0)));
     ui.horizontal(|ui| turn_controls(ui, canvas, (width - 72.0).max(40.0)));
+    ui.add_space(theme::space::XS);
+    ui.horizontal(|ui| {
+        use crate::icons::Glyph;
+        let mirror = canvas.is_mirrored();
+        if widgets::icon_toggle(
+            ui,
+            Glyph::MirrorView,
+            16.0,
+            tr("view-mirror"),
+            tr("view-mirror"),
+            mirror,
+        )
+        .clicked()
+        {
+            canvas.set_mirrored(!mirror);
+        }
+        if widgets::icon_button(ui, Glyph::Rotate, 16.0, tr("view-turn-reset"), true).clicked() {
+            canvas.turn_to(0.0);
+        }
+        if widgets::icon_button(ui, Glyph::FitView, 16.0, tr("view-fit"), true).clicked() {
+            canvas.fit();
+        }
+        let actual = ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new("100%")
+                        .size(theme::SMALL)
+                        .color(theme::text()),
+                )
+                .min_size(vec2(42.0, 24.0)),
+            )
+            .on_hover_text(tr("view-actual-pixels"));
+        if actual.clicked() {
+            canvas.zoom_to(1.0);
+        }
+    });
 }
 
 fn picture(ui: &mut Ui, canvas: &mut Canvas, navigator: &mut Navigator, size: Vec2) {

@@ -258,6 +258,7 @@ impl World {
                         surface.over(x + dx as i32, y + dy as i32, pixel);
                     }
                 }
+                Op::Blend { .. } | Op::FreeTransform { .. } => {}
                 Op::ClearSelection { mask } => {
                     self.masks[mask]
                         .cells()
@@ -448,11 +449,15 @@ fn filtered(
 fn blend_over(mode: Blend, source: [f32; 4], backdrop: [f32; 4]) -> [f32; 4] {
     let (sa, ba) = (source[3], backdrop[3]);
     let mixed = |s: f32, b: f32| match mode {
-        Blend::Normal => s * ba,
+        Blend::Normal | Blend::Through => s * ba,
         Blend::Multiply => s * b,
         Blend::Screen => s * ba + b * sa - s * b,
         Blend::Overlay if 2.0 * b <= ba => 2.0 * s * b,
         Blend::Overlay => sa * ba - 2.0 * (ba - b) * (sa - s),
+        Blend::Darken => (s * ba).min(b * sa),
+        Blend::Lighten => (s * ba).max(b * sa),
+        Blend::Add | Blend::AddGlow => (s * ba + b * sa).min(sa * ba),
+        _ => s * ba,
     };
     let mut out = [0.0; 4];
     for c in 0..3 {

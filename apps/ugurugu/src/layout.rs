@@ -14,6 +14,7 @@ pub enum ColorField {
     #[default]
     Square,
     Triangle,
+    Sliders,
 }
 
 impl ColorField {
@@ -21,11 +22,12 @@ impl ColorField {
         match self {
             Self::Square => "square",
             Self::Triangle => "triangle",
+            Self::Sliders => "sliders",
         }
     }
 
     fn from_key(key: &str) -> Option<Self> {
-        [Self::Square, Self::Triangle]
+        [Self::Square, Self::Triangle, Self::Sliders]
             .into_iter()
             .find(|field| field.key() == key)
     }
@@ -151,6 +153,8 @@ pub struct Layout {
     pub animation_tools: bool,
     pub onion: crate::canvas::OnionSettings,
     pub color_field: ColorField,
+    /// Transient `Tab` panel hide toggle (not persisted to settings).
+    pub panels_hidden: bool,
 }
 
 impl Default for Layout {
@@ -183,6 +187,7 @@ impl Default for Layout {
             animation_tools: false,
             onion: crate::canvas::OnionSettings::DEFAULT,
             color_field: ColorField::default(),
+            panels_hidden: false,
         }
     }
 }
@@ -541,6 +546,7 @@ fn read(value: &Value) -> Option<Layout> {
             .and_then(Value::as_str)
             .and_then(ColorField::from_key)
             .unwrap_or_default(),
+        panels_hidden: false,
     };
     if navigator_missing {
         // Behind the wobble, wherever it was moved, as by default.

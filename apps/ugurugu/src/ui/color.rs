@@ -33,16 +33,12 @@ pub struct ColorDock {
     /// Hue, saturation and value of the pen colour; kept here so that a grey
     /// leaves the ring where the artist left it.
     hsv: Option<[f32; 3]>,
-    /// The colour before the current one; clicking it swaps the two.
-    previous: Option<Rgba8>,
-    /// The colour when the current press began.
-    dragged_from: Option<Rgba8>,
-    /// The pen colour when the dock was last shown.
-    seen: Option<Rgba8>,
     /// The colour being typed.
     pub typing: Option<String>,
     /// How tall the panel was apart from the wheel, when last shown.
     rest: Option<f32>,
+    /// Slider tab inside the collapsible RGB/HSV sliders (0 = RGB, 1 = HSV).
+    slider_mode: usize,
 }
 
 /// A colour typed as `#AARRGGBB`, or `#RRGGBB` keeping `alpha`; the `#` may
@@ -152,29 +148,12 @@ fn blend(corners: [Pos2; 3], weights: [f32; 3]) -> Pos2 {
 }
 
 impl ColorDock {
-    /// Makes the colour shown last the previous one when the pen colour was
-    /// changed elsewhere: by the eyedropper, the history or a restore, as
-    /// 2.2.13's pair follows every change of colour. Every frame, so that X
-    /// swaps with the colour before also while the panel is hidden.
-    pub fn follow(&mut self, color: Rgba8) {
-        if let Some(seen) = self.seen
-            && seen != color
-            && self.dragged_from.is_none()
-        {
-            self.previous = Some(seen);
-        }
-        self.seen = Some(color);
-    }
+    /// Kept for compatibility; main and sub colours are independent (CSP).
+    pub fn follow(&mut self, _color: Rgba8) {}
 
-    /// Swaps the pen colour and the previous one, as clicking the rear
-    /// swatch does; white is the previous colour before there is one.
+    /// Swaps the main drawing colour and the independent sub colour (`X`).
     pub fn swap(&mut self, canvas: &mut Canvas) {
-        let picked = canvas.tools().color;
-        self.follow(picked);
-        let previous = self.previous.unwrap_or(Rgba8([255, 255, 255, 255]));
-        self.previous = Some(picked);
-        self.seen = Some(previous);
-        canvas.tools_mut().choose_color(previous);
+        canvas.tools_mut().swap_colors();
     }
 
     /// How tall the panel is with the wheel as wide as `width` allows.
@@ -217,155 +196,273 @@ impl ColorDock {
             (Some(room), Some(rest)) => (room - rest).clamp(widest.min(WHEEL_LEAST), widest),
             _ => widest,
         };
-        let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
-        let center = rect.center();
-        let outer = side * 0.5 - MARGIN;
-        let thickness = (side * 0.11).max(10.0);
-        let inner = outer - thickness - RING_GAP;
-        let half = inner / std::f32::consts::SQRT_2;
-        let square = Rect::from_center_size(center, Vec2::splat(half * 2.0));
-        let corners = triangle(center, inner);
-        let painter = ui.painter();
+        let picked = if *shape == ColorField::Sliders {
+            let mut next = color;
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), side),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    widgets::segmented(ui, &mut self.slider_mode, &[(0, "RGB"), (1, "HSV")], 2);
+                    ui.add_space(theme::space::S);
+                    if self.slider_mode == 0 {
+                        let [mut r, mut g, mut b, a] = next.0.map(f32::from);
+                        let mut changed = false;
+                        for (label, val) in [("R", &mut r), ("G", &mut g), ("B", &mut b)] {
+                            changed |= widgets::ValueBar {
+                                label,
+                                name: label,
+                                suffix: "",
+                                decimals: 0,
+                                scale: widgets::Scale::Even,
+                            }
+                            .show(ui, val, 0.0..=255.0)
+                            .changed();
+                        }
+                        if changed {
+                            next = Rgba8([
+                                r.round().clamp(0.0, 255.0) as u8,
+                                g.round().clamp(0.0, 255.0) as u8,
+                                b.round().clamp(0.0, 255.0) as u8,
+                                a as u8,
+                            ]);
+                            canvas.tools_mut().choose_color(next);
+                            self.hsv = None;
+                        }
+                    } else {
+                        let mut h = hsv[0] * 360.0;
+                        let mut s = hsv[1] * 100.0;
+                        let mut v = hsv[2] * 100.0;
+                        let mut changed = false;
+                        changed |= widgets::ValueBar {
+                            label: "H",
+                            name: "H",
+                            suffix: "°",
+                            decimals: 0,
+                            scale: widgets::Scale::Even,
+                        }
+                        .show(ui, &mut h, 0.0..=359.0)
+                        .changed();
+                        changed |= widgets::ValueBar {
+                            label: "S",
+                            name: "S",
+                            suffix: "%",
+                            decimals: 0,
+                            scale: widgets::Scale::Even,
+                        }
+                        .show(ui, &mut s, 0.0..=100.0)
+                        .changed();
+                        changed |= widgets::ValueBar {
+                            label: "V",
+                            name: "V",
+                            suffix: "%",
+                            decimals: 0,
+                            scale: widgets::Scale::Even,
+                        }
+                        .show(ui, &mut v, 0.0..=100.0)
+                        .changed();
+                        if changed {
+                            let next_hsv = [
+                                (h / 360.0).clamp(0.0, 1.0),
+                                (s / 100.0).clamp(0.0, 1.0),
+                                (v / 100.0).clamp(0.0, 1.0),
+                            ];
+                            let [nr, ng, nb] = hsv_to_rgb(next_hsv);
+                            let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+                            next = Rgba8([byte(nr), byte(ng), byte(nb), next.0[3]]);
+                            self.hsv = Some(next_hsv);
+                            canvas.tools_mut().choose_color(next);
+                        }
+                    }
+                    let mut alpha_pct = f32::from(next.0[3]) / 2.55;
+                    let alpha_changed = widgets::ValueBar {
+                        label: tr("opacity"),
+                        name: tr("opacity"),
+                        suffix: "%",
+                        decimals: 0,
+                        scale: widgets::Scale::Even,
+                    }
+                    .show(ui, &mut alpha_pct, 0.0..=100.0)
+                    .changed();
+                    if alpha_changed {
+                        next.0[3] = (alpha_pct * 2.55).round().clamp(0.0, 255.0) as u8;
+                        canvas.tools_mut().choose_color(next);
+                    }
+                    ui.add_space(theme::space::S);
+                    let (preview, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+                    let painter = ui.painter();
+                    let radius = CornerRadius::same(theme::radius::CONTROL);
+                    painter.rect_filled(preview, radius, theme::base());
+                    painter.rect_filled(preview, radius, rgba(next));
+                    painter.rect_stroke(
+                        preview,
+                        radius,
+                        Stroke::new(1.0, theme::border()),
+                        egui::StrokeKind::Inside,
+                    );
+                },
+            );
+            next
+        } else {
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
+            let center = rect.center();
+            let outer = side * 0.5 - MARGIN;
+            let thickness = (side * 0.11).max(10.0);
+            let inner = outer - thickness - RING_GAP;
+            let half = inner / std::f32::consts::SQRT_2;
+            let square = Rect::from_center_size(center, Vec2::splat(half * 2.0));
+            let corners = triangle(center, inner);
+            let painter = ui.painter();
 
-        let mut ring = Mesh::default();
-        const SEGMENTS: u32 = 96;
-        for step in 0..=SEGMENTS {
-            let hue = step as f32 / SEGMENTS as f32;
-            let color = color32(hsv_to_rgb([hue, 1.0, 1.0]));
-            ring.vertices.push(Vertex {
-                pos: on_ring(center, hue, outer),
-                uv: WHITE_UV,
-                color,
-            });
-            ring.vertices.push(Vertex {
-                pos: on_ring(center, hue, outer - thickness),
-                uv: WHITE_UV,
-                color,
-            });
-            if step > 0 {
-                let base = step * 2;
-                ring.add_triangle(base - 2, base - 1, base);
-                ring.add_triangle(base - 1, base + 1, base);
-            }
-        }
-        painter.add(egui::Shape::mesh(ring));
-
-        let mut field = Mesh::default();
-        const CELLS: u32 = 16;
-        if *shape == ColorField::Triangle {
-            // Rows from the hue corner, each colour exact at its vertex.
-            let mut first_of_row = Vec::new();
-            for a in 0..=CELLS {
-                first_of_row.push(field.vertices.len() as u32);
-                for b in 0..=CELLS - a {
-                    let (hue, white) = (a as f32 / CELLS as f32, b as f32 / CELLS as f32);
-                    let value = hue + white;
-                    let saturation = if value > 0.0 { hue / value } else { 0.0 };
-                    field.vertices.push(Vertex {
-                        pos: blend(corners, [hue, white, 1.0 - value]),
-                        uv: WHITE_UV,
-                        color: color32(hsv_to_rgb([hsv[0], saturation, value])),
-                    });
+            let mut ring = Mesh::default();
+            const SEGMENTS: u32 = 96;
+            for step in 0..=SEGMENTS {
+                let hue = step as f32 / SEGMENTS as f32;
+                let color = color32(hsv_to_rgb([hue, 1.0, 1.0]));
+                ring.vertices.push(Vertex {
+                    pos: on_ring(center, hue, outer),
+                    uv: WHITE_UV,
+                    color,
+                });
+                ring.vertices.push(Vertex {
+                    pos: on_ring(center, hue, outer - thickness),
+                    uv: WHITE_UV,
+                    color,
+                });
+                if step > 0 {
+                    let base = step * 2;
+                    ring.add_triangle(base - 2, base - 1, base);
+                    ring.add_triangle(base - 1, base + 1, base);
                 }
             }
-            for a in 0..CELLS {
-                let (row, next) = (first_of_row[a as usize], first_of_row[a as usize + 1]);
-                for b in 0..CELLS - a {
-                    field.add_triangle(row + b, row + b + 1, next + b);
-                    if b + 1 < CELLS - a {
-                        field.add_triangle(row + b + 1, next + b + 1, next + b);
+            painter.add(egui::Shape::mesh(ring));
+
+            let mut field = Mesh::default();
+            const CELLS: u32 = 16;
+            if *shape == ColorField::Triangle {
+                // Rows from the hue corner, each colour exact at its vertex.
+                let mut first_of_row = Vec::new();
+                for a in 0..=CELLS {
+                    first_of_row.push(field.vertices.len() as u32);
+                    for b in 0..=CELLS - a {
+                        let (hue, white) = (a as f32 / CELLS as f32, b as f32 / CELLS as f32);
+                        let value = hue + white;
+                        let saturation = if value > 0.0 { hue / value } else { 0.0 };
+                        field.vertices.push(Vertex {
+                            pos: blend(corners, [hue, white, 1.0 - value]),
+                            uv: WHITE_UV,
+                            color: color32(hsv_to_rgb([hsv[0], saturation, value])),
+                        });
+                    }
+                }
+                for a in 0..CELLS {
+                    let (row, next) = (first_of_row[a as usize], first_of_row[a as usize + 1]);
+                    for b in 0..CELLS - a {
+                        field.add_triangle(row + b, row + b + 1, next + b);
+                        if b + 1 < CELLS - a {
+                            field.add_triangle(row + b + 1, next + b + 1, next + b);
+                        }
                     }
                 }
             }
-        }
-        for row in (0..=CELLS).filter(|_| *shape == ColorField::Square) {
-            for column in 0..=CELLS {
-                let (s, v) = (
-                    column as f32 / CELLS as f32,
-                    1.0 - row as f32 / CELLS as f32,
-                );
-                let pos = square.min + egui::vec2(square.width() * s, square.height() * (1.0 - v));
-                field.vertices.push(Vertex {
-                    pos,
-                    uv: WHITE_UV,
-                    color: color32(hsv_to_rgb([hsv[0], s, v])),
-                });
-                if row > 0 && column > 0 {
-                    let at = |r: u32, c: u32| r * (CELLS + 1) + c;
-                    field.add_triangle(
-                        at(row - 1, column - 1),
-                        at(row - 1, column),
-                        at(row, column - 1),
+            for row in (0..=CELLS).filter(|_| *shape == ColorField::Square) {
+                for column in 0..=CELLS {
+                    let (s, v) = (
+                        column as f32 / CELLS as f32,
+                        1.0 - row as f32 / CELLS as f32,
                     );
-                    field.add_triangle(at(row - 1, column), at(row, column), at(row, column - 1));
+                    let pos =
+                        square.min + egui::vec2(square.width() * s, square.height() * (1.0 - v));
+                    field.vertices.push(Vertex {
+                        pos,
+                        uv: WHITE_UV,
+                        color: color32(hsv_to_rgb([hsv[0], s, v])),
+                    });
+                    if row > 0 && column > 0 {
+                        let at = |r: u32, c: u32| r * (CELLS + 1) + c;
+                        field.add_triangle(
+                            at(row - 1, column - 1),
+                            at(row - 1, column),
+                            at(row, column - 1),
+                        );
+                        field.add_triangle(
+                            at(row - 1, column),
+                            at(row, column),
+                            at(row, column - 1),
+                        );
+                    }
                 }
             }
-        }
-        painter.add(egui::Shape::mesh(field));
+            painter.add(egui::Shape::mesh(field));
 
-        // The part pressed is where the press began, from its first frame:
-        // egui tells a drag or a click only after the pointer has moved or
-        // been let go, and the colour follows the pointer before that.
-        let pressed = response.is_pointer_button_down_on();
-        if pressed && self.dragged_from.is_none() {
-            self.dragged_from = Some(color);
-        }
-        let origin = ui.input(|input| input.pointer.press_origin());
-        if let (true, Some(pointer), Some(origin)) =
-            (pressed, response.interact_pointer_pos(), origin)
-        {
-            if origin.distance(center) > inner + RING_GAP / 2.0 {
-                let offset = pointer - center;
-                hsv[0] = (f32::atan2(-offset.y, offset.x) / std::f32::consts::TAU).rem_euclid(1.0);
-            } else if *shape == ColorField::Triangle {
-                [hsv[1], hsv[2]] = saturation_value(pointer, corners);
-            } else {
-                hsv[1] = ((pointer.x - square.left()) / square.width()).clamp(0.0, 1.0);
-                hsv[2] = (1.0 - (pointer.y - square.top()) / square.height()).clamp(0.0, 1.0);
+            // The part pressed is where the press began, from its first frame:
+            // egui tells a drag or a click only after the pointer has moved or
+            // been let go, and the colour follows the pointer before that.
+            let pressed = response.is_pointer_button_down_on();
+            let origin = ui.input(|input| input.pointer.press_origin());
+            if let (true, Some(pointer), Some(origin)) =
+                (pressed, response.interact_pointer_pos(), origin)
+            {
+                if origin.distance(center) > inner + RING_GAP / 2.0 {
+                    let offset = pointer - center;
+                    hsv[0] =
+                        (f32::atan2(-offset.y, offset.x) / std::f32::consts::TAU).rem_euclid(1.0);
+                } else if *shape == ColorField::Triangle {
+                    [hsv[1], hsv[2]] = saturation_value(pointer, corners);
+                } else {
+                    hsv[1] = ((pointer.x - square.left()) / square.width()).clamp(0.0, 1.0);
+                    hsv[2] = (1.0 - (pointer.y - square.top()) / square.height()).clamp(0.0, 1.0);
+                }
             }
-        }
-        let marker = |at: Pos2| {
-            painter.circle_stroke(at, MARKER, Stroke::new(3.0, Color32::from_black_alpha(170)));
-            painter.circle_stroke(at, MARKER, Stroke::new(1.6, Color32::WHITE));
-        };
-        marker(on_ring(center, hsv[0], outer - thickness * 0.5));
-        marker(match shape {
-            ColorField::Square => egui::pos2(
-                square.left() + square.width() * hsv[1],
-                square.top() + square.height() * (1.0 - hsv[2]),
-            ),
-            ColorField::Triangle => blend(corners, weights(hsv[1], hsv[2])),
-        });
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Other, true, tr("color-current"))
-        });
+            let marker = |at: Pos2| {
+                painter.circle_stroke(at, MARKER, Stroke::new(3.0, Color32::from_black_alpha(170)));
+                painter.circle_stroke(at, MARKER, Stroke::new(1.6, Color32::WHITE));
+            };
+            marker(on_ring(center, hsv[0], outer - thickness * 0.5));
+            marker(match shape {
+                ColorField::Square => egui::pos2(
+                    square.left() + square.width() * hsv[1],
+                    square.top() + square.height() * (1.0 - hsv[2]),
+                ),
+                ColorField::Triangle => blend(corners, weights(hsv[1], hsv[2])),
+                ColorField::Sliders => center,
+            });
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Other, true, tr("color-current"))
+            });
 
-        self.hsv = Some(hsv);
-        let [r, g, b] =
-            hsv_to_rgb(hsv).map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-        let picked = Rgba8([r, g, b, (alpha * 255.0).round() as u8]);
-        // A press on the colour it already is chooses it too.
-        if picked != color || pressed {
-            canvas.tools_mut().choose_color(picked);
-        }
-        self.seen = Some(picked);
-        if !pressed
-            && let Some(from) = self.dragged_from.take()
-            && from != picked
-        {
-            self.previous = Some(from);
-        }
+            self.hsv = Some(hsv);
+            let [r, g, b] =
+                hsv_to_rgb(hsv).map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let picked = Rgba8([r, g, b, (alpha * 255.0).round() as u8]);
+            // A press on the colour it already is chooses it too.
+            if picked != color || pressed {
+                canvas.tools_mut().choose_color(picked);
+            }
+            picked
+        };
 
         ui.add_space(theme::space::S);
+        let mut wheel_choice: u8 = match *shape {
+            ColorField::Square => 0,
+            ColorField::Triangle => 1,
+            ColorField::Sliders => 2,
+        };
         widgets::segmented(
             ui,
-            shape,
+            &mut wheel_choice,
             &[
-                (ColorField::Square, tr("color-field-square")),
-                (ColorField::Triangle, tr("color-field-triangle")),
+                (0, tr("color-field-square")),
+                (1, tr("color-field-triangle")),
             ],
             2,
         );
+        match wheel_choice {
+            0 => *shape = ColorField::Square,
+            1 => *shape = ColorField::Triangle,
+            _ => {}
+        }
         ui.add_space(theme::space::S);
         ui.horizontal(|ui| {
             // The current colour over the previous one; the rear one swaps.
@@ -373,7 +470,7 @@ impl ColorDock {
             let back =
                 Rect::from_min_size(pair.min + egui::vec2(24.0, 22.0), egui::vec2(40.0, 34.0));
             let front = Rect::from_min_size(pair.min, egui::vec2(48.0, 42.0));
-            let previous = self.previous.unwrap_or(Rgba8([255, 255, 255, 255]));
+            let sub_color = canvas.tools().sub_color;
             // The rear swatch's corner under the current one is not its own:
             // a press there is on the current colour.
             let mut back_response =
@@ -383,7 +480,7 @@ impl ColorDock {
                 back_response = back_response.on_hover_text(tr("color-pair-tip"));
             }
             back_response.widget_info(|| {
-                let names = [("current", hex(picked)), ("previous", hex(previous))];
+                let names = [("current", hex(picked)), ("previous", hex(sub_color))];
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
                     true,
@@ -403,7 +500,7 @@ impl ColorDock {
             painter.rect(
                 back,
                 CornerRadius::same(theme::radius::CONTROL),
-                rgba(previous),
+                rgba(sub_color),
                 Stroke::new(1.0, theme::border()),
                 egui::StrokeKind::Inside,
             );
@@ -442,15 +539,19 @@ impl ColorDock {
                         .color(theme::muted()),
                 );
                 if let Some(typed) = self.hex_field(ui, picked, label.id) {
-                    if typed != picked {
-                        self.previous = Some(picked);
-                        self.seen = Some(typed);
-                    }
                     canvas.tools_mut().choose_color(typed);
                 }
                 ui.horizontal(|ui| {
                     transparent_swatch(ui, canvas);
                     pattern_button(ui, canvas, picked);
+                    let sliders_on = *shape == ColorField::Sliders;
+                    if slider_mode_button(ui, sliders_on).clicked() {
+                        *shape = if sliders_on {
+                            ColorField::Square
+                        } else {
+                            ColorField::Sliders
+                        };
+                    }
                 });
             });
         });
@@ -602,6 +703,46 @@ fn pattern_button(ui: &mut Ui, canvas: &mut Canvas, picked: Rgba8) {
         canvas.tools_mut().pattern = pattern;
         egui::Popup::close_all(ui.ctx());
     }
+}
+
+/// Compact toggle for switching between the wheel and RGB/HSV sliders,
+/// matching the 16pt height of the transparent and pattern swatches beside it.
+fn slider_mode_button(ui: &mut Ui, on: bool) -> egui::Response {
+    let label = tr("color-sliders");
+    let font = egui::FontId::proportional(theme::SMALL);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, theme::text());
+    let width = (galley.size().x + 12.0).max(40.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, label));
+    let fill = if response.hovered() {
+        theme::hover()
+    } else {
+        theme::control()
+    };
+    let ring = if on {
+        Stroke::new(2.0, theme::accent_ink())
+    } else {
+        Stroke::new(1.0, theme::border())
+    };
+    let radius = CornerRadius::same(theme::radius::SMALL);
+    ui.painter()
+        .rect(rect, radius, fill, ring, egui::StrokeKind::Inside);
+    let ink = if on {
+        theme::accent_ink()
+    } else {
+        theme::text()
+    };
+    let text_pos = egui::pos2(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    ui.painter().galley(text_pos, galley, ink);
+    if response.has_focus() {
+        crate::widgets::focus_ring(ui.painter(), rect, theme::radius::SMALL);
+    }
+    response
 }
 
 /// One of the patterns to choose from, ringed when it is chosen.
@@ -873,24 +1014,25 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_changed_elsewhere_makes_the_last_one_previous() {
-        let (red, blue, green) = (
-            Rgba8([255, 0, 0, 255]),
-            Rgba8([0, 0, 255, 255]),
-            Rgba8([0, 255, 0, 255]),
-        );
+    fn swapping_exchanges_main_and_sub_color_independently() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([8, 8]), |_| {});
+        let red = Rgba8([255, 0, 0, 255]);
+        let blue = Rgba8([0, 0, 255, 255]);
+        let green = Rgba8([0, 255, 0, 255]);
+        canvas.tools_mut().choose_color(red);
+        assert_eq!(canvas.tools().sub_color, Rgba8([255, 255, 255, 255]));
+        // Changing main color leaves sub_color untouched (CSP behavior).
+        canvas.tools_mut().choose_color(blue);
+        assert_eq!(canvas.tools().sub_color, Rgba8([255, 255, 255, 255]));
         let mut dock = ColorDock::default();
-        dock.follow(red);
-        assert_eq!(dock.previous, None);
-        dock.follow(red);
-        assert_eq!(dock.previous, None);
-        // The eyedropper picked blue.
-        dock.follow(blue);
-        assert_eq!(dock.previous, Some(red));
-        // A drag on the wheel sets the previous colour when it ends.
-        dock.dragged_from = Some(blue);
-        dock.follow(green);
-        assert_eq!(dock.previous, Some(red));
+        dock.swap(&mut canvas);
+        assert_eq!(canvas.tools().color, Rgba8([255, 255, 255, 255]));
+        assert_eq!(canvas.tools().sub_color, blue);
+        canvas.tools_mut().choose_color(green);
+        assert_eq!(canvas.tools().sub_color, blue);
+        dock.swap(&mut canvas);
+        assert_eq!(canvas.tools().color, blue);
+        assert_eq!(canvas.tools().sub_color, green);
     }
 
     /// The dock alone in a window, pressed and dragged as a mouse does.
@@ -1015,9 +1157,7 @@ mod tests {
         assert!((hue - 0.5).abs() < 0.02, "{hue}");
         // Near the square's top right, where the ring's angle is orange.
         let corner = (outer - thickness - RING_GAP) / std::f32::consts::SQRT_2;
-        let cyan = wheel.canvas.tools().color;
         wheel.click(center + Vec2::new(corner - 6.0, -(corner - 6.0)));
-        assert_eq!(wheel.dock.previous, Some(cyan));
         let [hue, saturation, value] = wheel.hsv();
         assert!(
             (hue - 0.5).abs() < 0.02,

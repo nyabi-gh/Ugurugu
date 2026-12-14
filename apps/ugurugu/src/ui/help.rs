@@ -344,7 +344,8 @@ mod tests {
                 .iter()
                 .any(|topic| topic.matches("webp", &keys) && topic.title == "help-output")
         );
-        assert_eq!(keys.bindings(A::Brush), "B / P");
+        assert_eq!(keys.bindings(A::Brush), "B");
+        assert_eq!(keys.bindings(A::Pen), "P");
         assert!(keys.bindings(A::Animate).is_empty());
         assert!(shortcut(&keys, A::Animate).ends_with(tr("settings-shortcut-none")));
         // A primary key of another action is refused, whereas an alias yields
@@ -353,8 +354,8 @@ mod tests {
             .assign(A::Animate, A::Brush.default_key(KeySet::ClipStudio))
             .unwrap_err();
         settings
-            .assign(A::Animate, A::Animate.default_key(KeySet::Ugurugu))
-            .unwrap();
+            .assign(A::Animate, A::Pen.default_key(KeySet::ClipStudio))
+            .unwrap_err();
         settings
             .assign(A::Animate, A::OnionSkin.default_key(KeySet::Ugurugu))
             .unwrap();

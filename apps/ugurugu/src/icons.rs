@@ -81,6 +81,8 @@ pub enum Glyph {
     LauncherSettings,
     /// Alpha lock: checkerboard transparency with a small lock.
     AlphaLock,
+    /// Blend / smudge droplet.
+    Blend,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -675,6 +677,27 @@ fn shapes(glyph: Glyph) -> Shapes {
                     })
                     .collect(),
             );
+        }
+        Glyph::Blend => {
+            // A water drop (CSP Blend / Smudge icon): pointed top, rounded belly.
+            let mut drop = quad([12.0, 3.0], [19.0, 11.5], [18.2, 15.6], 10);
+            drop.extend(
+                quad([18.2, 15.6], [17.2, 21.0], [12.0, 21.0], 8)
+                    .into_iter()
+                    .skip(1),
+            );
+            drop.extend(
+                quad([12.0, 21.0], [6.8, 21.0], [5.8, 15.6], 8)
+                    .into_iter()
+                    .skip(1),
+            );
+            drop.extend(
+                quad([5.8, 15.6], [5.0, 11.5], [12.0, 3.0], 10)
+                    .into_iter()
+                    .skip(1),
+            );
+            lines.push(drop);
+            lines.push(quad([9.5, 16.5], [10.0, 18.2], [12.0, 18.4], 6));
         }
     }
     shapes

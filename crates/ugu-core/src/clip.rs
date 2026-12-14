@@ -232,7 +232,9 @@ enum Reference {
 
 fn each_reference(op: &Op, each: &mut impl FnMut(Reference)) {
     match op {
-        Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
+        Op::Paint { stroke, clip }
+        | Op::Erase { stroke, clip }
+        | Op::Blend { stroke, clip, .. } => {
             each(Reference::Stroke(*stroke));
             if let Some(clip) = clip {
                 each(Reference::Mask(*clip));
@@ -250,7 +252,9 @@ fn each_reference(op: &Op, each: &mut impl FnMut(Reference)) {
             }
         }
         Op::PlaceImage { asset, .. } => each(Reference::Asset(*asset)),
-        Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
+        Op::TransformSelection { mask, .. }
+        | Op::FreeTransform { mask, .. }
+        | Op::ClearSelection { mask } => {
             each(Reference::Mask(*mask));
         }
         Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {}
@@ -274,6 +278,19 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
         Op::Erase { stroke: id, clip } => Op::Erase {
             stroke: stroke(id),
             clip: clip.as_ref().map(mask),
+        },
+        Op::Blend {
+            stroke: id,
+            clip,
+            mode,
+            strength,
+            stretch,
+        } => Op::Blend {
+            stroke: stroke(id),
+            clip: clip.as_ref().map(mask),
+            mode: *mode,
+            strength: *strength,
+            stretch: *stretch,
         },
         Op::Fill {
             coverage,
@@ -300,6 +317,17 @@ fn renamed(op: &Op, strokes: &HashMap<StrokeId, StrokeId>, masks: &HashMap<MaskI
         } => Op::TransformSelection {
             mask: mask(id),
             transform: *transform,
+            sampling: *sampling,
+            keep_source: *keep_source,
+        },
+        Op::FreeTransform {
+            mask: id,
+            corners,
+            sampling,
+            keep_source,
+        } => Op::FreeTransform {
+            mask: mask(id),
+            corners: *corners,
             sampling: *sampling,
             keep_source: *keep_source,
         },

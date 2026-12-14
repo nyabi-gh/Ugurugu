@@ -67,6 +67,8 @@ pub struct Dialog {
     icon: Option<egui::TextureHandle>,
     /// When the diagnostic info was last copied.
     copied: Option<std::time::Instant>,
+    /// Which pressure curve control point (0 or 1) is currently dragged.
+    pressure_drag: Option<usize>,
     /// Whether restoring the defaults waits for a yes: it takes back every
     /// shortcut set, on whichever tab it is pressed.
     confirming_restore: bool,
@@ -141,7 +143,9 @@ pub fn apply(
     theme::set_mode(ctx, settings.theme);
     canvas.allow_animation(settings.wobble_animation);
     canvas.tools_mut().uses_pressure = settings.tools.uses_pressure;
+    canvas.tools_mut().pressure_curve = settings.tools.pressure_curve;
     files.set_default_save_folder(settings.default_save_folder.clone());
+    files.set_recent_files(settings.recent_files.clone());
     files.set_export_edge(settings.export_edge);
     files.set_pixel_export_times(settings.pixel_export_times);
     files.follow_updates(settings.check_updates);
@@ -180,6 +184,9 @@ pub fn show(
     if let Some(times) = files.take_chosen_pixel_export_times() {
         store.change(|settings| settings.pixel_export_times = Some(times));
         files.set_pixel_export_times(Some(times));
+    }
+    if let Some(recent) = files.take_recent_files_changed() {
+        store.change(|settings| settings.recent_files = recent);
     }
     let Some(dialog) = panels.settings.as_mut() else {
         return;
@@ -260,7 +267,7 @@ pub fn show(
                                 })
                                 .show(ui, |ui| match dialog.tab {
                                     Tab::General => general(ui, dialog, &mut settings),
-                                    Tab::Drawing => drawing(ui, &mut settings),
+                                    Tab::Drawing => drawing(ui, dialog, &mut settings),
                                     Tab::Files => save_folder(ui, files, &mut settings),
                                     Tab::Shortcuts => shortcuts(ui, dialog, canvas, &mut settings),
                                     Tab::About => about(ui, dialog),
@@ -468,7 +475,7 @@ fn accent_swatch(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &Settings) {
     }
 }
 
-fn drawing(ui: &mut egui::Ui, settings: &mut Settings) {
+fn drawing(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
     widgets::card(ui, |ui| {
         // Off also takes away what plays the wobble: the preview and the
         // animated exports, as in 2.2.13, which did not say so.
@@ -498,6 +505,128 @@ fn drawing(ui: &mut egui::Ui, settings: &mut Settings) {
             true,
         );
     });
+    widgets::section(ui, tr("settings-pressure-curve"), false);
+    widgets::card(ui, |ui| {
+        ui.add_enabled_ui(settings.tools.uses_pressure, |ui| {
+            pressure_curve_editor(ui, dialog, &mut settings.tools.pressure_curve);
+        });
+    });
+}
+
+fn pressure_curve_editor(
+    ui: &mut egui::Ui,
+    dialog: &mut Dialog,
+    curve: &mut ugu_session::PressureCurve,
+) {
+    use egui::{CornerRadius, Pos2, Sense, Stroke};
+    use ugu_session::PressureCurve;
+
+    ui.add_space(theme::space::S);
+    ui.horizontal_top(|ui| {
+        let side = 144.0;
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(side, side), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(theme::radius::CONTROL),
+            theme::base(),
+        );
+        let grid = widgets::rule();
+        for i in 1..4 {
+            let f = i as f32 / 4.0;
+            painter.vline(rect.left() + f * rect.width(), rect.y_range(), grid);
+            painter.hline(rect.x_range(), rect.top() + f * rect.height(), grid);
+        }
+        painter.line_segment(
+            [rect.left_bottom(), rect.right_top()],
+            Stroke::new(1.0, theme::muted().gamma_multiply(0.45)),
+        );
+        let to_screen = |[x, y]: [f32; 2]| -> Pos2 {
+            egui::pos2(
+                rect.left() + x * rect.width(),
+                rect.bottom() - y * rect.height(),
+            )
+        };
+        let to_unit = |p: Pos2| -> [f32; 2] {
+            [
+                ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0),
+                ((rect.bottom() - p.y) / rect.height()).clamp(0.0, 1.0),
+            ]
+        };
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let p1 = [curve.points[0], curve.points[1]];
+            let p2 = [curve.points[2], curve.points[3]];
+            let d0 = to_screen(p1).distance(pos);
+            let d1 = to_screen(p2).distance(pos);
+            if d0 <= 14.0 || d1 <= 14.0 {
+                dialog.pressure_drag = Some(if d0 <= d1 { 0 } else { 1 });
+            }
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let (Some(idx), Some(pos)) = (dialog.pressure_drag, response.interact_pointer_pos())
+        {
+            let [x, y] = to_unit(pos);
+            if idx == 0 {
+                curve.points[0] = x;
+                curve.points[1] = y;
+            } else {
+                curve.points[2] = x;
+                curve.points[3] = y;
+            }
+        }
+        if response.drag_stopped() {
+            dialog.pressure_drag = None;
+        }
+        let poly: Vec<Pos2> = (0..=48)
+            .map(|i| {
+                let x = i as f32 / 48.0;
+                to_screen([x, curve.eval(x)])
+            })
+            .collect();
+        painter.add(egui::Shape::line(poly, Stroke::new(2.0, theme::accent())));
+        let p1s = to_screen([curve.points[0], curve.points[1]]);
+        let p2s = to_screen([curve.points[2], curve.points[3]]);
+        let handle_line = Stroke::new(1.0, theme::muted());
+        painter.line_segment([rect.left_bottom(), p1s], handle_line);
+        painter.line_segment([rect.right_top(), p2s], handle_line);
+        for (idx, center) in [p1s, p2s].into_iter().enumerate() {
+            let fill = if dialog.pressure_drag == Some(idx) {
+                theme::accent()
+            } else {
+                theme::panel()
+            };
+            painter.circle(center, 5.0, fill, Stroke::new(1.5, theme::accent()));
+        }
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(theme::radius::CONTROL),
+            Stroke::new(1.0, theme::border()),
+            egui::StrokeKind::Inside,
+        );
+
+        ui.add_space(theme::space::M);
+        ui.vertical(|ui| {
+            for (label, preset) in [
+                (tr("pressure-curve-soft"), PressureCurve::SOFT),
+                (tr("pressure-curve-default"), PressureCurve::LINEAR),
+                (tr("pressure-curve-hard"), PressureCurve::HARD),
+            ] {
+                let emphasis = if *curve == preset {
+                    widgets::Emphasis::Primary
+                } else {
+                    widgets::Emphasis::Secondary
+                };
+                if widgets::button(ui, label, emphasis, true).clicked() {
+                    *curve = preset;
+                    dialog.pressure_drag = None;
+                }
+            }
+        });
+    });
+    ui.add_space(theme::space::S);
 }
 
 fn default_documents_folder() -> Option<&'static std::path::Path> {
@@ -715,6 +844,19 @@ fn key_set(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
     });
     if set != settings.shortcuts.set() {
         settings.shortcuts.choose_set(set);
+        dialog.capturing = None;
+        dialog.refusal = None;
+    }
+    ui.add_space(theme::space::XS);
+    if widgets::button(
+        ui,
+        tr("settings-shortcuts-reset"),
+        widgets::Emphasis::Secondary,
+        settings.shortcuts.to_json().is_some(),
+    )
+    .clicked()
+    {
+        settings.shortcuts.reset_overrides();
         dialog.capturing = None;
         dialog.refusal = None;
     }

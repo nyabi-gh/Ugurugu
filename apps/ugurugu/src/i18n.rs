@@ -207,6 +207,12 @@ fn name_message(kind: Named) -> &'static str {
         Named::Cel => "cel-name",
         Named::GradientMap => "gradient-map-name",
         Named::Screentone => "screentone-name",
+        Named::HueSaturation => "hue-saturation-name",
+        Named::BrightnessContrast => "brightness-contrast-name",
+        Named::LevelCorrection => "level-correction-name",
+        Named::ToneCurve => "tone-curve-name",
+        Named::ColorBalance => "color-balance-name",
+        Named::GaussianBlur => "gaussian-blur-name",
     }
 }
 

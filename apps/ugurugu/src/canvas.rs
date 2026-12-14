@@ -136,11 +136,19 @@ enum Interaction {
     /// Dragging a shape with the selection tool; the session holds it.
     Selecting,
     /// Dragging the transform box from `start` (document pixels), which had
-    /// `base` then.
+    /// `base` (and `base_corners` in Free Transform mode) then.
     Transforming {
         grip: Grip,
         start: [f64; 2],
         base: ugu_core::ops::Affine,
+        base_corners: Option<[[f64; 2]; 4]>,
+    },
+    /// Translating the current layer (or selection) in still-image mode without
+    /// creating animation keyframes, committed on release.
+    StillMoving {
+        start: [f64; 2],
+        base: ugu_core::ops::Affine,
+        moved: bool,
     },
     /// Dragging placed text from `start` (document pixels), where its top
     /// left was at `base`.
@@ -184,6 +192,8 @@ enum Interaction {
         start: [f64; 2],
         scale: f64,
         anchor: [f64; 2],
+        zoom_out_click: bool,
+        moved: bool,
     },
     /// Dragging a gradient from `from` to `to` (document pixels) with the
     /// gradient tool. `preview` shows it on the edited layer and is made
@@ -343,6 +353,16 @@ impl TabInfo {
     }
 }
 
+/// A tool shortcut currently held down so releasing it after holding or
+/// using the tool reverts to the previous tool (CSP temporary tool switch).
+struct HeldTool {
+    key: egui::Key,
+    pressed_at: Instant,
+    previous_tool: Tool,
+    previous_preset: Option<ugu_core::brush::Preset>,
+    used: bool,
+}
+
 pub struct Canvas {
     /// The document shown.
     tab: Tab,
@@ -369,6 +389,11 @@ pub struct Canvas {
     command_modifier: bool,
     /// The hand action's key, which pans as Space does while it is down.
     view_key: Option<(egui::Key, Gesture)>,
+    /// A tool key currently held for temporary tool switching.
+    held_tool: Option<HeldTool>,
+    /// Whether animation tools (keyframes/folders) are shown; when off,
+    /// `Tool::Move` translates still layers without creating keyframes.
+    animation_tools: bool,
     /// What the last stroke drew into, for the next stroke.
     spare_coverage: Vec<Spare>,
     /// Canvas area in client physical pixels: left, top, right, bottom.
@@ -450,6 +475,8 @@ impl Canvas {
             modifiers: (false, false),
             command_modifier: false,
             view_key: None,
+            held_tool: None,
+            animation_tools: false,
             spare_coverage: Vec::new(),
             area: None,
             pixels_per_point: 1.0,
@@ -1404,6 +1431,9 @@ impl Canvas {
     pub fn apply(&mut self, input: CanvasInput) {
         if matches!(input, CanvasInput::Begin(..)) {
             self.tab.layer_pick = None;
+            if let Some(held) = self.held_tool.as_mut() {
+                held.used = true;
+            }
         }
         if let CanvasInput::Begin(_, _, sample)
         | CanvasInput::Extend(sample)
@@ -1419,6 +1449,13 @@ impl Canvas {
             }
             CanvasInput::Begin(Gesture::Turn, _, sample) => self.begin_turn_drag(sample.position),
             CanvasInput::Begin(Gesture::Zoom, _, sample) => self.begin_zoom_drag(sample.position),
+            CanvasInput::Begin(Gesture::ZoomOut, _, sample) => {
+                self.begin_zoom_out_drag(sample.position);
+            }
+            CanvasInput::Begin(Gesture::Pick, _, sample) => {
+                self.sample_count += 1;
+                self.begin_pick(sample.position);
+            }
             CanvasInput::Begin(Gesture::BrushSize, _, sample) => {
                 self.begin_brush_sizing(sample.position);
             }
@@ -1426,27 +1463,50 @@ impl Canvas {
                 self.sample_count += 1;
                 self.begin_sizing_drag(sample.position);
             }
-            CanvasInput::Begin(Gesture::Draw, _, sample) if self.picks() => {
-                self.sample_count += 1;
-                self.begin_pick(sample.position);
-            }
             CanvasInput::Begin(Gesture::Draw, _, sample)
                 if self.tab.session.pending().is_some() =>
             {
                 self.sample_count += 1;
                 self.begin_transform_drag(sample.position);
             }
+            // The eraser end of a stylus erases regardless of the active tool.
+            CanvasInput::Begin(Gesture::Draw, kind, sample)
+                if kind == PointerKind::Pen && sample.inverted =>
+            {
+                self.sample_count += 1;
+                self.begin_stroke(kind, &sample);
+            }
+            CanvasInput::Begin(Gesture::Draw, _, sample) if self.picks() => {
+                self.sample_count += 1;
+                self.begin_pick(sample.position);
+            }
             CanvasInput::Begin(Gesture::Draw, kind, sample) if self.tools.tool == Tool::Move => {
                 self.sample_count += 1;
-                self.begin_pose_drag(sample.position, kind);
+                if self.animation_tools {
+                    self.begin_pose_drag(sample.position, kind);
+                } else {
+                    self.begin_still_move_drag(sample.position);
+                }
             }
+            // Ctrl+Shift+Click picks the topmost painted layer under the pointer (CSP).
             CanvasInput::Begin(Gesture::Draw, _, sample)
-                if self.command_modifier && self.modifiers == (false, false) =>
+                if self.command_modifier && self.modifiers == (true, false) =>
             {
                 self.sample_count += 1;
                 self.pause_playback();
                 self.tab.layer_pick = Some((self.key(), self.to_document(sample.position)));
                 self.finish_layer_pick();
+            }
+            // Ctrl+Click temporarily moves the layer (CSP).
+            CanvasInput::Begin(Gesture::Draw, kind, sample)
+                if self.command_modifier && self.modifiers == (false, false) =>
+            {
+                self.sample_count += 1;
+                if self.animation_tools {
+                    self.begin_pose_drag(sample.position, kind);
+                } else {
+                    self.begin_still_move_drag(sample.position);
+                }
             }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Symmetry => {
                 self.sample_count += 1;
@@ -1473,18 +1533,11 @@ impl Canvas {
                 let point = self.to_document(sample.position);
                 self.click_area(point);
             }
-            // The eraser end of a pen erases, as with any tool.
-            CanvasInput::Begin(Gesture::Draw, kind, sample)
-                if self.tools.tool == Tool::Gradient
-                    && !(kind == PointerKind::Pen && sample.inverted) =>
-            {
+            CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Gradient => {
                 self.sample_count += 1;
                 self.begin_gradient(sample.position);
             }
-            CanvasInput::Begin(Gesture::Draw, kind, sample)
-                if self.tools.tool == Tool::Shape
-                    && !(kind == PointerKind::Pen && sample.inverted) =>
-            {
+            CanvasInput::Begin(Gesture::Draw, _, sample) if self.tools.tool == Tool::Shape => {
                 self.sample_count += 1;
                 self.begin_shape(&sample);
             }
@@ -1507,6 +1560,7 @@ impl Canvas {
                         self.tab.session.extend_selection(point);
                     }
                     Interaction::Transforming { .. } => self.drag_transform(sample.position),
+                    Interaction::StillMoving { .. } => self.drag_still_move(sample.position),
                     Interaction::Posing(_) => self.drag_pose(sample.position),
                     Interaction::Ruling { .. } => self.drag_ruler(sample.position),
                     Interaction::Sizing { .. } => self.drag_sizing(sample.position),
@@ -1555,6 +1609,10 @@ impl Canvas {
                         self.drag_transform(sample.position);
                         self.interaction = Interaction::Idle;
                     }
+                    moving @ Interaction::StillMoving { .. } => {
+                        self.interaction = moving;
+                        self.end_still_move(sample.position);
+                    }
                     posing @ Interaction::Posing(_) => {
                         self.interaction = posing;
                         self.end_pose_drag(sample.position);
@@ -1588,10 +1646,14 @@ impl Canvas {
                             self.end_gradient(from, to);
                         }
                     }
-                    view @ (Interaction::Turning { .. } | Interaction::Zooming { .. }) => {
+                    view @ Interaction::Turning { .. } => {
                         self.interaction = view;
                         self.drag_view(sample.position);
                         self.interaction = Interaction::Idle;
+                    }
+                    view @ Interaction::Zooming { .. } => {
+                        self.interaction = view;
+                        self.end_zoom_drag(sample.position);
                     }
                     Interaction::Panning { .. }
                     | Interaction::Pinching { .. }
@@ -1633,9 +1695,18 @@ impl Canvas {
                 self.tab.session.cancel_selection();
             }
             Interaction::Gradient { .. } => self.cancel_gradient(),
-            Interaction::Transforming { base, .. } => {
-                self.tab.session.set_transform(base);
+            Interaction::Transforming {
+                base, base_corners, ..
+            } => {
+                if let Some(corners) = base_corners {
+                    self.tab.session.set_free_corners(corners);
+                } else {
+                    self.tab.session.set_transform(base);
+                }
                 self.refresh_preview();
+            }
+            Interaction::StillMoving { .. } => {
+                self.cancel_transform();
             }
             Interaction::Posing(_) => {
                 self.tab.session.cancel_pose();
@@ -1697,6 +1768,56 @@ impl Canvas {
 
     pub fn clear_view_key(&mut self) {
         self.view_key = None;
+    }
+
+    pub fn set_animation_tools(&mut self, on: bool) {
+        self.animation_tools = on;
+    }
+
+    pub fn animation_tools(&self) -> bool {
+        self.animation_tools
+    }
+
+    /// Records a tool shortcut key pressed so releasing it after holding
+    /// (>= 200ms) or performing a stroke/action reverts to the previous tool.
+    pub fn begin_tool_hold(
+        &mut self,
+        key: egui::Key,
+        previous_tool: Tool,
+        previous_preset: Option<ugu_core::brush::Preset>,
+    ) {
+        if self.held_tool.as_ref().is_some_and(|h| h.key == key) {
+            return;
+        }
+        self.held_tool = Some(HeldTool {
+            key,
+            pressed_at: Instant::now(),
+            previous_tool,
+            previous_preset,
+            used: false,
+        });
+    }
+
+    /// Releases a held tool key; if held >= 200ms or used during the hold,
+    /// reverts to the tool (and brush preset) that was active before.
+    pub fn release_tool_hold(&mut self, key: egui::Key) {
+        let Some(held) = self.held_tool.as_ref() else {
+            return;
+        };
+        if held.key != key {
+            return;
+        }
+        let held = self.held_tool.take().expect("checked");
+        if held.used || held.pressed_at.elapsed() >= Duration::from_millis(200) {
+            self.choose_tool(held.previous_tool);
+            if let Some(preset) = held.previous_preset {
+                self.choose_preset(held.previous_tool, preset);
+            }
+        }
+    }
+
+    pub fn clear_tool_hold(&mut self) {
+        self.held_tool = None;
     }
 
     pub fn view_held(&mut self, down: impl FnOnce(egui::Key) -> bool) -> Option<Gesture> {
@@ -2303,6 +2424,13 @@ impl Canvas {
                             changed,
                             split.stamp_fill(coverage, clip, antialias, color, behind, pattern),
                         );
+                    } else if let Some((stroke, clip, mode, strength, stretch)) =
+                        op_blend(document, op)
+                    {
+                        changed = union(
+                            changed,
+                            split.stamp_blend(stroke, clip, mode, strength, stretch),
+                        );
                     }
                     let next_is_stroke = ops
                         .get(index + 1)
@@ -2558,6 +2686,57 @@ fn layer_ops(document: &Document, layer: ugu_core::document::LayerId) -> &[Op] {
     }
 }
 
+/// The blend stroke `op` smears with, and its parameters.
+fn op_blend<'a>(
+    document: &'a Document,
+    op: &Op,
+) -> Option<(
+    &'a ugu_core::store::Stroke,
+    Option<&'a ugu_core::store::Mask>,
+    ugu_core::ops::BlendBrushMode,
+    f32,
+    f32,
+)> {
+    let Op::Blend {
+        stroke,
+        clip,
+        mode,
+        strength,
+        stretch,
+    } = op
+    else {
+        return None;
+    };
+    let clip = match clip {
+        Some(mask) => Some(document.store.masks.get(mask)?),
+        None => None,
+    };
+    let stroke = document.store.strokes.get(stroke)?;
+    Some((stroke, clip, *mode, *strength, *stretch))
+}
+
+/// Keeps only layers in `keep` (preserving ancestors if a descendant is kept).
+fn filter_layers_in_place(
+    layers: &mut Vec<ugu_core::document::Layer>,
+    keep: &std::collections::HashSet<LayerId>,
+) -> bool {
+    let mut any = false;
+    layers.retain_mut(|layer| {
+        if keep.contains(&layer.id) {
+            any = true;
+            return true;
+        }
+        if let LayerKind::Group(group) = &mut layer.kind
+            && filter_layers_in_place(&mut group.children, keep)
+        {
+            any = true;
+            return true;
+        }
+        false
+    });
+    any
+}
+
 /// The stroke `op` draws or erases with, and its clip.
 fn op_stroke<'a>(
     document: &'a Document,
@@ -2727,6 +2906,101 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
 }
 
 impl Canvas {
+    /// Rasterizes all visible layers into one new paint layer.
+    /// When `keep_originals` is `false` (`Ctrl+Shift+E`), the visible layers
+    /// are replaced; when `true`, originals stay underneath.
+    pub fn merge_visible(&mut self, keep_originals: bool) {
+        self.notice = None;
+        if !self.apply_pending() {
+            return;
+        }
+        let doc = self.tab.session.document();
+        let targets: Vec<LayerId> = doc
+            .layers
+            .iter()
+            .filter(|layer| layer.visible)
+            .map(|layer| layer.id)
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        self.rasterize_merge(&targets, keep_originals);
+    }
+
+    /// Rasterizes the currently selected layers into one paint layer,
+    /// replacing the selected layers.
+    pub fn merge_selected(&mut self) {
+        self.notice = None;
+        if !self.apply_pending() {
+            return;
+        }
+        let targets = self.tab.session.top_selected_layers();
+        if targets.len() < 2
+            && !targets.first().is_some_and(|id| {
+                matches!(
+                    self.tab.session.document().layer(*id).map(|l| &l.kind),
+                    Some(LayerKind::Group(_))
+                )
+            })
+        {
+            return;
+        }
+        self.rasterize_merge(&targets, false);
+    }
+
+    fn rasterize_merge(&mut self, targets: &[LayerId], keep_originals: bool) {
+        let doc = self.tab.session.document();
+        let frame = self.tab.session.frame();
+        // Build a temporary document holding only the target layers over a
+        // transparent background so the merged layer preserves transparency.
+        let mut isolated = doc.clone();
+        isolated.background = ugu_core::ops::Rgba8([0, 0, 0, 0]);
+        let target_set: std::collections::HashSet<LayerId> = targets.iter().copied().collect();
+        filter_layers_in_place(&mut isolated.layers, &target_set);
+        let plan = RenderPlan::new(&isolated, Purpose::Export, frame).without_wobble();
+        let [w, h] = isolated.canvas;
+        let mut pixels = Pixmap::new(w as u16, h as u16);
+        ugu_render::document::DocumentRenderer::new(crate::cache::worker_threads()).render_plan(
+            &isolated,
+            &plan,
+            frame,
+            None,
+            &mut pixels,
+        );
+        let straight: Vec<u8> = pixels
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&px| ugu_io::image::unpremultiply(px))
+            .collect();
+        let (asset_id, asset) = match ugu_io::import::from_rgba([w, h], straight, [w, h]) {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.notice = Some(error.to_string());
+                return;
+            }
+        };
+        let name = tr("layer-merged").to_owned();
+        let (parent, insert_at) = if keep_originals {
+            (None, doc.layers.len())
+        } else {
+            let top = targets
+                .iter()
+                .filter_map(|id| doc.position(*id))
+                .max_by_key(|&(_, idx)| idx);
+            match top {
+                Some((parent, idx)) => (parent, idx + 1),
+                None => (None, doc.layers.len()),
+            }
+        };
+        let remove: &[LayerId] = if keep_originals { &[] } else { targets };
+        let result = self.edit(|session| {
+            session.merge_into_image_layer(remove, parent, insert_at, name, asset_id, asset)
+        });
+        self.report(result);
+    }
+
     /// Says in the status bar why an edit from a menu, panel or dialog was
     /// refused, until the next one goes through.
     pub fn report(&mut self, result: Result<Outcome, EditError>) {
@@ -5149,6 +5423,7 @@ mod tests {
         let mut canvas = super::Canvas::new(Document::new([120, 90]), move |rendered| {
             let _ = to_test.send(rendered);
         });
+        canvas.set_animation_tools(true);
         canvas.set_area([0, 0, 120, 90]);
         settle(&mut canvas, &renders);
         (canvas, renders)
@@ -5608,6 +5883,7 @@ mod tests {
         let revision = canvas.session().revision();
         let tool = canvas.tool();
         let [x, y] = canvas.to_client([30.0, 20.0]);
+        canvas.set_modifiers(true, false);
         canvas.set_command(true);
         canvas.apply(CanvasInput::Begin(
             Gesture::Draw,
@@ -5633,6 +5909,7 @@ mod tests {
                 canvas.toggle_playback();
             }
             let [x, y] = canvas.to_client([30.0, 20.0]);
+            canvas.set_modifiers(true, false);
             canvas.set_command(true);
             canvas.apply(CanvasInput::Begin(
                 Gesture::Draw,
@@ -6018,5 +6295,143 @@ mod tests {
         let offset = canvas.session().key_here(l1).unwrap().pose.offset;
         assert!((offset[0] - 10.0).abs() < 1e-6 && (offset[1] - 5.0).abs() < 1e-6);
         assert!(canvas.session().key_here(l2).is_none());
+    }
+
+    #[test]
+    fn pen_eraser_end_erases_from_every_tool() {
+        let (mut canvas, renders) = animated_canvas();
+        stroke_through(&mut canvas, &[[20.0, 40.0], [100.0, 40.0]]);
+        settle(&mut canvas, &renders);
+        let layer = canvas.session().current_layer();
+        for tool in [
+            Tool::Fill,
+            Tool::Select,
+            Tool::Move,
+            Tool::Eyedropper,
+            Tool::Blend,
+            Tool::Shape,
+            Tool::Wand,
+            Tool::Symmetry,
+        ] {
+            canvas.set_tool(tool).unwrap();
+            let before = layer_ops(canvas.session().document(), layer).len();
+            let [x0, y0] = canvas.to_client([30.0, 40.0]);
+            let [x1, y1] = canvas.to_client([50.0, 40.0]);
+            let inverted = |x, y| PointerSample {
+                inverted: true,
+                ..press(x, y)
+            };
+            canvas.apply(CanvasInput::Begin(
+                Gesture::Draw,
+                PointerKind::Pen,
+                inverted(x0, y0),
+            ));
+            canvas.apply(CanvasInput::Extend(inverted(x1, y1)));
+            canvas.apply(CanvasInput::End(inverted(x1, y1)));
+            let ops = layer_ops(canvas.session().document(), layer);
+            assert_eq!(
+                ops.len(),
+                before + 1,
+                "tool {tool:?} should erase with pen tail"
+            );
+            assert!(
+                matches!(ops.last(), Some(Op::Erase { .. })),
+                "tool {tool:?} should commit Op::Erase"
+            );
+        }
+    }
+
+    #[test]
+    fn still_move_and_arrow_nudge_translate_without_creating_keyframes() {
+        let (mut canvas, renders) = animated_canvas();
+        canvas.set_animation_tools(false);
+        let layer = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[30.0, 40.0], [60.0, 40.0]]);
+        settle(&mut canvas, &renders);
+        canvas.set_tool(Tool::Move).unwrap();
+        let [x0, y0] = canvas.to_client([45.0, 40.0]);
+        let [x1, y1] = canvas.to_client([55.0, 45.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x0, y0),
+        ));
+        canvas.apply(CanvasInput::Extend(press(x1, y1)));
+        canvas.apply(CanvasInput::End(press(x1, y1)));
+        assert!(canvas.session().key_here(layer).is_none());
+        assert!(matches!(
+            layer_ops(canvas.session().document(), layer).last(),
+            Some(Op::TransformSelection { .. })
+        ));
+        // Arrow nudge translates without keyframes too.
+        canvas.nudge_layer(10.0, -5.0);
+        assert!(canvas.session().key_here(layer).is_none());
+        settle(&mut canvas, &renders);
+        assert_eq!(
+            canvas.display().data_as_u8_slice(),
+            full_render(&canvas).data_as_u8_slice()
+        );
+    }
+
+    #[test]
+    fn free_transform_warps_and_commits_matching_full_render() {
+        let (mut canvas, renders) = animated_canvas();
+        let layer = canvas.session().current_layer();
+        stroke_through(&mut canvas, &[[30.0, 30.0], [80.0, 60.0]]);
+        settle(&mut canvas, &renders);
+        canvas.begin_free_transform();
+        assert!(canvas.session().pending().is_some_and(|p| p.is_free()));
+        let corners = canvas.transform_box().expect("free transform box");
+        let [hx, hy] = canvas.to_client(corners[1]);
+        let [nx, ny] = canvas.to_client([corners[1][0] + 8.0, corners[1][1] - 6.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(hx, hy),
+        ));
+        canvas.apply(CanvasInput::Extend(press(nx, ny)));
+        canvas.apply(CanvasInput::End(press(nx, ny)));
+        canvas.sync();
+        assert!(canvas.apply_transform());
+        assert!(matches!(
+            layer_ops(canvas.session().document(), layer).last(),
+            Some(Op::FreeTransform { .. })
+        ));
+        settle(&mut canvas, &renders);
+        assert_eq!(
+            canvas.display().data_as_u8_slice(),
+            full_render(&canvas).data_as_u8_slice()
+        );
+    }
+
+    #[test]
+    fn merge_visible_and_temporary_tool_hold_work() {
+        let (mut canvas, renders) = animated_canvas();
+        stroke_through(&mut canvas, &[[20.0, 20.0], [50.0, 20.0]]);
+        canvas.edit(Session::add_layer).unwrap();
+        stroke_through(&mut canvas, &[[20.0, 50.0], [50.0, 50.0]]);
+        settle(&mut canvas, &renders);
+        let before_display = full_render(&canvas);
+        canvas.merge_visible(false);
+        assert_eq!(canvas.session().document().layers.len(), 1);
+        let after_display = full_render(&canvas);
+        assert_eq!(
+            before_display.data_as_u8_slice(),
+            after_display.data_as_u8_slice()
+        );
+
+        // Temporary tool hold reverts after being used.
+        canvas.choose_tool(Tool::Pen);
+        canvas.choose_tool(Tool::Eraser);
+        canvas.begin_tool_hold(egui::Key::E, Tool::Pen, None);
+        let [x, y] = canvas.to_client([30.0, 30.0]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        canvas.apply(CanvasInput::End(press(x, y)));
+        canvas.release_tool_hold(egui::Key::E);
+        assert_eq!(canvas.tool(), Tool::Pen);
     }
 }

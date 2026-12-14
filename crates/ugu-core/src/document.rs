@@ -149,6 +149,8 @@ pub enum DocumentError {
     /// Keys or exposures are out of order, past the last frame or outside
     /// the limits, or an exposure shows a layer outside its folder.
     Animation(LayerId),
+    /// A paint or filter layer uses a group-only blend mode.
+    Blend(LayerId),
     /// A filter's settings are outside the limits.
     Filter(LayerId),
     /// A gradient's settings are outside the limits.
@@ -183,6 +185,7 @@ impl std::fmt::Display for DocumentError {
             Self::MissingData(id) => write!(f, "layer {} refers to data that is not stored", id.0),
             Self::Transform(id) => write!(f, "layer {} has a transform that is not finite", id.0),
             Self::Animation(id) => write!(f, "layer {} has invalid keys or exposures", id.0),
+            Self::Blend(id) => write!(f, "layer {} has an invalid blend mode", id.0),
             Self::Filter(id) => write!(f, "filter layer {} is outside the limits", id.0),
             Self::Gradient(id) => write!(f, "a gradient on layer {} is outside the limits", id.0),
             Self::Pattern(id) => write!(f, "a fill on layer {} has an invalid pattern", id.0),
@@ -338,8 +341,16 @@ impl Walk<'_> {
                     check_opacity(layer.id, group.opacity)?;
                     self.layers(&group.children, depth + 1)?;
                 }
-                LayerKind::Paint(paint) => self.paint(layer.id, paint)?,
+                LayerKind::Paint(paint) => {
+                    if paint.blend.is_group_only() {
+                        return Err(DocumentError::Blend(layer.id));
+                    }
+                    self.paint(layer.id, paint)?;
+                }
                 LayerKind::Filter(filter) => {
+                    if filter.blend.is_group_only() {
+                        return Err(DocumentError::Blend(layer.id));
+                    }
                     check_opacity(layer.id, filter.opacity)?;
                     if !filter.effect.is_valid() {
                         return Err(DocumentError::Filter(layer.id));
@@ -392,7 +403,9 @@ impl Walk<'_> {
         }
         for op in ops {
             let stored = match op {
-                Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
+                Op::Paint { stroke, clip }
+                | Op::Erase { stroke, clip }
+                | Op::Blend { stroke, clip, .. } => {
                     self.store.strokes.contains_key(stroke)
                         && clip.is_none_or(|mask| self.store.masks.contains_key(&mask))
                 }
@@ -404,18 +417,43 @@ impl Walk<'_> {
                     clip.is_none_or(|mask| self.store.masks.contains_key(&mask))
                 }
                 Op::PlaceImage { asset, .. } => self.store.assets.contains_key(asset),
-                Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
-                    self.store.masks.contains_key(mask)
-                }
+                Op::TransformSelection { mask, .. }
+                | Op::FreeTransform { mask, .. }
+                | Op::ClearSelection { mask } => self.store.masks.contains_key(mask),
                 Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } | Op::Isolated(_) => true,
             };
             if !stored {
                 return Err(DocumentError::MissingData(id));
             }
+            if let Op::Blend {
+                strength, stretch, ..
+            } = op
+                && !((0.0..=1.0).contains(strength) && (0.0..=1.0).contains(stretch))
+            {
+                return Err(DocumentError::Transform(id));
+            }
             if let Op::PlaceImage { transform, .. } | Op::TransformSelection { transform, .. } = op
                 && !transform.0.iter().all(|value| value.is_finite())
             {
                 return Err(DocumentError::Transform(id));
+            }
+            if let Op::FreeTransform { mask, corners, .. } = op {
+                let limit = f64::from(crate::store::limits::COORDINATE);
+                let bounds = self.store.masks[mask].bounds;
+                let rect = [
+                    f64::from(bounds[0]),
+                    f64::from(bounds[1]),
+                    f64::from(bounds[0] + bounds[2]),
+                    f64::from(bounds[1] + bounds[3]),
+                ];
+                if !corners
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= limit)
+                    || crate::ops::Homography::from_rect_to_quad(rect, *corners).is_none()
+                {
+                    return Err(DocumentError::Transform(id));
+                }
             }
             if let Op::Gradient { fill, .. } = op
                 && !fill.is_valid()

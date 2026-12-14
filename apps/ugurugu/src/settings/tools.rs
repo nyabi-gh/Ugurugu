@@ -17,8 +17,9 @@ use ugu_session::{
     ShapeSettings, TextSettings, Tool, ToolSettings, Tools, is_pixel,
 };
 
-const TOOLS: [(Tool, &str); 11] = [
+const TOOLS: [(Tool, &str); 12] = [
     (Tool::Pen, "brush"),
+    (Tool::Blend, "blend"),
     (Tool::Eraser, "eraser"),
     (Tool::Select, "select"),
     (Tool::Wand, "wand"),
@@ -29,6 +30,11 @@ const TOOLS: [(Tool, &str); 11] = [
     (Tool::Shape, "shape"),
     (Tool::Move, "move"),
     (Tool::Symmetry, "symmetry"),
+];
+const BLEND_MODES: [(ugu_core::ops::BlendBrushMode, &str); 3] = [
+    (ugu_core::ops::BlendBrushMode::Mix, "mix"),
+    (ugu_core::ops::BlendBrushMode::Blur, "blur"),
+    (ugu_core::ops::BlendBrushMode::Smear, "smear"),
 ];
 const SHAPES: [(ShapeKind, &str); 3] = [
     (ShapeKind::Freehand, "freehand"),
@@ -199,22 +205,49 @@ fn read_brushes(value: &Value, mut brushes: Brushes, pixel_only: bool, mine: &[P
                 continue;
             };
             let own = Kept::of(preset);
+            let mut brush = own.brush;
+            if let Some(flow) = number(kept, "flow", 0.01..=1.0) {
+                brush.flow = flow;
+            }
+            if let Some(hardness) = number(kept, "hardness", 0.0..=1.0) {
+                brush.hardness = hardness;
+            }
+            if let Some(spacing) = number(kept, "spacing", 0.05..=2.0) {
+                brush.spacing = spacing;
+            }
+            if let Some(sd) = number(kept, "sizeDynamics", 0.0..=1.0) {
+                brush.size_dynamics = sd;
+            }
+            if let Some(od) = number(kept, "opacityDynamics", 0.0..=1.0) {
+                brush.opacity_dynamics = od;
+            }
+            if let Some(ts) = number(kept, "taperStart", ugu_core::store::limits::TAPER) {
+                brush.taper_start = ts;
+            }
+            if let Some(te) = number(kept, "taperEnd", ugu_core::store::limits::TAPER) {
+                brush.taper_end = te;
+            }
+            if let Some(ws) = number(kept, "wobbleScale", 0.0..=3.0) {
+                brush.wobble_scale = ws;
+            }
             let kept = Kept {
                 width: number(kept, "width", STROKE_WIDTH).unwrap_or(own.width),
                 stabilizer: number(kept, "stabilizer", 0.0..=1.0).unwrap_or(own.stabilizer),
                 // Not in settings written before the opacity setting.
                 opacity: number(kept, "opacity", 0.01..=1.0).unwrap_or(own.opacity),
                 fade: number(kept, "fade", FADE).unwrap_or(own.fade),
+                brush,
             };
             brushes.remembered.insert(preset.id, kept);
         }
     }
-    let settings_of = |chosen: Preset, base: ToolSettings| {
+    let settings_of = |mut chosen: Preset, base: ToolSettings| {
         let kept = brushes
             .remembered
             .get(&chosen.id)
             .copied()
             .unwrap_or_else(|| Kept::of(&chosen));
+        chosen.brush = kept.brush;
         ToolSettings {
             preset: chosen,
             width: kept.width,
@@ -302,6 +335,12 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
             None => tracing::warn!(%text, "the brush colour in the settings is not #rrggbbaa"),
         }
     }
+    if let Some(text) = object(value, "brush").and_then(|brush| brush.get("subColor")) {
+        match text.as_str().and_then(parse_color) {
+            Some(color) => tools.sub_color = color,
+            None => tracing::warn!(%text, "the sub colour in the settings is not #rrggbbaa"),
+        }
+    }
     let mine: Vec<Preset> = tools.mine.iter().map(|mine| mine.preset).collect();
     tools.plain = read_brushes(value, tools.plain, false, &mine);
     if let Some(pixel) = top.get("pixel") {
@@ -337,6 +376,45 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     if let Some(tablet) = object(value, "tablet") {
         boolean(tablet, "pressure", &mut tools.uses_pressure);
         boolean(tablet, "stabilizeBySpeed", &mut tools.stabilize_by_speed);
+        if let Some(arr) = tablet.get("pressureCurve").and_then(Value::as_array)
+            && arr.len() == 4
+            && let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
+                arr[0].as_f64(),
+                arr[1].as_f64(),
+                arr[2].as_f64(),
+                arr[3].as_f64(),
+            )
+        {
+            tools.pressure_curve = ugu_session::PressureCurve {
+                points: [
+                    (x1 as f32).clamp(0.0, 1.0),
+                    (y1 as f32).clamp(0.0, 1.0),
+                    (x2 as f32).clamp(0.0, 1.0),
+                    (y2 as f32).clamp(0.0, 1.0),
+                ],
+            };
+        }
+    }
+    if let Some(blend) = object(value, "blend") {
+        named(blend, "mode", &BLEND_MODES, &mut tools.blend.mode);
+        if let Some(w) = number(blend, "width", STROKE_WIDTH) {
+            tools.blend.width = w;
+        }
+        if let Some(s) = number(blend, "strength", 0.01..=1.0) {
+            tools.blend.strength = s;
+        }
+        if let Some(st) = number(blend, "stretch", 0.0..=1.0) {
+            tools.blend.stretch = st;
+        }
+        if let Some(h) = number(blend, "hardness", 0.0..=1.0) {
+            tools.blend.hardness = h;
+        }
+        if let Some(sp) = number(blend, "spacing", 0.05..=1.0) {
+            tools.blend.spacing = sp;
+        }
+        if let Some(stab) = number(blend, "stabilizer", 0.0..=1.0) {
+            tools.blend.stabilizer = stab;
+        }
     }
     if let Some(fill) = object(value, "fill") {
         named(fill, "reads", &READS, &mut tools.fill.reads);
@@ -393,15 +471,28 @@ fn brushes_to_json(brushes: &Brushes) -> Map<String, Value> {
         kept.push((settings.preset.id, Kept::from(settings)));
     }
     for (id, kept) in kept {
-        presets.insert(
-            id.key(),
-            json!({
-                "width": kept.width,
-                "stabilizer": kept.stabilizer,
-                "opacity": kept.opacity,
-                "fade": kept.fade,
-            }),
-        );
+        let mut entry = json!({
+            "width": kept.width,
+            "stabilizer": kept.stabilizer,
+            "opacity": kept.opacity,
+            "fade": kept.fade,
+        });
+        if let Some(obj) = entry.as_object_mut() {
+            let b = kept.brush;
+            obj.insert("flow".to_owned(), b.flow.into());
+            obj.insert("hardness".to_owned(), b.hardness.into());
+            obj.insert("spacing".to_owned(), b.spacing.into());
+            obj.insert("sizeDynamics".to_owned(), b.size_dynamics.into());
+            obj.insert("opacityDynamics".to_owned(), b.opacity_dynamics.into());
+            if b.taper_start > 0.0 {
+                obj.insert("taperStart".to_owned(), b.taper_start.into());
+            }
+            if b.taper_end > 0.0 {
+                obj.insert("taperEnd".to_owned(), b.taper_end.into());
+            }
+            obj.insert("wobbleScale".to_owned(), b.wobble_scale.into());
+        }
+        presets.insert(id.key(), entry);
     }
     let mut object = Map::new();
     object.insert(
@@ -557,7 +648,25 @@ pub(super) fn to_json(tools: &Tools) -> Value {
             "inner": tools.shape.inner,
             "paint": name(&SHAPE_PAINTS, tools.shape.paint),
         },
-        "tablet": { "pressure": tools.uses_pressure, "stabilizeBySpeed": tools.stabilize_by_speed },
+        "tablet": {
+            "pressure": tools.uses_pressure,
+            "stabilizeBySpeed": tools.stabilize_by_speed,
+            "pressureCurve": [
+                tools.pressure_curve.points[0],
+                tools.pressure_curve.points[1],
+                tools.pressure_curve.points[2],
+                tools.pressure_curve.points[3],
+            ],
+        },
+        "blend": {
+            "mode": name(&BLEND_MODES, tools.blend.mode),
+            "width": tools.blend.width,
+            "strength": tools.blend.strength,
+            "stretch": tools.blend.stretch,
+            "hardness": tools.blend.hardness,
+            "spacing": tools.blend.spacing,
+            "stabilizer": tools.blend.stabilizer,
+        },
         "fill": {
             "reads": name(&READS, tools.fill.reads),
             "byColour": tools.fill.by_colour,
@@ -580,6 +689,7 @@ pub(super) fn to_json(tools: &Tools) -> Value {
     object.extend(brushes_to_json(&tools.plain));
     if let Some(Value::Object(brush)) = object.get_mut("brush") {
         brush.insert("color".to_owned(), color_text(tools.color).into());
+        brush.insert("subColor".to_owned(), color_text(tools.sub_color).into());
     }
     value
 }
@@ -690,6 +800,7 @@ mod tests {
                 stabilizer: 0.25,
                 opacity: 0.7,
                 fade: 300.0,
+                brush: brush::BRUSHES[0].brush,
             },
         );
         tools.plain.remembered.insert(
@@ -699,6 +810,7 @@ mod tests {
                 stabilizer: 0.5,
                 opacity: 1.0,
                 fade: 0.0,
+                brush: brush::ERASERS[0].brush,
             },
         );
         tools.pixel.pen.width = 3.0;
@@ -751,6 +863,7 @@ mod tests {
     fn every_tool_is_written_and_read_back() {
         let every = [
             Tool::Pen,
+            Tool::Blend,
             Tool::Eraser,
             Tool::Select,
             Tool::Wand,
@@ -766,6 +879,7 @@ mod tests {
             // A new tool does not build here until it is listed above.
             match tool {
                 Tool::Pen
+                | Tool::Blend
                 | Tool::Eraser
                 | Tool::Select
                 | Tool::Wand

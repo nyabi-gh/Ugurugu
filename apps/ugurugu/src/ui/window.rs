@@ -130,38 +130,40 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                 ui.horizontal(diagnostics);
             }
         });
-    egui::Panel::left("tool rail")
-        .resizable(false)
-        .exact_size(48.0)
-        .frame(bar(theme::chrome(), 4, 8))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("tool rail scroll")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-                    super::rail(
-                        ui,
-                        canvas,
-                        &panels.keys,
-                        panels.layout.animation_tools,
-                        panels.native_menu,
-                    )
-                });
-        });
-    super::dock_areas(ui, canvas, panels, probe);
-    if panels.layout.animation_bar {
-        egui::Panel::bottom("animation bar")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::chrome())
-                    .inner_margin(egui::Margin {
-                        left: 12,
-                        right: 14,
-                        top: 9,
-                        bottom: 9,
-                    }),
-            )
-            .show(ui, |ui| super::animation_bar(ui, canvas, panels));
+    if !panels.layout.panels_hidden {
+        egui::Panel::left("tool rail")
+            .resizable(false)
+            .exact_size(48.0)
+            .frame(bar(theme::chrome(), 4, 8))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("tool rail scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        super::rail(
+                            ui,
+                            canvas,
+                            &panels.keys,
+                            panels.layout.animation_tools,
+                            panels.native_menu,
+                        )
+                    });
+            });
+        super::dock_areas(ui, canvas, panels, probe);
+        if panels.layout.animation_bar {
+            egui::Panel::bottom("animation bar")
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::chrome())
+                        .inner_margin(egui::Margin {
+                            left: 12,
+                            right: 14,
+                            top: 9,
+                            bottom: 9,
+                        }),
+                )
+                .show(ui, |ui| super::animation_bar(ui, canvas, panels));
+        }
     }
     egui::Panel::top("document tabs")
         .exact_size(super::tabs::HEIGHT)
@@ -199,7 +201,9 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                     canvas.document_point([f64::from(pointer.x) * ppp, f64::from(pointer.y) * ppp])
                 });
         });
-    super::dock_floating(ui, canvas, panels);
+    if !panels.layout.panels_hidden {
+        super::dock_floating(ui, canvas, panels);
+    }
     super::actions::end_frame(ui.ctx());
     Shown { canvas_area, ants }
 }

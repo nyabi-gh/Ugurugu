@@ -136,7 +136,8 @@ impl Presets {
             | Tool::Eyedropper
             | Tool::Shape
             | Tool::Move
-            | Tool::Symmetry => canvas.brushes().pen.preset,
+            | Tool::Symmetry
+            | Tool::Blend => canvas.brushes().pen.preset,
             Tool::Eraser => canvas.brushes().eraser.preset,
         };
         let tools = canvas.tools();
@@ -167,7 +168,8 @@ impl Presets {
             | Tool::Eyedropper
             | Tool::Shape
             | Tool::Move
-            | Tool::Symmetry => {
+            | Tool::Symmetry
+            | Tool::Blend => {
                 let shown = self.category.unwrap_or(current.category);
                 // As many equal tabs a row as fit their names, so the tabs
                 // never widen the panel.

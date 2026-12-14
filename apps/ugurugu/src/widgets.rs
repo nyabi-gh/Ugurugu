@@ -26,7 +26,7 @@ pub fn tool_button(
     shortcut: &str,
     checked: bool,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, checked, name));
     let (fill, ink) = if checked {
@@ -49,7 +49,7 @@ pub fn tool_button(
     }
     icons::paint(
         painter,
-        Rect::from_center_size(rect.center(), Vec2::splat(22.0)),
+        Rect::from_center_size(rect.center(), Vec2::splat(20.0)),
         glyph,
         ink,
         0.0,

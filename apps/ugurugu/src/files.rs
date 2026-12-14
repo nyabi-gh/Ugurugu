@@ -450,6 +450,8 @@ pub struct Files {
     busy_dialog: bool,
     /// The default save folder from the settings, `None` for Documents.
     default_save_folder: Option<PathBuf>,
+    recent_files: Vec<PathBuf>,
+    recent_changed: bool,
     /// A default save folder chosen, for the settings to take.
     chosen_save_folder: Option<PathBuf>,
     /// The long edge animations were last exported at, from the settings.
@@ -575,6 +577,8 @@ impl Files {
             discarded: Vec::new(),
             busy_dialog: false,
             default_save_folder: None,
+            recent_files: Vec::new(),
+            recent_changed: false,
             chosen_save_folder: None,
             export_edge: None,
             chosen_export_edge: None,
@@ -1224,6 +1228,32 @@ impl Files {
     /// Where new documents are first saved and exported, from the settings.
     pub fn set_default_save_folder(&mut self, folder: Option<PathBuf>) {
         self.default_save_folder = folder;
+    }
+
+    pub fn set_recent_files(&mut self, recent: Vec<PathBuf>) {
+        self.recent_files = recent;
+        self.recent_changed = false;
+    }
+
+    pub fn recent_files(&self) -> &[PathBuf] {
+        &self.recent_files
+    }
+
+    pub fn take_recent_files_changed(&mut self) -> Option<Vec<PathBuf>> {
+        self.recent_changed.then(|| {
+            self.recent_changed = false;
+            self.recent_files.clone()
+        })
+    }
+
+    fn record_recent(&mut self, path: &Path) {
+        if !path.is_absolute() {
+            return;
+        }
+        self.recent_files.retain(|existing| existing != path);
+        self.recent_files.insert(0, path.to_path_buf());
+        self.recent_files.truncate(10);
+        self.recent_changed = true;
     }
 
     /// Asks for a new default save folder, starting in the current one.
@@ -1979,7 +2009,10 @@ impl Files {
                     return;
                 }
                 match result {
-                    Ok(opened) => self.show_opened(path, opened, canvas),
+                    Ok(opened) => {
+                        self.record_recent(&path);
+                        self.show_opened(path, opened, canvas);
+                    }
                     Err(error) => self.fail(format!("{}: {error}", path.display())),
                 }
             }
@@ -2057,6 +2090,7 @@ impl Files {
                 let shown = document == canvas.generation();
                 match result {
                     Ok(()) => {
+                        self.record_recent(&path);
                         self.say(tr_with("file-saved", &args_name(file_name(&path))));
                         // A tab not shown keeps them too; a tab closed is gone.
                         if shown {

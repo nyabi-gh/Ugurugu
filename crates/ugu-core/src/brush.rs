@@ -5,7 +5,58 @@
 //! (`BrushPresetCatalog`, `EraserPresetCatalog`), and 3.0's pixel pencils and
 //! erasers; the user's own brushes are presets too.
 
+use crate::ops::BlendBrushMode;
 use crate::store::{Brush, BrushEngine, TipShape};
+
+/// A built-in preset for the Blend (`J`) tool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlendPreset {
+    pub id: &'static str,
+    pub mode: BlendBrushMode,
+    pub size: f32,
+    pub strength: f32,
+    pub stretch: f32,
+    pub hardness: f32,
+    pub spacing: f32,
+    pub size_dynamics: f32,
+}
+
+pub const BLENDS: [BlendPreset; 3] = [
+    BlendPreset {
+        id: "blend-mix",
+        mode: BlendBrushMode::Mix,
+        size: 40.0,
+        strength: 0.6,
+        stretch: 0.7,
+        hardness: 0.2,
+        spacing: 0.15,
+        size_dynamics: 0.35,
+    },
+    BlendPreset {
+        id: "blend-blur",
+        mode: BlendBrushMode::Blur,
+        size: 36.0,
+        strength: 0.55,
+        stretch: 0.0,
+        hardness: 0.15,
+        spacing: 0.18,
+        size_dynamics: 0.3,
+    },
+    BlendPreset {
+        id: "blend-smear",
+        mode: BlendBrushMode::Smear,
+        size: 32.0,
+        strength: 0.7,
+        stretch: 0.75,
+        hardness: 0.3,
+        spacing: 0.12,
+        size_dynamics: 0.4,
+    },
+];
+
+pub fn find_blend(id: &str) -> Option<&'static BlendPreset> {
+    BLENDS.iter().find(|preset| preset.id == id)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {

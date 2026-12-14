@@ -820,6 +820,7 @@ impl RenderThread {
                         self.canvas.set_modifiers(false, false);
                         self.canvas.set_command(false);
                         self.canvas.clear_view_key();
+                        self.canvas.clear_tool_hold();
                         self.needs_frame = true;
                     }
                     WindowEvent::Occluded(occluded) => {

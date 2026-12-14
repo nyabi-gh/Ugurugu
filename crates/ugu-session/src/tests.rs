@@ -934,17 +934,39 @@ fn a_duplicate_draws_what_its_layer_does_right_above_it() {
 }
 
 #[test]
-fn a_group_is_not_duplicated() {
+fn a_group_is_duplicated_with_its_children() {
     let mut session = session();
+    let tools = Tools::default();
+    draw(&mut session, &tools, 10.0, 40.0);
     session.add_group().unwrap();
     let group = session.document().layers[0].id;
     session.select_layer(group).unwrap();
-    assert!(!session.can_duplicate_layer());
-    assert_eq!(
-        session.duplicate_layer(|name| name.to_owned()).unwrap(),
+    assert!(session.can_duplicate_layer());
+    assert_ne!(
+        session
+            .duplicate_layer(|name| format!("{name} copy"))
+            .unwrap(),
         Outcome::NoChange
     );
+    let layers = &session.document().layers;
+    assert_eq!(layers.len(), 2);
+    let copy_group = session.current_layer();
+    assert_ne!(copy_group, group);
+    let LayerKind::Group(orig) = &session.document().layer(group).unwrap().kind else {
+        panic!("expected group");
+    };
+    let LayerKind::Group(copy) = &session.document().layer(copy_group).unwrap().kind else {
+        panic!("expected copied group");
+    };
+    assert_eq!(copy.children.len(), orig.children.len());
+    assert_ne!(copy.children[0].id, orig.children[0].id);
+    assert_eq!(
+        ops(&session, copy.children[0].id),
+        ops(&session, orig.children[0].id)
+    );
+    session.undo().unwrap();
     assert_eq!(session.document().layers.len(), 1);
+    assert_eq!(session.document().layers[0].id, group);
 }
 
 #[test]

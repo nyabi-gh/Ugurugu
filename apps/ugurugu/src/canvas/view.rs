@@ -139,27 +139,67 @@ impl Canvas {
             start: position,
             scale: self.tab.scale,
             anchor: self.to_document(position),
+            zoom_out_click: false,
+            moved: false,
+        };
+    }
+
+    pub(super) fn begin_zoom_out_drag(&mut self, position: [f64; 2]) {
+        self.interaction = Interaction::Zooming {
+            start: position,
+            scale: self.tab.scale,
+            anchor: self.to_document(position),
+            zoom_out_click: true,
+            moved: false,
         };
     }
 
     /// Follows a turning or zooming drag to `position`.
     pub(super) fn drag_view(&mut self, position: [f64; 2]) {
         let logical = f64::from(self.pixels_per_point);
-        match self.interaction {
+        match &mut self.interaction {
             Interaction::Turning { start, angle } => {
+                let (start, angle) = (*start, *angle);
                 self.turn_to(angle + (position[0] - start) / logical * DRAG_DEGREES);
             }
             Interaction::Zooming {
                 start,
                 scale,
                 anchor,
+                moved,
+                ..
             } => {
-                let doubled = (position[0] - start[0]) / logical / ZOOM_DOUBLING;
-                self.tab.scale =
-                    (scale * doubled.exp2()).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
-                self.pin(anchor, start);
+                let (start, scale, anchor) = (*start, *scale, *anchor);
+                if (position[0] - start[0]).hypot(position[1] - start[1]) / logical > 3.0 {
+                    *moved = true;
+                }
+                if *moved {
+                    let doubled = (position[0] - start[0]) / logical / ZOOM_DOUBLING;
+                    self.tab.scale =
+                        (scale * doubled.exp2()).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
+                    self.pin(anchor, start);
+                }
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn end_zoom_drag(&mut self, position: [f64; 2]) {
+        let Interaction::Zooming {
+            start,
+            zoom_out_click,
+            moved,
+            ..
+        } = self.interaction
+        else {
+            return;
+        };
+        self.drag_view(position);
+        let did_move =
+            matches!(self.interaction, Interaction::Zooming { moved: true, .. }) || moved;
+        self.interaction = Interaction::Idle;
+        if zoom_out_click && !did_move {
+            self.zoom(start, 1.0 / super::ZOOM_STEP);
         }
     }
 

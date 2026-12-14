@@ -14,12 +14,15 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use ugu_core::document::{Document, DocumentError, FilterLayer, Group, Layer, LayerId, LayerKind};
-use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, Stop, ToneShape};
+use ugu_core::filter::{
+    BrightnessContrast, ColorBalance, Dither, Effect, Gradient, HueSaturation, LevelCorrection,
+    Quantize, Screentone, Stop, ToneCurve, ToneShape,
+};
 use ugu_core::gradient::{GradientFill, Shape, Spread};
 use ugu_core::keys::{Ease, Exposure, Key, Keys, Pose};
 use ugu_core::ops::{
-    Affine, AssetId, Blend, MaskId, Motion, MotionStyle, Op, Outline, PaintLayer, Rgba8, Sampling,
-    Section, StrokeId, Wobble,
+    Affine, AssetId, Blend, BlendBrushMode, MaskId, Motion, MotionStyle, Op, Outline, PaintLayer,
+    Rgba8, Sampling, Section, StrokeId, Wobble,
 };
 use ugu_core::pattern::Pattern;
 use ugu_core::store::{self, Asset, Brush, BrushEngine, Mask, Point, Store, Stroke, TipShape};
@@ -439,6 +442,8 @@ impl<R: Read + Seek> Entries<R> {
                     wobble_scale: stroke.brush.wobble_scale,
                     antialias: stroke.brush.antialias,
                     fade: stroke.brush.fade,
+                    taper_start: stroke.brush.taper_start,
+                    taper_end: stroke.brush.taper_end,
                 },
                 seed: u64::from_be_bytes(seed),
             };
@@ -605,9 +610,23 @@ fn wobble(dto: &WobbleDto) -> Wobble {
 fn blend(dto: BlendDto) -> Blend {
     match dto {
         BlendDto::Normal => Blend::Normal,
+        BlendDto::Darken => Blend::Darken,
         BlendDto::Multiply => Blend::Multiply,
+        BlendDto::ColorBurn => Blend::ColorBurn,
+        BlendDto::LinearBurn => Blend::LinearBurn,
+        BlendDto::Lighten => Blend::Lighten,
         BlendDto::Screen => Blend::Screen,
+        BlendDto::ColorDodge => Blend::ColorDodge,
+        BlendDto::Add => Blend::Add,
+        BlendDto::AddGlow => Blend::AddGlow,
         BlendDto::Overlay => Blend::Overlay,
+        BlendDto::SoftLight => Blend::SoftLight,
+        BlendDto::HardLight => Blend::HardLight,
+        BlendDto::Hue => Blend::Hue,
+        BlendDto::Saturation => Blend::Saturation,
+        BlendDto::Color => Blend::Color,
+        BlendDto::Luminosity => Blend::Luminosity,
+        BlendDto::Through => Blend::Through,
     }
 }
 
@@ -702,8 +721,17 @@ fn filter(dto: &FilterDto) -> Result<FilterLayer, ReadError> {
             .map(Rgba8)
             .ok_or_else(|| corrupt("filter colour"))
     };
-    let effect = match (&dto.gradient_map, &dto.screentone) {
-        (Some(map), None) => Effect::GradientMap {
+    let effect = match (
+        &dto.gradient_map,
+        &dto.screentone,
+        &dto.hue_saturation,
+        &dto.brightness_contrast,
+        &dto.level_correction,
+        &dto.tone_curve,
+        &dto.color_balance,
+        &dto.gaussian_blur,
+    ) {
+        (Some(map), None, None, None, None, None, None, None) => Effect::GradientMap {
             gradient: gradient(&map.stops)?,
             quantize: quantize(map.quantize),
             dither: match map.dither {
@@ -718,7 +746,7 @@ fn filter(dto: &FilterDto) -> Result<FilterLayer, ReadError> {
                 DitherDto::Bayer8 => Dither::Bayer8,
             },
         },
-        (None, Some(tone)) => Effect::Screentone(Screentone {
+        (None, Some(tone), None, None, None, None, None, None) => Effect::Screentone(Screentone {
             shape: match tone.shape {
                 ToneShapeDto::Dot => ToneShape::Dot,
                 ToneShapeDto::Square => ToneShape::Square,
@@ -731,10 +759,47 @@ fn filter(dto: &FilterDto) -> Result<FilterLayer, ReadError> {
             ink: color(&tone.ink)?,
             paper: tone.paper.as_deref().map(color).transpose()?,
         }),
+        (None, None, Some(hsl), None, None, None, None, None) => {
+            Effect::HueSaturation(HueSaturation {
+                hue: hsl.hue,
+                saturation: hsl.saturation,
+                luminosity: hsl.luminosity,
+            })
+        }
+        (None, None, None, Some(bc), None, None, None, None) => {
+            Effect::BrightnessContrast(BrightnessContrast {
+                brightness: bc.brightness,
+                contrast: bc.contrast,
+            })
+        }
+        (None, None, None, None, Some(lv), None, None, None) => {
+            Effect::LevelCorrection(LevelCorrection {
+                in_black: lv.in_black,
+                in_white: lv.in_white,
+                gamma: lv.gamma,
+                out_black: lv.out_black,
+                out_white: lv.out_white,
+            })
+        }
+        (None, None, None, None, None, Some(tc), None, None) => Effect::ToneCurve(ToneCurve {
+            master: tc.master.clone(),
+            red: tc.red.clone(),
+            green: tc.green.clone(),
+            blue: tc.blue.clone(),
+        }),
+        (None, None, None, None, None, None, Some(cb), None) => {
+            Effect::ColorBalance(ColorBalance {
+                shadows: cb.shadows,
+                midtones: cb.midtones,
+                highlights: cb.highlights,
+                preserve_luminosity: cb.preserve_luminosity,
+            })
+        }
+        (None, None, None, None, None, None, None, Some(blur)) => Effect::GaussianBlur {
+            radius: blur.radius,
+        },
         _ => {
-            return Err(corrupt(
-                "a filter must be one of gradient map and screentone",
-            ));
+            return Err(corrupt("a filter must specify exactly one effect"));
         }
     };
     Ok(FilterLayer {
@@ -820,6 +885,23 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
             stroke: StrokeId(*stroke),
             clip: clip(mask),
         },
+        OpDto::Blend {
+            stroke,
+            clip: mask,
+            mode,
+            strength,
+            stretch,
+        } => Op::Blend {
+            stroke: StrokeId(*stroke),
+            clip: clip(mask),
+            mode: match mode {
+                BlendBrushModeDto::Mix => BlendBrushMode::Mix,
+                BlendBrushModeDto::Blur => BlendBrushMode::Blur,
+                BlendBrushModeDto::Smear => BlendBrushMode::Smear,
+            },
+            strength: *strength,
+            stretch: *stretch,
+        },
         OpDto::Fill {
             coverage,
             color,
@@ -880,6 +962,17 @@ fn op(dto: &OpDto) -> Result<Op, ReadError> {
         } => Op::TransformSelection {
             mask: MaskId(*mask),
             transform: finite(transform)?,
+            sampling: sampling(*how),
+            keep_source: *keep_source,
+        },
+        OpDto::FreeTransform {
+            mask,
+            corners,
+            sampling: how,
+            keep_source,
+        } => Op::FreeTransform {
+            mask: MaskId(*mask),
+            corners: *corners,
             sampling: sampling(*how),
             keep_source: *keep_source,
         },

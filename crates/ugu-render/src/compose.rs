@@ -694,6 +694,60 @@ impl Split {
         Some(rect)
     }
 
+    /// Applies a blend stroke directly onto the edited layer surface within its
+    /// bounds. Returns the pixels it changed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stamp_blend(
+        &mut self,
+        stroke: &ugu_core::store::Stroke,
+        clip: Option<&ugu_core::store::Mask>,
+        mode: ugu_core::ops::BlendBrushMode,
+        strength: f32,
+        stretch: f32,
+    ) -> Option<PixelRect> {
+        let pen = crate::stroke::Pen::new(stroke, ugu_core::ops::Wobble::classic(0.0), 1);
+        let bounds = crate::stroke::bounds(&stroke.points, &pen);
+        let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
+            unreachable!("a paint layer's pixels are tiles");
+        };
+        let size = surface.size();
+        let rect = clamp(bounds, size)?;
+        let surface = Arc::make_mut(surface);
+        surface.ensure(rect);
+        let [left, top, right, bottom] = rect;
+        let width = (right - left) as usize;
+        let height = (bottom - top) as usize;
+        let mut pixmap = Pixmap::new(width as u16, height as u16);
+        let pix = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+        for y in top..bottom {
+            let row_start = (y - top) as usize * width;
+            for (x, part) in surface.row(y, left, right) {
+                let offset = (x - left) as usize;
+                pix[row_start + offset..row_start + offset + part.len()].copy_from_slice(part);
+            }
+        }
+        crate::blend_stroke::apply_on_pixmap(
+            &mut pixmap,
+            [left, top],
+            1,
+            stroke,
+            &pen,
+            0,
+            clip,
+            self.alpha_locked,
+            mode,
+            strength,
+            stretch,
+        );
+        let out = pixmap.data_as_u8_slice().as_chunks::<4>().0;
+        for (y, line) in surface.rows_mut(rect) {
+            let row_start = (y - top) as usize * width;
+            line.copy_from_slice(&out[row_start..row_start + width]);
+        }
+        self.clear_edited_painted();
+        Some(rect)
+    }
+
     /// The pixels of the shown image that a change to the edited layer
     /// within `rect` can reach, in a canvas of `size`.
     pub fn shown(&self, rect: PixelRect, size: [u32; 2]) -> Option<PixelRect> {

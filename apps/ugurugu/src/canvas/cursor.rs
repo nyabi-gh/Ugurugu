@@ -51,8 +51,15 @@ impl Canvas {
             return None;
         }
         let eraser = eraser_end || tool == Tool::Eraser;
-        if !eraser && !matches!(tool, Tool::Pen | Tool::Shape) {
+        if !eraser && !matches!(tool, Tool::Pen | Tool::Shape | Tool::Blend) {
             return None;
+        }
+        if !eraser && tool == Tool::Blend {
+            return Some(BrushCursor::Circle {
+                centre: position,
+                radius: (f64::from(self.tools.blend.width) * self.tab.scale / 2.0).max(1.0),
+                eraser: false,
+            });
         }
         let settings = if eraser {
             &self.brushes().eraser
@@ -89,7 +96,7 @@ impl Canvas {
         }
         // The tools whose press `apply` makes a stroke.
         let strokes = match self.tools.tool {
-            Tool::Pen | Tool::Eraser => true,
+            Tool::Pen | Tool::Eraser | Tool::Blend => true,
             Tool::Shape => self.hover_eraser,
             _ => false,
         };

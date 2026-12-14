@@ -20,27 +20,48 @@ pub const BRUSH_SIZES: [f32; 32] = [
 impl Canvas {
     /// Whether the tool has a size for `[`, `]` and the drag to change.
     pub fn has_brush_size(&self) -> bool {
-        matches!(self.tools.tool, Tool::Pen | Tool::Eraser | Tool::Shape)
+        matches!(
+            self.tools.tool,
+            Tool::Pen | Tool::Eraser | Tool::Blend | Tool::Shape
+        )
+    }
+
+    /// Current width of the active brush-sized tool.
+    pub fn active_brush_width(&self) -> f32 {
+        if self.tools.tool == Tool::Blend {
+            self.tools.blend.width
+        } else {
+            self.brushes().get(self.tools.tool).width
+        }
+    }
+
+    /// Sets the current width of the active brush-sized tool.
+    pub fn set_active_brush_width(&mut self, width: f32) {
+        if self.tools.tool == Tool::Blend {
+            self.tools.blend.width = width;
+        } else {
+            let tool = self.tools.tool;
+            self.brushes_mut().get_mut(tool).width = width;
+        }
     }
 
     /// Sets the tool's size to the next of `BRUSH_SIZES` up or down from it.
     pub fn step_brush_size(&mut self, larger: bool) {
-        let tool = self.tools.tool;
-        let width = self.brushes().get(tool).width;
+        let width = self.active_brush_width();
         let next = if larger {
             BRUSH_SIZES.iter().copied().find(|&size| size > width)
         } else {
             BRUSH_SIZES.iter().rev().copied().find(|&size| size < width)
         };
         if let Some(next) = next {
-            self.brushes_mut().get_mut(tool).width = next;
+            self.set_active_brush_width(next);
         }
     }
 
     /// The size being dragged out, while it is.
     pub fn brush_size_dragged(&self) -> Option<f32> {
         match self.interaction {
-            Interaction::BrushSizing { .. } => Some(self.brushes().get(self.tools.tool).width),
+            Interaction::BrushSizing { .. } => Some(self.active_brush_width()),
             _ => None,
         }
     }
@@ -51,7 +72,7 @@ impl Canvas {
         if self.has_brush_size() {
             self.interaction = Interaction::BrushSizing {
                 start: position,
-                base: self.brushes().get(self.tools.tool).width,
+                base: self.active_brush_width(),
             };
         }
     }
@@ -70,14 +91,12 @@ impl Canvas {
             let wanted = f64::from(base) + moved / self.tab.scale;
             (wanted.round() as f32).clamp(BRUSH_SIZES[0], BRUSH_SIZES[BRUSH_SIZES.len() - 1])
         };
-        let tool = self.tools.tool;
-        self.brushes_mut().get_mut(tool).width = width;
+        self.set_active_brush_width(width);
     }
 
     /// Puts the size back as it was when the drag began.
     pub(super) fn undrag_brush_size(&mut self, base: f32) {
-        let tool = self.tools.tool;
-        self.brushes_mut().get_mut(tool).width = base;
+        self.set_active_brush_width(base);
     }
 }
 

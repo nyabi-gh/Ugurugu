@@ -23,7 +23,7 @@ impl Canvas {
         }
         match self.tools.tool {
             Tool::Eyedropper => true,
-            Tool::Pen | Tool::Eraser | Tool::Fill => alt,
+            Tool::Pen | Tool::Eraser | Tool::Fill | Tool::Blend => alt,
             Tool::Select
             | Tool::Wand
             | Tool::Gradient

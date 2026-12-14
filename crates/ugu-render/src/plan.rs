@@ -346,9 +346,19 @@ impl RenderPlan {
                     .iter()
                     .filter(|child| group.shows(child.id, self.frame))
                     .collect();
-                self.steps.push(Step::Begin(layer.id));
-                self.add(&shown, document, references, moved);
-                self.steps.push(Step::End(layer.id, composite));
+                // A Through group at full opacity without clipping passes its
+                // children directly onto the parent surface so blend modes and
+                // filters inside the folder act on layers below the folder.
+                if group.blend == Blend::Through && !composite.clipped && composite.opacity >= 1.0 {
+                    self.add(&shown, document, references, moved);
+                } else {
+                    if composite.blend == Blend::Through {
+                        composite.blend = Blend::Normal;
+                    }
+                    self.steps.push(Step::Begin(layer.id));
+                    self.add(&shown, document, references, moved);
+                    self.steps.push(Step::End(layer.id, composite));
+                }
             }
             LayerKind::Filter(filter) => {
                 let effect = Arc::new(filter.effect.clone());
@@ -387,7 +397,7 @@ fn collect_folders(layers: &[Layer], animated: &mut bool, cels: &mut Vec<LayerId
 /// Whether any stroke in `ops` moves with the frame.
 fn moves(ops: &[Op], store: &Store, document: Wobble, wobble: Wobble) -> bool {
     ops.iter().any(|op| match op {
-        Op::Paint { stroke, .. } | Op::Erase { stroke, .. } => {
+        Op::Paint { stroke, .. } | Op::Erase { stroke, .. } | Op::Blend { stroke, .. } => {
             store.strokes.get(stroke).is_some_and(|stroke| {
                 wobble.motion.broken
                     || (wobble.amount > 0.0 && stroke.brush.wobble_scale > 0.0)

@@ -243,6 +243,22 @@ enum Step<'a> {
         quality: ImageQuality,
         keep_source: bool,
     },
+    /// Projective free transform of what is drawn so far within `mask`.
+    FreeMove {
+        mask: &'a ugu_core::store::Mask,
+        corners: [[f64; 2]; 4],
+        sampling: ops::Sampling,
+        keep_source: bool,
+    },
+    /// Blends, blurs or smears pixels drawn so far along a wobbled stroke.
+    Blend {
+        stroke: &'a Stroke,
+        pen: Pen,
+        clip: Option<&'a ugu_core::store::Mask>,
+        mode: ops::BlendBrushMode,
+        strength: f32,
+        stretch: f32,
+    },
     /// An isolated section that moves a selection, drawn on its own and
     /// then put over what is there at `opacity`.
     Section {
@@ -1070,6 +1086,79 @@ impl Raster {
             // A selection moved right after a resample moves what was
             // carried, which needs a run of its own first.
             let fresh = carried.is_some();
+            if !fresh
+                && let Some(Step::Blend {
+                    stroke,
+                    pen,
+                    clip,
+                    mode,
+                    strength,
+                    stretch,
+                }) = rest.first()
+            {
+                if let Some(source) = &so_far {
+                    target
+                        .data_as_u8_slice_mut()
+                        .copy_from_slice(source.data_as_u8_slice());
+                    crate::blend_stroke::apply_on_pixmap(
+                        &mut target,
+                        area.origin,
+                        shrink,
+                        stroke,
+                        pen,
+                        frame.unwrap_or(0),
+                        *clip,
+                        locked,
+                        *mode,
+                        *strength,
+                        *stretch,
+                    );
+                } else {
+                    target.data_as_u8_slice_mut().fill(0);
+                }
+                rest = &rest[1..];
+                if rest.is_empty() && carried.is_none() {
+                    break;
+                }
+                let next = take_buffer(&mut free, cache, areas[canvas].size);
+                drawn_from = so_far.replace(Arc::new(std::mem::replace(&mut target, next)));
+                continue;
+            }
+            if !fresh
+                && let Some(Step::FreeMove {
+                    mask,
+                    corners,
+                    sampling,
+                    keep_source,
+                }) = rest.first()
+            {
+                if let Some(source) = &so_far {
+                    let net = shift * cuts.shifts[part];
+                    let shifted_corners = corners.map(|[x, y]| {
+                        let p = net * vello_cpu::kurbo::Point::new(x, y);
+                        [p.x, p.y]
+                    });
+                    crate::free_warp::warp_on_pixmap(
+                        source,
+                        &mut target,
+                        area.origin,
+                        shrink,
+                        mask,
+                        shifted_corners,
+                        *sampling,
+                        *keep_source,
+                    );
+                } else {
+                    target.data_as_u8_slice_mut().fill(0);
+                }
+                rest = &rest[1..];
+                if rest.is_empty() && carried.is_none() {
+                    break;
+                }
+                let next = take_buffer(&mut free, cache, areas[canvas].size);
+                drawn_from = so_far.replace(Arc::new(std::mem::replace(&mut target, next)));
+                continue;
+            }
             let preserve = locked;
             let mut here = base * shift * cuts.shifts[part];
             // A move that cuts away every pixel of the run leaves nothing of
@@ -1097,7 +1186,12 @@ impl Raster {
             let mut taken = 0;
             let mut depth = 0;
             for step in rest {
-                if (taken > 0 || fresh) && matches!(step, Step::Move { .. }) {
+                if (taken > 0 || fresh)
+                    && matches!(
+                        step,
+                        Step::Move { .. } | Step::FreeMove { .. } | Step::Blend { .. }
+                    )
+                {
                     break;
                 }
                 if taken > 0
@@ -1231,6 +1325,9 @@ impl Raster {
                         self.put_image(source, *quality);
                         self.context.pop_layer();
                         self.context.set_transform(here);
+                    }
+                    Step::FreeMove { .. } | Step::Blend { .. } => {
+                        unreachable!("handled before Vello run")
                     }
                     Step::Section { opacity, .. } => {
                         let section = sections.next().expect("drawn above");
@@ -1781,6 +1878,12 @@ fn step_bounds(steps: &[Step<'_>], out: &mut Vec<[f64; 4]>) {
                     .bounds
                     .map(|bounds| moved_bounds(bounds.map(f64::from), *transform)),
             ),
+            Step::FreeMove { corners, .. } => {
+                out.push(crate::free_warp::quad_bounds(*corners));
+            }
+            Step::Blend { stroke, pen, .. } => {
+                out.push(stroke::bounds(&stroke.points, pen));
+            }
             Step::Section { steps, .. } => step_bounds(steps, out),
             Step::Canvas(reframe) => carry_all(out, reframe),
             _ => {}
@@ -1877,6 +1980,17 @@ fn op_bounds(
                     out.push(moved_bounds(
                         [left, top, left + width, top + height],
                         affine(*transform),
+                    ));
+                }
+            }
+            Op::FreeTransform { corners, .. } => {
+                out.push(crate::free_warp::quad_bounds(*corners));
+            }
+            Op::Blend { stroke, .. } => {
+                if let Some(stroke) = store.strokes.get(stroke) {
+                    out.push(stroke::bounds(
+                        &stroke.points,
+                        &Pen::new(stroke, wobble, document.frames),
                     ));
                 }
             }
@@ -2213,7 +2327,11 @@ const AT_ONCE: usize = 4;
 /// Whether drawing `ops` stops and starts again over what it drew before.
 fn draws_in_runs(ops: &[Op]) -> bool {
     ops.iter().any(|op| match op {
-        Op::AlphaLock(true) | Op::TransformSelection { .. } | Op::Resample { .. } => true,
+        Op::AlphaLock(true)
+        | Op::TransformSelection { .. }
+        | Op::FreeTransform { .. }
+        | Op::Blend { .. }
+        | Op::Resample { .. } => true,
         Op::Isolated(section) => draws_in_runs(&section.ops),
         _ => false,
     })
@@ -2344,6 +2462,45 @@ fn collect<'a>(
                         keep_source: *keep_source,
                     });
                 }
+            }
+            Op::FreeTransform {
+                mask,
+                corners,
+                sampling,
+                keep_source,
+            } => {
+                if let Some(mask) = store.masks.get(mask) {
+                    steps.push(Step::FreeMove {
+                        mask,
+                        corners: *corners,
+                        sampling: *sampling,
+                        keep_source: *keep_source,
+                    });
+                }
+            }
+            Op::Blend {
+                stroke,
+                clip,
+                mode,
+                strength,
+                stretch,
+            } => {
+                let Some(stroke) = store.strokes.get(stroke) else {
+                    continue;
+                };
+                let clip = clip.and_then(|id| store.masks.get(&id));
+                steps.push(Step::Blend {
+                    stroke,
+                    pen: Pen::new(
+                        stroke,
+                        ink.map_or(Wobble::classic(0.0), |ink| ink.wobble),
+                        document.frames,
+                    ),
+                    clip,
+                    mode: *mode,
+                    strength: *strength,
+                    stretch: *stretch,
+                });
             }
             Op::Isolated(section) => {
                 let ink = ink.map(|ink| crate::follow::Ink {

@@ -54,6 +54,8 @@ pub(crate) fn stroke(x: f32, seed: u64) -> Stroke {
             wobble_scale: 1.5,
             antialias: true,
             fade: 0.0,
+            taper_start: 0.0,
+            taper_end: 0.0,
         },
         seed,
     }

@@ -448,7 +448,7 @@ fn c_draws_with_the_transparent_colour_until_a_colour_is_chosen() {
 }
 
 #[test]
-fn x_swaps_with_the_colour_before_while_the_colour_panel_is_closed() {
+fn x_swaps_with_the_sub_colour_while_the_colour_panel_is_closed() {
     let mut window = Window::new();
     window
         .panels
@@ -457,12 +457,12 @@ fn x_swaps_with_the_colour_before_while_the_colour_panel_is_closed() {
     window.frame(Vec::new());
     let red = Rgba8([255, 0, 0, 255]);
     let blue = Rgba8([0, 0, 255, 255]);
-    window.canvas.tools_mut().color = red;
-    window.frame(Vec::new());
+    window.canvas.tools_mut().sub_color = red;
     window.canvas.tools_mut().color = blue;
     window.frame(Vec::new());
     window.key(NONE, Key::X);
     assert_eq!(window.canvas.tools().color, red);
+    assert_eq!(window.canvas.tools().sub_color, blue);
 }
 
 #[test]
@@ -963,7 +963,11 @@ fn default_drawing_keys_follow_clip_studio_and_cycle_tools() {
     window.key(Modifiers::CTRL, Key::OpenBracket);
     assert!(window.canvas.brushes().pen.opacity < 1.);
     window.key(NONE, Key::Period);
+    assert_eq!(window.canvas.tool(), Tool::Blend);
+    window.key(NONE, Key::Period);
     assert_eq!(window.canvas.tool(), Tool::Eraser);
+    window.key(NONE, Key::Comma);
+    assert_eq!(window.canvas.tool(), Tool::Blend);
     window.key(NONE, Key::Comma);
     assert_eq!(window.canvas.tool(), Tool::Pen);
 }

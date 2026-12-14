@@ -14,9 +14,10 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 | --- | --- | --- |
 | Ctrl+2 | 특수 자에 스냅(PRO/EX) | 기본 배정이 없다. |
 | G | 채우기와 그라데이션 공유 | G를 반복해 두 도구를 전환한다. Shift+G는 그라데이션을 바로 고른다. |
-| P / B | 펜·연필과 브러시 계열을 구분 | 둘 다 같은 브러시 도구를 선택한다. P는 B의 보조 키다. |
-| H | 손 도구 선택, 길게 누른 동안 임시 전환 가능 | 누르고 있는 동안만 캔버스를 옮긴다. |
-| K | 레이어 이동 | 애니메이션 도구가 표시될 때 쓸 수 있으며 드래그해 바꾸면 키가 생긴다. |
+| P / B | 펜·연필과 브러시 계열을 구분 | P는 펜·마커 계열, B는 에어브러시·스프레이 계열을 전환한다. |
+| H | 손 도구 선택, 길게 누른 동안 임시 전환 가능 | 누르고 있는 동안 캔버스를 옮긴다. 다른 도구 키(E·I·M·G·J·K 등)도 길게 누르면 임시 전환된다. |
+| K | 레이어 이동 | 정지화 모드에서는 키프레임 없이 레이어 그림을 이동하고 화살표(1px)·Shift+화살표(10px)로 미세 이동한다. 애니메이션 도구가 켜져 있으면 키프레임 포즈를 옮긴다. |
+| Tab / F11 | Tab으로 팔레트 숨기기 | Tab은 키보드 포커스 이동용으로 예약되어 있어 팔레트 숨기기/보이기는 F11에 배정했다. |
 | U / T | 각각 여러 도구가 공유 | 도형 / 텍스트만 고른다. |
 | 오른쪽 회전 | 공식 표의 ^ | = 또는 Shift+6을 쓴다. 키보드 배열별 실물 확인이 필요하다. |
 | 브러시 크기 드래그 | Ctrl+Alt+드래그 | Windows·Linux는 Ctrl+Alt, macOS는 Control+Option을 누르고 좌우로 끈다. Alt+오른쪽 드래그도 된다. |
@@ -26,12 +27,12 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 
 | 범위 | 공통 조작 |
 | --- | --- |
-| 그리기 | M 선택, W 자동 선택, I 스포이드, E 지우개, X 두 색 교환, C 투명색, Space+드래그 화면 이동 |
+| 그리기 | P 펜, B 브러시, J 색 혼합, E 지우개, M 선택(반복 전환), W 자동 선택, G 채우기·그라데이션, I 스포이드(우클릭 임시 스포이드), X 메인/보조색 교환, C 투명색, Ctrl+Shift+O·P 농도 조절, Space+드래그 화면 이동, Alt+Space+드래그 축소 |
 | 파일 | Ctrl+N 새로 만들기, Ctrl+O 열기, Ctrl+W 닫기, Ctrl+S 저장, Ctrl+Shift+S·Alt+Shift+S·Ctrl+Alt+S 다른 이름으로 저장, Ctrl+Q 종료 |
-| 편집 | Ctrl+Z 취소, Ctrl+Y·Ctrl+Shift+Z 다시 실행, Ctrl+X·C·V 및 F2·F3·F4 잘라내기·복사·붙여넣기 |
-| 선택 | Ctrl+A 전체, Ctrl+D 해제, Ctrl+Shift+I·Shift+F7 반전, Ctrl+T 선택 부분 또는 현재 레이어 그림 변형 |
+| 편집 | Ctrl+Z 취소, Ctrl+Y·Ctrl+Shift+Z 다시 실행, Ctrl+X·C·V 및 F2·F3·F4 잘라내기·복사·붙여넣기, Ctrl+U 색조·채도·명도 |
+| 선택 | Ctrl+A 전체, Ctrl+D 해제, Ctrl+Shift+I·Shift+F7 반전, Ctrl+T 확대·축소·회전, Ctrl+Shift+T 자유 변형(Ctrl+모서리 드래그 포함) |
 | 지우기·채우기 | Delete·Backspace에 Ctrl을 붙이거나 단독으로 지우기, Shift+Delete·Shift+Backspace 선택 밖 지우기, Alt+Delete·Alt+Backspace 채우기 |
-| 레이어 | Ctrl+Shift+N 새 레이어, Ctrl+G 그룹, Ctrl+Shift+G 그룹 해제, Ctrl+E 아래 레이어와 병합, Alt+[ 또는 ] 아래·위 레이어 선택, Ctrl+Alt+G 아래 레이어에 클리핑 |
+| 레이어 | Ctrl+Shift+N 새 레이어, Ctrl+G 그룹, Ctrl+Shift+G 그룹 해제, Ctrl+E 아래 레이어와 병합, Ctrl+Shift+E 표시 레이어 결합, Alt+[ 또는 ] 아래·위 레이어 선택, Ctrl+Alt+G 아래 레이어에 클리핑, Ctrl+클릭 임시 이동, Ctrl+Shift+클릭 레이어 선택 |
 | 보기 | Ctrl+0 화면 맞춤, Ctrl+Alt+0 실제 크기, Ctrl+세미콜론 확대, Ctrl+빼기 축소, 빼기 왼쪽 회전 |
 | 환경 | Ctrl+K 설정, Ctrl+Alt+Shift+K 단축키 설정, Ctrl+Tab 다음 탭, Ctrl+Shift+Tab 이전 탭, F1 도움말 |
 
@@ -39,7 +40,6 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 
 - R 또는 /를 누른 채 끌면 화면을 회전하거나 확대·축소한다. 쉼표와 마침표는 도구 막대를 따라 이동한다. 0은 페인트 통과 자동 선택에서 복수 참조를 전환하고 Ctrl+[ 또는 Ctrl+]는 그리기 도구의 불투명도를 조절한다.
 - O와 L은 기본 배정이 없다. 재생, 어니언 스킨, 이전·다음 프레임도 키가 비어 있어 필요하면 직접 지정한다.
-- Ctrl+Shift+O·P(브러시 농도), Ctrl+Shift+E(표시 레이어 결합), Ctrl+Shift+T(자유 변형)도 같은 방식이다. 파일 메뉴의 이미지 삽입과 현재 프레임 내보내기 등은 메뉴에서 계속 쓸 수 있다.
-- 반대로 Ctrl+J(복제), Ctrl+Shift+A(애니메이션 도구), F5~F8(패널) 등은 위 공식 표에서 같은 기본 배정을 확인할 수 없어 Ugurugu 추가 키로 분류했다. 공식 표에 없는 키를 다른 제품에서도 비어 있다고 단정할 수 없다.
+- 반대로 Ctrl+J(복제), Ctrl+Shift+A(애니메이션 도구), F5~F8(패널), F11(패널 숨기기/보이기) 등은 위 공식 표에서 같은 기본 배정을 확인할 수 없어 Ugurugu 추가 키로 분류했다. 공식 표에 없는 키를 다른 제품에서도 비어 있다고 단정할 수 없다.
 
 재현하려면 Ugurugu의 기존 개인 설정을 바꾸지 않고 저장소에서 `cargo test -p ugurugu --release --locked -- shortcuts:: ui::help`로 두 기본 키 세트와 도움말 표시를 검사할 수 있다. 이 테스트는 CELSYS의 문서 변경을 자동 추적하지 않는다.

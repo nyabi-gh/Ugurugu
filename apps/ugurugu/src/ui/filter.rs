@@ -6,8 +6,11 @@
 //! no pixels of its own. The gradient tool's settings share the gradient's
 //! controls.
 
-use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Ui};
-use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Screentone, ToneShape, UNIT, limits};
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui};
+use ugu_core::filter::{
+    BrightnessContrast, ColorBalance, Dither, Effect, Gradient, HueSaturation, LevelCorrection,
+    Quantize, Screentone, ToneCurve, ToneShape, UNIT, curve_lut, limits,
+};
 use ugu_core::gradient::{Shape, Spread};
 use ugu_core::ops::Rgba8;
 use ugu_session::{GRADIENT_PRESETS, GradientSettings, SavedGradient};
@@ -24,13 +27,45 @@ const SWATCH: [usize; 2] = [96, 64];
 /// `effect` over a ramp from black on the left to white on the right,
 /// premultiplied RGBA, as layer thumbnails are.
 pub fn swatch(effect: &Effect) -> ([usize; 2], Vec<u8>) {
-    let kernel = effect.kernel(1);
     let [width, height] = SWATCH;
+    if let Effect::GaussianBlur { radius } = effect {
+        // Show a soft vertical edge reflecting the blur radius.
+        let sigma = (f32::from(*radius) / 10.0).clamp(0.5, 24.0);
+        let mid = width as f32 * 0.5;
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        for _y in 0..height {
+            for x in 0..width {
+                let t = ((x as f32 - mid) / (sigma * 1.5)).clamp(-1.0, 1.0);
+                let s = 0.5 + 0.5 * (t * (1.5 - 0.5 * t * t));
+                let v = (32.0 + s * 208.0).round() as u8;
+                pixels.extend([v, v, v, 255]);
+            }
+        }
+        return (SWATCH, pixels);
+    }
+    let colorful = matches!(
+        effect,
+        Effect::HueSaturation(_) | Effect::ColorBalance(_) | Effect::ToneCurve(_)
+    );
+    let kernel = effect.kernel(1);
     let mut pixels = Vec::with_capacity(width * height * 4);
     for y in 0..height {
         for x in 0..width {
-            let grey = (x * 255 / (width - 1)) as u8;
-            pixels.extend(kernel.apply(x as u32, y as u32, [grey, grey, grey, 255]));
+            let input = if colorful {
+                let h = x as f32 / (width - 1) as f32;
+                let v = 1.0 - (y as f32 / (height - 1) as f32) * 0.35;
+                let [r, g, b] = super::color::hsv_to_rgb([h, 0.75, v]);
+                [
+                    (r * 255.0).round() as u8,
+                    (g * 255.0).round() as u8,
+                    (b * 255.0).round() as u8,
+                    255,
+                ]
+            } else {
+                let grey = (x * 255 / (width - 1)) as u8;
+                [grey, grey, grey, 255]
+            };
+            pixels.extend(kernel.apply(x as u32, y as u32, input));
         }
     }
     (SWATCH, pixels)
@@ -53,6 +88,12 @@ pub struct Editor {
     picking: Option<Picking>,
     /// The name being typed to save the gradient under.
     naming: Option<String>,
+    /// Selected tone curve channel: 0=Master, 1=R, 2=G, 3=B.
+    curve_channel: usize,
+    /// Currently dragged control point index in the tone curve graph.
+    curve_drag: Option<usize>,
+    /// Selected color balance tone range: 0=Shadows, 1=Midtones, 2=Highlights.
+    balance_tone: usize,
 }
 
 /// The preset `gradient` is, as its name: one of the app's, or of `saved`.
@@ -93,7 +134,301 @@ impl Editor {
                 dither,
             } => self.gradient_map(ui, gradient, quantize, dither, saved),
             Effect::Screentone(tone) => self.screentone(ui, tone),
+            Effect::HueSaturation(hsl) => Self::hue_saturation(ui, hsl),
+            Effect::BrightnessContrast(bc) => Self::brightness_contrast(ui, bc),
+            Effect::LevelCorrection(lvl) => Self::level_correction(ui, lvl),
+            Effect::ToneCurve(curve) => self.tone_curve(ui, curve),
+            Effect::ColorBalance(bal) => self.color_balance(ui, bal),
+            Effect::GaussianBlur { radius } => Self::gaussian_blur(ui, radius),
         }
+    }
+
+    fn hue_saturation(ui: &mut Ui, hsl: &mut HueSaturation) {
+        signed_bar(ui, tr("filter-hue"), "°", &mut hsl.hue, -180..=180);
+        signed_bar(
+            ui,
+            tr("filter-saturation"),
+            "%",
+            &mut hsl.saturation,
+            -100..=100,
+        );
+        signed_bar(
+            ui,
+            tr("filter-luminosity"),
+            "%",
+            &mut hsl.luminosity,
+            -100..=100,
+        );
+        if widgets::button(ui, tr("filter-reset"), widgets::Emphasis::Secondary, true).clicked() {
+            *hsl = HueSaturation {
+                hue: 0,
+                saturation: 0,
+                luminosity: 0,
+            };
+        }
+    }
+
+    fn brightness_contrast(ui: &mut Ui, bc: &mut BrightnessContrast) {
+        signed_bar(
+            ui,
+            tr("filter-brightness"),
+            "",
+            &mut bc.brightness,
+            -100..=100,
+        );
+        signed_bar(ui, tr("filter-contrast"), "", &mut bc.contrast, -100..=100);
+        if widgets::button(ui, tr("filter-reset"), widgets::Emphasis::Secondary, true).clicked() {
+            *bc = BrightnessContrast {
+                brightness: 0,
+                contrast: 0,
+            };
+        }
+    }
+
+    fn level_correction(ui: &mut Ui, lvl: &mut LevelCorrection) {
+        whole_bar(ui, tr("filter-in-black"), "", &mut lvl.in_black, 0..=254);
+        if lvl.in_white <= lvl.in_black {
+            lvl.in_white = lvl.in_black.saturating_add(1);
+        }
+        let mut gamma = f32::from(lvl.gamma) / 100.0;
+        widgets::ValueBar {
+            label: tr("filter-gamma"),
+            name: tr("filter-gamma"),
+            suffix: "",
+            decimals: 2,
+            scale: widgets::Scale::Ratio,
+        }
+        .show(ui, &mut gamma, 0.10..=9.99);
+        lvl.gamma = (gamma * 100.0).round().clamp(10.0, 999.0) as u16;
+        whole_bar(
+            ui,
+            tr("filter-in-white"),
+            "",
+            &mut lvl.in_white,
+            lvl.in_black.saturating_add(1)..=255,
+        );
+        whole_bar(ui, tr("filter-out-black"), "", &mut lvl.out_black, 0..=255);
+        whole_bar(ui, tr("filter-out-white"), "", &mut lvl.out_white, 0..=255);
+        if widgets::button(ui, tr("filter-reset"), widgets::Emphasis::Secondary, true).clicked() {
+            *lvl = LevelCorrection {
+                in_black: 0,
+                in_white: 255,
+                gamma: 100,
+                out_black: 0,
+                out_white: 255,
+            };
+        }
+    }
+
+    fn tone_curve(&mut self, ui: &mut Ui, curve: &mut ToneCurve) {
+        widgets::segmented(
+            ui,
+            &mut self.curve_channel,
+            &[
+                (0, tr("filter-channel-rgb")),
+                (1, tr("filter-channel-r")),
+                (2, tr("filter-channel-g")),
+                (3, tr("filter-channel-b")),
+            ],
+            4,
+        );
+        let stroke_color = match self.curve_channel {
+            1 => Color32::from_rgb(230, 85, 85),
+            2 => Color32::from_rgb(75, 200, 110),
+            3 => Color32::from_rgb(85, 145, 240),
+            _ => theme::accent(),
+        };
+        let points = match self.curve_channel {
+            1 => &mut curve.red,
+            2 => &mut curve.green,
+            3 => &mut curve.blue,
+            _ => &mut curve.master,
+        };
+        let side = (ui.available_width() - 72.0).clamp(124.0, 148.0);
+        let mut reset_clicked = false;
+        let (rect, response) = ui
+            .horizontal_top(|ui| {
+                let allocated =
+                    ui.allocate_exact_size(egui::vec2(side, side), Sense::click_and_drag());
+                ui.add_space(theme::space::S);
+                ui.vertical(|ui| {
+                    if widgets::button(ui, tr("filter-reset"), widgets::Emphasis::Secondary, true)
+                        .clicked()
+                    {
+                        reset_clicked = true;
+                    }
+                });
+                allocated
+            })
+            .inner;
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(theme::radius::CONTROL),
+            theme::base(),
+        );
+        // 4x4 grid and diagonal identity reference.
+        let grid_stroke = widgets::rule();
+        for i in 1..4 {
+            let f = i as f32 / 4.0;
+            let x = rect.left() + f * rect.width();
+            let y = rect.top() + f * rect.height();
+            painter.vline(x, rect.y_range(), grid_stroke);
+            painter.hline(rect.x_range(), y, grid_stroke);
+        }
+        painter.line_segment(
+            [rect.left_bottom(), rect.right_top()],
+            Stroke::new(1.0, theme::muted().gamma_multiply(0.45)),
+        );
+        let to_screen = |[x, y]: [u8; 2]| -> Pos2 {
+            egui::pos2(
+                rect.left() + (f32::from(x) / 255.0) * rect.width(),
+                rect.bottom() - (f32::from(y) / 255.0) * rect.height(),
+            )
+        };
+        let to_data = |p: Pos2| -> [u8; 2] {
+            let x = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let y = ((rect.bottom() - p.y) / rect.height()).clamp(0.0, 1.0);
+            [(x * 255.0).round() as u8, (y * 255.0).round() as u8]
+        };
+
+        // Interact: right-click removes interior point; left-press drags or adds.
+        if response.secondary_clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+            && points.len() > 2
+            && let Some((idx, _)) = points
+                .iter()
+                .enumerate()
+                .skip(1)
+                .take(points.len() - 2)
+                .min_by(|(_, a), (_, b)| {
+                    to_screen(**a)
+                        .distance(pos)
+                        .total_cmp(&to_screen(**b).distance(pos))
+                })
+            && to_screen(points[idx]).distance(pos) <= 10.0
+        {
+            points.remove(idx);
+            self.curve_drag = None;
+        }
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let hit = points
+                .iter()
+                .enumerate()
+                .find(|(_, pt)| to_screen(**pt).distance(pos) <= 10.0)
+                .map(|(i, _)| i);
+            if let Some(i) = hit {
+                self.curve_drag = Some(i);
+            } else if points.len() < *limits::CURVE_POINTS.end() {
+                let pt = to_data(pos);
+                let insert_at = points.partition_point(|p| p[0] < pt[0]);
+                if insert_at > 0 && insert_at < points.len() && points[insert_at][0] != pt[0] {
+                    points.insert(insert_at, pt);
+                    self.curve_drag = Some(insert_at);
+                }
+            }
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let (Some(idx), Some(pos)) = (self.curve_drag, response.interact_pointer_pos())
+            && idx < points.len()
+        {
+            let mut pt = to_data(pos);
+            let last = points.len() - 1;
+            if idx == 0 {
+                pt[0] = pt[0].min(points[1][0].saturating_sub(1));
+            } else if idx == last {
+                pt[0] = pt[0].max(points[last - 1][0].saturating_add(1));
+            } else {
+                pt[0] = pt[0].clamp(
+                    points[idx - 1][0].saturating_add(1),
+                    points[idx + 1][0].saturating_sub(1),
+                );
+            }
+            points[idx] = pt;
+        }
+        if response.drag_stopped() {
+            self.curve_drag = None;
+        }
+
+        // Draw monotone spline using the exact core LUT.
+        let lut = curve_lut(points);
+        let poly: Vec<Pos2> = (0..=64)
+            .map(|step| {
+                let x = ((step * 255) / 64) as u8;
+                to_screen([x, lut[usize::from(x)]])
+            })
+            .collect();
+        painter.add(egui::Shape::line(poly, Stroke::new(2.0, stroke_color)));
+        for (i, &pt) in points.iter().enumerate() {
+            let center = to_screen(pt);
+            let fill = if self.curve_drag == Some(i) {
+                stroke_color
+            } else {
+                theme::panel()
+            };
+            painter.circle(center, 4.5, fill, Stroke::new(1.5, stroke_color));
+        }
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(theme::radius::CONTROL),
+            Stroke::new(1.0, theme::border()),
+            egui::StrokeKind::Inside,
+        );
+        if reset_clicked {
+            *points = vec![[0, 0], [255, 255]];
+            self.curve_drag = None;
+        }
+    }
+
+    fn color_balance(&mut self, ui: &mut Ui, bal: &mut ColorBalance) {
+        widgets::segmented(
+            ui,
+            &mut self.balance_tone,
+            &[
+                (0, tr("filter-shadows")),
+                (1, tr("filter-midtones")),
+                (2, tr("filter-highlights")),
+            ],
+            3,
+        );
+        let triple = match self.balance_tone {
+            0 => &mut bal.shadows,
+            2 => &mut bal.highlights,
+            _ => &mut bal.midtones,
+        };
+        signed_bar(ui, tr("filter-cyan-red"), "", &mut triple[0], -100..=100);
+        signed_bar(
+            ui,
+            tr("filter-magenta-green"),
+            "",
+            &mut triple[1],
+            -100..=100,
+        );
+        signed_bar(ui, tr("filter-yellow-blue"), "", &mut triple[2], -100..=100);
+        widgets::checkbox(ui, &mut bal.preserve_luminosity, tr("filter-preserve-lum"));
+        if widgets::button(ui, tr("filter-reset"), widgets::Emphasis::Secondary, true).clicked() {
+            *bal = ColorBalance {
+                shadows: [0; 3],
+                midtones: [0; 3],
+                highlights: [0; 3],
+                preserve_luminosity: true,
+            };
+        }
+    }
+
+    fn gaussian_blur(ui: &mut Ui, radius: &mut u16) {
+        let mut px = f32::from(*radius) / 10.0;
+        widgets::ValueBar {
+            label: tr("filter-blur-radius"),
+            name: tr("filter-blur-radius"),
+            suffix: " px",
+            decimals: 1,
+            scale: widgets::Scale::Ratio,
+        }
+        .show(ui, &mut px, 0.1..=64.0);
+        *radius = (px * 10.0).round().clamp(1.0, 640.0) as u16;
     }
 
     fn gradient_map(
@@ -581,4 +916,30 @@ fn whole_bar<T>(
     if let Ok(whole) = T::try_from(shown.round() as i32) {
         *value = whole;
     }
+}
+
+/// A bar for a signed `i16` value within `range`.
+fn signed_bar(
+    ui: &mut Ui,
+    label: &str,
+    suffix: &str,
+    value: &mut i16,
+    range: std::ops::RangeInclusive<i16>,
+) {
+    let mut shown = f32::from(*value);
+    widgets::ValueBar {
+        label,
+        name: label,
+        suffix,
+        decimals: 0,
+        scale: widgets::Scale::Even,
+    }
+    .show(
+        ui,
+        &mut shown,
+        f32::from(*range.start())..=f32::from(*range.end()),
+    );
+    *value = shown
+        .round()
+        .clamp(f32::from(*range.start()), f32::from(*range.end())) as i16;
 }

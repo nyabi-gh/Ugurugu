@@ -1084,6 +1084,8 @@ fn brush(dto: &BrushDto) -> Result<Brush, LegacyError> {
         wobble_scale: dto.wobble_scale.unwrap_or(1.0) as f32,
         antialias: dto.antialiasing.unwrap_or(false),
         fade: 0.0,
+        taper_start: 0.0,
+        taper_end: 0.0,
     })
 }
 

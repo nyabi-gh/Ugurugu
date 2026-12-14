@@ -41,7 +41,12 @@ pub const PATTERN_FEATURE: &str = "pattern";
 pub const CLASSIC_POSES_FEATURE: &str = "classic-poses";
 pub const ALPHA_LOCK_FEATURE: &str = "alpha-lock";
 pub const MOVING_FILL_FEATURE: &str = "moving-fill";
-pub const FEATURES: [&str; 16] = [
+pub const EXTENDED_BLEND_FEATURE: &str = "extended-blend";
+pub const EXTENDED_FILTER_FEATURE: &str = "extended-filter";
+pub const BLEND_STROKE_FEATURE: &str = "blend-stroke";
+pub const FREE_TRANSFORM_FEATURE: &str = "free-transform";
+pub const BRUSH_TAPER_FEATURE: &str = "brush-taper";
+pub const FEATURES: [&str; 21] = [
     ALPHA_LOCK_FEATURE,
     MOVING_FILL_FEATURE,
     CLASSIC_POSES_FEATURE,
@@ -58,6 +63,11 @@ pub const FEATURES: [&str; 16] = [
     FILTER_LAYER_FEATURE,
     GRADIENT_OP_FEATURE,
     PATTERN_FEATURE,
+    EXTENDED_BLEND_FEATURE,
+    EXTENDED_FILTER_FEATURE,
+    BLEND_STROKE_FEATURE,
+    FREE_TRANSFORM_FEATURE,
+    BRUSH_TAPER_FEATURE,
 ];
 
 pub const MANIFEST: &str = "manifest.json";
@@ -163,11 +173,72 @@ pub struct FilterDto {
     /// Left out without keys.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<KeysDto>,
-    /// Exactly one of `gradient_map` and `screentone` is present.
+    /// Exactly one of the effect fields is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient_map: Option<GradientMapDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screentone: Option<ScreentoneDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_saturation: Option<HueSaturationDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness_contrast: Option<BrightnessContrastDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level_correction: Option<LevelCorrectionDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_curve: Option<ToneCurveDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_balance: Option<ColorBalanceDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaussian_blur: Option<GaussianBlurDto>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HueSaturationDto {
+    pub hue: i16,
+    pub saturation: i16,
+    pub luminosity: i16,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrightnessContrastDto {
+    pub brightness: i16,
+    pub contrast: i16,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelCorrectionDto {
+    pub in_black: u8,
+    pub in_white: u8,
+    pub gamma: u16,
+    pub out_black: u8,
+    pub out_white: u8,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToneCurveDto {
+    pub master: Vec<[u8; 2]>,
+    pub red: Vec<[u8; 2]>,
+    pub green: Vec<[u8; 2]>,
+    pub blue: Vec<[u8; 2]>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColorBalanceDto {
+    pub shadows: [i16; 3],
+    pub midtones: [i16; 3],
+    pub highlights: [i16; 3],
+    pub preserve_luminosity: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GaussianBlurDto {
+    pub radius: u16,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -347,9 +418,31 @@ pub struct ExposureDto {
 #[serde(rename_all = "snake_case")]
 pub enum BlendDto {
     Normal,
+    Darken,
     Multiply,
+    ColorBurn,
+    LinearBurn,
+    Lighten,
     Screen,
+    ColorDodge,
+    Add,
+    AddGlow,
     Overlay,
+    SoftLight,
+    HardLight,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+    Through,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendBrushModeDto {
+    Mix,
+    Blur,
+    Smear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -390,6 +483,13 @@ pub enum OpDto {
         stroke: u32,
         clip: Option<u32>,
     },
+    Blend {
+        stroke: u32,
+        clip: Option<u32>,
+        mode: BlendBrushModeDto,
+        strength: f32,
+        stretch: f32,
+    },
     Fill {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         follow: Option<FillMotionDto>,
@@ -410,6 +510,12 @@ pub enum OpDto {
     TransformSelection {
         mask: u32,
         transform: [f64; 6],
+        sampling: SamplingDto,
+        keep_source: bool,
+    },
+    FreeTransform {
+        mask: u32,
+        corners: [[f64; 2]; 4],
         sampling: SamplingDto,
         keep_source: bool,
     },
@@ -484,6 +590,10 @@ pub struct BrushDto {
     pub antialias: bool,
     #[serde(default, skip_serializing_if = "is_no_fade")]
     pub fade: f32,
+    #[serde(default, skip_serializing_if = "is_no_fade")]
+    pub taper_start: f32,
+    #[serde(default, skip_serializing_if = "is_no_fade")]
+    pub taper_end: f32,
 }
 
 fn is_no_fade(fade: &f32) -> bool {

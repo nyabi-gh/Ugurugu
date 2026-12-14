@@ -112,25 +112,23 @@ impl Chord {
         }
     }
 
-    /// Space pans the canvas with any modifiers, and Tab moves the focus
-    /// unless Ctrl is held, as by the next and previous tab defaults. A
-    /// modifier alone, which egui also sends as a key, is no shortcut.
+    /// Space pans the canvas with any modifiers, and Tab without Ctrl moves
+    /// keyboard focus between controls (decisions.md M5-14). A modifier alone,
+    /// which egui also sends as a key, is no shortcut.
     pub fn assignable(self) -> bool {
-        if self.key == Key::Tab {
-            return self.ctrl;
-        }
-        !matches!(
-            self.key,
-            Key::Space
-                | Key::ShiftLeft
-                | Key::ShiftRight
-                | Key::ControlLeft
-                | Key::ControlRight
-                | Key::AltLeft
-                | Key::AltRight
-                | Key::SuperLeft
-                | Key::SuperRight
-        )
+        !(self.key == Key::Tab && !self.ctrl)
+            && !matches!(
+                self.key,
+                Key::Space
+                    | Key::ShiftLeft
+                    | Key::ShiftRight
+                    | Key::ControlLeft
+                    | Key::ControlRight
+                    | Key::AltLeft
+                    | Key::AltRight
+                    | Key::SuperLeft
+                    | Key::SuperRight
+            )
     }
 
     /// As 2.2.13 writes it, and as the settings keep it on every OS:
@@ -457,6 +455,7 @@ actions! {
     ClearOutside "clearOutside" "selection-clear-outside" [] [];
     DeleteSelected "deleteSelection" "delete-selected" [plain(Key::Delete)] [];
     Transform "transformSelection" "transform-selection" [ctrl(Key::T)] [];
+    FreeTransform "freeTransform" "free-transform" [] [];
     FlipHorizontal "flipSelectionHorizontal" "flip-horizontal" [shift(Key::H)] [];
     FlipVertical "flipSelectionVertical" "flip-vertical" [shift(Key::V)] [];
     ApplyTransform "applySelectionTransform" "transform-apply" [plain(Key::Enter)] [];
@@ -465,9 +464,18 @@ actions! {
     AddGroup "addGroup" "layer-add-group" [ctrl(Key::G)] [];
     AddGradientMap "addGradientMap" "layer-add-gradient-map" [] [];
     AddScreentone "addScreentone" "layer-add-screentone" [] [];
+    AddHueSaturation "addHueSaturation" "layer-add-hue-saturation" [ctrl(Key::U)] [];
+    AddBrightnessContrast "addBrightnessContrast" "layer-add-brightness-contrast" [] [];
+    AddLevelCorrection "addLevelCorrection" "layer-add-level-correction" [] [];
+    AddToneCurve "addToneCurve" "layer-add-tone-curve" [] [];
+    AddColorBalance "addColorBalance" "layer-add-color-balance" [] [];
+    AddGaussianBlur "addGaussianBlur" "layer-add-gaussian-blur" [] [];
     Ungroup "ungroup" "layer-ungroup" [ctrl_shift(Key::G)] [];
     DuplicateLayer "duplicateLayer" "layer-duplicate" [ctrl(Key::J)] [];
     MergeDown "mergeDown" "layer-merge" [ctrl(Key::E)] [];
+    MergeVisible "mergeVisible" "layer-merge-visible" [] [];
+    MergeVisibleNew "mergeVisibleNew" "layer-merge-visible-new" [] [];
+    MergeSelected "mergeSelected" "layer-merge-selected" [] [];
     LayerUp "moveLayerUp" "layer-up" [ctrl(Key::CloseBracket)] [];
     LayerDown "moveLayerDown" "layer-down" [ctrl(Key::OpenBracket)] [];
     ShowLayer "showLayer" "layer-show-hide" [plain(Key::H)] [];
@@ -480,6 +488,8 @@ actions! {
     ClipBelow "clipBelow" "clip" [] [];
     LessOpacity "lessOpacity" "shortcut-less-opacity" [] [];
     MoreOpacity "moreOpacity" "shortcut-more-opacity" [] [];
+    LessDensity "lessDensity" "shortcut-less-density" [] [];
+    MoreDensity "moreDensity" "shortcut-more-density" [] [];
     PreviousTool "previousTool" "shortcut-prev-tool" [] [];
     NextTool "nextTool" "shortcut-next-tool" [] [];
     MultipleReference "multipleReference" "shortcut-reference" [] [];
@@ -507,8 +517,10 @@ actions! {
     OnionSkin "onionSkin" "onion-skin" [plain(Key::O)] [];
     AnimationFolder "animationFolder" "animation-folder-make" [ctrl_alt(Key::F)] [];
     NewCel "newCel" "cel-new" [ctrl_alt(Key::N)] [];
+    Pen "pen" "tool-pen" [] [];
     Brush "brush" "tool-brush" [plain(Key::B)] [];
     Eraser "eraser" "tool-eraser" [plain(Key::E)] [];
+    Blend "blend" "tool-blend" [plain(Key::J)] [];
     Select "lasso" "tool-select" [plain(Key::L)] [];
     Wand "wand" "tool-wand" [plain(Key::W)] [];
     Fill "bucket" "tool-fill" [plain(Key::G)] [];
@@ -534,6 +546,7 @@ actions! {
     ColorHistory "colorHistory" "color-history" [plain(Key::F4)] [];
     Layers "layers" "layers" [plain(Key::F7)] [];
     Navigator "navigator" "navigator" [plain(Key::F8)] [];
+    HidePanels "hidePanels" "window-hide-panels" [plain(Key::F11)] [];
     ResetLayout "resetPanelLayout" "window-reset-layout" [] [];
     CheckUpdates "checkForUpdates" "help-check-updates" [] [];
     Help "help" "help-contents" [plain(Key::F1)] [];
@@ -589,6 +602,12 @@ impl Action {
         use Action as A;
         match self {
             A::ShortcutSettings => Some(Chord {shift:true,..ctrl_alt(Key::K)}),
+            A::Pen => Some(plain(Key::P)),
+            A::FreeTransform => Some(ctrl_shift(Key::T)),
+            A::MergeVisible => Some(ctrl_shift(Key::E)),
+            A::LessDensity => Some(ctrl_shift(Key::O)),
+            A::MoreDensity => Some(ctrl_shift(Key::P)),
+            A::HidePanels => Some(plain(Key::F11)),
             A::ClearOutside => Some(shift(Key::Delete)),
             A::SelectAbove => Some(alt(Key::CloseBracket)),
             A::SelectBelow => Some(alt(Key::OpenBracket)),
@@ -650,8 +669,6 @@ impl Action {
             A::InvertSelection => const { &[shift(Key::F7)] },
             A::ZoomIn => const { &[ctrl(Key::Plus), ctrl(Key::Equals)] },
             A::TurnRight => const { &[shift(Key::Num6)] },
-            // Its pen and pencil are the brush tool's pens here.
-            A::Brush => const { &[plain(Key::P)] },
             _ => self.ugurugu_aliases(),
         }
     }
@@ -730,6 +747,11 @@ impl Shortcuts {
             unknown: self.unknown.clone(),
             ..Self::default()
         }
+    }
+
+    /// Resets only shortcut overrides, keeping the active key set.
+    pub fn reset_overrides(&mut self) {
+        self.changed.clear();
     }
 
     /// The keys kept in the settings, changed from `set`'s.
@@ -954,7 +976,7 @@ mod tests {
             (ctrl_shift(Key::Tab), Some(Action::PreviousTab)),
             (plain(Key::K), Some(Action::MoveLayer)),
             (plain(Key::H), Some(Action::Hand)),
-            (plain(Key::P), Some(Action::Brush)),
+            (plain(Key::P), Some(Action::Pen)),
             (plain(Key::B), Some(Action::Brush)),
             (ctrl(Key::K), Some(Action::Settings)),
             (ctrl_alt(Key::Num0), Some(Action::ActualPixels)),
@@ -978,8 +1000,8 @@ mod tests {
             (plain(Key::Slash), Some(Action::ZoomView)),
             (ctrl_alt(Key::G), Some(Action::ClipBelow)),
             (ctrl(Key::Num1), None),
-            (ctrl_shift(Key::E), None),
-            (ctrl_shift(Key::T), None),
+            (ctrl_shift(Key::E), Some(Action::MergeVisible)),
+            (ctrl_shift(Key::T), Some(Action::FreeTransform)),
             (shift(Key::Delete), Some(Action::ClearOutside)),
         ] {
             assert_eq!(keymap.action(key), action, "{}", key.text());
@@ -1086,7 +1108,7 @@ mod tests {
             pressed(egui::Modifiers::COMMAND, Key::T),
             Some(Action::Transform)
         );
-        assert_eq!(pressed(command_shift, Key::T), None);
+        assert_eq!(pressed(command_shift, Key::T), Some(Action::FreeTransform));
         assert_eq!(pressed(egui::Modifiers::SHIFT, Key::B), None);
         assert_eq!(
             pressed(egui::Modifiers::ALT, Key::Delete),
@@ -1145,10 +1167,10 @@ mod tests {
         // Assigning an alias key directly also succeeds and wins over the alias.
         let mut shortcuts = Shortcuts::in_set(KeySet::ClipStudio);
         shortcuts
-            .assign(Action::Animate, Some(plain(Key::P)))
+            .assign(Action::Animate, Some(plain(Key::F2)))
             .unwrap();
         assert_eq!(
-            Keymap::new(&shortcuts).action(plain(Key::P)),
+            Keymap::new(&shortcuts).action(plain(Key::F2)),
             Some(Action::Animate)
         );
         // ISO keyboards where `/` or `;` require Shift still match their chords.

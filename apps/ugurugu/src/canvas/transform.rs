@@ -31,9 +31,15 @@ pub enum Grip {
     Rotate,
 }
 
-/// What a preview shows: the transform, sampling and whether the selected
-/// part stays.
-type Shown = (Affine, Sampling, bool);
+/// What a preview shows: the transform (affine or free-transform quad),
+/// sampling and whether the selected part stays.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Affine(Affine, Sampling, bool),
+    Free([[f64; 2]; 4], Sampling, bool),
+}
+
+type AffineShown = (Affine, Sampling, bool);
 
 /// The preview of a pending transform and what it shows.
 pub(super) struct Preview {
@@ -42,7 +48,7 @@ pub(super) struct Preview {
     /// While a large selection is dragged: the transform where it is seen,
     /// as small as it is seen, and what it shows; the layer follows when the
     /// drag ends.
-    glance: Option<(Glance, Option<Shown>)>,
+    glance: Option<(Glance, Option<AffineShown>)>,
 }
 
 impl Preview {
@@ -83,6 +89,21 @@ impl Canvas {
     /// The transform box's corners and handles in document pixels, in the
     /// order of `HANDLES`; `None` without a pending transform.
     pub fn transform_box(&self) -> Option<[[f64; 2]; 8]> {
+        let pending = self.tab.session.pending()?;
+        if pending.is_free() {
+            let [tl, tr, br, bl] = pending.display_corners();
+            let mid = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            return Some([
+                tl,
+                tr,
+                br,
+                bl,
+                mid(tl, tr),
+                mid(tr, br),
+                mid(br, bl),
+                mid(bl, tl),
+            ]);
+        }
         let (bounds, transform) = source_box(self)?;
         Some(HANDLES.map(|handle| transform.apply(handle_point(bounds, handle))))
     }
@@ -116,15 +137,25 @@ impl Canvas {
     /// What a drag starting at `position` (client physical pixels) would
     /// change; `None` without a pending transform.
     pub fn grip_at(&self, position: [f64; 2]) -> Option<Grip> {
-        let (bounds, transform) = source_box(self)?;
+        let pending = self.tab.session.pending()?;
+        let box_pts = self.transform_box()?;
         let reach = HANDLE_REACH * f64::from(self.pixels_per_point);
-        let screen = |point: [f64; 2]| self.to_client(point);
-        for handle in HANDLES {
-            let [x, y] = screen(transform.apply(handle_point(bounds, handle)));
+        for (handle, &pt) in HANDLES.iter().zip(&box_pts) {
+            let [x, y] = self.to_client(pt);
             if (x - position[0]).hypot(y - position[1]) <= reach {
-                return Some(Grip::Scale(handle));
+                return Some(Grip::Scale(*handle));
             }
         }
+        if pending.is_free() {
+            let quad = [box_pts[0], box_pts[1], box_pts[2], box_pts[3]];
+            let doc = self.to_document(position);
+            return Some(if point_in_quad(doc, quad) {
+                Grip::Move
+            } else {
+                Grip::Rotate
+            });
+        }
+        let (bounds, transform) = source_box(self)?;
         let [x, y] = transform.inverse()?.apply(self.to_document(position));
         let [left, top, right, bottom] = bounds;
         Some(
@@ -137,26 +168,106 @@ impl Canvas {
     }
 
     pub(super) fn begin_transform_drag(&mut self, position: [f64; 2]) {
-        let (Some(grip), Some(pending)) = (self.grip_at(position), self.tab.session.pending())
-        else {
+        let Some(grip) = self.grip_at(position) else {
             return;
         };
+        // Holding Ctrl/Cmd while dragging a corner enters Free Transform,
+        // matching Clip Studio Paint and Photoshop.
+        let ctrl_corner =
+            self.command_modifier && matches!(grip, Grip::Scale(h) if h[0] != 0 && h[1] != 0);
+        if ctrl_corner
+            && let Some(pending) = self.tab.session.pending()
+            && !pending.is_free()
+        {
+            let corners = pending.display_corners();
+            self.tab.session.set_free_corners(corners);
+        }
+        let Some(pending) = self.tab.session.pending() else {
+            return;
+        };
+        let base_corners = pending.is_free().then(|| pending.display_corners());
         self.interaction = Interaction::Transforming {
             grip,
             start: self.to_document(position),
             base: pending.transform,
+            base_corners,
         };
     }
 
     pub(super) fn drag_transform(&mut self, position: [f64; 2]) {
-        let Interaction::Transforming { grip, start, base } = self.interaction else {
-            return;
-        };
-        let Some((bounds, _)) = source_box(self) else {
+        let Interaction::Transforming {
+            grip,
+            start,
+            base,
+            base_corners,
+        } = self.interaction
+        else {
             return;
         };
         let point = self.to_document(position);
         let shift = self.modifiers.0;
+        if let Some(corners) = base_corners {
+            let mut next = corners;
+            let mut by = [point[0] - start[0], point[1] - start[1]];
+            if self.tab.session.pixel_mode() {
+                by = by.map(f64::round);
+            }
+            match grip {
+                Grip::Move => {
+                    for c in &mut next {
+                        c[0] += by[0];
+                        c[1] += by[1];
+                    }
+                }
+                Grip::Rotate => {
+                    let centre = [
+                        (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) * 0.25,
+                        (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) * 0.25,
+                    ];
+                    let angle = |[x, y]: [f64; 2]| (y - centre[1]).atan2(x - centre[0]);
+                    let mut turn = angle(point) - angle(start);
+                    if shift {
+                        turn = (turn / SNAP).round() * SNAP;
+                    }
+                    let rot = Affine::rotation_about(turn, centre);
+                    for c in &mut next {
+                        *c = rot.apply(*c);
+                    }
+                }
+                Grip::Scale(handle) => match handle {
+                    [-1, -1] => next[0] = [corners[0][0] + by[0], corners[0][1] + by[1]],
+                    [1, -1] => next[1] = [corners[1][0] + by[0], corners[1][1] + by[1]],
+                    [1, 1] => next[2] = [corners[2][0] + by[0], corners[2][1] + by[1]],
+                    [-1, 1] => next[3] = [corners[3][0] + by[0], corners[3][1] + by[1]],
+                    [0, -1] => {
+                        for i in [0, 1] {
+                            next[i] = [corners[i][0] + by[0], corners[i][1] + by[1]];
+                        }
+                    }
+                    [1, 0] => {
+                        for i in [1, 2] {
+                            next[i] = [corners[i][0] + by[0], corners[i][1] + by[1]];
+                        }
+                    }
+                    [0, 1] => {
+                        for i in [2, 3] {
+                            next[i] = [corners[i][0] + by[0], corners[i][1] + by[1]];
+                        }
+                    }
+                    [-1, 0] => {
+                        for i in [3, 0] {
+                            next[i] = [corners[i][0] + by[0], corners[i][1] + by[1]];
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            self.tab.session.set_free_corners(next);
+            return;
+        }
+        let Some((bounds, _)) = source_box(self) else {
+            return;
+        };
         let transform = match grip {
             Grip::Move => {
                 let mut by = [point[0] - start[0], point[1] - start[1]];
@@ -244,6 +355,104 @@ impl Canvas {
             self.fill_notice(&error);
         }
         self.refresh_preview();
+    }
+
+    /// Starts a projective Free Transform (Ctrl+Shift+T), or upgrades a pending
+    /// affine transform to Free Transform.
+    pub fn begin_free_transform(&mut self) {
+        self.notice = None;
+        if let Some(pending) = self.tab.session.pending() {
+            if !pending.is_free() {
+                let corners = pending.display_corners();
+                self.tab.session.set_free_corners(corners);
+                self.refresh_preview();
+            }
+            return;
+        }
+        if !self.apply_text() {
+            return;
+        }
+        let result = if self.tab.session.selection().is_some() {
+            self.edit(Session::begin_free_transform)
+        } else if let Some(bounds) = self.ink_bounds() {
+            self.edit(|session| session.begin_layer_free_transform(bounds))
+        } else {
+            self.notice = Some(tr("transform-empty").to_owned());
+            return;
+        };
+        if let Err(error) = result {
+            self.fill_notice(&error);
+        }
+        self.refresh_preview();
+    }
+
+    /// Starts a live whole-layer (or selection) translation drag without
+    /// creating animation keyframes (still-image `K` / `Ctrl+Click` move).
+    pub(super) fn begin_still_move_drag(&mut self, position: [f64; 2]) {
+        self.notice = None;
+        if !self.apply_text() {
+            return;
+        }
+        let result = if self.tab.session.selection().is_some() {
+            self.edit(Session::begin_transform)
+        } else if let Some(bounds) = self.ink_bounds() {
+            self.edit(|session| session.begin_layer_transform(bounds))
+        } else {
+            return;
+        };
+        if let Err(error) = result {
+            self.fill_notice(&error);
+            return;
+        }
+        self.refresh_preview();
+        let Some(pending) = self.tab.session.pending() else {
+            return;
+        };
+        self.interaction = Interaction::StillMoving {
+            start: self.to_document(position),
+            base: pending.transform,
+            moved: false,
+        };
+    }
+
+    pub(super) fn drag_still_move(&mut self, position: [f64; 2]) {
+        let Interaction::StillMoving { start, base, .. } = self.interaction else {
+            return;
+        };
+        let point = self.to_document(position);
+        let mut by = [point[0] - start[0], point[1] - start[1]];
+        if self.tab.session.pixel_mode() {
+            by = by.map(f64::round);
+        }
+        if by != [0.0, 0.0]
+            && let Interaction::StillMoving { moved, .. } = &mut self.interaction
+        {
+            *moved = true;
+        }
+        let transform = base.then(Affine::translation(by[0], by[1]));
+        self.tab.session.set_transform(transform);
+    }
+
+    pub(super) fn end_still_move(&mut self, position: [f64; 2]) {
+        self.drag_still_move(position);
+        let moved = matches!(
+            self.interaction,
+            Interaction::StillMoving { moved: true, .. }
+        );
+        self.interaction = Interaction::Idle;
+        if moved {
+            self.apply_transform();
+        } else {
+            self.cancel_transform();
+        }
+    }
+
+    /// Nudges the current paint layer by `(dx, dy)` pixels without keyframes.
+    pub fn nudge_layer(&mut self, dx: f64, dy: f64) {
+        self.notice = None;
+        if let Err(error) = self.edit(|session| session.translate_layer(dx, dy)) {
+            self.fill_notice(&error);
+        }
     }
 
     /// Whether no transform is left pending.
@@ -339,17 +548,29 @@ impl Canvas {
                 let preview = self.tab.preview.take();
                 let matches_commit = preview.as_ref().is_none_or(|preview| {
                     let ops = super::layer_ops(self.tab.session.document(), before.layer);
-                    let Some(ugu_core::ops::Op::TransformSelection {
-                        transform,
-                        sampling,
-                        keep_source,
-                        ..
-                    }) = ops.last()
-                    else {
-                        return false;
-                    };
-                    preview.glance.is_none()
-                        && preview.shown == Some((*transform, *sampling, *keep_source))
+                    match ops.last() {
+                        Some(ugu_core::ops::Op::TransformSelection {
+                            transform,
+                            sampling,
+                            keep_source,
+                            ..
+                        }) => {
+                            preview.glance.is_none()
+                                && preview.shown
+                                    == Some(Shown::Affine(*transform, *sampling, *keep_source))
+                        }
+                        Some(ugu_core::ops::Op::FreeTransform {
+                            corners,
+                            sampling,
+                            keep_source,
+                            ..
+                        }) => {
+                            preview.glance.is_none()
+                                && preview.shown
+                                    == Some(Shown::Free(*corners, *sampling, *keep_source))
+                        }
+                        _ => false,
+                    }
                 });
                 let moving = preview.map(|preview| preview.moving);
                 let placing = self.tab.text_preview.take().map(|preview| preview.placing);
@@ -397,7 +618,13 @@ impl Canvas {
     /// `None` when no large selection is dragged, or when that would be no
     /// fewer pixels than the canvas.
     fn glance_view(&self) -> Option<(PixelRect, u32)> {
-        if !matches!(self.interaction, Interaction::Transforming { .. }) {
+        if !matches!(
+            self.interaction,
+            Interaction::Transforming {
+                base_corners: None,
+                ..
+            } | Interaction::StillMoving { .. }
+        ) {
             return None;
         }
         let ([left, top, right, bottom], _) = source_box(self)?;
@@ -434,13 +661,40 @@ impl Canvas {
         if *shown != key || split.layer != pending.layer {
             return;
         }
+        let layer_moved = self.tab.session.layer_transform();
+        let threads = crate::cache::worker_threads().min(8);
+        if pending.is_free() {
+            let Some((selection, corners)) = pending.free_mask_corners(layer_moved) else {
+                return;
+            };
+            if self.tab.preview.is_none() {
+                let Some(moving) = split.begin_move(selection.mask(), threads) else {
+                    return;
+                };
+                self.tab.preview = Some(Preview {
+                    moving,
+                    shown: None,
+                    glance: None,
+                });
+            }
+            let preview = self.tab.preview.as_mut().expect("made above");
+            preview.glance = None;
+            let sampling = self.tab.session.sampling(self.tools.transform_sampling);
+            let wanted = Shown::Free(corners, sampling, pending.keep_source);
+            if preview.shown == Some(wanted) {
+                return;
+            }
+            let rect =
+                split.show_free_move(&mut preview.moving, corners, sampling, pending.keep_source);
+            preview.shown = Some(wanted);
+            self.recomposite(rect);
+            return;
+        }
         // On a layer moved on this frame, in its own pixels.
-        let Some((selection, transform)) = pending.in_layer(self.tab.session.layer_transform())
-        else {
+        let Some((selection, transform)) = pending.in_layer(layer_moved) else {
             return;
         };
         let view = view.filter(|_| split.moved.is_none() && !split.has_outline());
-        let threads = crate::cache::worker_threads().min(8);
         if self.tab.preview.is_none() {
             let Some(moving) = split.begin_move(selection.mask(), threads) else {
                 return;
@@ -452,11 +706,8 @@ impl Canvas {
             });
         }
         let preview = self.tab.preview.as_mut().expect("made above");
-        let wanted = (
-            transform,
-            self.tab.session.sampling(self.tools.transform_sampling),
-            pending.keep_source,
-        );
+        let sampling = self.tab.session.sampling(self.tools.transform_sampling);
+        let affine_wanted = (transform, sampling, pending.keep_source);
         if let Some(view) = view {
             let started = std::time::Instant::now();
             if preview.glance().map(Glance::view) != Some(view) {
@@ -470,10 +721,10 @@ impl Canvas {
                 );
             }
             if let Some((glance, glanced)) = &mut preview.glance {
-                if *glanced != Some(wanted) {
+                if *glanced != Some(affine_wanted) {
                     let started = std::time::Instant::now();
-                    let rect = glance.show(wanted.0, wanted.1, wanted.2);
-                    *glanced = Some(wanted);
+                    let rect = glance.show(affine_wanted.0, affine_wanted.1, affine_wanted.2);
+                    *glanced = Some(affine_wanted);
                     self.upload = union(self.upload, rect);
                     tracing::debug!(
                         ms = started.elapsed().as_secs_f64() * 1000.0,
@@ -484,11 +735,17 @@ impl Canvas {
             }
         }
         preview.glance = None;
+        let wanted = Shown::Affine(affine_wanted.0, affine_wanted.1, affine_wanted.2);
         if preview.shown == Some(wanted) {
             return;
         }
         let started = std::time::Instant::now();
-        let rect = split.show_move(&mut preview.moving, wanted.0, wanted.1, wanted.2);
+        let rect = split.show_move(
+            &mut preview.moving,
+            affine_wanted.0,
+            affine_wanted.1,
+            affine_wanted.2,
+        );
         preview.shown = Some(wanted);
         let layer = started.elapsed();
         self.recomposite(rect);
@@ -498,6 +755,23 @@ impl Canvas {
             "transform shown"
         );
     }
+}
+
+/// Whether `point` lies inside the quadrilateral `quad` (convex or concave)
+/// using standard ray-casting.
+fn point_in_quad([px, py]: [f64; 2], quad: [[f64; 2]; 4]) -> bool {
+    let mut inside = false;
+    for i in 0..4 {
+        let [ax, ay] = quad[i];
+        let [bx, by] = quad[(i + 1) % 4];
+        if (ay > py) != (by > py) {
+            let x = ax + (py - ay) * (bx - ax) / (by - ay);
+            if px < x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 /// The scaling in the selection's own pixels that takes `handle` of

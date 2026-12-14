@@ -27,6 +27,7 @@ use crate::tile::{Pixel, TiledSurface};
 
 pub struct Moving {
     original: Arc<TiledSurface>,
+    mask: Mask,
     runs: Runs,
     area: BezPath,
     /// Left, top, right, bottom of the selected pixels.
@@ -163,6 +164,7 @@ impl Split {
         let bounds = runs.bounds()?.map(f64::from);
         Some(Moving {
             original: surface.clone(),
+            mask: mask.clone(),
             area: runs.path(),
             runs,
             bounds,
@@ -388,6 +390,53 @@ impl Split {
                 });
             }
         });
+        self.clear_edited_painted();
+        Some(rect)
+    }
+
+    /// Shows the edited layer as [`ugu_core::ops::Op::FreeTransform`] with
+    /// `corners` (`[TL, TR, BR, BL]`). Returns the pixels it changed.
+    pub fn show_free_move(
+        &mut self,
+        moving: &mut Moving,
+        corners: [[f64; 2]; 4],
+        sampling: Sampling,
+        keep_source: bool,
+    ) -> Option<PixelRect> {
+        let size = moving.original.size();
+        let moved = clamp(crate::free_warp::quad_bounds(corners), size);
+        let cleared = (!keep_source).then(|| clamp(moving.bounds, size)).flatten();
+        let now = union(moved, cleared);
+        let rect = union(moving.shown, now)?;
+        moving.shown = now;
+        moving.transform = None;
+        let Held::Tiles(surface) = &mut self.sources[self.edited?] else {
+            unreachable!("a paint layer's pixels are tiles");
+        };
+        let surface = Arc::make_mut(surface);
+        surface.ensure(rect);
+        let full = [0, 0, size[0], size[1]];
+        let src_pix = copy(&moving.original, full);
+        let mut dst_pix = Pixmap::new(size[0] as u16, size[1] as u16);
+        crate::free_warp::warp_on_pixmap(
+            &src_pix,
+            &mut dst_pix,
+            [0, 0],
+            1,
+            &moving.mask,
+            corners,
+            sampling,
+            keep_source,
+        );
+        let dst_pixels = dst_pix.data_as_u8_slice().as_chunks::<4>().0;
+        let [left, top, right, bottom] = rect;
+        let stride = size[0] as usize;
+        for (y, line) in surface.rows_mut(rect) {
+            let start = y as usize * stride + left as usize;
+            let len = (right - left) as usize;
+            line.copy_from_slice(&dst_pixels[start..start + len]);
+        }
+        let _ = (top, bottom);
         self.clear_edited_painted();
         Some(rect)
     }

@@ -361,6 +361,7 @@ mod tests {
         let ctx = egui::Context::default();
         let keys = Keymap::default();
         let mut canvas = Canvas::new(Document::new([400, 300]), |_| {});
+        canvas.set_animation_tools(true);
         canvas.set_tool(Tool::Move).unwrap();
         let show = |canvas: &mut Canvas| {
             let mut output = ctx.run_ui(
@@ -409,6 +410,7 @@ mod tests {
         ctx.enable_accesskit();
         let keys = Keymap::default();
         let mut canvas = Canvas::new(Document::new([400, 300]), |_| {});
+        canvas.set_animation_tools(true);
         canvas.set_tool(Tool::Move).unwrap();
         let layer = canvas.session().current_layer();
         canvas
@@ -462,6 +464,7 @@ mod tests {
         ctx.enable_accesskit();
         let keys = Keymap::default();
         let mut canvas = Canvas::new(Document::new([400, 300]), |_| {});
+        canvas.set_animation_tools(true);
         canvas.set_tool(Tool::Move).unwrap();
         let place = |canvas: &mut Canvas| {
             let mut output = ctx.run_ui(

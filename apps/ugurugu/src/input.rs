@@ -37,6 +37,10 @@ pub enum Gesture {
     Turn,
     /// Zooms the view: Ctrl+Space and drag.
     Zoom,
+    /// Zooms out: Alt+Space and click/drag (Clip Studio Paint).
+    ZoomOut,
+    /// Eyedropper on plain canvas right-click (Clip Studio Paint).
+    Pick,
     /// Sizes the brush: Alt and a secondary drag, as in Photoshop; on
     /// macOS also Control, Option and a primary drag, as in its Mac version.
     BrushSize,
@@ -232,10 +236,16 @@ impl InputRouter {
                         let gesture = if pressed.contains(Buttons::PRIMARY) {
                             Some((
                                 Buttons::PRIMARY,
-                                match (held_view, shortcuts::primary(modifiers), modifiers.shift) {
-                                    (Some(HeldView::Space), true, _) => Gesture::Zoom,
-                                    (Some(HeldView::Space), false, true) => Gesture::Turn,
-                                    (Some(HeldView::Space), false, false) => Gesture::Pan,
+                                match (
+                                    held_view,
+                                    shortcuts::primary(modifiers),
+                                    modifiers.shift,
+                                    modifiers.alt,
+                                ) {
+                                    (Some(HeldView::Space), true, ..) => Gesture::Zoom,
+                                    (Some(HeldView::Space), false, false, true) => Gesture::ZoomOut,
+                                    (Some(HeldView::Space), false, true, _) => Gesture::Turn,
+                                    (Some(HeldView::Space), false, false, false) => Gesture::Pan,
                                     (Some(HeldView::Key(held)), ..) => held,
                                     (None, ..)
                                         if brush_sized
@@ -256,6 +266,12 @@ impl InputRouter {
                             && brush_sized
                         {
                             Some((Buttons::SECONDARY, Gesture::BrushSize))
+                        } else if pressed.contains(Buttons::SECONDARY)
+                            && !modifiers.alt
+                            && !shortcuts::primary(modifiers)
+                            && !modifiers.shift
+                        {
+                            Some((Buttons::SECONDARY, Gesture::Pick))
                         } else {
                             None
                         };
@@ -636,7 +652,11 @@ mod tests {
             Some(Gesture::BrushSize)
         );
         assert_eq!(press(Buttons::SECONDARY, alt, false), None);
-        assert_eq!(press(Buttons::SECONDARY, egui::Modifiers::NONE, true), None);
+        // Plain secondary click on canvas picks color (CSP right-click eyedropper).
+        assert_eq!(
+            press(Buttons::SECONDARY, egui::Modifiers::NONE, true),
+            Some(Gesture::Pick)
+        );
         // Alt and a primary press stay the eyedropper's, or a selection's.
         assert_eq!(press(Buttons::PRIMARY, alt, true), Some(Gesture::Draw));
         let control_option = egui::Modifiers::CTRL | alt;

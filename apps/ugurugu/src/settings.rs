@@ -108,6 +108,8 @@ pub struct Settings {
     pub layout: Layout,
     /// Where the window was when it last closed.
     pub window: Option<Placement>,
+    /// Up to 10 recently opened or saved document paths, newest first.
+    pub recent_files: Vec<PathBuf>,
     /// Keys this version does not know, kept to be written back.
     unknown: Map<String, Value>,
 }
@@ -128,6 +130,7 @@ impl Default for Settings {
             check_updates: true,
             layout: Layout::default(),
             window: None,
+            recent_files: Vec::new(),
             unknown: Map::new(),
         }
     }
@@ -144,11 +147,13 @@ impl Settings {
             // Pen pressure is the one tool setting the dialog shows.
             tools: Tools {
                 uses_pressure: Tools::default().uses_pressure,
+                pressure_curve: Tools::default().pressure_curve,
                 ..self.tools.clone()
             },
             shortcuts: self.shortcuts.restored(),
             layout: self.layout.clone(),
             window: self.window,
+            recent_files: self.recent_files.clone(),
             unknown: self.unknown.clone(),
             ..Self::default()
         }
@@ -299,6 +304,17 @@ impl Settings {
                 None => tracing::warn!(%value, "the window place in the settings is not one"),
             }
         }
+        if let Some(value) = object.remove("recentFiles")
+            && let Some(list) = value.as_array()
+        {
+            settings.recent_files = list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .take(10)
+                .collect();
+        }
         if !object.is_empty() {
             let keys: Vec<&String> = object.keys().collect();
             tracing::info!(?keys, "settings this version does not use are kept");
@@ -384,6 +400,16 @@ impl Settings {
                     "bottom": bottom,
                     "maximized": maximized,
                 }),
+            );
+        }
+        if !self.recent_files.is_empty() {
+            object.insert(
+                "recentFiles".to_owned(),
+                self.recent_files
+                    .iter()
+                    .take(10)
+                    .map(|p| Value::from(p.to_string_lossy().into_owned()))
+                    .collect(),
             );
         }
         object
@@ -897,6 +923,7 @@ mod tests {
                 normal: [-1700, 40, -100, 1040],
                 maximized: true,
             }),
+            recent_files: Vec::new(),
             unknown: Map::new(),
         }
     }

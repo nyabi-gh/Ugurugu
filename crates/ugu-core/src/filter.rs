@@ -19,6 +19,13 @@ pub mod limits {
     pub const SEGMENT_STEPS: std::ops::RangeInclusive<u8> = 1..=32;
     pub const TONE_SIZE: std::ops::RangeInclusive<u8> = 2..=64;
     pub const TONE_ANGLE: std::ops::RangeInclusive<i8> = -90..=90;
+    pub const HUE: std::ops::RangeInclusive<i16> = -180..=180;
+    pub const PERCENT: std::ops::RangeInclusive<i16> = -100..=100;
+    /// Gamma in hundredths: 10 = 0.10, 100 = 1.00, 999 = 9.99.
+    pub const GAMMA: std::ops::RangeInclusive<u16> = 10..=999;
+    pub const CURVE_POINTS: std::ops::RangeInclusive<usize> = 2..=16;
+    /// Gaussian blur radius in tenths of a pixel: 1 = 0.1 px, 640 = 64.0 px.
+    pub const BLUR_RADIUS: std::ops::RangeInclusive<u16> = 1..=640;
 }
 
 /// A colour at a place along a gradient, from 0 to `UNIT`.
@@ -87,6 +94,51 @@ pub struct Screentone {
     pub paper: Option<Rgba8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HueSaturation {
+    /// -180..=180 degrees.
+    pub hue: i16,
+    /// -100..=100%.
+    pub saturation: i16,
+    /// -100..=100%.
+    pub luminosity: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BrightnessContrast {
+    /// -100..=100.
+    pub brightness: i16,
+    /// -100..=100.
+    pub contrast: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelCorrection {
+    pub in_black: u8,
+    pub in_white: u8,
+    /// Hundredths, 10..=999 (100 = 1.0).
+    pub gamma: u16,
+    pub out_black: u8,
+    pub out_white: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToneCurve {
+    pub master: Vec<[u8; 2]>,
+    pub red: Vec<[u8; 2]>,
+    pub green: Vec<[u8; 2]>,
+    pub blue: Vec<[u8; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorBalance {
+    /// Cyan-Red, Magenta-Green, Yellow-Blue (-100..=100).
+    pub shadows: [i16; 3],
+    pub midtones: [i16; 3],
+    pub highlights: [i16; 3],
+    pub preserve_luminosity: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Each pixel's lightness picks a colour of the gradient.
@@ -96,6 +148,15 @@ pub enum Effect {
         dither: Dither,
     },
     Screentone(Screentone),
+    HueSaturation(HueSaturation),
+    BrightnessContrast(BrightnessContrast),
+    LevelCorrection(LevelCorrection),
+    ToneCurve(ToneCurve),
+    ColorBalance(ColorBalance),
+    /// Separable Gaussian blur; `radius` is in tenths of a pixel (1..=640).
+    GaussianBlur {
+        radius: u16,
+    },
 }
 
 impl Gradient {
@@ -314,6 +375,59 @@ impl Effect {
         })
     }
 
+    pub fn new_hue_saturation() -> Self {
+        Self::HueSaturation(HueSaturation {
+            hue: 0,
+            saturation: 0,
+            luminosity: 0,
+        })
+    }
+
+    pub fn new_brightness_contrast() -> Self {
+        Self::BrightnessContrast(BrightnessContrast {
+            brightness: 0,
+            contrast: 0,
+        })
+    }
+
+    pub fn new_level_correction() -> Self {
+        Self::LevelCorrection(LevelCorrection {
+            in_black: 0,
+            in_white: 255,
+            gamma: 100,
+            out_black: 0,
+            out_white: 255,
+        })
+    }
+
+    pub fn new_tone_curve() -> Self {
+        let identity = vec![[0, 0], [255, 255]];
+        Self::ToneCurve(ToneCurve {
+            master: identity.clone(),
+            red: identity.clone(),
+            green: identity.clone(),
+            blue: identity,
+        })
+    }
+
+    pub fn new_color_balance() -> Self {
+        Self::ColorBalance(ColorBalance {
+            shadows: [0, 0, 0],
+            midtones: [0, 0, 0],
+            highlights: [0, 0, 0],
+            preserve_luminosity: true,
+        })
+    }
+
+    pub fn new_gaussian_blur() -> Self {
+        Self::GaussianBlur { radius: 40 }
+    }
+
+    /// Whether this effect needs the extended-filter format feature (added after 3.9.2).
+    pub fn is_extended(&self) -> bool {
+        !matches!(self, Self::GradientMap { .. } | Self::Screentone(_))
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::GradientMap {
@@ -322,11 +436,35 @@ impl Effect {
             Self::Screentone(tone) => {
                 limits::TONE_SIZE.contains(&tone.size) && limits::TONE_ANGLE.contains(&tone.angle)
             }
+            Self::HueSaturation(hsl) => {
+                limits::HUE.contains(&hsl.hue)
+                    && limits::PERCENT.contains(&hsl.saturation)
+                    && limits::PERCENT.contains(&hsl.luminosity)
+            }
+            Self::BrightnessContrast(bc) => {
+                limits::PERCENT.contains(&bc.brightness) && limits::PERCENT.contains(&bc.contrast)
+            }
+            Self::LevelCorrection(lv) => {
+                lv.in_black < lv.in_white && limits::GAMMA.contains(&lv.gamma)
+            }
+            Self::ToneCurve(tc) => {
+                valid_curve(&tc.master)
+                    && valid_curve(&tc.red)
+                    && valid_curve(&tc.green)
+                    && valid_curve(&tc.blue)
+            }
+            Self::ColorBalance(cb) => cb
+                .shadows
+                .iter()
+                .chain(&cb.midtones)
+                .chain(&cb.highlights)
+                .all(|v| limits::PERCENT.contains(v)),
+            Self::GaussianBlur { radius } => limits::BLUR_RADIUS.contains(radius),
         }
     }
 
     /// The effect ready to apply to surfaces drawn at 1/`shrink` of the
-    /// canvas size: a tone's cells shrink with them.
+    /// canvas size: a tone's cells and blur radius shrink with them.
     pub fn kernel(&self, shrink: u32) -> Kernel {
         match self {
             Self::GradientMap {
@@ -357,8 +495,142 @@ impl Effect {
                 }
                 .shrunk(shrink)
             }
+            Self::HueSaturation(hsl) => Kernel::HueSaturation(*hsl),
+            Self::BrightnessContrast(bc) => {
+                let lut = brightness_contrast_lut(*bc);
+                Kernel::ChannelLut(Box::new([lut, lut, lut]))
+            }
+            Self::LevelCorrection(lv) => {
+                let lut = level_lut(*lv);
+                Kernel::ChannelLut(Box::new([lut, lut, lut]))
+            }
+            Self::ToneCurve(tc) => {
+                let master = curve_lut(&tc.master);
+                let compose = |channel: &[[u8; 2]]| {
+                    let ch = curve_lut(channel);
+                    std::array::from_fn(|i| master[usize::from(ch[i])])
+                };
+                Kernel::ChannelLut(Box::new([
+                    compose(&tc.red),
+                    compose(&tc.green),
+                    compose(&tc.blue),
+                ]))
+            }
+            Self::ColorBalance(cb) => Kernel::ColorBalance(*cb),
+            Self::GaussianBlur { radius } => {
+                let shrunk_tenths = (*radius / shrink.max(1) as u16).max(1);
+                Kernel::Blur {
+                    weights: gaussian_weights(shrunk_tenths),
+                }
+            }
         }
     }
+}
+
+pub fn valid_curve(points: &[[u8; 2]]) -> bool {
+    limits::CURVE_POINTS.contains(&points.len())
+        && points.windows(2).all(|pair| pair[0][0] < pair[1][0])
+}
+
+fn brightness_contrast_lut(bc: BrightnessContrast) -> [u8; 256] {
+    // Integer/deterministic S-shaped or linear CSP-style brightness/contrast.
+    // Brightness shifts by `brightness * 255 / 200`; contrast scales around 127.5.
+    let shift = f64::from(bc.brightness) * 1.275;
+    let c = f64::from(bc.contrast);
+    let factor = if c >= 0.0 {
+        259.0 * (c * 2.55 + 255.0) / (255.0 * (259.0 - c * 2.55))
+    } else {
+        (100.0 + c) / 100.0
+    };
+    std::array::from_fn(|i| {
+        let v = (f64::from(i as u8) + shift - 127.5) * factor + 127.5;
+        v.round().clamp(0.0, 255.0) as u8
+    })
+}
+
+fn level_lut(lv: LevelCorrection) -> [u8; 256] {
+    let in_min = f64::from(lv.in_black);
+    let in_span = f64::from(lv.in_white.saturating_sub(lv.in_black).max(1));
+    let inv_gamma = 100.0 / f64::from(lv.gamma.max(10));
+    let out_min = f64::from(lv.out_black);
+    let out_span = f64::from(lv.out_white) - out_min;
+    std::array::from_fn(|i| {
+        let t = ((f64::from(i as u8) - in_min) / in_span).clamp(0.0, 1.0);
+        let mapped = out_min + t.powf(inv_gamma) * out_span;
+        mapped.round().clamp(0.0, 255.0) as u8
+    })
+}
+
+/// Evaluates monotone cubic Hermite (Fritsch-Carlson) spline through sorted
+/// control points into a 256-entry LUT.
+pub fn curve_lut(points: &[[u8; 2]]) -> [u8; 256] {
+    if points.len() < 2 {
+        return std::array::from_fn(|i| i as u8);
+    }
+    let n = points.len();
+    let xs: Vec<f64> = points.iter().map(|p| f64::from(p[0])).collect();
+    let ys: Vec<f64> = points.iter().map(|p| f64::from(p[1])).collect();
+    let mut slopes = vec![0.0; n - 1];
+    for i in 0..n - 1 {
+        let dx = (xs[i + 1] - xs[i]).max(1.0);
+        slopes[i] = (ys[i + 1] - ys[i]) / dx;
+    }
+    let mut tangents = vec![0.0; n];
+    tangents[0] = slopes[0];
+    tangents[n - 1] = slopes[n - 2];
+    for i in 1..n - 1 {
+        if slopes[i - 1] * slopes[i] <= 0.0 {
+            tangents[i] = 0.0;
+        } else {
+            let w1 = 2.0 * (xs[i + 1] - xs[i]) + (xs[i] - xs[i - 1]);
+            let w2 = (xs[i + 1] - xs[i]) + 2.0 * (xs[i] - xs[i - 1]);
+            tangents[i] = (w1 + w2) / (w1 / slopes[i - 1] + w2 / slopes[i]);
+        }
+    }
+    std::array::from_fn(|x_idx| {
+        let x = x_idx as u8;
+        if x <= points[0][0] {
+            return points[0][1];
+        }
+        if x >= points[n - 1][0] {
+            return points[n - 1][1];
+        }
+        let seg = points.partition_point(|p| p[0] <= x).saturating_sub(1);
+        let h = (xs[seg + 1] - xs[seg]).max(1.0);
+        let t = (f64::from(x) - xs[seg]) / h;
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+        let h10 = t3 - 2.0 * t2 + t;
+        let h01 = -2.0 * t3 + 3.0 * t2;
+        let h11 = t3 - t2;
+        let y = h00 * ys[seg]
+            + h10 * h * tangents[seg]
+            + h01 * ys[seg + 1]
+            + h11 * h * tangents[seg + 1];
+        y.round().clamp(0.0, 255.0) as u8
+    })
+}
+
+/// Symmetric half-kernel weights `[w0, w1, ..., wr]` scaled to sum to `65536`
+/// (with `w0 + 2 * sum(w1..=wr) == 65536`).
+pub fn gaussian_weights(radius_tenths: u16) -> Vec<u32> {
+    let sigma = (f64::from(radius_tenths.max(1)) / 10.0).max(0.1);
+    let r = (sigma * 3.0).ceil().clamp(1.0, 192.0) as usize;
+    let inv_two_sigma2 = 1.0 / (2.0 * sigma * sigma);
+    let raw: Vec<f64> = (0..=r)
+        .map(|k| (-((k * k) as f64) * inv_two_sigma2).exp())
+        .collect();
+    let total = raw[0] + 2.0 * raw[1..].iter().sum::<f64>();
+    let mut weights: Vec<u32> = raw
+        .iter()
+        .map(|w| ((w / total) * 65536.0).round() as u32)
+        .collect();
+    let sum: i64 =
+        i64::from(weights[0]) + 2 * weights[1..].iter().map(|&w| i64::from(w)).sum::<i64>();
+    let diff = 65536 - sum;
+    weights[0] = (i64::from(weights[0]) + diff).max(1) as u32;
+    weights
 }
 
 /// An ordered threshold pattern, `size` square, each from 0 to `UNIT`.
@@ -502,15 +774,42 @@ pub enum Kernel {
         ink: Rgba8,
         paper: Option<Rgba8>,
     },
+    HueSaturation(HueSaturation),
+    ChannelLut(Box<[[u8; 256]; 3]>),
+    ColorBalance(ColorBalance),
+    /// Spatial separable Gaussian blur; `weights[0]` is centre and
+    /// `weights[1..]` are symmetric offsets, summing to 65536.
+    Blur {
+        weights: Vec<u32>,
+    },
 }
 
 impl Kernel {
+    /// Symmetric half-kernel weights when this kernel is a spatial Gaussian blur.
+    pub fn blur_weights(&self) -> Option<&[u32]> {
+        match self {
+            Self::Blur { weights } => Some(weights),
+            _ => None,
+        }
+    }
+
     /// This kernel for surfaces drawn at 1/`shrink` of the size it was
     /// made for: a tone's cells shrink with them.
     pub fn shrunk(&self, shrink: u32) -> Self {
         let mut shrunk = self.clone();
-        if let Self::Tone { cell, .. } = &mut shrunk {
-            *cell = (*cell / i64::from(shrink.max(1))).max(1);
+        match &mut shrunk {
+            Self::Tone { cell, .. } => {
+                *cell = (*cell / i64::from(shrink.max(1))).max(1);
+            }
+            Self::Blur { weights } => {
+                let s = shrink.max(1) as usize;
+                if s > 1 {
+                    let approx_radius = (weights.len().saturating_sub(1) as f64) / 3.0;
+                    let tenths = ((approx_radius / s as f64) * 10.0).round().max(1.0) as u16;
+                    *weights = gaussian_weights(tenths);
+                }
+            }
+            _ => {}
         }
         shrunk
     }
@@ -538,13 +837,18 @@ impl Kernel {
             return None;
         }
         let (light, straight) = lightness(pixel);
-        let paint = match self {
+        match self {
             Self::Map {
                 gradient,
                 quantize,
                 thresholds,
                 bands,
-            } => gradient.banded(*quantize, bands, light, thresholds.at(x, y)),
+            } => {
+                let paint = gradient.banded(*quantize, bands, light, thresholds.at(x, y));
+                Some(std::array::from_fn(|channel| {
+                    paint[channel] + straight[channel] * (255 * 255 - paint[3]) / 255
+                }))
+            }
             Self::Tone { ink, paper, .. } => {
                 let color = if self.inked(x, y, UNIT - light) {
                     ink
@@ -552,13 +856,32 @@ impl Kernel {
                     paper.as_ref()?
                 };
                 let [r, g, b, a] = color.0.map(u32::from);
-                [r * a, g * a, b * a, a * 255]
+                let paint = [r * a, g * a, b * a, a * 255];
+                Some(std::array::from_fn(|channel| {
+                    paint[channel] + straight[channel] * (255 * 255 - paint[3]) / 255
+                }))
             }
-        };
-        // Paint over the pixel's own straight colour.
-        Some(std::array::from_fn(|channel| {
-            paint[channel] + straight[channel] * (255 * 255 - paint[3]) / 255
-        }))
+            Self::HueSaturation(hsl) => {
+                let out = apply_hsl(
+                    [straight[0] as u8, straight[1] as u8, straight[2] as u8],
+                    *hsl,
+                );
+                Some(out.map(|c| u32::from(c) * 255))
+            }
+            Self::ChannelLut(luts) => Some([
+                u32::from(luts[0][straight[0].min(255) as usize]) * 255,
+                u32::from(luts[1][straight[1].min(255) as usize]) * 255,
+                u32::from(luts[2][straight[2].min(255) as usize]) * 255,
+            ]),
+            Self::ColorBalance(cb) => {
+                let out = apply_color_balance(
+                    [straight[0] as u8, straight[1] as u8, straight[2] as u8],
+                    *cb,
+                );
+                Some(out.map(|c| u32::from(c) * 255))
+            }
+            Self::Blur { .. } => None,
+        }
     }
 
     /// Whether the tone inks the pixel at `x`, `y` where `cover` of each
@@ -639,6 +962,105 @@ impl Kernel {
             ToneShape::Bayer => unreachable!("handled above"),
         }
     }
+}
+
+fn apply_hsl(rgb: [u8; 3], hsl: HueSaturation) -> [u8; 3] {
+    let r = f64::from(rgb[0]) / 255.0;
+    let g = f64::from(rgb[1]) / 255.0;
+    let b = f64::from(rgb[2]) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let mut l = (max + min) * 0.5;
+    let d = max - min;
+    let (mut h, mut s) = if d == 0.0 {
+        (0.0, 0.0)
+    } else {
+        let s = if l > 0.5 {
+            d / (2.0 - max - min)
+        } else {
+            d / (max + min)
+        };
+        let h = if max == r {
+            ((g - b) / d + if g < b { 6.0 } else { 0.0 }) * 60.0
+        } else if max == g {
+            ((b - r) / d + 2.0) * 60.0
+        } else {
+            ((r - g) / d + 4.0) * 60.0
+        };
+        (h, s)
+    };
+    h = (h + f64::from(hsl.hue)).rem_euclid(360.0);
+    let sat = f64::from(hsl.saturation) / 100.0;
+    if sat >= 0.0 {
+        s = (s + (1.0 - s) * sat).clamp(0.0, 1.0);
+    } else {
+        s = (s * (1.0 + sat)).clamp(0.0, 1.0);
+    }
+    let lum = f64::from(hsl.luminosity) / 100.0;
+    if lum >= 0.0 {
+        l = (l + (1.0 - l) * lum).clamp(0.0, 1.0);
+    } else {
+        l = (l * (1.0 + lum)).clamp(0.0, 1.0);
+    }
+    let out = if s == 0.0 {
+        [l, l, l]
+    } else {
+        let q = if l < 0.5 {
+            l * (1.0 + s)
+        } else {
+            l + s - l * s
+        };
+        let p = 2.0 * l - q;
+        let hue_to_rgb = |t: f64| {
+            let t = t.rem_euclid(1.0);
+            if t < 1.0 / 6.0 {
+                p + (q - p) * 6.0 * t
+            } else if t < 0.5 {
+                q
+            } else if t < 2.0 / 3.0 {
+                p + (q - p) * (2.0 / 3.0 - t) * 6.0
+            } else {
+                p
+            }
+        };
+        let h_norm = h / 360.0;
+        [
+            hue_to_rgb(h_norm + 1.0 / 3.0),
+            hue_to_rgb(h_norm),
+            hue_to_rgb(h_norm - 1.0 / 3.0),
+        ]
+    };
+    out.map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+fn apply_color_balance(rgb: [u8; 3], cb: ColorBalance) -> [u8; 3] {
+    let orig = rgb.map(|c| f64::from(c) / 255.0);
+    let orig_lum = (orig[0].max(orig[1]).max(orig[2]) + orig[0].min(orig[1]).min(orig[2])) * 0.5;
+    let mut out = [0.0; 3];
+    for c in 0..3 {
+        let v = orig[c];
+        // Smooth tonal weights for shadows / midtones / highlights (GIMP/CSP style).
+        let a = 0.25;
+        let b = 0.333;
+        let scale = 0.7;
+        let shadow_w = ((v - b) / -a + 0.5).clamp(0.0, 1.0) * scale;
+        let mid_w = ((v - b) / a + 0.5).clamp(0.0, 1.0)
+            * ((v + b - 1.0) / -a + 0.5).clamp(0.0, 1.0)
+            * scale;
+        let high_w = ((v + b - 1.0) / a + 0.5).clamp(0.0, 1.0) * scale;
+        let delta = shadow_w * (f64::from(cb.shadows[c]) / 100.0)
+            + mid_w * (f64::from(cb.midtones[c]) / 100.0)
+            + high_w * (f64::from(cb.highlights[c]) / 100.0);
+        out[c] = (v + delta).clamp(0.0, 1.0);
+    }
+    if cb.preserve_luminosity {
+        let new_lum = (out[0].max(out[1]).max(out[2]) + out[0].min(out[1]).min(out[2])) * 0.5;
+        let diff = orig_lum - new_lum;
+        for v in &mut out {
+            *v = (*v + diff).clamp(0.0, 1.0);
+        }
+    }
+    out.map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
 #[cfg(test)]
@@ -921,9 +1343,51 @@ mod tests {
         let [whole, half] = [1, 2].map(|shrink| effect.kernel(shrink));
         let cell = |kernel: &Kernel| match kernel {
             Kernel::Tone { cell, .. } => *cell,
-            Kernel::Map { .. } => unreachable!(),
+            _ => unreachable!(),
         };
         assert_eq!(cell(&whole), 2 * cell(&half));
+    }
+
+    #[test]
+    fn extended_color_correction_and_blur_filters_work_and_validate() {
+        for effect in [
+            Effect::new_hue_saturation(),
+            Effect::new_brightness_contrast(),
+            Effect::new_level_correction(),
+            Effect::new_tone_curve(),
+            Effect::new_color_balance(),
+            Effect::new_gaussian_blur(),
+        ] {
+            assert!(effect.is_valid(), "{effect:?}");
+            assert!(effect.is_extended(), "{effect:?}");
+        }
+        // Hue rotation by 120° turns red into green.
+        let rot = Effect::HueSaturation(HueSaturation {
+            hue: 120,
+            saturation: 0,
+            luminosity: 0,
+        })
+        .kernel(1);
+        assert_eq!(rot.apply(0, 0, [255, 0, 0, 255]), [0, 255, 0, 255]);
+        // Desaturation turns red into neutral grey.
+        let grey = Effect::HueSaturation(HueSaturation {
+            hue: 0,
+            saturation: -100,
+            luminosity: 0,
+        })
+        .kernel(1);
+        let out = grey.apply(0, 0, [255, 0, 0, 255]);
+        assert_eq!(out[0], out[1]);
+        assert_eq!(out[1], out[2]);
+        // ToneCurve identity leaves pixels unchanged.
+        let tc = Effect::new_tone_curve().kernel(1);
+        assert_eq!(tc.apply(0, 0, [42, 128, 211, 255]), [42, 128, 211, 255]);
+        // Gaussian weights always sum to 65536.
+        for radius in [1, 10, 40, 200, 640] {
+            let w = gaussian_weights(radius);
+            let sum: u32 = w[0] + 2 * w[1..].iter().sum::<u32>();
+            assert_eq!(sum, 65_536, "radius {radius}");
+        }
     }
 
     #[test]

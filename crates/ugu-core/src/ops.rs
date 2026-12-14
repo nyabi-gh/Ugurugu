@@ -97,6 +97,122 @@ impl Affine {
     }
 }
 
+/// Row-major 3×3 projective transform (homography) mapping `[x, y, 1]` to
+/// `[x'/w, y'/w]`, used by [`Op::FreeTransform`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Homography(pub [f64; 9]);
+
+impl Homography {
+    /// Maps the 4 corners of `rect` (`[left, top, right, bottom]`, ordered
+    /// top-left, top-right, bottom-right, bottom-left) onto `corners`.
+    /// Returns `None` if `rect` is empty or the mapping is degenerate.
+    pub fn from_rect_to_quad(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Option<Self> {
+        let [left, top, right, bottom] = rect;
+        let (w, h) = (right - left, bottom - top);
+        if w <= 0.0 || h <= 0.0 || !rect.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        if !corners.iter().flatten().all(|v| v.is_finite()) {
+            return None;
+        }
+        // First map unit square [0,1]^2 -> corners via closed-form formula.
+        let [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = corners;
+        let dx1 = x1 - x2;
+        let dx2 = x3 - x2;
+        let dx3 = x0 - x1 + x2 - x3;
+        let dy1 = y1 - y2;
+        let dy2 = y3 - y2;
+        let dy3 = y0 - y1 + y2 - y3;
+        let det = dx1 * dy2 - dx2 * dy1;
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return None;
+        }
+        let g = (dx3 * dy2 - dx2 * dy3) / det;
+        let h_coeff = (dx1 * dy3 - dx3 * dy1) / det;
+        let a = x1 - x0 + g * x1;
+        let b = x3 - x0 + h_coeff * x3;
+        let c = x0;
+        let d = y1 - y0 + g * y1;
+        let e = y3 - y0 + h_coeff * y3;
+        let f = y0;
+        // Compose with rect -> unit square: u = (x - left)/w, v = (y - top)/h.
+        let sx = 1.0 / w;
+        let sy = 1.0 / h;
+        let tx = -left * sx;
+        let ty = -top * sy;
+        let m = [
+            a * sx,
+            b * sy,
+            a * tx + b * ty + c,
+            d * sx,
+            e * sy,
+            d * tx + e * ty + f,
+            g * sx,
+            h_coeff * sy,
+            g * tx + h_coeff * ty + 1.0,
+        ];
+        if !m.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let homography = Self(m);
+        // Reject singular or nearly-singular matrices.
+        homography.inverse()?;
+        Some(homography)
+    }
+
+    /// 3×3 matrix inverse, or `None` when singular or non-finite.
+    pub fn inverse(&self) -> Option<Self> {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.0;
+        let c00 = m4 * m8 - m5 * m7;
+        let c01 = -(m3 * m8 - m5 * m6);
+        let c02 = m3 * m7 - m4 * m6;
+        let c10 = -(m1 * m8 - m2 * m7);
+        let c11 = m0 * m8 - m2 * m6;
+        let c12 = -(m0 * m7 - m1 * m6);
+        let c20 = m1 * m5 - m2 * m4;
+        let c21 = -(m0 * m5 - m2 * m3);
+        let c22 = m0 * m4 - m1 * m3;
+        let det = m0 * c00 + m1 * c01 + m2 * c02;
+        if det.abs() < 1e-18 || !det.is_finite() {
+            return None;
+        }
+        let inv = [
+            c00 / det,
+            c10 / det,
+            c20 / det,
+            c01 / det,
+            c11 / det,
+            c21 / det,
+            c02 / det,
+            c12 / det,
+            c22 / det,
+        ];
+        inv.iter().all(|v| v.is_finite()).then_some(Self(inv))
+    }
+
+    /// Maps `[x, y]` through the projective transform, or `None` on the line at infinity.
+    pub fn apply(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.0;
+        let w = m6 * x + m7 * y + m8;
+        if w.abs() < 1e-12 || !w.is_finite() {
+            return None;
+        }
+        let out = [(m0 * x + m1 * y + m2) / w, (m3 * x + m4 * y + m5) / w];
+        (out[0].is_finite() && out[1].is_finite()).then_some(out)
+    }
+}
+
+/// How [`Op::Blend`] mixes existing pixels along a stroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendBrushMode {
+    /// Picks up and blends existing colours smoothly along the stroke.
+    Mix,
+    /// Softens existing pixels inside each dab radius.
+    Blur,
+    /// Drags/smudges pixels from behind the dab forward along the stroke.
+    Smear,
+}
+
 /// Straight-alpha sRGB colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgba8(pub [u8; 4]);
@@ -244,6 +360,17 @@ pub enum Op {
         stroke: StrokeId,
         clip: Option<MaskId>,
     },
+    /// Blends, blurs or smears what is already on the layer along a wobbled
+    /// stroke path. Evaluated per frame over the pixels drawn so far.
+    Blend {
+        stroke: StrokeId,
+        clip: Option<MaskId>,
+        mode: BlendBrushMode,
+        /// 0..=1 strength of the mix/blur/smear.
+        strength: f32,
+        /// 0..=1 how far picked colour carries along the stroke.
+        stretch: f32,
+    },
     /// The original coverage is always used for editing and still images.
     Fill {
         follow: Option<FillMotion>,
@@ -276,6 +403,15 @@ pub enum Op {
         sampling: Sampling,
         keep_source: bool,
     },
+    /// Cuts the masked part of this frame's result so far and draws it mapped
+    /// by the projective transform from the mask's bounding box to `corners`
+    /// (`[TL, TR, BR, BL]`). Leaves the source in place when `keep_source`.
+    FreeTransform {
+        mask: MaskId,
+        corners: [[f64; 2]; 4],
+        sampling: Sampling,
+        keep_source: bool,
+    },
     /// Clears the masked part of this frame's result so far.
     ClearSelection { mask: MaskId },
     /// Changes the canvas: content keeps its pixels and moves by `offset`.
@@ -301,9 +437,83 @@ pub struct Section {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Blend {
     Normal,
+    Darken,
     Multiply,
+    ColorBurn,
+    LinearBurn,
+    Lighten,
     Screen,
+    ColorDodge,
+    Add,
+    AddGlow,
     Overlay,
+    SoftLight,
+    HardLight,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+    /// Group-only mode: children composite directly onto the parent surface
+    /// instead of isolating onto a temporary surface.
+    Through,
+}
+
+impl Blend {
+    /// Blend modes valid on Paint and Filter layers (in CSP-style order).
+    pub const LAYER_MODES: [Self; 17] = [
+        Self::Normal,
+        Self::Darken,
+        Self::Multiply,
+        Self::ColorBurn,
+        Self::LinearBurn,
+        Self::Lighten,
+        Self::Screen,
+        Self::ColorDodge,
+        Self::Add,
+        Self::AddGlow,
+        Self::Overlay,
+        Self::SoftLight,
+        Self::HardLight,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
+    ];
+
+    /// Blend modes valid on Group layers.
+    pub const GROUP_MODES: [Self; 18] = [
+        Self::Through,
+        Self::Normal,
+        Self::Darken,
+        Self::Multiply,
+        Self::ColorBurn,
+        Self::LinearBurn,
+        Self::Lighten,
+        Self::Screen,
+        Self::ColorDodge,
+        Self::Add,
+        Self::AddGlow,
+        Self::Overlay,
+        Self::SoftLight,
+        Self::HardLight,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
+    ];
+
+    /// Whether this mode requires the extended-blend format feature (not in 3.9.2).
+    pub fn is_extended(self) -> bool {
+        !matches!(
+            self,
+            Self::Normal | Self::Multiply | Self::Screen | Self::Overlay
+        )
+    }
+
+    /// Whether this mode is only permitted on group layers.
+    pub fn is_group_only(self) -> bool {
+        self == Self::Through
+    }
 }
 
 /// A line of `color` around the outside of a paint layer's pixels, as wide

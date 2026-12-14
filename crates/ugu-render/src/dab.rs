@@ -123,7 +123,17 @@ pub fn dabs_into(samples: &[Sample], pen: &Pen, frame: u32, alpha: u8, out: &mut
     out.clear();
     let shown = stroke::shown(samples, pen, frame);
     let range = 0..samples.len();
-    dabs_of(samples, range, pen, frame, alpha, shown.as_deref(), out);
+    let total_arc = samples.last().map_or(0.0, |s| s.arc);
+    dabs_of_inner(
+        samples,
+        range,
+        pen,
+        frame,
+        alpha,
+        shown.as_deref(),
+        Some(total_arc),
+        out,
+    );
 }
 
 /// The dabs of the samples in `range` added to `out`. A sample's dabs
@@ -138,8 +148,26 @@ pub fn dabs_of(
     shown: Option<&[bool]>,
     out: &mut Vec<Dab>,
 ) {
+    dabs_of_inner(samples, range, pen, frame, alpha, shown, None, out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dabs_of_inner(
+    samples: &[Sample],
+    range: std::ops::Range<usize>,
+    pen: &Pen,
+    frame: u32,
+    alpha: u8,
+    shown: Option<&[bool]>,
+    total_arc: Option<f64>,
+    out: &mut Vec<Dab>,
+) {
     let brush = &pen.brush;
     let base = pen.width_on(frame);
+    let scale_at = |sample: &Sample| match total_arc {
+        Some(total) => pen.size_scale_total(sample, total),
+        None => pen.size_scale(sample),
+    };
     let alpha_at = |pressure: f64| {
         let fade = stroke::pressure_scale(brush.opacity_dynamics, pressure);
         scaled(alpha, f64::from(brush.opacity * brush.flow) * fade)
@@ -166,7 +194,7 @@ pub fn dabs_of(
                 let alpha = alpha_at(sample.pressure);
                 (alpha > 0).then(|| Dab {
                     center: center(index),
-                    diameter: (base * pen.size_scale(sample)).max(0.5),
+                    diameter: (base * scale_at(sample)).max(0.5),
                     alpha,
                     angle: turn(index),
                 })
@@ -197,7 +225,7 @@ pub fn dabs_of(
                     continue;
                 }
                 let [x, y] = center(index);
-                let size = base * f64::from(brush.particle_size) * pen.size_scale(sample);
+                let size = base * f64::from(brush.particle_size) * scale_at(sample);
                 let scatter = scatter * pen.fade_scale(sample.arc);
                 for particle in 0..count {
                     let emitted = index * count + particle;

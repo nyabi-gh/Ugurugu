@@ -37,12 +37,6 @@ const INDENT: f32 = 14.0;
 /// `widgets::icon_button`'s side for a 16pt glyph.
 const DELETE_SIDE: f32 = 16.0 + 8.0;
 const THUMB: Vec2 = Vec2::new(48.0, 32.0);
-const BLENDS: [Blend; 4] = [
-    Blend::Normal,
-    Blend::Multiply,
-    Blend::Screen,
-    Blend::Overlay,
-];
 
 /// A layer's value while a control changes it, before it is committed.
 struct Draft<T> {
@@ -170,9 +164,23 @@ struct Row {
 fn blend_name(blend: Blend) -> &'static str {
     match blend {
         Blend::Normal => tr("blend-normal"),
+        Blend::Darken => tr("blend-darken"),
         Blend::Multiply => tr("blend-multiply"),
+        Blend::ColorBurn => tr("blend-color-burn"),
+        Blend::LinearBurn => tr("blend-linear-burn"),
+        Blend::Lighten => tr("blend-lighten"),
         Blend::Screen => tr("blend-screen"),
+        Blend::ColorDodge => tr("blend-color-dodge"),
+        Blend::Add => tr("blend-add"),
+        Blend::AddGlow => tr("blend-add-glow"),
         Blend::Overlay => tr("blend-overlay"),
+        Blend::SoftLight => tr("blend-soft-light"),
+        Blend::HardLight => tr("blend-hard-light"),
+        Blend::Hue => tr("blend-hue"),
+        Blend::Saturation => tr("blend-saturation"),
+        Blend::Color => tr("blend-color"),
+        Blend::Luminosity => tr("blend-luminosity"),
+        Blend::Through => tr("blend-through"),
     }
 }
 
@@ -277,6 +285,12 @@ pub enum LayerAction {
     AddGroup,
     AddGradientMap,
     AddScreentone,
+    AddHueSaturation,
+    AddBrightnessContrast,
+    AddLevelCorrection,
+    AddToneCurve,
+    AddColorBalance,
+    AddGaussianBlur,
     Ungroup,
     Duplicate,
     MergeDown,
@@ -300,6 +314,12 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
                 | LayerAction::AddGroup
                 | LayerAction::AddGradientMap
                 | LayerAction::AddScreentone
+                | LayerAction::AddHueSaturation
+                | LayerAction::AddBrightnessContrast
+                | LayerAction::AddLevelCorrection
+                | LayerAction::AddToneCurve
+                | LayerAction::AddColorBalance
+                | LayerAction::AddGaussianBlur
         );
     };
     match action {
@@ -307,6 +327,12 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
         LayerAction::Add
         | LayerAction::AddGradientMap
         | LayerAction::AddScreentone
+        | LayerAction::AddHueSaturation
+        | LayerAction::AddBrightnessContrast
+        | LayerAction::AddLevelCorrection
+        | LayerAction::AddToneCurve
+        | LayerAction::AddColorBalance
+        | LayerAction::AddGaussianBlur
         | LayerAction::ShowOrHide
         | LayerAction::Lock => true,
         LayerAction::Ungroup => single && matches!(layer.kind, LayerKind::Group(_)),
@@ -331,6 +357,24 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
         }
         LayerAction::AddScreentone => {
             canvas.edit(|session| session.add_filter_layer(Effect::new_screentone()))
+        }
+        LayerAction::AddHueSaturation => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_hue_saturation()))
+        }
+        LayerAction::AddBrightnessContrast => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_brightness_contrast()))
+        }
+        LayerAction::AddLevelCorrection => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_level_correction()))
+        }
+        LayerAction::AddToneCurve => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_tone_curve()))
+        }
+        LayerAction::AddColorBalance => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_color_balance()))
+        }
+        LayerAction::AddGaussianBlur => {
+            canvas.edit(|session| session.add_filter_layer(Effect::new_gaussian_blur()))
         }
         LayerAction::Ungroup => canvas.edit(Session::ungroup),
         LayerAction::Duplicate => canvas.edit(|session| session.duplicate_layer(copy_name)),
@@ -1098,8 +1142,7 @@ impl LayerDock {
         );
         let mut chosen = None;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_space(theme::space::XS);
+            ui.spacing_mut().item_spacing.x = 1.0;
             if widgets::icon_button(ui, Glyph::Add, 16.0, tr("layer-add"), true).clicked() {
                 chosen = Some(LayerAction::Add);
             }
@@ -1119,6 +1162,21 @@ impl LayerDock {
                 let items = [
                     (LayerAction::AddGradientMap, tr("layer-add-gradient-map")),
                     (LayerAction::AddScreentone, tr("layer-add-screentone")),
+                    (
+                        LayerAction::AddHueSaturation,
+                        tr("layer-add-hue-saturation"),
+                    ),
+                    (
+                        LayerAction::AddBrightnessContrast,
+                        tr("layer-add-brightness-contrast"),
+                    ),
+                    (
+                        LayerAction::AddLevelCorrection,
+                        tr("layer-add-level-correction"),
+                    ),
+                    (LayerAction::AddToneCurve, tr("layer-add-tone-curve")),
+                    (LayerAction::AddColorBalance, tr("layer-add-color-balance")),
+                    (LayerAction::AddGaussianBlur, tr("layer-add-gaussian-blur")),
                 ];
                 let width = items
                     .iter()
@@ -1135,7 +1193,7 @@ impl LayerDock {
                 chosen = Some(LayerAction::Ungroup);
             }
             // Making layers, then what a layer holds, then the order.
-            ui.add_space(theme::space::M);
+            ui.add_space(theme::space::XS);
             if widgets::icon_button(ui, Glyph::Duplicate, 16.0, tr("layer-duplicate"), duplicate)
                 .clicked()
             {
@@ -1152,7 +1210,7 @@ impl LayerDock {
             if merge.clicked() {
                 chosen = Some(LayerAction::MergeDown);
             }
-            ui.add_space(theme::space::M);
+            ui.add_space(theme::space::XS);
             if widgets::icon_button(ui, Glyph::MoveUp, 16.0, tr("layer-up"), up).clicked() {
                 chosen = Some(LayerAction::Up);
             }
@@ -1166,15 +1224,14 @@ impl LayerDock {
             let delete = |ui: &mut Ui| {
                 widgets::icon_button(ui, Glyph::Delete, 16.0, tr("layer-delete"), remove)
             };
-            let fits = ui.available_width() >= theme::space::M + DELETE_SIDE + theme::space::XS;
+            let fits = ui.available_width() >= theme::space::XS + DELETE_SIDE;
             let deleted = if fits {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(theme::space::XS);
                     delete(ui)
                 })
                 .inner
             } else {
-                ui.add_space(theme::space::M);
+                ui.add_space(theme::space::XS);
                 delete(ui)
             };
             if deleted.clicked() {
@@ -1236,13 +1293,18 @@ impl LayerDock {
         let mut groups = Vec::new();
         groups_outside(&document.layers, current, &mut groups);
 
+        let modes: &[Blend] = if matches!(layer.kind, LayerKind::Group(_)) {
+            &Blend::GROUP_MODES
+        } else {
+            &Blend::LAYER_MODES
+        };
         let mut chosen = blend;
         widgets::form_row(ui, tr("blend-mode"), |ui| {
             egui::ComboBox::from_id_salt("layer-blend")
                 .width(ui.available_width())
                 .selected_text(blend_name(blend))
                 .show_ui(ui, |ui| {
-                    for each in BLENDS {
+                    for &each in modes {
                         widgets::choice(ui, &mut chosen, each, blend_name(each));
                     }
                 })
@@ -1575,7 +1637,7 @@ fn text_button(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(36.0, 24.0), sense);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
     if enabled && response.hovered() {
         ui.painter().rect_filled(
@@ -1592,15 +1654,15 @@ fn text_button(
     icons::paint(
         ui.painter(),
         Rect::from_center_size(
-            egui::pos2(rect.left() + 12.0, rect.center().y),
-            Vec2::splat(16.0),
+            egui::pos2(rect.left() + 10.0, rect.center().y),
+            Vec2::splat(15.0),
         ),
         glyph,
         ink,
         0.0,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 21.0, rect.center().y),
+        egui::pos2(rect.left() + 18.0, rect.center().y),
         Align2::LEFT_CENTER,
         letter,
         FontId::proportional(theme::BODY),
@@ -1841,7 +1903,7 @@ mod tests {
         let current = canvas.session().current_layer();
         let stops = |canvas: &Canvas| match effect_of(canvas, current) {
             Effect::GradientMap { gradient, .. } => gradient.stops.len(),
-            Effect::Screentone(_) => unreachable!(),
+            _ => unreachable!(),
         };
         let mut dock = LayerDock::default();
         let mut frame = |canvas: &mut Canvas, events: Vec<egui::Event>| {

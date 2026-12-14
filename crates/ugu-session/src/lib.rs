@@ -45,7 +45,9 @@ pub use crate::selecting::{Lasso, ShapeKind};
 pub use crate::shaping::{Drag, Shape, ShapeFill, ShapePaint, ShapeSettings, outline};
 use crate::stabilizer::Stabilizer;
 pub use crate::symmetry::Symmetry;
-pub use crate::tools::{Brushes, ColorHistory, Kept, MyBrush, Tools, is_pixel};
+pub use crate::tools::{
+    BlendSettings, Brushes, ColorHistory, Kept, MyBrush, PressureCurve, Tools, is_pixel,
+};
 pub use crate::transforming::{Ended, Pending};
 use ugu_core::selection::Selection;
 
@@ -61,6 +63,12 @@ pub enum Named {
     Cel,
     GradientMap,
     Screentone,
+    HueSaturation,
+    BrightnessContrast,
+    LevelCorrection,
+    ToneCurve,
+    ColorBalance,
+    GaussianBlur,
 }
 
 /// Names an added layer, group, animation folder or cel by its number, in
@@ -76,6 +84,12 @@ pub fn english(named: Named, number: u32) -> String {
         Named::Cel => "Cel",
         Named::GradientMap => "Gradient map",
         Named::Screentone => "Screentone",
+        Named::HueSaturation => "Hue/Saturation",
+        Named::BrightnessContrast => "Brightness/Contrast",
+        Named::LevelCorrection => "Level correction",
+        Named::ToneCurve => "Tone curve",
+        Named::ColorBalance => "Color balance",
+        Named::GaussianBlur => "Gaussian blur",
     };
     format!("{word} {number}")
 }
@@ -84,6 +98,8 @@ pub fn english(named: Named, number: u32) -> String {
 pub enum Tool {
     Pen,
     Eraser,
+    /// Blends, blurs or smears existing pixels along a wobbled stroke (`J`).
+    Blend,
     Select,
     Wand,
     Fill,
@@ -168,6 +184,8 @@ pub enum StrokeRefused {
 pub struct LiveStroke {
     pub layer: LayerId,
     pub erase: bool,
+    /// When `Some`, commits as [`ugu_core::ops::Op::Blend`] (`mode, strength, stretch`).
+    pub blend: Option<(ugu_core::ops::BlendBrushMode, f32, f32)>,
     /// Everything of the stroke but its points.
     pub template: Stroke,
     /// In the layer's own pixels.
@@ -182,6 +200,7 @@ pub struct LiveStroke {
     stabilizer: Stabilizer,
     /// The pressure setting when the stroke began, which it keeps.
     uses_pressure: bool,
+    pressure_curve: PressureCurve,
     /// The shape dragged out, for a stroke the shape tool draws.
     shaping: Option<shaping::Shaping>,
     /// Whether the stroke itself is drawn; a shape that is only filled
@@ -749,15 +768,18 @@ impl Session {
             .layer_transform()
             .and_then(|transform| transform.inverse());
         let settings = *tools.stroke(self.pixel_mode());
-        let erase = tools.tool == Tool::Eraser || tools.transparent;
+        let is_blend = tools.tool == Tool::Blend && !self.pixel_mode();
+        let erase = !is_blend && (tools.tool == Tool::Eraser || tools.transparent);
         if erase && self.document().alpha_locked(self.layer) {
             self.drop_cel();
             return Err(StrokeRefused::LockedLayer);
         }
         self.strokes_started += 1;
         // A pixel brush draws whole pixels, a whole number of them wide.
-        let pixel = settings.preset.brush.engine == BrushEngine::Pixel;
-        let width = if pixel {
+        let pixel = !is_blend && settings.preset.brush.engine == BrushEngine::Pixel;
+        let width = if is_blend {
+            tools.blend.width
+        } else if pixel {
             settings.width.round()
         } else {
             settings.width
@@ -766,7 +788,7 @@ impl Session {
             // The shape tool's outlines and erasing keep their own shapes.
             pattern: tools.pattern.filter(|_| tools.tool == Tool::Pen && !erase),
             points: Arc::from([]),
-            color: if erase {
+            color: if erase || is_blend {
                 Rgba8([0, 0, 0, 255])
             } else {
                 tools.color
@@ -775,22 +797,51 @@ impl Session {
                 *store::limits::STROKE_WIDTH.start(),
                 *store::limits::STROKE_WIDTH.end(),
             ),
-            brush: Brush {
-                antialias: settings.antialias && !pixel,
-                opacity: if pixel {
-                    settings.preset.brush.opacity
-                } else {
-                    settings.opacity.clamp(0.01, 1.0)
-                },
-                // Drawn by hand alone: a shape or an eraser stroke stays whole.
-                fade: if tools.tool == Tool::Pen && !pixel {
-                    settings.fade
-                } else {
-                    0.0
-                },
-                ..settings.preset.brush
+            brush: if is_blend {
+                Brush {
+                    engine: BrushEngine::Airbrush,
+                    hardness: tools.blend.hardness,
+                    spacing: tools.blend.spacing,
+                    size_dynamics: tools.blend.size_dynamics,
+                    opacity_dynamics: tools.blend.opacity_dynamics,
+                    antialias: true,
+                    ..Brush::DEFAULT
+                }
+            } else {
+                Brush {
+                    antialias: settings.antialias && !pixel,
+                    opacity: if pixel {
+                        settings.preset.brush.opacity
+                    } else {
+                        settings.opacity.clamp(0.01, 1.0)
+                    },
+                    // Drawn by hand alone: a shape or an eraser stroke stays whole.
+                    fade: if tools.tool == Tool::Pen && !pixel {
+                        settings.fade
+                    } else {
+                        0.0
+                    },
+                    taper_start: if tools.tool == Tool::Pen && !pixel {
+                        settings.preset.brush.taper_start
+                    } else {
+                        0.0
+                    },
+                    taper_end: if tools.tool == Tool::Pen && !pixel {
+                        settings.preset.brush.taper_end
+                    } else {
+                        0.0
+                    },
+                    ..settings.preset.brush
+                }
             },
             seed: self.seeds.hash_one(self.strokes_started),
+        };
+        let blend =
+            is_blend.then_some((tools.blend.mode, tools.blend.strength, tools.blend.stretch));
+        let stab = if is_blend {
+            tools.blend.stabilizer
+        } else {
+            settings.stabilizer
         };
         let position = into(to_layer, input.position);
         if !within_reach(position) {
@@ -831,17 +882,19 @@ impl Session {
         let mut live = LiveStroke {
             layer: self.layer,
             erase,
+            blend,
             template,
             points: vec![point(
                 position,
-                pressure(input.pressure, tools.uses_pressure),
+                pressure_with_curve(input.pressure, tools.uses_pressure, tools.pressure_curve),
             )],
             replaced_last: false,
             clip,
             to_layer,
-            stabilizer: Stabilizer::new(settings.stabilizer, position, input.time)
+            stabilizer: Stabilizer::new(stab, position, input.time)
                 .adjust_by_speed(tools.stabilize_by_speed),
             uses_pressure: tools.uses_pressure,
+            pressure_curve: tools.pressure_curve,
             shaping: None,
             outlined: true,
             fill: None,
@@ -891,7 +944,7 @@ impl Session {
         }
         live.points.push(point(
             position,
-            pressure(input.pressure, live.uses_pressure),
+            pressure_with_curve(input.pressure, live.uses_pressure, live.pressure_curve),
         ));
         live.copy_last();
         true
@@ -931,7 +984,13 @@ impl Session {
             ..copy.template
         }))
         .collect();
-        let label = if live.erase { "Erase" } else { "Draw" };
+        let label = if live.blend.is_some() {
+            "Blend"
+        } else if live.erase {
+            "Erase"
+        } else {
+            "Draw"
+        };
         let outcome = self.with_cel(|session| {
             session.history_mut()?.group(label, |group| {
                 let clip = match &live.clip {
@@ -940,14 +999,22 @@ impl Session {
                 };
                 insert_tip(group, live.tip)?;
                 for stroke in strokes {
-                    group.apply(|document| {
-                        command::draw(document, live.layer, stroke, live.erase, clip)
-                    })?;
+                    if let Some((mode, strength, stretch)) = live.blend {
+                        group.apply(|document| {
+                            command::blend_stroke(
+                                document, live.layer, stroke, clip, mode, strength, stretch,
+                            )
+                        })?;
+                    } else {
+                        group.apply(|document| {
+                            command::draw(document, live.layer, stroke, live.erase, clip)
+                        })?;
+                    }
                 }
                 Ok(())
             })
         })?;
-        if !live.erase && matches!(outcome, Outcome::Committed(_)) {
+        if !live.erase && live.blend.is_none() && matches!(outcome, Outcome::Committed(_)) {
             self.used.push(color);
         }
         Ok(outcome)
@@ -1037,6 +1104,12 @@ impl Session {
         let name = self.first_free_name(match effect {
             Effect::GradientMap { .. } => Named::GradientMap,
             Effect::Screentone(_) => Named::Screentone,
+            Effect::HueSaturation(_) => Named::HueSaturation,
+            Effect::BrightnessContrast(_) => Named::BrightnessContrast,
+            Effect::LevelCorrection(_) => Named::LevelCorrection,
+            Effect::ToneCurve(_) => Named::ToneCurve,
+            Effect::ColorBalance(_) => Named::ColorBalance,
+            Effect::GaussianBlur { .. } => Named::GaussianBlur,
         });
         let mut added = None;
         let outcome = self.history_mut()?.edit("Add filter layer", |document| {
@@ -1096,15 +1169,12 @@ impl Session {
     }
 
     pub fn can_duplicate_layer(&self) -> bool {
-        matches!(
-            self.document().layer(self.layer).map(|layer| &layer.kind),
-            Some(LayerKind::Paint(_))
-        )
+        self.document().layer(self.layer).is_some()
     }
 
-    /// Copies the current paint layer, pending edits applied, right above
-    /// it and makes the copy current. `name` makes the copy's name from the
-    /// original's.
+    /// Copies the current layer (Paint, Filter or Group), pending edits
+    /// applied, right above it and makes the copy current. `name` makes the
+    /// copy's name from the original's.
     pub fn duplicate_layer(
         &mut self,
         name: impl FnOnce(&str) -> String,
@@ -1126,6 +1196,36 @@ impl Session {
         let outcome = self.history_mut()?.edit("Duplicate layer", |_| changes)?;
         if let Outcome::Committed(_) = outcome {
             self.set_single_layer(copy);
+        }
+        Ok(outcome)
+    }
+
+    /// Places a flattened image `asset` as a new paint layer at `(parent, index)`,
+    /// removing `remove` layers in the same undo step (for Merge Visible /
+    /// Merge Visible to New Layer / Merge Selected).
+    #[allow(clippy::too_many_arguments)]
+    pub fn merge_into_image_layer(
+        &mut self,
+        remove: &[LayerId],
+        parent: Option<LayerId>,
+        index: usize,
+        name: String,
+        asset_id: AssetId,
+        asset: Asset,
+    ) -> Result<Outcome, EditError> {
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
+        let mut added = None;
+        let outcome = self.history_mut()?.edit("Merge layers", |document| {
+            let (id, changes) = command::merge_into_image_layer(
+                document, remove, parent, index, name, asset_id, asset,
+            );
+            added = Some(id);
+            changes
+        })?;
+        if let (Outcome::Committed(_), Some(id)) = (&outcome, added) {
+            self.set_single_layer(id);
         }
         Ok(outcome)
     }
@@ -1597,9 +1697,9 @@ fn within_reach(position: [f64; 2]) -> bool {
 
 /// Devices without pressure, and any with pressure not `used`, draw at full
 /// pressure; a pen's light touch never reaches zero width.
-fn pressure(pressure: Option<f32>, used: bool) -> f32 {
+fn pressure_with_curve(pressure: Option<f32>, used: bool, curve: PressureCurve) -> f32 {
     match pressure {
-        Some(pressure) if used && pressure.is_finite() => pressure.clamp(0.05, 1.0),
+        Some(pressure) if used && pressure.is_finite() => curve.eval(pressure),
         _ => 1.0,
     }
 }

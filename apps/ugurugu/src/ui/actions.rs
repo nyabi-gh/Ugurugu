@@ -73,6 +73,7 @@ pub const SELECT: &[Entry] = &[
     Do(A::ClearOutside),
     Gap,
     Do(A::Transform),
+    Do(A::FreeTransform),
     Do(A::FlipHorizontal),
     Do(A::FlipVertical),
     Do(A::ApplyTransform),
@@ -85,10 +86,19 @@ pub const LAYER: &[Entry] = &[
     Do(A::AddGroup),
     Do(A::AddGradientMap),
     Do(A::AddScreentone),
+    Do(A::AddHueSaturation),
+    Do(A::AddBrightnessContrast),
+    Do(A::AddLevelCorrection),
+    Do(A::AddToneCurve),
+    Do(A::AddColorBalance),
+    Do(A::AddGaussianBlur),
     Do(A::Ungroup),
     Gap,
     Do(A::DuplicateLayer),
     Do(A::MergeDown),
+    Do(A::MergeSelected),
+    Do(A::MergeVisible),
+    Do(A::MergeVisibleNew),
     Gap,
     Do(A::SelectAbove),
     Do(A::SelectBelow),
@@ -130,7 +140,9 @@ pub const ANIMATION: &[Entry] = &[
 ];
 
 pub const TOOLS: &[Entry] = &[
+    Do(A::Pen),
     Do(A::Brush),
+    Do(A::Blend),
     Do(A::Eraser),
     Do(A::Select),
     Do(A::Wand),
@@ -146,6 +158,8 @@ pub const TOOLS: &[Entry] = &[
     Do(A::LargerBrush),
     Do(A::LessOpacity),
     Do(A::MoreOpacity),
+    Do(A::LessDensity),
+    Do(A::MoreDensity),
     Do(A::MultipleReference),
     Do(A::PreviousTool),
     Do(A::NextTool),
@@ -161,6 +175,7 @@ pub const WINDOW: &[Entry] = &[
     Do(A::NextTab),
     Do(A::PreviousTab),
     Gap,
+    Do(A::HidePanels),
     Do(A::AnimationBar),
     Gap,
     Do(A::ToolSettings),
@@ -327,7 +342,8 @@ pub fn run_native(
 
 pub fn tool(action: Action) -> Option<Tool> {
     Some(match action {
-        A::Brush => Tool::Pen,
+        A::Pen | A::Brush => Tool::Pen,
+        A::Blend => Tool::Blend,
         A::Eraser => Tool::Eraser,
         A::Select => Tool::Select,
         A::Wand => Tool::Wand,
@@ -348,6 +364,12 @@ fn layer_action(action: Action) -> Option<LayerAction> {
         A::AddGroup => LayerAction::AddGroup,
         A::AddGradientMap => LayerAction::AddGradientMap,
         A::AddScreentone => LayerAction::AddScreentone,
+        A::AddHueSaturation => LayerAction::AddHueSaturation,
+        A::AddBrightnessContrast => LayerAction::AddBrightnessContrast,
+        A::AddLevelCorrection => LayerAction::AddLevelCorrection,
+        A::AddToneCurve => LayerAction::AddToneCurve,
+        A::AddColorBalance => LayerAction::AddColorBalance,
+        A::AddGaussianBlur => LayerAction::AddGaussianBlur,
         A::Ungroup => LayerAction::Ungroup,
         A::DuplicateLayer => LayerAction::Duplicate,
         A::MergeDown => LayerAction::MergeDown,
@@ -398,6 +420,7 @@ fn is_open(layout: &Layout, panel: Option<Panel>) -> bool {
 }
 
 /// Whether the menus show it: the animation tools only when they are on.
+/// `MoveLayer` stays available in still-image mode too (CSP `K`).
 fn shown(action: Action, layout: &Layout) -> bool {
     layout.animation_tools
         || !matches!(
@@ -408,7 +431,6 @@ fn shown(action: Action, layout: &Layout) -> bool {
                 | A::OnionSkin
                 | A::AnimationFolder
                 | A::NewCel
-                | A::MoveLayer
         )
 }
 
@@ -438,6 +460,25 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
                 && canvas.brushes().get(canvas.tool()).preset.brush.engine
                     != ugu_core::store::BrushEngine::Pixel
         }
+        A::LessDensity | A::MoreDensity => {
+            (matches!(canvas.tool(), Tool::Pen | Tool::Eraser | Tool::Shape)
+                && canvas.brushes().get(canvas.tool()).preset.brush.engine
+                    != ugu_core::store::BrushEngine::Pixel)
+                || canvas.tool() == Tool::Blend
+        }
+        A::MergeVisible | A::MergeVisibleNew => {
+            session.document().layers.iter().any(|layer| layer.visible)
+        }
+        A::MergeSelected => {
+            let targets = session.top_selected_layers();
+            targets.len() >= 2
+                || targets.first().is_some_and(|id| {
+                    matches!(
+                        session.document().layer(*id).map(|l| &l.kind),
+                        Some(ugu_core::document::LayerKind::Group(_))
+                    )
+                })
+        }
         A::MultipleReference => matches!(canvas.tool(), Tool::Fill | Tool::Wand),
         A::ClipBelow | A::SelectAbove | A::SelectBelow => has_layer(canvas),
         A::Undo => session.undo_label().is_some(),
@@ -455,6 +496,10 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         // Pixel mode draws with its pixel brushes alone.
         A::RegisterBrushTip => canvas.tip_source().is_some() && !session.pixel_mode(),
         A::Transform => !pending && session.can_change_alpha().is_ok(),
+        A::FreeTransform => {
+            (pending && session.pending().is_some_and(|p| !p.is_free()))
+                || (!pending && session.can_change_alpha().is_ok())
+        }
         // Enter also places text, as it did before shortcuts could change.
         A::ApplyTransform => {
             pending || session.placed_text().is_some() || canvas.sizing().is_some()
@@ -486,14 +531,10 @@ pub fn sync_animation_tools(canvas: &mut Canvas, layout: &mut Layout) {
     if !layout.animation_tools && animated(canvas) {
         layout.animation_tools = true;
     }
-    if !layout.animation_tools {
-        if canvas.tool() == Tool::Move {
-            canvas.choose_tool(Tool::Pen);
-        }
-        if canvas.onion_skin() {
-            canvas.set_onion_skin(false);
-        }
+    if !layout.animation_tools && canvas.onion_skin() {
+        canvas.set_onion_skin(false);
     }
+    canvas.set_animation_tools(layout.animation_tools);
     canvas.set_onion_settings(layout.onion);
 }
 
@@ -534,6 +575,7 @@ fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
     }
     match action {
         A::Animate => Some(canvas.is_playing()),
+        A::HidePanels => Some(layout.panels_hidden),
         A::OnionSkin => Some(canvas.onion_skin()),
         A::AnimationTools => Some(layout.animation_tools),
         A::Mirror => Some(canvas.is_mirrored()),
@@ -618,6 +660,7 @@ pub fn glyph(action: Action) -> Option<Glyph> {
         A::AnimationFolder => Glyph::AnimationFolder,
         A::NewCel => Glyph::NewCel,
         A::Brush => Glyph::Brush,
+        A::Blend => Glyph::Blend,
         A::Eraser => Glyph::Eraser,
         A::Select => Glyph::Lasso,
         A::Wand => Glyph::Wand,
@@ -714,6 +757,14 @@ pub fn run(
     clipboard: &mut Clipboard,
     panels: &mut Panels,
 ) {
+    if action == A::Pen || action == A::Brush {
+        let pixel = canvas.session().pixel_mode();
+        canvas.choose_tool(Tool::Pen);
+        canvas
+            .tools_mut()
+            .choose_pen_or_brush(pixel, action == A::Pen);
+        return;
+    }
     if let Some(tool) = tool(action) {
         canvas.choose_tool(tool);
         return;
@@ -789,6 +840,11 @@ pub fn run(
         A::DeleteSelected => canvas.delete_selected(),
         A::ClearOutside => canvas.selection_edit(ugu_session::Session::clear_outside),
         A::Transform => canvas.begin_transform(),
+        A::FreeTransform => canvas.begin_free_transform(),
+        A::MergeVisible => canvas.merge_visible(false),
+        A::MergeVisibleNew => canvas.merge_visible(true),
+        A::MergeSelected => canvas.merge_selected(),
+        A::HidePanels => panels.layout.panels_hidden = !panels.layout.panels_hidden,
         A::FlipHorizontal => canvas.flip(true),
         A::FlipVertical => canvas.flip(false),
         A::ApplyTransform if canvas.sizing().is_some() => {
@@ -819,6 +875,19 @@ pub fn run(
             let delta = if action == A::MoreOpacity { 10. } else { -10. };
             settings.opacity = ((settings.opacity * 100.).round() + delta).clamp(1., 100.) / 100.;
         }
+        A::LessDensity | A::MoreDensity => {
+            let delta = if action == A::MoreDensity { 10. } else { -10. };
+            if canvas.tool() == Tool::Blend {
+                let blend = &mut canvas.tools_mut().blend;
+                blend.strength = ((blend.strength * 100.).round() + delta).clamp(1., 100.) / 100.;
+            } else {
+                let tool = canvas.tool();
+                let settings = canvas.brushes_mut().get_mut(tool);
+                let flow =
+                    ((settings.preset.brush.flow * 100.).round() + delta).clamp(1., 100.) / 100.;
+                settings.preset.brush.flow = flow;
+            }
+        }
         A::MultipleReference => {
             use ugu_session::Reads;
             let fill = &mut canvas.tools_mut().fill;
@@ -830,11 +899,7 @@ pub fn run(
             };
         }
         A::PreviousTool | A::NextTool => {
-            let tools: Vec<_> = super::TOOL_RAIL
-                .iter()
-                .map(|&(tool, ..)| tool)
-                .filter(|&tool| tool != Tool::Move || panels.layout.animation_tools)
-                .collect();
+            let tools: Vec<_> = super::TOOL_RAIL.iter().map(|&(tool, ..)| tool).collect();
             if let Some(i) = tools.iter().position(|&t| t == canvas.tool()) {
                 let step = if action == A::NextTool {
                     1
@@ -890,7 +955,9 @@ pub fn run(
             panels.layout.animation_tools = !panels.layout.animation_tools;
             sync_animation_tools(canvas, &mut panels.layout);
         }
-        A::Brush
+        A::Pen
+        | A::Brush
+        | A::Blend
         | A::Eraser
         | A::Select
         | A::Wand
@@ -912,6 +979,12 @@ pub fn run(
         | A::AddGroup
         | A::AddGradientMap
         | A::AddScreentone
+        | A::AddHueSaturation
+        | A::AddBrightnessContrast
+        | A::AddLevelCorrection
+        | A::AddToneCurve
+        | A::AddColorBalance
+        | A::AddGaussianBlur
         | A::Ungroup
         | A::DuplicateLayer
         | A::MergeDown
@@ -935,6 +1008,25 @@ pub fn shortcuts(
     panels: &mut Panels,
     typed: &[Chord],
 ) {
+    // Release any temporarily held tool shortcut when its key goes up.
+    let released: Vec<egui::Key> = ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match *event {
+                egui::Event::Key {
+                    key,
+                    pressed: false,
+                    ..
+                } => Some(key),
+                _ => None,
+            })
+            .collect()
+    });
+    for key in released {
+        canvas.release_tool_hold(key);
+    }
+
     for (chord, action) in take_pressed(ctx, &panels.keys, &panels.layout, typed, canvas) {
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
@@ -958,7 +1050,72 @@ pub fn shortcuts(
             toggle_panel(&mut panels.layout, panel, true);
             continue;
         }
+        // In CSP, pressing `M` while already on Select cycles marquee shapes.
+        if action == A::Select && canvas.tool() == Tool::Select {
+            use ugu_session::ShapeKind;
+            let shape = &mut canvas.tools_mut().selection_shape;
+            *shape = match *shape {
+                ShapeKind::Freehand => ShapeKind::Rectangle,
+                ShapeKind::Rectangle => ShapeKind::Ellipse,
+                ShapeKind::Ellipse => ShapeKind::Freehand,
+            };
+            continue;
+        }
+        // Record plain single-key tool presses for CSP temporary tool hold.
+        let prev_tool = canvas.tool();
+        let prev_preset = matches!(prev_tool, Tool::Pen | Tool::Eraser)
+            .then(|| canvas.brushes().get(prev_tool).preset);
+        let is_tool_switch = !(chord.ctrl || chord.alt || chord.shift) && tool(action).is_some();
         run(action, canvas, files, clipboard, panels);
+        if is_tool_switch {
+            let new_tool = canvas.tool();
+            let new_preset = matches!(new_tool, Tool::Pen | Tool::Eraser)
+                .then(|| canvas.brushes().get(new_tool).preset);
+            if new_tool != prev_tool || new_preset != prev_preset {
+                canvas.begin_tool_hold(chord.key, prev_tool, prev_preset);
+            }
+        }
+    }
+
+    // Arrow keys nudge the current layer by 1px (Shift = 10px) in still-image
+    // Move tool mode when no text field, modal, menu, or focused widget holds focus.
+    if canvas.tool() == Tool::Move
+        && !canvas.animation_tools()
+        && canvas.session().pending().is_none()
+        && !ctx.text_edit_focused()
+        && !was_typing(ctx)
+        && ctx.memory(|m| m.top_modal_layer().is_none() && m.focused().is_none())
+        && !egui::Popup::is_any_open(ctx)
+    {
+        let mut nudge = [0.0_f64; 2];
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let &egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if modifiers.ctrl || modifiers.alt || modifiers.mac_cmd || modifiers.command {
+                    return true;
+                }
+                let step = if modifiers.shift { 10.0 } else { 1.0 };
+                match key {
+                    egui::Key::ArrowLeft => nudge[0] -= step,
+                    egui::Key::ArrowRight => nudge[0] += step,
+                    egui::Key::ArrowUp => nudge[1] -= step,
+                    egui::Key::ArrowDown => nudge[1] += step,
+                    _ => return true,
+                }
+                false
+            });
+        });
+        if nudge != [0.0, 0.0] {
+            canvas.nudge_layer(nudge[0], nudge[1]);
+        }
     }
 }
 
@@ -1032,6 +1189,16 @@ fn take_pressed(
                                     | A::AddGroup
                                     | A::AddGradientMap
                                     | A::AddScreentone
+                                    | A::AddHueSaturation
+                                    | A::AddBrightnessContrast
+                                    | A::AddLevelCorrection
+                                    | A::AddToneCurve
+                                    | A::AddColorBalance
+                                    | A::AddGaussianBlur
+                                    | A::MergeVisible
+                                    | A::MergeVisibleNew
+                                    | A::MergeSelected
+                                    | A::HidePanels
                                     | A::DuplicateLayer
                                     | A::DeleteLayer
                                     | A::AnimationFolder
@@ -1169,25 +1336,21 @@ mod tests {
         let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
         let mut layout = Layout::default();
         assert!(!layout.animation_tools);
-        for action in [
-            A::ToggleKey,
-            A::NewCel,
-            A::OnionSkin,
-            A::MoveLayer,
-            A::NextKey,
-        ] {
+        for action in [A::ToggleKey, A::NewCel, A::OnionSkin, A::NextKey] {
             assert!(!shown(action, &layout));
             assert!(!enabled(action, &canvas, &layout), "{action:?} by its key");
         }
+        assert!(shown(A::MoveLayer, &layout));
+        assert!(enabled(A::MoveLayer, &canvas, &layout));
         assert!(enabled(A::Animate, &canvas, &layout));
         assert!(enabled(A::NextFrame, &canvas, &layout));
-        // Turned on, the move tool can be chosen; off again, it is left.
+        // MoveLayer stays chosen when animation tools turn off (still-image mode).
         layout.animation_tools = true;
         canvas.choose_tool(Tool::Move);
         canvas.set_onion_skin(true);
         layout.animation_tools = false;
         sync_animation_tools(&mut canvas, &mut layout);
-        assert_eq!(canvas.tool(), Tool::Pen);
+        assert_eq!(canvas.tool(), Tool::Move);
         assert!(!canvas.onion_skin());
         // A drawing with a key turns them on, and keeps them on.
         canvas.toggle_key();

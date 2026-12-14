@@ -64,6 +64,31 @@ pub fn draw(
     ]
 }
 
+/// Blends, blurs or smears `layer`'s pixels along `stroke`.
+pub fn blend_stroke(
+    document: &Document,
+    layer: LayerId,
+    stroke: Stroke,
+    clip: Option<MaskId>,
+    mode: ops::BlendBrushMode,
+    strength: f32,
+    stretch: f32,
+) -> Vec<Change> {
+    let id = next_stroke_id(document);
+    let index = top_of(document, layer);
+    let op = Op::Blend {
+        stroke: id,
+        clip,
+        mode,
+        strength,
+        stretch,
+    };
+    vec![
+        Change::InsertStroke(id, stroke),
+        Change::InsertOp { layer, index, op },
+    ]
+}
+
 fn collect_sources(
     doc: &Document,
     layers: &[&Layer],
@@ -263,6 +288,29 @@ pub fn transform_selection(
     }]
 }
 
+/// Maps `mask`'s part of `layer` by the projective transform from the mask's
+/// bounding box to `corners` (`[TL, TR, BR, BL]`).
+pub fn free_transform_selection(
+    document: &Document,
+    layer: LayerId,
+    mask: MaskId,
+    corners: [[f64; 2]; 4],
+    sampling: Sampling,
+    keep_source: bool,
+) -> Vec<Change> {
+    let op = Op::FreeTransform {
+        mask,
+        corners,
+        sampling,
+        keep_source,
+    };
+    vec![Change::InsertOp {
+        layer,
+        index: top_of(document, layer),
+        op,
+    }]
+}
+
 /// Clears `mask`'s part of `layer`, on top of its operations.
 pub fn clear_selection(document: &Document, layer: LayerId, mask: MaskId) -> Vec<Change> {
     vec![Change::InsertOp {
@@ -404,7 +452,9 @@ impl Used {
     fn ops(&mut self, ops: &[Op], store: &Store) {
         for op in ops {
             match op {
-                Op::Paint { stroke, clip } | Op::Erase { stroke, clip } => {
+                Op::Paint { stroke, clip }
+                | Op::Erase { stroke, clip }
+                | Op::Blend { stroke, clip, .. } => {
                     self.strokes.insert(*stroke);
                     self.masks.extend(clip);
                     let tip = store
@@ -421,7 +471,9 @@ impl Used {
                 Op::PlaceImage { asset, .. } => {
                     self.assets.insert(*asset);
                 }
-                Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
+                Op::TransformSelection { mask, .. }
+                | Op::FreeTransform { mask, .. }
+                | Op::ClearSelection { mask } => {
                     self.masks.insert(*mask);
                 }
                 Op::AlphaLock(_) | Op::Crop { .. } | Op::Resample { .. } => {}
@@ -456,9 +508,9 @@ fn unexpose(document: &Document, id: LayerId, instead: Option<LayerId>) -> Optio
     (*cels != before).then_some(Change::ReplaceLayer(folder))
 }
 
-/// A copy of the paint layer `id` right above it, named `name`. The copy
-/// draws the same stored strokes, masks and images as the original; a later
-/// edit of either stores what it changes under new ids.
+/// A copy of any layer (`id`: Paint, Filter or Group) right above it, named
+/// `name`. Cloned groups get fresh ids for every descendant and keep their cel
+/// exposures pointing at the cloned children.
 pub fn duplicate_layer(
     document: &Document,
     id: LayerId,
@@ -466,15 +518,58 @@ pub fn duplicate_layer(
 ) -> Result<(LayerId, Vec<Change>), EditError> {
     let (parent, index) = document.position(id).ok_or(EditError::NoSuchLayer(id))?;
     let source = document.layer(id).ok_or(EditError::NoSuchLayer(id))?;
-    if !matches!(source.kind, LayerKind::Paint(_)) {
-        return Err(EditError::NotPaintLayer(id));
+    let mut used = vec![0];
+    fn collect_ids(layers: &[Layer], out: &mut Vec<u32>) {
+        for layer in layers {
+            out.push(layer.id.0);
+            if let LayerKind::Group(group) = &layer.kind {
+                collect_ids(&group.children, out);
+            }
+        }
     }
-    let copy = next_layer_id(document);
-    let layer = Layer {
-        id: copy,
-        name,
-        ..source.clone()
-    };
+    collect_ids(&document.layers, &mut used);
+    let mut ids = FreeIds::new(used.into_iter());
+    fn clone_tree(layer: &Layer, ids: &mut FreeIds<std::vec::IntoIter<u32>>) -> Layer {
+        let copy_id = LayerId(ids.take());
+        let kind = match &layer.kind {
+            LayerKind::Paint(paint) => LayerKind::Paint(paint.clone()),
+            LayerKind::Filter(filter) => LayerKind::Filter(filter.clone()),
+            LayerKind::Group(group) => {
+                let mut remap = std::collections::HashMap::new();
+                let children: Vec<Layer> = group
+                    .children
+                    .iter()
+                    .map(|child| {
+                        let cloned = clone_tree(child, ids);
+                        remap.insert(child.id, cloned.id);
+                        cloned
+                    })
+                    .collect();
+                let cels = group.cels.as_ref().map(|exposures| {
+                    exposures
+                        .iter()
+                        .map(|exposure| Exposure {
+                            frame: exposure.frame,
+                            cel: exposure.cel.and_then(|old| remap.get(&old).copied()),
+                        })
+                        .collect()
+                });
+                LayerKind::Group(Group {
+                    children,
+                    cels,
+                    ..group.clone()
+                })
+            }
+        };
+        Layer {
+            id: copy_id,
+            kind,
+            ..layer.clone()
+        }
+    }
+    let mut layer = clone_tree(source, &mut ids);
+    layer.name = name;
+    let copy = layer.id;
     Ok((
         copy,
         vec![Change::InsertLayer {
@@ -483,6 +578,56 @@ pub fn duplicate_layer(
             layer,
         }],
     ))
+}
+
+/// Replaces `remove` (or keeps all layers when `remove` is empty) with a new
+/// paint layer placed at `(parent, index)` holding the flattened `asset`.
+#[allow(clippy::too_many_arguments)]
+pub fn merge_into_image_layer(
+    document: &Document,
+    remove: &[LayerId],
+    parent: Option<LayerId>,
+    index: usize,
+    name: String,
+    asset_id: AssetId,
+    asset: crate::store::Asset,
+) -> (LayerId, Vec<Change>) {
+    let id = next_layer_id(document);
+    let mut changes = Vec::new();
+    if !document.store.assets.contains_key(&asset_id) {
+        changes.push(Change::InsertAsset(asset_id, asset));
+    }
+    let layer = Layer {
+        id,
+        name,
+        visible: true,
+        reference: false,
+        locked: false,
+        kind: LayerKind::Paint(PaintLayer {
+            layer_color: None,
+            outline: None,
+            ops: vec![Op::PlaceImage {
+                asset: asset_id,
+                transform: ops::Affine::IDENTITY,
+                sampling: Sampling::Nearest,
+            }],
+            opacity: 1.0,
+            blend: Blend::Normal,
+            clip_to_below: false,
+            wobble: None,
+            initial_size: document.canvas,
+            keys: Keys::default(),
+        }),
+    };
+    changes.push(Change::InsertLayer {
+        parent,
+        index,
+        layer,
+    });
+    for &gone in remove {
+        changes.extend(remove_layer(document, gone));
+    }
+    (id, changes)
 }
 
 /// Moves `id` to `index` in `parent`, counted after it is taken out.

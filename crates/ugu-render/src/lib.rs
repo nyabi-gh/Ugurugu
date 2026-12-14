@@ -4,11 +4,13 @@
 //! Rendering and presentation of the canvas.
 
 pub mod ants;
+pub mod blend_stroke;
 pub mod compose;
 pub mod composite;
 pub mod dab;
 pub mod document;
 mod follow;
+pub mod free_warp;
 pub mod gpu;
 pub mod image;
 pub mod live;

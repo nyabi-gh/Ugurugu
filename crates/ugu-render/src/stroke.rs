@@ -237,7 +237,7 @@ impl Pen {
         pressure_scale(self.brush.size_dynamics, pressure)
     }
 
-    /// The share of the width left at `arc` along the stroke.
+    /// The share of the width left at `arc` along a stroke of `total_arc`.
     pub(crate) fn fade_scale(&self, arc: f64) -> f64 {
         if self.brush.fade > 0.0 {
             (1.0 - arc / f64::from(self.brush.fade)).max(0.0)
@@ -246,10 +246,40 @@ impl Pen {
         }
     }
 
-    /// The share of the width at `sample`, by pressure and by how far along
-    /// the stroke it is.
+    /// Smooth start/end taper multiplier at `arc` on a stroke of length `total_arc`.
+    /// Start taper factor (0.05..=1.0) depending only on `arc`.
+    pub(crate) fn taper_start_scale(&self, arc: f64) -> f64 {
+        if self.brush.taper_start > 0.0 {
+            let t = (arc / f64::from(self.brush.taper_start)).clamp(0.0, 1.0);
+            let smooth = t * t * (3.0 - 2.0 * t);
+            0.05 + 0.95 * smooth
+        } else {
+            1.0
+        }
+    }
+
+    /// End taper factor (0.05..=1.0) depending on remaining arc to `total_arc`.
+    pub(crate) fn taper_end_scale(&self, arc: f64, total_arc: f64) -> f64 {
+        if self.brush.taper_end > 0.0 && total_arc > 0.0 {
+            let rem = (total_arc - arc).max(0.0);
+            let t = (rem / f64::from(self.brush.taper_end)).clamp(0.0, 1.0);
+            let smooth = t * t * (3.0 - 2.0 * t);
+            0.05 + 0.95 * smooth
+        } else {
+            1.0
+        }
+    }
+
+    /// The share of the width at `sample`, by pressure, fade, and start taper.
     pub(crate) fn size_scale(&self, sample: &Sample) -> f64 {
-        self.pressure_scale(sample.pressure) * self.fade_scale(sample.arc)
+        self.pressure_scale(sample.pressure)
+            * self.fade_scale(sample.arc)
+            * self.taper_start_scale(sample.arc)
+    }
+
+    /// Like `size_scale`, also applying ending taper over `total_arc`.
+    pub(crate) fn size_scale_total(&self, sample: &Sample, total_arc: f64) -> f64 {
+        self.size_scale(sample) * self.taper_end_scale(sample.arc, total_arc)
     }
 
     /// The least width a line is drawn. An aliased line thinner than a
@@ -486,6 +516,7 @@ pub fn outline_into(samples: &[Sample], pen: &Pen, frame: u32, path: &mut BezPat
     if pen.brush.tip == TipShape::Square {
         let shown = shown(samples, pen, frame);
         let all = 0..samples.len();
+        let total_arc = samples.last().map_or(0.0, |s| s.arc);
         square_pieces(
             samples,
             pen,
@@ -493,14 +524,19 @@ pub fn outline_into(samples: &[Sample], pen: &Pen, frame: u32, path: &mut BezPat
             all,
             0..samples.len() - 1,
             shown.as_deref(),
+            Some(total_arc),
             path,
         );
         return;
     }
     let base = pen.width_on(frame);
+    let total_arc = samples.last().map_or(0.0, |s| s.arc);
     let radii: Vec<f64> = samples
         .iter()
-        .map(|sample| radius(base, pen, sample))
+        .map(|sample| {
+            let width = (base * pen.size_scale_total(sample, total_arc)).max(pen.thinnest());
+            width * 0.5
+        })
         .collect();
     let centers = displaced(samples, pen, frame);
     let shown = pen
@@ -678,7 +714,7 @@ pub fn pieces(
 ) -> Pieces {
     if pen.brush.tip == TipShape::Square {
         let mut path = BezPath::new();
-        let bounds = square_pieces(samples, pen, frame, circles, bands, shown, &mut path);
+        let bounds = square_pieces(samples, pen, frame, circles, bands, shown, None, &mut path);
         return Pieces { path, bounds };
     }
     let base = pen.width_on(frame);
@@ -751,6 +787,7 @@ pub fn pieces(
 /// `bands`, the quadrilateral across the stroke to the next sample. Like
 /// `pieces`, a corner depends on the samples on either side. Returns the
 /// bounds.
+#[allow(clippy::too_many_arguments)]
 fn square_pieces(
     samples: &[Sample],
     pen: &Pen,
@@ -758,6 +795,7 @@ fn square_pieces(
     corners: std::ops::Range<usize>,
     bands: std::ops::Range<usize>,
     shown: Option<&[bool]>,
+    total_arc: Option<f64>,
     path: &mut BezPath,
 ) -> [f64; 4] {
     let base = pen.width_on(frame);
@@ -765,7 +803,14 @@ fn square_pieces(
     let last = (corners.end + 1).max(bands.end + 1).min(samples.len());
     let centers = displaced_range(samples, first..last, pen, frame);
     let center = |index: usize| centers[index - first];
-    let half = |index: usize| radius(base, pen, &samples[index]);
+    let half = |index: usize| {
+        let sample = &samples[index];
+        let scale = match total_arc {
+            Some(total) => pen.size_scale_total(sample, total),
+            None => pen.size_scale(sample),
+        };
+        (base * scale).max(pen.thinnest()) * 0.5
+    };
     let direction = |from: usize, to: usize| {
         let ([ax, ay], [bx, by]) = (center(from), center(to));
         let length = (bx - ax).hypot(by - ay);

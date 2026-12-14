@@ -14,7 +14,9 @@ use ugu_core::document::{Document, FilterLayer, Layer, LayerId, LayerKind};
 use ugu_core::filter::{Dither, Effect, Quantize, ToneShape};
 use ugu_core::gradient::{Shape, Spread};
 use ugu_core::keys::{Ease, Keys};
-use ugu_core::ops::{AssetId, Blend, MaskId, MotionStyle, Op, Sampling, StrokeId, Wobble};
+use ugu_core::ops::{
+    AssetId, Blend, BlendBrushMode, MaskId, MotionStyle, Op, Sampling, StrokeId, Wobble,
+};
 use ugu_core::pattern::Pattern;
 use ugu_core::store::{BrushEngine, Mask, Point, Store, TipShape};
 use zip::CompressionMethod;
@@ -99,6 +101,17 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
                 || patterned_fills(&document.layers),
             PATTERN_FEATURE,
         ),
+        (extended_blends(&document.layers), EXTENDED_BLEND_FEATURE),
+        (extended_filters(&document.layers), EXTENDED_FILTER_FEATURE),
+        (used.blend_stroke, BLEND_STROKE_FEATURE),
+        (used.free_transform, FREE_TRANSFORM_FEATURE),
+        (
+            used.strokes.iter().any(|id| {
+                let b = &document.store.strokes[id].brush;
+                b.taper_start > 0.0 || b.taper_end > 0.0
+            }),
+            BRUSH_TAPER_FEATURE,
+        ),
     ]
     .into_iter()
     .filter(|(used, _)| *used)
@@ -148,6 +161,24 @@ fn filters(layers: &[ugu_core::document::Layer]) -> bool {
         LayerKind::Paint(_) => false,
         LayerKind::Group(group) => filters(&group.children),
         LayerKind::Filter(_) => true,
+    })
+}
+
+fn extended_blends(layers: &[ugu_core::document::Layer]) -> bool {
+    layers.iter().any(|layer| {
+        layer.blend().is_extended()
+            || match &layer.kind {
+                LayerKind::Group(group) => extended_blends(&group.children),
+                LayerKind::Paint(_) | LayerKind::Filter(_) => false,
+            }
+    })
+}
+
+fn extended_filters(layers: &[ugu_core::document::Layer]) -> bool {
+    layers.iter().any(|layer| match &layer.kind {
+        LayerKind::Paint(_) => false,
+        LayerKind::Group(group) => extended_filters(&group.children),
+        LayerKind::Filter(filter) => filter.effect.is_extended(),
     })
 }
 
@@ -312,6 +343,8 @@ pub fn write_with<W: Write + Seek>(
                         wobble_scale: stroke.brush.wobble_scale,
                         antialias: stroke.brush.antialias,
                         fade: stroke.brush.fade,
+                        taper_start: stroke.brush.taper_start,
+                        taper_end: stroke.brush.taper_end,
                     },
                     seed: format!("{:016x}", stroke.seed),
                     pattern: stroke.pattern.map(pattern),
@@ -401,6 +434,8 @@ pub fn masks_bytes<'a>(masks: impl ExactSizeIterator<Item = (MaskId, &'a Mask)>)
 struct Used {
     alpha_lock: bool,
     moving_fill: bool,
+    blend_stroke: bool,
+    free_transform: bool,
     strokes: BTreeSet<StrokeId>,
     masks: BTreeSet<MaskId>,
     assets: BTreeSet<AssetId>,
@@ -434,6 +469,11 @@ impl Used {
                     self.strokes.insert(*stroke);
                     self.masks.extend(clip);
                 }
+                Op::Blend { stroke, clip, .. } => {
+                    self.blend_stroke = true;
+                    self.strokes.insert(*stroke);
+                    self.masks.extend(clip);
+                }
                 Op::Fill {
                     coverage,
                     clip,
@@ -449,6 +489,10 @@ impl Used {
                     self.assets.insert(*asset);
                 }
                 Op::TransformSelection { mask, .. } | Op::ClearSelection { mask } => {
+                    self.masks.insert(*mask);
+                }
+                Op::FreeTransform { mask, .. } => {
+                    self.free_transform = true;
                     self.masks.insert(*mask);
                 }
                 Op::Crop { .. } | Op::Resample { .. } => {}
@@ -481,9 +525,23 @@ fn wobble(wobble: Wobble) -> WobbleDto {
 fn blend(blend: Blend) -> BlendDto {
     match blend {
         Blend::Normal => BlendDto::Normal,
+        Blend::Darken => BlendDto::Darken,
         Blend::Multiply => BlendDto::Multiply,
+        Blend::ColorBurn => BlendDto::ColorBurn,
+        Blend::LinearBurn => BlendDto::LinearBurn,
+        Blend::Lighten => BlendDto::Lighten,
         Blend::Screen => BlendDto::Screen,
+        Blend::ColorDodge => BlendDto::ColorDodge,
+        Blend::Add => BlendDto::Add,
+        Blend::AddGlow => BlendDto::AddGlow,
         Blend::Overlay => BlendDto::Overlay,
+        Blend::SoftLight => BlendDto::SoftLight,
+        Blend::HardLight => BlendDto::HardLight,
+        Blend::Hue => BlendDto::Hue,
+        Blend::Saturation => BlendDto::Saturation,
+        Blend::Color => BlendDto::Color,
+        Blend::Luminosity => BlendDto::Luminosity,
+        Blend::Through => BlendDto::Through,
     }
 }
 
@@ -545,14 +603,27 @@ fn layer(layer: &Layer) -> LayerDto {
 }
 
 fn filter(filter: &FilterLayer) -> FilterDto {
-    let (mut gradient_map, mut screentone) = (None, None);
+    let mut dto = FilterDto {
+        opacity: filter.opacity,
+        blend: blend(filter.blend),
+        clip_to_below: filter.clip_to_below,
+        keys: keys(&filter.keys),
+        gradient_map: None,
+        screentone: None,
+        hue_saturation: None,
+        brightness_contrast: None,
+        level_correction: None,
+        tone_curve: None,
+        color_balance: None,
+        gaussian_blur: None,
+    };
     match &filter.effect {
         Effect::GradientMap {
             gradient,
             quantize,
             dither,
         } => {
-            gradient_map = Some(GradientMapDto {
+            dto.gradient_map = Some(GradientMapDto {
                 stops: stops(gradient),
                 quantize: quantize_dto(*quantize),
                 dither: match dither {
@@ -569,7 +640,7 @@ fn filter(filter: &FilterLayer) -> FilterDto {
             });
         }
         Effect::Screentone(tone) => {
-            screentone = Some(ScreentoneDto {
+            dto.screentone = Some(ScreentoneDto {
                 shape: match tone.shape {
                     ToneShape::Dot => ToneShapeDto::Dot,
                     ToneShape::Square => ToneShapeDto::Square,
@@ -583,15 +654,49 @@ fn filter(filter: &FilterLayer) -> FilterDto {
                 paper: tone.paper.map(|paper| color_hex(paper.0)),
             });
         }
+        Effect::HueSaturation(hsl) => {
+            dto.hue_saturation = Some(HueSaturationDto {
+                hue: hsl.hue,
+                saturation: hsl.saturation,
+                luminosity: hsl.luminosity,
+            });
+        }
+        Effect::BrightnessContrast(bc) => {
+            dto.brightness_contrast = Some(BrightnessContrastDto {
+                brightness: bc.brightness,
+                contrast: bc.contrast,
+            });
+        }
+        Effect::LevelCorrection(lv) => {
+            dto.level_correction = Some(LevelCorrectionDto {
+                in_black: lv.in_black,
+                in_white: lv.in_white,
+                gamma: lv.gamma,
+                out_black: lv.out_black,
+                out_white: lv.out_white,
+            });
+        }
+        Effect::ToneCurve(tc) => {
+            dto.tone_curve = Some(ToneCurveDto {
+                master: tc.master.clone(),
+                red: tc.red.clone(),
+                green: tc.green.clone(),
+                blue: tc.blue.clone(),
+            });
+        }
+        Effect::ColorBalance(cb) => {
+            dto.color_balance = Some(ColorBalanceDto {
+                shadows: cb.shadows,
+                midtones: cb.midtones,
+                highlights: cb.highlights,
+                preserve_luminosity: cb.preserve_luminosity,
+            });
+        }
+        Effect::GaussianBlur { radius } => {
+            dto.gaussian_blur = Some(GaussianBlurDto { radius: *radius });
+        }
     }
-    FilterDto {
-        opacity: filter.opacity,
-        blend: blend(filter.blend),
-        clip_to_below: filter.clip_to_below,
-        keys: keys(&filter.keys),
-        gradient_map,
-        screentone,
-    }
+    dto
 }
 
 fn stops(gradient: &ugu_core::filter::Gradient) -> Vec<StopDto> {
@@ -652,6 +757,23 @@ fn op(op: &Op) -> OpDto {
             stroke: stroke.0,
             clip: clip.map(|mask| mask.0),
         },
+        Op::Blend {
+            stroke,
+            clip,
+            mode,
+            strength,
+            stretch,
+        } => OpDto::Blend {
+            stroke: stroke.0,
+            clip: clip.map(|mask| mask.0),
+            mode: match mode {
+                BlendBrushMode::Mix => BlendBrushModeDto::Mix,
+                BlendBrushMode::Blur => BlendBrushModeDto::Blur,
+                BlendBrushMode::Smear => BlendBrushModeDto::Smear,
+            },
+            strength: *strength,
+            stretch: *stretch,
+        },
         Op::Fill {
             coverage,
             color,
@@ -702,6 +824,17 @@ fn op(op: &Op) -> OpDto {
         } => OpDto::TransformSelection {
             mask: mask.0,
             transform: transform.0,
+            sampling: sampling(*how),
+            keep_source: *keep_source,
+        },
+        Op::FreeTransform {
+            mask,
+            corners,
+            sampling: how,
+            keep_source,
+        } => OpDto::FreeTransform {
+            mask: mask.0,
+            corners: *corners,
             sampling: sampling(*how),
             keep_source: *keep_source,
         },
