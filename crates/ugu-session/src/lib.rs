@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use ugu_core::brush::{self, Preset};
 use ugu_core::command;
-use ugu_core::document::{Document, Layer, LayerId, LayerKind, limits};
+use ugu_core::document::{Document, Layer, LayerId, LayerKind, LayerMask, limits};
 use ugu_core::edit::Change;
 use ugu_core::edit::{EditError, Outcome};
 use ugu_core::filter::Effect;
@@ -166,6 +166,8 @@ pub struct InputPoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrokeRefused {
     NoLayer,
+    MaskTarget,
+    DisabledMask,
     HiddenLayer,
     /// The current layer, or a group holding it, is locked.
     LockedLayer,
@@ -552,15 +554,22 @@ impl Session {
         self.layer_anchor = id;
     }
 
+    fn target_mask(&self) -> Option<&LayerMask> {
+        if !self.editing_mask {
+            return None;
+        }
+        self.document().layer(self.layer)?.mask.as_ref()
+    }
+
     pub fn editing_mask(&self) -> bool {
-        self.editing_mask
-            && self
-                .document()
-                .layer(self.layer)
-                .is_some_and(|l| l.mask.is_some())
+        self.target_mask().is_some()
     }
 
     pub fn set_editing_mask(&mut self, on: bool) {
+        if on != self.editing_mask() {
+            self.drop_live();
+            self.lasso = None;
+        }
         self.editing_mask = on
             && self
                 .document()
@@ -603,6 +612,7 @@ impl Session {
                 .filter(|id| self.document().layer(*id).is_some())
                 .collect();
             if !picked.is_empty() {
+                self.editing_mask &= self.layer == target;
                 self.selected_layers = picked;
                 self.layer = target;
                 return Ok(());
@@ -627,12 +637,14 @@ impl Session {
             }
             self.selected_layers.remove(at);
             if self.layer == id {
+                self.editing_mask = false;
                 self.layer = *self.selected_layers.last().expect("at least one");
             }
             self.layer_anchor = self.layer;
         } else {
             self.settle()?;
             self.selected_layers.push(id);
+            self.editing_mask = false;
             self.layer = id;
             self.layer_anchor = id;
         }
@@ -691,6 +703,13 @@ impl Session {
 
     /// Whether the current layer can be drawn on.
     fn can_paint(&self) -> Result<(), StrokeRefused> {
+        if let Some(mask) = self.target_mask() {
+            self.check_visible_unlocked(self.layer)?;
+            if !mask.enabled {
+                return Err(StrokeRefused::DisabledMask);
+            }
+            return Ok(());
+        }
         self.can_paint_layer(self.layer)
     }
 
@@ -701,6 +720,10 @@ impl Session {
         ) {
             return Err(StrokeRefused::NoLayer);
         }
+        self.check_visible_unlocked(id)
+    }
+
+    fn check_visible_unlocked(&self, id: LayerId) -> Result<(), StrokeRefused> {
         if !shown(&self.document().layers, id) {
             return Err(StrokeRefused::HiddenLayer);
         }
@@ -713,8 +736,9 @@ impl Session {
     /// Whether the current layer can be drawn on directly, or through an
     /// animation folder that targets its exposed cel or auto-creates one.
     pub fn can_paint_here(&self) -> bool {
-        if self.can_paint().is_ok() {
-            return true;
+        let allowed = self.can_paint().is_ok();
+        if allowed || self.editing_mask() {
+            return allowed;
         }
         let Some(folder) = self.folder().filter(|&folder| folder == self.layer) else {
             return false;
@@ -774,15 +798,9 @@ impl Session {
         self.drop_live();
         let on_mask = self.editing_mask();
         if on_mask {
-            let layer = self
-                .document()
-                .layer(self.layer)
-                .ok_or(StrokeRefused::NoLayer)?;
-            if self.document().locked(self.layer) {
-                return Err(StrokeRefused::LockedLayer);
-            }
-            if !layer.visible {
-                return Err(StrokeRefused::HiddenLayer);
+            self.can_paint()?;
+            if tools.tool == Tool::Blend {
+                return Err(StrokeRefused::MaskTarget);
             }
             self.settle().map_err(|_| StrokeRefused::Pending)?;
         } else {
@@ -957,6 +975,9 @@ impl Session {
     /// pixels.
     fn stroke_clip(&self) -> Result<Option<Arc<Selection>>, StrokeRefused> {
         self.can_paint()?;
+        if self.editing_mask() {
+            return Ok(self.clip());
+        }
         match self.clip() {
             Some(selection) => self
                 .in_layer(&selection)
@@ -1401,6 +1422,11 @@ impl Session {
         self.drop_live();
         self.lasso = None;
         self.settle()?;
+        if !remove.is_empty()
+            && command::raster_merge_position(self.document(), remove)? != (parent, index)
+        {
+            return Err(EditError::Merge(ugu_core::ops::MergeRefusal::Position));
+        }
         let mut added = None;
         let outcome = self.history_mut()?.edit("Merge layers", |document| {
             let (id, changes) = command::merge_into_image_layer(
@@ -1850,6 +1876,15 @@ fn top_paint_layer(layers: &[Layer]) -> Option<LayerId> {
 }
 
 /// `position` through `transform`, if there is one.
+fn append_mask_op(
+    group: &mut ugu_core::history::Group<'_>,
+    layer: LayerId,
+    op: ugu_core::ops::Op,
+) -> Result<(), EditError> {
+    let change = command::mask_op(group.document(), layer, op)?;
+    group.apply(|_| vec![change])
+}
+
 fn into(transform: Option<Affine>, position: [f64; 2]) -> [f64; 2] {
     transform.map_or(position, |transform| transform.apply(position))
 }

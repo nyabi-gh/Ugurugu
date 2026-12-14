@@ -407,28 +407,42 @@ pub fn add_filter_layer(
 pub fn remove_layer(document: &Document, id: LayerId) -> Vec<Change> {
     let mut changes: Vec<Change> = unexpose(document, id, None).into_iter().collect();
     changes.push(Change::RemoveLayer(id));
-    if let Some(layer) = document.layer(id) {
-        let mut gone = Used::default();
-        gone.layers(std::slice::from_ref(layer), None, &document.store);
-        let mut kept = Used::default();
-        kept.layers(&document.layers, Some(id), &document.store);
-        changes.extend(
-            gone.strokes
-                .difference(&kept.strokes)
-                .map(|&stroke| Change::RemoveStroke(stroke)),
-        );
-        changes.extend(
-            gone.masks
-                .difference(&kept.masks)
-                .map(|&mask| Change::RemoveMask(mask)),
-        );
-        changes.extend(
-            gone.assets
-                .difference(&kept.assets)
-                .map(|&asset| Change::RemoveAsset(asset)),
+    remove_unused(document, &[id], None, &mut changes);
+    changes
+}
+
+/// Check reachability after the entire replacement. Several removed layers
+/// may share data, including the exact image used by the replacement.
+fn remove_unused(
+    document: &Document,
+    remove: &[LayerId],
+    replacement: Option<&Layer>,
+    changes: &mut Vec<Change>,
+) {
+    if remove.is_empty() {
+        return;
+    }
+    let mut gone = Used::default();
+    let except: BTreeSet<_> = remove.iter().copied().collect();
+    for &id in &except {
+        if let Some(layer) = document.layer(id) {
+            gone.layers(
+                std::slice::from_ref(layer),
+                &BTreeSet::new(),
+                &document.store,
+            );
+        }
+    }
+    let mut kept = Used::default();
+    kept.layers(&document.layers, &except, &document.store);
+    if let Some(layer) = replacement {
+        kept.layers(
+            std::slice::from_ref(layer),
+            &BTreeSet::new(),
+            &document.store,
         );
     }
-    changes
+    gone.release_except(&kept, changes);
 }
 
 /// The strokes, masks and images layers draw, with the images of the
@@ -441,8 +455,26 @@ struct Used {
 }
 
 impl Used {
-    fn layers(&mut self, layers: &[Layer], except: Option<LayerId>, store: &Store) {
-        for layer in layers.iter().filter(|layer| Some(layer.id) != except) {
+    fn release_except(&self, kept: &Self, changes: &mut Vec<Change>) {
+        changes.extend(
+            self.strokes
+                .difference(&kept.strokes)
+                .map(|&stroke| Change::RemoveStroke(stroke)),
+        );
+        changes.extend(
+            self.masks
+                .difference(&kept.masks)
+                .map(|&mask| Change::RemoveMask(mask)),
+        );
+        changes.extend(
+            self.assets
+                .difference(&kept.assets)
+                .map(|&asset| Change::RemoveAsset(asset)),
+        );
+    }
+
+    fn layers(&mut self, layers: &[Layer], except: &BTreeSet<LayerId>, store: &Store) {
+        for layer in layers.iter().filter(|layer| !except.contains(&layer.id)) {
             if let Some(mask) = &layer.mask {
                 self.ops(&mask.ops, store);
             }
@@ -585,6 +617,107 @@ pub fn duplicate_layer(
     ))
 }
 
+/// Sibling position immediately above the layers to flatten, before removal.
+/// Never split a clipping stack or consume content omitted by an export.
+pub fn raster_merge_position(
+    document: &Document,
+    targets: &[LayerId],
+) -> Result<(Option<LayerId>, usize), EditError> {
+    use ops::MergeRefusal;
+    let &first = targets.first().ok_or(EditError::CannotMerge)?;
+    let (parent, start) = document
+        .position(first)
+        .ok_or(EditError::NoSuchLayer(first))?;
+    let visible = |layer: &Layer| layer.visible && layer.opacity() > 0.0;
+    // A pass-through group reads the siblings below it, up to the nearest
+    // isolated group. A root merge can account for the paper directly.
+    let mut inherited = document.background.0[3] != 0;
+    for ancestor in document
+        .ancestors(first)
+        .ok_or(EditError::NoSuchLayer(first))?
+    {
+        if ancestor.locked {
+            return Err(EditError::Locked(ancestor.id));
+        }
+        if !visible(ancestor) || ancestor.reference {
+            return Err(EditError::Merge(MergeRefusal::Protected));
+        }
+        if ancestor.cels().is_some() || !ancestor.keys().is_empty() {
+            return Err(EditError::Merge(MergeRefusal::Animated));
+        }
+        if ancestor.blend() == Blend::Through
+            && !ancestor.clip_to_below()
+            && ancestor.opacity() == 1.0
+        {
+            let (outer, index) = document
+                .position(ancestor.id)
+                .expect("ancestor in document");
+            inherited |= siblings(document, outer).expect("ancestor siblings")[..index]
+                .iter()
+                .any(visible);
+        } else {
+            inherited = false;
+        }
+    }
+    let siblings = siblings(document, parent).ok_or(EditError::CannotMerge)?;
+    let mut end = start;
+    let mut base = false;
+    let backdrop = (parent.is_some() && inherited) || siblings[..start].iter().any(visible);
+    for &target in targets {
+        while let Some(skipped) = siblings.get(end).filter(|l| l.id != target) {
+            if visible(skipped) {
+                return Err(EditError::Merge(if skipped.reference {
+                    MergeRefusal::Protected
+                } else {
+                    MergeRefusal::Position
+                }));
+            }
+            if !skipped.clip_to_below() && !matches!(skipped.kind, LayerKind::Filter(_)) {
+                base = false;
+            }
+            end += 1;
+        }
+        let layer = siblings
+            .get(end)
+            .ok_or(EditError::Merge(MergeRefusal::Position))?;
+        check_flattened(layer)?;
+        if layer.clip_to_below() && !base {
+            return Err(EditError::Merge(MergeRefusal::Clipping));
+        }
+        if backdrop
+            && !layer.clip_to_below()
+            && (layer.blend() != Blend::Normal || matches!(layer.kind, LayerKind::Filter(_)))
+        {
+            return Err(EditError::Merge(MergeRefusal::Backdrop));
+        }
+        base |= !layer.clip_to_below() && !matches!(layer.kind, LayerKind::Filter(_));
+        end += 1;
+    }
+    if siblings[end..]
+        .iter()
+        .find(|l| l.clip_to_below() || !matches!(l.kind, LayerKind::Filter(_)))
+        .is_some_and(Layer::clip_to_below)
+    {
+        return Err(EditError::Merge(MergeRefusal::Clipping));
+    }
+    Ok((parent, end))
+}
+
+fn check_flattened(layer: &Layer) -> Result<(), EditError> {
+    if layer.locked {
+        return Err(EditError::Locked(layer.id));
+    }
+    if !layer.visible || layer.reference || layer.opacity() == 0.0 {
+        return Err(EditError::Merge(ops::MergeRefusal::Protected));
+    }
+    if let LayerKind::Group(group) = &layer.kind {
+        for child in &group.children {
+            check_flattened(child)?;
+        }
+    }
+    Ok(())
+}
+
 /// Replaces `remove` (or keeps all layers when `remove` is empty) with a new
 /// paint layer placed at `(parent, index)` holding the flattened `asset`.
 #[allow(clippy::too_many_arguments)]
@@ -625,14 +758,17 @@ pub fn merge_into_image_layer(
             keys: Keys::default(),
         }),
     };
-    changes.push(Change::InsertLayer {
-        parent,
-        index,
-        layer,
-    });
-    for &gone in remove {
-        changes.extend(remove_layer(document, gone));
-    }
+    let insert = changes.len();
+    changes.extend(remove.iter().copied().map(Change::RemoveLayer));
+    remove_unused(document, remove, Some(&layer), &mut changes);
+    changes.insert(
+        insert,
+        Change::InsertLayer {
+            parent,
+            index,
+            layer,
+        },
+    );
     (id, changes)
 }
 
@@ -990,14 +1126,18 @@ pub fn ungroup(document: &Document, group: LayerId) -> Result<Vec<Change>, EditE
     let (parent, index) = document
         .position(group)
         .ok_or(EditError::NoSuchLayer(group))?;
-    let Some(LayerKind::Group(content)) = document.layer(group).map(|layer| &layer.kind) else {
+    let source = document.layer(group).ok_or(EditError::NoSuchLayer(group))?;
+    let LayerKind::Group(content) = &source.kind else {
         return Err(EditError::NotGroup(group));
     };
+    if source.mask.is_some() {
+        return Err(EditError::Merge(ops::MergeRefusal::Mask));
+    }
     if content.clip_to_below && content.children.iter().any(Layer::clip_to_below) {
         return Err(EditError::NestedClipping(group));
     }
     // The layers a locked group locked stay locked without it.
-    let locked = document.layer(group).is_some_and(|layer| layer.locked);
+    let locked = source.locked;
     let mut changes: Vec<Change> = unexpose(document, group, None).into_iter().collect();
     changes.push(Change::RemoveLayer(group));
     changes.extend(content.children.iter().enumerate().map(|(offset, child)| {
@@ -1088,6 +1228,9 @@ pub fn update_layer(
         .ok_or(EditError::NoSuchLayer(id))?
         .clone();
     update(&mut layer);
+    if document.locked(id) && document.layer(id).is_some_and(|old| old.mask != layer.mask) {
+        return Err(EditError::Locked(id));
+    }
     Ok(vec![Change::ReplaceLayer(layer)])
 }
 
@@ -1166,6 +1309,9 @@ pub fn merge_down(document: &Document, above: LayerId) -> Result<Vec<Change>, Ed
         .is_some()
     {
         return Err(EditError::Merge(ops::MergeRefusal::Animated));
+    }
+    if upper.mask.is_some() || lower.mask.is_some() {
+        return Err(EditError::Merge(ops::MergeRefusal::Mask));
     }
     if upper.visible != lower.visible || upper.reference != lower.reference {
         return Err(EditError::CannotMerge);
@@ -1338,37 +1484,29 @@ pub fn delete_layer_mask(document: &Document, id: LayerId) -> Result<Vec<Change>
     if document.locked(id) {
         return Err(EditError::Locked(id));
     }
-    let Some(old_mask) = &source.mask else {
+    if source.mask.is_none() {
         return Ok(Vec::new());
-    };
+    }
     let mut copy = source.clone();
     copy.mask = None;
-    let mut gone = Used::default();
-    gone.ops(&old_mask.ops, &document.store);
-    let mut kept = Used::default();
-    kept.layers(&document.layers, Some(id), &document.store);
-    if let LayerKind::Paint(paint) = &source.kind {
-        kept.ops(&paint.ops, &document.store);
-    } else if let LayerKind::Group(group) = &source.kind {
-        kept.layers(&group.children, None, &document.store);
-    }
-    let mut changes = vec![Change::ReplaceLayer(copy)];
-    changes.extend(
-        gone.strokes
-            .difference(&kept.strokes)
-            .map(|&stroke| Change::RemoveStroke(stroke)),
-    );
-    changes.extend(
-        gone.masks
-            .difference(&kept.masks)
-            .map(|&mask| Change::RemoveMask(mask)),
-    );
-    changes.extend(
-        gone.assets
-            .difference(&kept.assets)
-            .map(|&asset| Change::RemoveAsset(asset)),
-    );
+    let mut changes = Vec::new();
+    remove_unused(document, &[id], Some(&copy), &mut changes);
+    changes.insert(0, Change::ReplaceLayer(copy));
     Ok(changes)
+}
+
+/// Mask coordinates are document pixels, independent of the layer's keys.
+pub fn mask_op(document: &Document, layer: LayerId, op: Op) -> Result<Change, EditError> {
+    if document.locked(layer) {
+        return Err(EditError::Locked(layer));
+    }
+    let target = document.layer(layer).ok_or(EditError::NoSuchLayer(layer))?;
+    let mask = target.mask.as_ref().ok_or(EditError::NoMask(layer))?;
+    Ok(Change::InsertMaskOp {
+        layer,
+        index: mask.ops.len(),
+        op,
+    })
 }
 
 /// Appends a paint or erase stroke onto `id`'s layer mask.
@@ -1379,8 +1517,6 @@ pub fn draw_mask_stroke(
     erase: bool,
     clip: Option<MaskId>,
 ) -> Result<(StrokeId, Vec<Change>), EditError> {
-    let target = document.layer(layer).ok_or(EditError::NoSuchLayer(layer))?;
-    let mask = target.mask.as_ref().ok_or(EditError::NoMask(layer))?;
     let id = next_stroke_id(document);
     let op = if erase {
         Op::Erase { stroke: id, clip }
@@ -1391,11 +1527,7 @@ pub fn draw_mask_stroke(
         id,
         vec![
             Change::InsertStroke(id, stroke),
-            Change::InsertMaskOp {
-                layer,
-                index: mask.ops.len(),
-                op,
-            },
+            mask_op(document, layer, op)?,
         ],
     ))
 }
@@ -1874,6 +2006,72 @@ mod tests {
             assert!(commit(&mut document, changes).is_err());
             assert_eq!(document, before);
         }
+    }
+
+    #[test]
+    fn merging_down_and_ungrouping_do_not_discard_layer_masks() {
+        for index in [0, 1] {
+            let mut document = three_layers();
+            document.layers[index].mask =
+                Some(crate::document::LayerMask::hide_all(document.canvas));
+            assert!(merge_down(&document, LayerId(2)).is_err());
+        }
+        let mut document = three_layers();
+        let (group, changes) = wrap_in_group(&document, LayerId(1), String::new()).unwrap();
+        commit(&mut document, changes).unwrap();
+        let layer = document
+            .layers
+            .iter_mut()
+            .find(|layer| layer.id == group)
+            .unwrap();
+        layer.mask = Some(crate::document::LayerMask::hide_all(document.canvas));
+        assert!(ungroup(&document, group).is_err());
+    }
+
+    #[test]
+    fn raster_merge_keeps_the_result_asset_and_reclaims_shared_inputs_once() {
+        let mut document = Document::new([20, 16]);
+        let image = crate::store::Asset {
+            size: document.canvas,
+            png: vec![1].into(),
+        };
+        let id = AssetId([1; 32]);
+        let (_, changes) =
+            merge_into_image_layer(&document, &[], None, 1, String::new(), id, image.clone());
+        commit(&mut document, changes).unwrap();
+        let before = document.clone();
+        let (_, changes) = merge_into_image_layer(
+            &document,
+            &[LayerId(1), LayerId(2)],
+            None,
+            2,
+            String::new(),
+            id,
+            image.clone(),
+        );
+        let merged = commit(&mut document, changes).unwrap();
+        assert_eq!(document.store.assets[&id], image);
+        undo(&mut document, merged);
+        assert_eq!(document, before);
+
+        let (copy, changes) = duplicate_layer(&document, LayerId(2), "copy".into()).unwrap();
+        commit(&mut document, changes).unwrap();
+        let before = document.clone();
+        let result_id = AssetId([2; 32]);
+        let (_, changes) = merge_into_image_layer(
+            &document,
+            &[LayerId(2), copy],
+            None,
+            3,
+            String::new(),
+            result_id,
+            image,
+        );
+        let merged = commit(&mut document, changes).unwrap();
+        assert!(!document.store.assets.contains_key(&id));
+        assert!(document.store.assets.contains_key(&result_id));
+        undo(&mut document, merged);
+        assert_eq!(document, before);
     }
 
     #[test]

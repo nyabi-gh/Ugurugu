@@ -47,6 +47,7 @@ pub struct Version {
 pub struct Key {
     pub version: Version,
     pub layer: LayerId,
+    pub on_mask: bool,
     /// The frame within the cycle.
     pub frame: u32,
 }
@@ -519,8 +520,13 @@ fn run(
             let document = &snapshot.document;
             let [width, height] = document.canvas.map(|edge| edge as u16);
             let mut display = Pixmap::new(width, height);
-            let plan =
-                RenderPlan::new(document, Purpose::Display, i64::from(key.frame)).without_wobble();
+            let frame = i64::from(key.frame);
+            let plan = if key.on_mask {
+                RenderPlan::editing_mask(document, key.layer, frame)
+            } else {
+                RenderPlan::new(document, Purpose::Display, frame)
+            }
+            .without_wobble();
             let Some(split) = renderer.split_plan(
                 document,
                 key.layer,
@@ -842,6 +848,7 @@ mod tests {
         let key = Key {
             version,
             layer: LayerId(1),
+            on_mask: false,
             frame: 0,
         };
         shared.queue.lock().unwrap().running = Some(Running::Frame(version, 2, full(1)));
@@ -899,6 +906,7 @@ mod tests {
                 Key {
                     version,
                     layer: LayerId(1),
+                    on_mask: false,
                     frame: 0,
                 },
                 state,
@@ -954,6 +962,7 @@ mod tests {
         let key = Key {
             version,
             layer: LayerId(1),
+            on_mask: false,
             frame: 0,
         };
         shared.queue.lock().unwrap().running = Some(Running::Export);

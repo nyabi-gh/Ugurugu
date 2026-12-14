@@ -890,7 +890,7 @@ fn any_pixel_hit(
     cycle: u32,
     doc_point: [f64; 2],
 ) -> bool {
-    if !layer_visible_here(layer, cycle, document.frames) {
+    if !layer_visible_here(layer, cycle, document.frames) || !split.mask_allows(layer, doc_point) {
         return false;
     }
     match &layer.kind {
@@ -951,7 +951,9 @@ fn hit_in_list(
         if matches!(layer.kind, LayerKind::Filter(_)) {
             continue;
         }
-        if !layer_visible_here(layer, cycle, document.frames) {
+        if !layer_visible_here(layer, cycle, document.frames)
+            || !split.mask_allows(layer, doc_point)
+        {
             continue;
         }
         if layer.clip_to_below() {

@@ -302,9 +302,42 @@ pub fn dialogs(
     resize::show(ctx, canvas, panels);
     restyle::show(ctx, canvas, panels);
     selection_border(ctx, canvas, panels);
+    confirm_merge(ctx, canvas);
     background::show(ctx, canvas, panels);
     settings::show(ctx, canvas, files, store, panels, typed);
     panels.help.show(ctx, &panels.keys);
+}
+
+fn confirm_merge(ctx: &egui::Context, canvas: &mut Canvas) {
+    use crate::canvas::MergeChoice;
+    let Some(detail) = canvas.merge_warning() else {
+        return;
+    };
+    let mut choice = None;
+    let modal = widgets::dialog(
+        ctx,
+        "merge as still",
+        480.0,
+        tr("merge-motion-title"),
+        Some(detail),
+        |ui| {
+            widgets::dialog_buttons(ui, |ui| {
+                use widgets::{Emphasis, button};
+                if button(ui, tr("dialog-cancel"), Emphasis::Secondary, true).clicked() {
+                    choice = Some(MergeChoice::Cancel);
+                }
+                if button(ui, tr("merge-replace"), Emphasis::Secondary, true).clicked() {
+                    choice = Some(MergeChoice::Replace);
+                }
+                if button(ui, tr("merge-copy"), Emphasis::Primary, true).clicked() {
+                    choice = Some(MergeChoice::Copy);
+                }
+            })
+        },
+    );
+    if choice.is_some() || modal.should_close() {
+        canvas.finish_merge(choice.unwrap_or(MergeChoice::Cancel));
+    }
 }
 
 fn selection_border(ctx: &egui::Context, canvas: &mut Canvas, panels: &mut Panels) {
@@ -1950,6 +1983,8 @@ fn selection_launcher(
     use ugu_core::pattern::PATTERNS;
     let session = canvas.session();
     let can_alpha = session.can_change_alpha().is_ok();
+    let can_clear = session.can_clear().is_ok();
+    let on_mask = session.editing_mask();
     let can_paint = session.can_paint_here();
     let is_paint = matches!(
         session
@@ -2004,21 +2039,26 @@ fn selection_launcher(
         }
     }
     ui.separator();
-    if keyed(ui, Action::DeleteSelected, "delete-selected", can_alpha) {
+    if keyed(ui, Action::DeleteSelected, "delete-selected", can_clear) {
         canvas.delete_selected();
     }
     if keyed(
         ui,
         Action::ClearOutside,
         "selection-clear-outside",
-        can_alpha,
+        can_clear,
     ) {
         canvas.selection_edit(Session::clear_outside);
     }
     ui.separator();
     for (cut, glyph, label, enabled) in [
         (true, Glyph::CutPaste, "selection-cut-paste", can_alpha),
-        (false, Glyph::CopyPaste, "selection-copy-paste", is_paint),
+        (
+            false,
+            Glyph::CopyPaste,
+            "selection-copy-paste",
+            is_paint && !on_mask,
+        ),
     ] {
         if plain(ui, glyph, label, enabled) {
             canvas.selection_edit(|s| s.extract_selection(cut));

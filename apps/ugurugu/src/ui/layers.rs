@@ -232,6 +232,7 @@ fn merge_refusal(document: &Document, id: LayerId) -> Option<&'static str> {
         EditError::Merge(MergeRefusal::Outline | MergeRefusal::Blend | MergeRefusal::Clipping) => {
             tr("merge-properties")
         }
+        EditError::Merge(MergeRefusal::Mask) => tr("merge-mask"),
         EditError::Merge(MergeRefusal::CanvasChange) => tr("merge-canvas-change"),
         EditError::Merge(MergeRefusal::CanvasEpoch) => tr("merge-epoch"),
         EditError::Merge(MergeRefusal::Animated) => tr("merge-animated"),
@@ -286,6 +287,7 @@ fn copy_name(name: &str) -> String {
 pub enum LayerAction {
     Add,
     AddGroup,
+    AddMask(bool),
     AddGradientMap,
     AddScreentone,
     AddHueSaturation,
@@ -327,6 +329,11 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
     };
     match action {
         LayerAction::AddGroup => session.can_add_group(),
+        LayerAction::AddMask(from_selection) => {
+            !document.locked(current)
+                && layer.mask.is_none()
+                && (!from_selection || session.selection().is_some())
+        }
         LayerAction::Add
         | LayerAction::AddGradientMap
         | LayerAction::AddScreentone
@@ -355,6 +362,7 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
             canvas.edit(Session::add_layer)
         }
         LayerAction::AddGroup => canvas.edit(Session::add_group),
+        LayerAction::AddMask(from_selection) => return canvas.create_layer_mask(from_selection),
         LayerAction::AddGradientMap => {
             canvas.edit(|session| session.add_filter_layer(Effect::new_gradient_map()))
         }

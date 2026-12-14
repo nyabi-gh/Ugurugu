@@ -333,9 +333,10 @@ impl Session {
         self.lasso = None;
         self.settle()?;
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
-        self.can_change_alpha()?;
+        self.can_clear()?;
+        let on_mask = self.editing_mask();
         let layer = self.layer;
-        let local = self.in_layer(&selection);
+        let local = self.in_target(&selection);
         let target = if outside {
             match local {
                 Some(area) => area.invert().map(Arc::new),
@@ -347,10 +348,19 @@ impl Session {
         let Some(selection) = target else {
             return Ok(Outcome::NoChange);
         };
-        Ok(self.history.group("Delete", |group| {
-            let mask = selecting::stored_mask(group, &selection)?;
-            group.apply(|document| command::clear_selection(document, layer, mask))
-        })?)
+        Ok(self
+            .history
+            .group(if on_mask { "Erase mask" } else { "Delete" }, |group| {
+                let mask = selecting::stored_mask(group, &selection)?;
+                if on_mask {
+                    return crate::append_mask_op(
+                        group,
+                        layer,
+                        ugu_core::ops::Op::ClearSelection { mask },
+                    );
+                }
+                group.apply(|document| command::clear_selection(document, layer, mask))
+            })?)
     }
 
     /// Applies the pending transform or placed text before another edit.

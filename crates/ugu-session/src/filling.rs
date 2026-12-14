@@ -79,6 +79,9 @@ impl FillSettings {
 pub enum FillError {
     /// The current layer is not a paint layer.
     NoLayer,
+    /// This tool requires the layer itself, not its mask.
+    MaskTarget,
+    DisabledMask,
     HiddenLayer,
     LockedLayer,
     /// Nothing to read: no layer marked as a reference is shown.
@@ -229,7 +232,7 @@ impl Session {
         self.settle()?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
-            session.paintable()?;
+            session.can_fill()?;
             if session.selection().is_some_and(|selection| {
                 !selection
                     .mask()
@@ -287,11 +290,18 @@ impl Session {
                     area = both;
                 }
             }
-            let area = Arc::new(area);
-            let area = if own {
-                area
+            let area = if own && session.editing_mask() {
+                Arc::new(
+                    session
+                        .shown_from_layer(area)
+                        .ok_or(FillError::NothingThere)?,
+                )
+            } else if own {
+                Arc::new(area)
             } else {
-                session.in_layer(&area).ok_or(FillError::NothingThere)?
+                session
+                    .in_target(&Arc::new(area))
+                    .ok_or(FillError::NothingThere)?
             };
             let clip = session.layer_clip()?;
             let follow = (!session.pixel_mode()).then_some(match tools.fill.reads {
@@ -308,7 +318,7 @@ impl Session {
     pub(crate) fn layer_clip(&self) -> Result<Option<Arc<Selection>>, FillError> {
         match self.clip() {
             Some(selection) => self
-                .in_layer(&selection)
+                .in_target(&selection)
                 .map(Some)
                 .ok_or(FillError::OutsideSelection),
             None => Ok(None),
@@ -332,9 +342,9 @@ impl Session {
         };
         self.draw_on_cel()?;
         self.with_cel(|session| {
-            session.paintable()?;
+            session.can_fill()?;
             let coverage = session
-                .in_layer(&Arc::new(band))
+                .in_target(&Arc::new(band))
                 .ok_or(FillError::OutsideSelection)?;
             // `border` already computes the exact pixel band, so omitting the
             // 1 px fill fringe keeps Inside/Center/Outside widths exact.
@@ -350,12 +360,12 @@ impl Session {
         let selection = self.selection().cloned().ok_or(FillError::NoSelection)?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
-            session.paintable()?;
+            session.can_fill()?;
             // Cut to the selection too, so the softened edge stays inside
             // the marching ants.
             let clip = session.layer_clip()?;
             let coverage = session
-                .in_layer(&selection)
+                .in_target(&selection)
                 .ok_or(FillError::OutsideSelection)?;
             session.commit_fill(tools, &coverage, clip, false, None)
         })
@@ -372,7 +382,7 @@ impl Session {
         self.drop_live();
         self.lasso = None;
         let Some(shape) = shape else {
-            self.paintable()?;
+            self.can_fill()?;
             return Ok(Outcome::NoChange);
         };
         let reference = reference.ok_or(FillError::NoReference)?;
@@ -392,8 +402,8 @@ impl Session {
         self.settle()?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
-            session.paintable()?;
-            let Some(coverage) = session.in_layer(&Arc::new(enclosed)) else {
+            session.can_fill()?;
+            let Some(coverage) = session.in_target(&Arc::new(enclosed)) else {
                 return Ok(Outcome::NoChange);
             };
             let clip = session.layer_clip()?;
@@ -411,19 +421,36 @@ impl Session {
         self.drop_live();
         self.lasso = None;
         let Some(shape) = shape else {
-            self.paintable()?;
+            self.can_fill()?;
             return Ok(Outcome::NoChange);
         };
         self.settle()?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
-            session.paintable()?;
-            let Some(shape) = session.in_layer(&Arc::new(shape)) else {
+            session.can_fill()?;
+            let Some(shape) = session.in_target(&Arc::new(shape)) else {
                 return Ok(Outcome::NoChange);
             };
             let clip = session.layer_clip()?;
             session.commit_fill(tools, &shape, clip, false, None)
         })
+    }
+
+    pub(crate) fn in_target(&self, selection: &Arc<Selection>) -> Option<Arc<Selection>> {
+        if self.editing_mask() {
+            Some(selection.clone())
+        } else {
+            self.in_layer(selection)
+        }
+    }
+
+    /// Clearing the mask leaves the layer's locked alpha untouched.
+    pub fn can_clear(&self) -> Result<(), FillError> {
+        if self.editing_mask() {
+            self.can_fill()
+        } else {
+            self.can_change_alpha()
+        }
     }
 
     /// Whether edits may change which pixels are opaque.
@@ -437,8 +464,17 @@ impl Session {
 
     /// Whether the current layer's pixels can be changed.
     pub fn paintable(&self) -> Result<(), FillError> {
+        if self.editing_mask() {
+            return Err(FillError::MaskTarget);
+        }
+        self.can_fill()
+    }
+
+    pub(crate) fn can_fill(&self) -> Result<(), FillError> {
         self.can_paint().map_err(|refused| match refused {
             crate::StrokeRefused::NoLayer => FillError::NoLayer,
+            crate::StrokeRefused::MaskTarget => FillError::MaskTarget,
+            crate::StrokeRefused::DisabledMask => FillError::DisabledMask,
             crate::StrokeRefused::HiddenLayer => FillError::HiddenLayer,
             crate::StrokeRefused::LockedLayer => FillError::LockedLayer,
             crate::StrokeRefused::Pending => FillError::Pending,
@@ -469,20 +505,38 @@ impl Session {
         antialias: bool,
     ) -> Result<Outcome, FillError> {
         let (layer, color, pattern, frame) = (self.layer, tools.color, tools.pattern, self.cycle());
-        let outcome = self.history_mut()?.group("Fill", |group| {
-            let coverage = selecting::stored_mask(group, coverage)?;
-            let clip = match &clip {
-                Some(selection) => Some(selecting::stored_mask(group, selection)?),
-                None => None,
-            };
-            group.apply(|document| {
-                command::fill_with_motion(
-                    document, layer, coverage, color, antialias, clip, behind, pattern, follow,
-                    frame,
-                )
-            })
-        })?;
-        if let Outcome::Committed(_) = outcome {
+        let on_mask = self.editing_mask();
+        let outcome =
+            self.history_mut()?
+                .group(if on_mask { "Paint mask" } else { "Fill" }, |group| {
+                    let coverage = selecting::stored_mask(group, coverage)?;
+                    let clip = match &clip {
+                        Some(selection) => Some(selecting::stored_mask(group, selection)?),
+                        None => None,
+                    };
+                    if on_mask {
+                        return crate::append_mask_op(
+                            group,
+                            layer,
+                            ugu_core::ops::Op::Fill {
+                                coverage,
+                                clip,
+                                antialias,
+                                color: ugu_core::ops::Rgba8([255, 255, 255, color.0[3]]),
+                                behind: false,
+                                pattern: None,
+                                follow: None,
+                            },
+                        );
+                    }
+                    group.apply(|document| {
+                        command::fill_with_motion(
+                            document, layer, coverage, color, antialias, clip, behind, pattern,
+                            follow, frame,
+                        )
+                    })
+                })?;
+        if !on_mask && matches!(outcome, Outcome::Committed(_)) {
             self.used.push(color);
         }
         Ok(outcome)

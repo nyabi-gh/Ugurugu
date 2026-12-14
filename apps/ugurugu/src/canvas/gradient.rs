@@ -67,14 +67,21 @@ impl Canvas {
         let session = &self.tab.session;
         let fill = session.gradient_between(&self.tools, from, to)?;
         let clip = session.gradient_clip().ok()?;
-        let size = self.tab.split.as_ref()?.1.edited_size()?;
+        let (key, split) = self.tab.split.as_ref()?;
+        if key.on_mask != session.editing_mask() {
+            return None;
+        }
+        let size = split.edited_size()?;
         let threads = usize::from(crate::cache::worker_threads().min(8));
-        Some(GradientPreview::new(
-            &fill,
-            clip.as_deref().map(|selection| selection.mask()),
-            size,
-            threads,
-        ))
+        Some(
+            GradientPreview::new(
+                &fill,
+                clip.as_deref().map(|selection| selection.mask()),
+                size,
+                threads,
+            )
+            .replacing(session.editing_mask()),
+        )
     }
 
     /// The edited layer's pixels, which a gradient covers.

@@ -45,6 +45,7 @@ pub mod brush_tip;
 mod clipboard;
 mod cursor;
 mod gradient;
+mod merge;
 mod onion;
 mod picking;
 mod posing;
@@ -57,6 +58,7 @@ mod view;
 pub use brush_size::BRUSH_SIZES;
 pub use clipboard::CopiedPixels;
 pub use cursor::BrushCursor;
+pub use merge::MergeChoice;
 pub use onion::{OnionKey, OnionSettings, tint as tint_onion};
 pub use sizing::{CanvasSize, clamp_edge};
 pub use symmetry::RulerGrip;
@@ -174,8 +176,8 @@ enum Interaction {
         start: [f64; 2],
         base: [i64; 4],
     },
-    /// Picking up colours with the eyedropper.
-    Picking,
+    /// A paint layer sampled during this drag when its tiles aren't available.
+    Picking(Option<(Key, bool, Pixmap)>),
     /// Sizing the brush by dragging sideways from `start` (client physical
     /// pixels), where its size was `base`.
     BrushSizing {
@@ -411,6 +413,7 @@ pub struct Canvas {
     drawn_at: Option<[f64; 2]>,
     sample_count: usize,
     notice: Option<String>,
+    pending_merge: Option<merge::PendingMerge>,
     /// Off in the settings keeps playback from starting.
     animation_allowed: bool,
     /// Counts documents opened, so renders of an earlier one are told apart.
@@ -492,6 +495,7 @@ impl Canvas {
             drawn_at: None,
             sample_count: 0,
             notice: None,
+            pending_merge: None,
             animation_allowed: true,
             generations: 0,
             onion_skin: false,
@@ -966,6 +970,7 @@ impl Canvas {
         Key {
             version: self.version(),
             layer: self.tab.session.current_layer(),
+            on_mask: self.tab.session.editing_mask(),
             frame: frame_in_cycle(self.tab.session.frame(), document.frames),
         }
     }
@@ -1373,6 +1378,9 @@ impl Canvas {
         let (Some(rect), Some((_, split))) = (rect, &self.tab.split) else {
             return;
         };
+        if split.editing_mask() != self.tab.session.editing_mask() {
+            return;
+        }
         if split.has_outline() {
             self.tab.outline_changed = union(self.tab.outline_changed, Some(rect));
             return;
@@ -1613,7 +1621,7 @@ impl Canvas {
                     Interaction::Sizing { .. } => self.drag_sizing(sample.position),
                     Interaction::BrushSizing { .. } => self.drag_brush_size(sample.position),
                     Interaction::MovingText { .. } => self.drag_text(sample.position),
-                    Interaction::Picking => self.pick(sample.position),
+                    Interaction::Picking(_) => self.pick(sample.position),
                     Interaction::Gradient { .. } => self.drag_gradient(sample.position),
                     Interaction::Turning { .. } | Interaction::Zooming { .. } => {
                         self.drag_view(sample.position);
@@ -1687,7 +1695,11 @@ impl Canvas {
                         self.drag_text(sample.position);
                         self.interaction = Interaction::Idle;
                     }
-                    Interaction::Picking => self.pick(sample.position),
+                    picking @ Interaction::Picking(_) => {
+                        self.interaction = picking;
+                        self.pick(sample.position);
+                        self.interaction = Interaction::Idle;
+                    }
                     gradient @ Interaction::Gradient { .. } => {
                         self.interaction = gradient;
                         self.drag_gradient(sample.position);
@@ -1777,7 +1789,7 @@ impl Canvas {
                 self.refresh_text_preview();
             }
             Interaction::Panning { .. }
-            | Interaction::Picking
+            | Interaction::Picking(_)
             | Interaction::Turning { .. }
             | Interaction::Zooming { .. }
             | Interaction::Pinching { .. } => {}
@@ -1872,26 +1884,20 @@ impl Canvas {
             let document = self.tab.session.document();
             let frame = self.tab.session.frame();
             let plan = RenderPlan::reference(document, reference, frame).without_wobble();
-            let mut buf = if !plan.layers.is_empty() {
-                let [w, h] = document.canvas.map(|edge| edge as u16);
-                let mut pixels = Pixmap::new(w, h);
-                let threads = usize::from(crate::cache::worker_threads());
-                let from_split = self
-                    .tab
-                    .split
-                    .as_ref()
-                    .is_some_and(|(_, split)| split.reference(&plan, &mut pixels, threads));
-                if from_split { Some(pixels) } else { None }
-            } else {
-                None
-            };
-            let ref_slice = buf
-                .as_mut()
-                .map(|p| p.data_as_u8_slice().as_chunks::<4>().0)
-                .or_else(|| {
-                    (!plan.layers.is_empty())
-                        .then(|| self.tab.display.data_as_u8_slice().as_chunks::<4>().0)
+            let read = !plan.layers.is_empty()
+                && (self.reference_from_split(&plan) || {
+                    // The shape is committed synchronously. Read the exact same
+                    // transparent reference as the bucket, including on a cold cache.
+                    let snapshot = self.snapshot_now();
+                    self.tab.reference = self.renders().render(snapshot, plan, frame);
+                    self.tab.reference.is_some()
                 });
+            let ref_slice = self
+                .tab
+                .reference
+                .as_ref()
+                .filter(|_| read)
+                .map(|p| p.data_as_u8_slice().as_chunks::<4>().0);
             self.tab
                 .session
                 .end_selection_with_reference(&self.tools, point, ref_slice)
@@ -1918,26 +1924,32 @@ impl Canvas {
 
     pub fn create_layer_mask(&mut self, from_selection: bool) {
         self.notice = None;
-        let _ = self.edit(|session| session.create_layer_mask(true, from_selection));
+        let result = self.edit(|session| session.create_layer_mask(true, from_selection));
+        self.report(result);
     }
 
     pub fn toggle_layer_mask(&mut self) {
         self.notice = None;
-        let _ = self.edit(|session| session.toggle_layer_mask());
+        let result = self.edit(Session::toggle_layer_mask);
+        self.report(result);
     }
 
     pub fn invert_layer_mask(&mut self) {
         self.notice = None;
-        let _ = self.edit(|session| session.invert_layer_mask());
+        let result = self.edit(Session::invert_layer_mask);
+        self.report(result);
     }
 
     pub fn delete_layer_mask(&mut self) {
         self.notice = None;
-        let _ = self.edit(|session| session.delete_layer_mask());
+        let result = self.edit(Session::delete_layer_mask);
+        self.report(result);
     }
 
     pub fn set_editing_mask(&mut self, editing: bool) {
-        self.tab.session.set_editing_mask(editing);
+        if self.apply_pending() {
+            self.edit(|s| s.set_editing_mask(editing));
+        }
     }
 
     /// Records a tool shortcut key pressed so releasing it after holding
@@ -2166,6 +2178,23 @@ impl Canvas {
         self.after_fill(before, filled.map(committed));
     }
 
+    fn reference_from_split(&mut self, plan: &RenderPlan) -> bool {
+        let Some((_, split)) = self
+            .tab
+            .split
+            .as_ref()
+            .filter(|(key, split)| *key == self.key() && split.layers.is_some())
+        else {
+            return false;
+        };
+        let [w, h] = self.tab.session.document().canvas.map(|edge| edge as u16);
+        let pixels = self.tab.reference.get_or_insert_with(|| Pixmap::new(w, h));
+        if [pixels.width(), pixels.height()] != [w, h] {
+            pixels.resize(w, h);
+        }
+        split.reference(plan, pixels, usize::from(crate::cache::worker_threads()))
+    }
+
     /// Draws `reference`'s pixels as the wand and the bucket read them into
     /// `self.tab.reference` when the split shows this frame and holds the
     /// layers; `false` when there is nothing to read, `None` when the worker
@@ -2177,19 +2206,7 @@ impl Canvas {
         if plan.layers.is_empty() {
             return Some(false);
         }
-        let [width, height] = document.canvas.map(|edge| edge as u16);
-        let pixels = match self.tab.reference.take() {
-            Some(pixels) if pixels.width() == width && pixels.height() == height => pixels,
-            _ => Pixmap::new(width, height),
-        };
-        let mut pixels = pixels;
-        let key = self.key();
-        let threads = usize::from(crate::cache::worker_threads());
-        let from_split = self.tab.split.as_ref().is_some_and(|(shown, split)| {
-            *shown == key && split.reference(&plan, &mut pixels, threads)
-        });
-        self.tab.reference = Some(pixels);
-        if from_split {
+        if self.reference_from_split(&plan) {
             return Some(true);
         }
         let snapshot = self.snapshot();
@@ -2206,6 +2223,10 @@ impl Canvas {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => return self.fill_notice(&error),
+        }
+        if self.tab.session.editing_mask() {
+            // Mask fills modify a different source from the layer's last paint fill.
+            return;
         }
         let after = self.key();
         let document = self.tab.session.document();
@@ -2283,6 +2304,8 @@ impl Canvas {
     fn fill_notice(&mut self, error: &FillError) {
         let reads = self.tools.fill.reads;
         self.notice = Some(match error {
+            FillError::MaskTarget => tr("mask-unsupported").to_owned(),
+            FillError::DisabledMask => tr("mask-disabled").to_owned(),
             FillError::NoLayer => self.no_paint_layer().to_owned(),
             FillError::HiddenLayer => self.hidden_layer().to_owned(),
             FillError::LockedLayer => self.locked_layer().to_owned(),
@@ -2358,6 +2381,14 @@ impl Canvas {
             }
             Err(StrokeRefused::LockedLayer) => {
                 self.notice = Some(self.locked_layer().to_owned());
+                return;
+            }
+            Err(StrokeRefused::DisabledMask) => {
+                self.notice = Some(tr("mask-disabled").to_owned());
+                return;
+            }
+            Err(StrokeRefused::MaskTarget) => {
+                self.notice = Some(tr("mask-unsupported").to_owned());
                 return;
             }
             Err(StrokeRefused::NoLayer) => {
@@ -2486,7 +2517,7 @@ impl Canvas {
             rect,
             shape: true,
             moved: false,
-            on_mask: false,
+            on_mask: live.on_mask,
         };
         self.recomposite(union(was, rect));
     }
@@ -2887,28 +2918,6 @@ fn op_blend<'a>(
     Some((stroke, clip, *mode, *strength, *stretch))
 }
 
-/// Keeps only layers in `keep` (preserving ancestors if a descendant is kept).
-fn filter_layers_in_place(
-    layers: &mut Vec<ugu_core::document::Layer>,
-    keep: &std::collections::HashSet<LayerId>,
-) -> bool {
-    let mut any = false;
-    layers.retain_mut(|layer| {
-        if keep.contains(&layer.id) {
-            any = true;
-            return true;
-        }
-        if let LayerKind::Group(group) = &mut layer.kind
-            && filter_layers_in_place(&mut group.children, keep)
-        {
-            any = true;
-            return true;
-        }
-        false
-    });
-    any
-}
-
 /// The stroke `op` draws or erases with, and its clip.
 fn op_stroke<'a>(
     document: &'a Document,
@@ -3068,6 +3077,11 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
             | EditError::Merge(MergeRefusal::Outline | MergeRefusal::Blend | MergeRefusal::Clipping),
             _,
         ) => tr("merge-properties"),
+        (EditError::Merge(MergeRefusal::Position), _) => tr("merge-position"),
+        (EditError::Merge(MergeRefusal::Protected), _) => tr("merge-protected"),
+        (EditError::Merge(MergeRefusal::Backdrop), _) => tr("merge-backdrop"),
+        (EditError::Merge(MergeRefusal::Mask), _) => tr("merge-mask"),
+        (EditError::Merge(MergeRefusal::Animated), _) => tr("merge-animated"),
         (EditError::Merge(MergeRefusal::CanvasChange), _) => tr("merge-canvas-change"),
         (EditError::Merge(MergeRefusal::CanvasEpoch), _) => tr("merge-epoch"),
         (EditError::NestedClipping(_), _) => tr("ungroup-nested-clipping"),
@@ -3078,101 +3092,6 @@ pub(crate) fn edit_reason(error: &EditError) -> &'static str {
 }
 
 impl Canvas {
-    /// Rasterizes all visible layers into one new paint layer.
-    /// When `keep_originals` is `false` (`Ctrl+Shift+E`), the visible layers
-    /// are replaced; when `true`, originals stay underneath.
-    pub fn merge_visible(&mut self, keep_originals: bool) {
-        self.notice = None;
-        if !self.apply_pending() {
-            return;
-        }
-        let doc = self.tab.session.document();
-        let targets: Vec<LayerId> = doc
-            .layers
-            .iter()
-            .filter(|layer| layer.visible)
-            .map(|layer| layer.id)
-            .collect();
-        if targets.is_empty() {
-            return;
-        }
-        self.rasterize_merge(&targets, keep_originals);
-    }
-
-    /// Rasterizes the currently selected layers into one paint layer,
-    /// replacing the selected layers.
-    pub fn merge_selected(&mut self) {
-        self.notice = None;
-        if !self.apply_pending() {
-            return;
-        }
-        let targets = self.tab.session.top_selected_layers();
-        if targets.len() < 2
-            && !targets.first().is_some_and(|id| {
-                matches!(
-                    self.tab.session.document().layer(*id).map(|l| &l.kind),
-                    Some(LayerKind::Group(_))
-                )
-            })
-        {
-            return;
-        }
-        self.rasterize_merge(&targets, false);
-    }
-
-    fn rasterize_merge(&mut self, targets: &[LayerId], keep_originals: bool) {
-        let doc = self.tab.session.document();
-        let frame = self.tab.session.frame();
-        // Build a temporary document holding only the target layers over a
-        // transparent background so the merged layer preserves transparency.
-        let mut isolated = doc.clone();
-        isolated.background = ugu_core::ops::Rgba8([0, 0, 0, 0]);
-        let target_set: std::collections::HashSet<LayerId> = targets.iter().copied().collect();
-        filter_layers_in_place(&mut isolated.layers, &target_set);
-        let plan = RenderPlan::new(&isolated, Purpose::Export, frame).without_wobble();
-        let [w, h] = isolated.canvas;
-        let mut pixels = Pixmap::new(w as u16, h as u16);
-        ugu_render::document::DocumentRenderer::new(crate::cache::worker_threads()).render_plan(
-            &isolated,
-            &plan,
-            frame,
-            None,
-            &mut pixels,
-        );
-        let straight: Vec<u8> = pixels
-            .data_as_u8_slice()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|&px| ugu_io::image::unpremultiply(px))
-            .collect();
-        let (asset_id, asset) = match ugu_io::import::from_rgba([w, h], straight, [w, h]) {
-            Ok(pair) => pair,
-            Err(error) => {
-                self.notice = Some(error.to_string());
-                return;
-            }
-        };
-        let name = tr("layer-merged").to_owned();
-        let (parent, insert_at) = if keep_originals {
-            (None, doc.layers.len())
-        } else {
-            let top = targets
-                .iter()
-                .filter_map(|id| doc.position(*id))
-                .max_by_key(|&(_, idx)| idx);
-            match top {
-                Some((parent, idx)) => (parent, idx + 1),
-                None => (None, doc.layers.len()),
-            }
-        };
-        let remove: &[LayerId] = if keep_originals { &[] } else { targets };
-        let result = self.edit(|session| {
-            session.merge_into_image_layer(remove, parent, insert_at, name, asset_id, asset)
-        });
-        self.report(result);
-    }
-
     /// Says in the status bar why an edit from a menu, panel or dialog was
     /// refused, until the next one goes through.
     pub fn report(&mut self, result: Result<Outcome, EditError>) {
@@ -3245,6 +3164,26 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_mask_edit_gives_a_reason() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let id = canvas.session().current_layer();
+        canvas
+            .edit(|s| s.update_layer(id, "Lock layer", |l| l.locked = true))
+            .unwrap();
+        canvas.create_layer_mask(false);
+        assert_eq!(canvas.notice(), Some(tr("edit-locked")));
+        assert!(
+            canvas
+                .session()
+                .document()
+                .layer(id)
+                .unwrap()
+                .mask
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_cut_from_a_locked_layer_copies_nothing() {
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
         let layer = canvas.session().current_layer();
@@ -3278,6 +3217,90 @@ mod tests {
         let revision = canvas.session().revision();
         assert!(canvas.cut().is_some());
         assert_ne!(canvas.session().revision(), revision);
+    }
+
+    #[test]
+    fn mask_gradient_and_paint_preview_match_the_committed_mask() {
+        for target in ["paint", "group", "filter"] {
+            let (mut canvas, renders) = animated_canvas();
+            canvas.tools_mut().color = ugu_core::ops::Rgba8([0, 0, 0, 255]);
+            canvas.edit(Session::select_all).unwrap();
+            canvas.fill_selection();
+            canvas.edit(Session::deselect).unwrap();
+            canvas.edit(|s| match target {
+                "group" => {
+                    s.add_group().unwrap();
+                    s.select_layer(s.document().layers[0].id).unwrap();
+                }
+                "filter" => {
+                    s.add_filter_layer(ugu_core::filter::Effect::BrightnessContrast(
+                        ugu_core::filter::BrightnessContrast {
+                            brightness: 70,
+                            contrast: 0,
+                        },
+                    ))
+                    .unwrap();
+                }
+                _ => {}
+            });
+            canvas.create_layer_mask(false);
+            settle(&mut canvas, &renders);
+            let at = |c: &Canvas, x| {
+                let [x, y] = c.to_client([x, 45.0]);
+                press(x, y)
+            };
+            let a = at(&canvas, 5.0);
+            let b = at(&canvas, 115.0);
+            for tool in [Tool::Gradient, Tool::Pen, Tool::Eraser] {
+                canvas.set_tool(tool).unwrap();
+                canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, a));
+                canvas.apply(CanvasInput::Extend(b));
+                canvas.take_upload();
+                let preview = canvas.display().sample(60, 45);
+                canvas.apply(CanvasInput::End(b));
+                settle(&mut canvas, &renders);
+                let rendered = full_render(&canvas);
+                assert_eq!(preview, rendered.sample(60, 45), "{target} {tool:?}");
+                assert!(
+                    canvas.display().data_as_u8_slice() == rendered.data_as_u8_slice(),
+                    "{target} {tool:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_blurred_fringe_updates_when_paint_is_stamped() {
+        let (mut canvas, renders) = animated_canvas();
+        canvas.edit(|session| {
+            session
+                .add_filter_layer(ugu_core::filter::Effect::new_gaussian_blur())
+                .unwrap();
+            session.select_layer(LayerId(1)).unwrap();
+            session.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [28., 28.],
+                Combine::Replace,
+            );
+            session
+                .end_selection(&Tools::default(), [36., 36.])
+                .unwrap();
+        });
+        settle(&mut canvas, &renders);
+        canvas.tools_mut().color = ugu_core::ops::Rgba8([0, 0, 0, 255]);
+        canvas.fill_selection();
+        canvas.sync();
+        let expected = full_render(&canvas);
+        let differences = canvas
+            .display()
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.data_as_u8_slice().as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differences, 0);
     }
 
     #[test]
@@ -6102,6 +6125,202 @@ mod tests {
         }
     }
 
+    fn force_split(canvas: &mut Canvas, streamed: bool) {
+        let mut renderer = ugu_render::document::DocumentRenderer::new(0);
+        if streamed {
+            renderer.set_surface_budget(0);
+        }
+        let mut display = full_render(canvas);
+        let session = canvas.session();
+        let plan =
+            RenderPlan::new(session.document(), Purpose::Display, session.frame()).without_wobble();
+        let split = renderer
+            .split_plan(
+                session.document(),
+                session.current_layer(),
+                plan,
+                None,
+                &mut display,
+            )
+            .unwrap();
+        assert_eq!(split.layers.is_none(), streamed);
+        canvas.tab.split = Some((canvas.key(), split));
+        canvas.tab.display = display;
+    }
+
+    fn colored_rect(session: &mut Session, from: [f64; 2], to: [f64; 2], color: [u8; 4]) {
+        let tools = Tools {
+            color: ugu_core::ops::Rgba8(color),
+            ..Tools::default()
+        };
+        session.begin_selection(ugu_session::ShapeKind::Rectangle, from, Combine::Replace);
+        session.end_selection(&tools, to).unwrap();
+        session.fill_selection(&tools).unwrap();
+        session.deselect().unwrap();
+    }
+
+    #[test]
+    fn layer_hits_respect_inverted_and_ordinary_paint_and_group_masks_on_both_paths() {
+        for group in [false, true] {
+            let mut c = Canvas::new(Document::new([32, 24]), |_| {});
+            c.edit(|s| {
+                colored_rect(s, [0., 0.], [32., 24.], [255, 0, 0, 255]);
+                s.add_layer().unwrap();
+                colored_rect(s, [0., 0.], [32., 24.], [0, 0, 255, 255]);
+                if group {
+                    s.add_group().unwrap();
+                    s.select_layer(LayerId(3)).unwrap();
+                }
+                let tools = Tools::default();
+                s.begin_selection(
+                    ugu_session::ShapeKind::Rectangle,
+                    [4., 4.],
+                    Combine::Replace,
+                );
+                s.end_selection(&tools, [16., 20.]).unwrap();
+                s.create_layer_mask(true, true).unwrap();
+                s.select_layer(LayerId(1)).unwrap();
+            });
+            for inverted in [false, true] {
+                let layer = if group { LayerId(3) } else { LayerId(2) };
+                c.edit(|s| {
+                    s.update_layer(layer, "Invert mask", |l| {
+                        l.mask.as_mut().unwrap().inverted = inverted
+                    })
+                })
+                .unwrap();
+                for streamed in [false, true] {
+                    force_split(&mut c, streamed);
+                    for x in [8, 20] {
+                        let expected = if (x < 16) != inverted {
+                            LayerId(2)
+                        } else {
+                            LayerId(1)
+                        };
+                        assert_eq!(
+                            c.layer_at_document_point([x as f64 + 0.5, 9.5], false),
+                            Some(expected),
+                            "group={group}, inverted={inverted}, streamed={streamed}, x={x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn current_layer_pick_never_uses_a_stale_split_or_the_composite() {
+        let mut c = Canvas::new(Document::new([32, 24]), |_| {});
+        c.set_area([0, 0, 32, 24]);
+        c.edit(|s| {
+            colored_rect(s, [0., 0.], [32., 24.], [0, 0, 255, 255]);
+            s.add_layer().unwrap();
+            colored_rect(s, [4., 4.], [8., 8.], [255, 0, 0, 255]);
+        });
+        force_split(&mut c, false);
+        c.tools_mut().pick_source = ugu_session::PickSource::CurrentLayer;
+        c.tools_mut().color = ugu_core::ops::Rgba8([0, 255, 0, 255]);
+        c.tab.split = None;
+        c.pick(c.to_client([1.5, 1.5]));
+        assert_eq!(
+            c.tools.color.0,
+            [0, 255, 0, 255],
+            "transparent paint over a blue layer"
+        );
+        c.pick(c.to_client([5.5, 5.5]));
+        assert_eq!(c.tools.color.0, [255, 0, 0, 255]);
+        force_split(&mut c, true);
+        c.edit(|s| colored_rect(s, [4., 4.], [8., 8.], [255, 255, 0, 255]));
+        c.pick(c.to_client([5.5, 5.5]));
+        assert_eq!(
+            c.tools.color.0,
+            [255, 255, 0, 255],
+            "split belongs to an older revision"
+        );
+    }
+
+    #[test]
+    fn current_layer_eyedropper_reads_the_shown_keyed_pixel() {
+        let mut c = Canvas::new(Document::new([32, 24]), |_| {});
+        c.set_area([0, 0, 32, 24]);
+        c.edit(|s| {
+            colored_rect(s, [1., 3.], [4., 6.], [255, 0, 0, 255]);
+            colored_rect(s, [12., 3.], [15., 6.], [0, 0, 255, 255]);
+            s.update_layer(LayerId(1), "Key", |l| {
+                l.keys_mut().set(ugu_core::keys::Key {
+                    frame: 0,
+                    pose: ugu_core::keys::Pose {
+                        offset: [11., 0.],
+                        ..ugu_core::keys::Pose::REST
+                    },
+                    ease: ugu_core::keys::Ease::Linear,
+                })
+            })
+            .unwrap();
+        });
+        c.tools_mut().pick_source = ugu_session::PickSource::CurrentLayer;
+        for streamed in [false, true] {
+            force_split(&mut c, streamed);
+            c.tools_mut().color = ugu_core::ops::Rgba8([0, 255, 0, 255]);
+            c.pick(c.to_client([13.5, 4.5]));
+            assert_eq!(c.tools.color.0, [255, 0, 0, 255]);
+            c.pick(c.to_client([2.5, 4.5]));
+            assert_eq!(
+                c.tools.color.0,
+                [255, 0, 0, 255],
+                "transparent does not pick the background"
+            );
+        }
+    }
+
+    #[test]
+    fn enclose_and_fill_reads_the_marked_art_even_before_the_split_is_ready() {
+        let mut expected = None;
+        for streamed in [Some(false), Some(true), None] {
+            let mut c = Canvas::new(Document::new([32, 24]), |_| {});
+            c.edit(|s| {
+                s.add_layer().unwrap();
+                for (a, b) in [
+                    ([6., 4.], [26., 5.]),
+                    ([6., 19.], [26., 20.]),
+                    ([6., 4.], [7., 20.]),
+                    ([25., 4.], [26., 20.]),
+                ] {
+                    colored_rect(s, a, b, [255, 0, 0, 255]);
+                }
+                s.update_layer(LayerId(2), "Reference", |layer| layer.reference = true)
+                    .unwrap();
+                s.select_layer(LayerId(1)).unwrap();
+            });
+            if let Some(streamed) = streamed {
+                force_split(&mut c, streamed);
+            }
+            let tools = c.tools_mut();
+            tools.lasso_paints = true;
+            tools.fill.enclose_and_fill = true;
+            tools.fill.reads = Reads::Marked;
+            tools.selection_shape = ugu_session::ShapeKind::Polyline;
+            tools.color = ugu_core::ops::Rgba8([0, 0, 255, 255]);
+            c.edit(|s| {
+                for p in [[2., 1.], [30., 1.], [30., 23.], [2., 23.]] {
+                    s.add_polyline_vertex(p, Combine::Replace);
+                }
+            });
+            assert!(c.commit_polyline());
+            let image = full_render(&c);
+            let pixels = image.data_as_u8_slice().as_chunks::<4>().0;
+            assert_eq!(
+                pixels.iter().filter(|&&p| p == [0, 0, 255, 255]).count(),
+                252,
+                "{streamed:?}"
+            );
+            assert_eq!(
+                expected.get_or_insert_with(|| pixels.to_vec()).as_slice(),
+                pixels
+            );
+        }
+    }
+
     #[test]
     fn the_move_box_fits_the_drawn_pixels_and_auto_select_picks_layers_by_pixel() {
         let (mut canvas, renders) = animated_canvas();
@@ -6585,6 +6804,8 @@ mod tests {
         settle(&mut canvas, &renders);
         let before_display = full_render(&canvas);
         canvas.merge_visible(false);
+        assert!(canvas.merge_warning().is_some());
+        canvas.finish_merge(MergeChoice::Replace);
         assert_eq!(canvas.session().document().layers.len(), 1);
         let after_display = full_render(&canvas);
         assert_eq!(

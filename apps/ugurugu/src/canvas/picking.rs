@@ -39,7 +39,7 @@ impl Canvas {
     }
 
     pub(super) fn begin_pick(&mut self, position: [f64; 2]) {
-        self.interaction = Interaction::Picking;
+        self.interaction = Interaction::Picking(None);
         self.pick(position);
     }
 
@@ -53,17 +53,12 @@ impl Canvas {
             return;
         }
         if self.tools.pick_source == ugu_session::PickSource::CurrentLayer {
-            let layer = self.tab.session.current_layer();
-            let px = x.floor().max(0.0) as u32;
-            let py = y.floor().max(0.0) as u32;
-            if let Some((_, split)) = &self.tab.split
-                && let Some(pixel) = split.layer_pixel(layer, px, py)
+            if let Some(pixel) = self.current_layer_pixel(x.floor() as u32, y.floor() as u32)
+                && pixel[3] > 0
             {
-                if pixel[3] > 0 {
-                    self.tools.pick_color(pixel);
-                }
-                return;
+                self.tools.pick_color(pixel);
             }
+            return;
         }
         let (pixels, shrink, origin) = self.shown();
         let shrink = f64::from(shrink);
@@ -75,6 +70,51 @@ impl Canvas {
         let pixel = pixels.data_as_u8_slice().as_chunks::<4>().0
             [row * usize::from(pixels.width()) + column];
         self.tools.pick_color(pixel);
+    }
+
+    /// A missing split must never turn "current layer" into a composite
+    /// pick. Cache a single-layer fallback for the duration of this drag.
+    fn current_layer_pixel(&mut self, x: u32, y: u32) -> Option<[u8; 4]> {
+        let key = self.key();
+        let playing = self.tab.playback.is_some();
+        let session = &self.tab.session;
+        if !playing
+            && session.placed_text().is_none()
+            && session.pending().is_none()
+            && let Some((at, split)) = &self.tab.split
+            && *at == key
+            && let Some(pixel) = split.layer_pixel(key.layer, x, y)
+        {
+            return Some(pixel);
+        }
+        let sample = |pixels: &vello_cpu::Pixmap| {
+            pixels.data_as_u8_slice().as_chunks::<4>().0
+                [y as usize * usize::from(pixels.width()) + x as usize]
+        };
+        if let Interaction::Picking(Some((at, play, pixels))) = &self.interaction
+            && *at == key
+            && *play == playing
+        {
+            return Some(sample(pixels));
+        }
+        let frame = session.frame();
+        let document = match session.settled_document().ok()? {
+            Some(document) => std::sync::Arc::new(document),
+            None => self.snapshot().document,
+        };
+        let mut plan = ugu_render::plan::RenderPlan::raster(&document, key.layer, frame);
+        if plan.layers.is_empty() {
+            return None;
+        }
+        if !playing {
+            plan = plan.without_wobble();
+        }
+        let pixels = self.renders().render(document, plan, frame)?;
+        let pixel = sample(&pixels);
+        if let Interaction::Picking(cache) = &mut self.interaction {
+            *cache = Some((key, playing, pixels));
+        }
+        Some(pixel)
     }
 
     /// What the selection touches on the current layer, for the stroke

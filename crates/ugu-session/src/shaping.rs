@@ -529,30 +529,60 @@ impl Session {
             .is_some_and(|s| s.brush.engine == store::BrushEngine::Line && !self.pixel_mode())
             .then_some(ugu_core::ops::FillMotion::Outline);
         let outcome = self.with_cel(|session| {
-            session.history_mut()?.group("Draw", |group| {
-                let clip = match &live.clip {
-                    Some(selection) => Some(selecting::stored_mask(group, selection)?),
-                    None => None,
-                };
-                let coverage = selecting::stored_mask(group, area)?;
-                group.apply(|document| {
-                    command::fill_with_motion(
-                        document, live.layer, coverage, color, antialias, clip, false, None,
-                        follow, 0,
-                    )
-                })?;
-                match stroke {
-                    Some(stroke) => {
-                        crate::insert_tip(group, live.tip)?;
-                        group.apply(|document| {
-                            command::draw(document, live.layer, stroke, false, clip)
-                        })
+            session.history_mut()?.group(
+                if live.on_mask { "Paint mask" } else { "Draw" },
+                |group| {
+                    let clip = match &live.clip {
+                        Some(selection) => Some(selecting::stored_mask(group, selection)?),
+                        None => None,
+                    };
+                    let coverage = selecting::stored_mask(group, area)?;
+                    if live.on_mask {
+                        crate::append_mask_op(
+                            group,
+                            live.layer,
+                            ugu_core::ops::Op::Fill {
+                                coverage,
+                                color,
+                                antialias,
+                                clip,
+                                behind: false,
+                                pattern: None,
+                                follow: None,
+                            },
+                        )?;
+                        if let Some(stroke) = stroke {
+                            crate::insert_tip(group, live.tip)?;
+                            let (_, changes) = command::draw_mask_stroke(
+                                group.document(),
+                                live.layer,
+                                stroke,
+                                false,
+                                clip,
+                            )?;
+                            group.apply(|_| changes)?;
+                        }
+                        return Ok(());
                     }
-                    None => Ok(()),
-                }
-            })
+                    group.apply(|document| {
+                        command::fill_with_motion(
+                            document, live.layer, coverage, color, antialias, clip, false, None,
+                            follow, 0,
+                        )
+                    })?;
+                    match stroke {
+                        Some(stroke) => {
+                            crate::insert_tip(group, live.tip)?;
+                            group.apply(|document| {
+                                command::draw(document, live.layer, stroke, false, clip)
+                            })
+                        }
+                        None => Ok(()),
+                    }
+                },
+            )
         })?;
-        if matches!(outcome, Outcome::Committed(_)) {
+        if !live.on_mask && matches!(outcome, Outcome::Committed(_)) {
             self.used.push(live.template.color);
         }
         Ok(outcome)

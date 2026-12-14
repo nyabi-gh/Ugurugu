@@ -649,6 +649,14 @@ fn changes_canvas(ops: &[Op]) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeRefusal {
+    /// Removing a layer would drop its mask or apply it to other content.
+    Mask,
+    /// A single replacement would move layers across visible siblings.
+    Position,
+    /// Flattening would silently remove hidden or reference artwork.
+    Protected,
+    /// A blend or filter acts on layers outside the selection.
+    Backdrop,
     /// Blend modes other than Normal act on the layers below, which the merged
     /// layer would no longer see separately.
     Blend,

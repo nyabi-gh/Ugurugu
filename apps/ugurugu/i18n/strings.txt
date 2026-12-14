@@ -443,6 +443,18 @@ merge-no-paint-below | No paint layer is directly below | 바로 아래에 페�
 merge-properties | Both layers must have Normal blend mode, no clipping, layer color or outline, and matching visibility and reference settings, with no layer clipped to this one | 두 레이어 모두 합성 모드가 일반이고 클리핑, 레이어 컬러, 외곽선이 꺼져 있어야 하며 표시·참조 설정이 같고 이 레이어에 클리핑된 레이어가 없어야 합니다 | 両方のレイヤーが通常ブレンドでクリッピング、レイヤーカラー、輪郭線がオフ、表示と参照の設定が一致し、このレイヤーにクリッピングされたレイヤーがない必要があります | 两个图层都必须为正常混合模式、未开启剪贴、图层颜色和描边、可见性与参照设置一致，且上方没有剪贴到此图层的图层
 merge-canvas-change | This layer resizes the canvas or erased merged artwork, so merging would change the picture | 이 레이어는 캔버스 크기를 바꾸거나 합쳐진 그림을 지운 적이 있어 병합하면 그림이 달라집니다 | このレイヤーはキャンバスサイズを変更するか、結合済みの絵を消したことがあるため、結合すると絵が変わります | 此图层改变过画布大小或擦除过已合并的图像，合并会改变画面
 merge-epoch | The layers use incompatible canvas histories | 레이어의 캔버스 기록이 서로 호환되지 않습니다 | レイヤーのキャンバス履歴に互換性がありません | 这些图层的画布历史不兼容
+merge-position | Select adjacent layers in the same group. | 같은 그룹에서 연속된 레이어를 선택하세요. | 同じグループ内で隣り合うレイヤーを選択してください。 | 请在同一组中选择相邻图层。
+merge-clipping | Include the clipping base and all layers clipped to it. | 클리핑 기준 레이어와 그 위에 클리핑된 레이어를 모두 선택하세요. | クリッピングの基準となるレイヤーと、それにクリッピングしたすべてのレイヤーを選択してください。 | 请选择剪贴基底及剪贴到其上的全部图层。
+merge-protected | Merging would remove or reorder hidden or reference layers. Use Merge visible to new layer to keep them in place. | 결합하면 숨긴 레이어나 참조 레이어가 사라지거나 순서가 바뀝니다. 원본을 남기려면 ‘표시 레이어 복사본 결합’을 사용하세요. | 結合すると非表示レイヤーや参照レイヤーが失われるか、順番が変わります。元のレイヤーを残すには「表示レイヤーのコピーを結合」を使ってください。 | 合并会移除隐藏或参照图层，或改变其顺序。请使用“合并可见图层到新图层”保留原图层。
+merge-backdrop | Include the layers below that the blend mode or filter affects. | 합성 모드나 필터의 영향을 받는 아래 레이어도 선택하세요. | 合成モードやフィルターの影響を受ける下のレイヤーも選択してください。 | 请同时选择受混合模式或滤镜影响的下方图层。
+merge-empty | No paint layers are visible for export on this frame. | 이 프레임에 내보낼 수 있는 페인트 레이어가 없습니다. | このフレームには書き出せる表示中のペイントレイヤーがありません。 | 此帧没有可导出的可见绘画图层。
+merge-motion-title | Merge as a still image? | 정지 이미지로 결합할까요? | 静止画として結合しますか？ | 要合并为静态图像吗？
+merge-motion-detail | Only the current frame is merged, without wobble. Replacing the originals removes their keyframes, cels and motion. Merge a copy to keep the originals. | 우글거림을 뺀 현재 프레임만 결합합니다. 원본을 대체하면 키프레임과 셀, 움직임이 사라집니다. 원본을 남기려면 복사본을 결합하세요. | 揺らぎを除く現在のフレームだけを結合します。元のレイヤーを置き換えるとキーフレーム、セル、動きが失われます。元を残すにはコピーを結合してください。 | 仅合并当前帧，不含抖动。替换原图层会移除关键帧、动画单元和动态效果。合并副本可保留原图层。
+merge-color | Keeping the merged layer’s transparency changes some colors on this background. Merge a copy to keep the originals. | 결합한 레이어의 투명도를 유지하면 현재 배경에서 일부 색이 달라집니다. 원본을 남기려면 복사본을 결합하세요. | 結合したレイヤーの透明度を保つと、今の背景では一部の色が変わります。元のレイヤーを残すにはコピーを結合してください。 | 保留合并图层的透明度会使当前背景上的部分颜色发生变化。合并副本可保留原图层。
+merge-motion-color | Only the current frame is merged, without wobble. Some colors will change on this background. Replacing the originals removes keyframes, cels and motion. Merge a copy to keep them. | 우글거림을 뺀 현재 프레임만 결합합니다. 현재 배경에서 일부 색이 달라집니다. 원본을 대체하면 키프레임과 셀, 움직임이 사라집니다. 원본을 남기려면 복사본을 결합하세요. | 揺らぎを除く現在のフレームだけを結合します。今の背景では一部の色が変わります。置き換えるとキーフレーム、セル、動きが失われます。残すにはコピーを結合してください。 | 仅合并去除抖动的当前帧。当前背景上的部分颜色会发生变化。替换原图层会移除关键帧、动画单元和动态效果。合并副本可保留原图层。
+merge-replace | Replace originals | 원본 대체 | 元を置き換える | 替换原图层
+merge-copy | Merge a copy | 복사본 결합 | コピーを結合 | 合并副本
+merge-mask | Merging down or ungrouping would lose a layer mask. Remove the mask first or merge a copy. | 아래 레이어와 병합하거나 그룹을 해제하면 마스크가 사라집니다. 먼저 마스크를 제거하거나 복사본을 결합하세요. | 下のレイヤーと結合したりグループを解除したりするとマスクが失われます。先にマスクを削除するか、コピーを結合してください。 | 向下合并或取消编组会丢失图层蒙版。请先移除蒙版或合并副本。
 merge-animated | Layers that move from frame to frame, and cels of an animation folder, are not merged | 프레임마다 움직이는 레이어와 애니메이션 폴더의 셀은 병합하지 않습니다 | フレームごとに動くレイヤーとアニメーションフォルダーのセルは結合しません | 不合并逐帧移动的图层和动画文件夹中的赛璐珞
 merge-limit | The merged layer would exceed the stroke limit | 병합한 레이어가 선 개수 한도를 초과합니다 | 結合後のレイヤーがストローク数の上限を超えます | 合并后的图层会超过笔触数量上限
 blend-mode | Blend mode | 합성 모드 | ブレンドモード | 混合模式
@@ -971,6 +983,8 @@ layer-mask-from-selection | Mask selection | 선택 영역 마스크 | 選択範
 layer-mask-toggle | Enable mask | 마스크 활성화 | マスクを有効化 | 启用蒙版
 layer-mask-invert | Invert mask | 마스크 반전 | マスクを反転 | 反相蒙版
 layer-mask-delete | Delete mask | 마스크 삭제 | マスクを削除 | 删除蒙版
+mask-disabled | Enable the mask to edit it, or switch to the layer. | 마스크를 편집하려면 마스크를 켜세요. 그림을 편집하려면 레이어로 전환하세요. | マスクを編集するにはマスクを有効にしてください。絵を編集するにはレイヤーに切り替えてください。 | 请启用蒙版后再编辑，或切换到图层。
+mask-unsupported | Select the layer instead of its mask to use this tool. | 이 도구를 쓰려면 편집 대상을 레이어로 전환하세요. | このツールを使うには編集対象をレイヤーに切り替えてください。 | 请切换到图层以使用此工具。
 layer-mask-editing | Editing mask | 마스크 편집 중 | マスク編集中 | 正在编辑蒙版
 layer-mask-target-layer | Layer | 레이어 | レイヤー | 图层
 layer-mask-edit-tip | Click to toggle between painting the layer and its mask | 클릭하여 레이어와 마스크 편집을 전환합니다 | クリックでレイヤーとマスクの編集を切り替えます | 点击切换编辑图层或蒙版

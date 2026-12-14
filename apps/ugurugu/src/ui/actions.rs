@@ -372,10 +372,12 @@ pub fn tool(action: Action) -> Option<Tool> {
     })
 }
 
-fn layer_action(action: Action) -> Option<LayerAction> {
+pub(super) fn layer_action(action: Action) -> Option<LayerAction> {
     Some(match action {
         A::AddLayer => LayerAction::Add,
         A::AddGroup => LayerAction::AddGroup,
+        A::AddLayerMask => LayerAction::AddMask(false),
+        A::AddLayerMaskFromSelection => LayerAction::AddMask(true),
         A::AddGradientMap => LayerAction::AddGradientMap,
         A::AddScreentone => LayerAction::AddScreentone,
         A::AddHueSaturation => LayerAction::AddHueSaturation,
@@ -482,9 +484,11 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
                     != ugu_core::store::BrushEngine::Pixel)
                 || canvas.tool() == Tool::Blend
         }
-        A::MergeVisible | A::MergeVisibleNew => {
-            session.document().layers.iter().any(|layer| layer.visible)
-        }
+        A::MergeVisible | A::MergeVisibleNew => session
+            .document()
+            .layers
+            .iter()
+            .any(|layer| layer.visible && !layer.reference && layer.opacity() > 0.0),
         A::MergeSelected => {
             let targets = session.top_selected_layers();
             targets.len() >= 2
@@ -497,23 +501,9 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         }
         A::MultipleReference => matches!(canvas.tool(), Tool::Fill | Tool::Wand),
         A::ClipBelow | A::SelectAbove | A::SelectBelow => has_layer(canvas),
-        A::AddLayerMask => {
-            has_layer(canvas)
-                && session
-                    .document()
-                    .layer(session.current_layer())
-                    .is_some_and(|l| l.mask.is_none())
-        }
-        A::AddLayerMaskFromSelection => {
-            selected
-                && has_layer(canvas)
-                && session
-                    .document()
-                    .layer(session.current_layer())
-                    .is_some_and(|l| l.mask.is_none())
-        }
         A::ToggleLayerMask | A::InvertLayerMask | A::DeleteLayerMask => {
             has_layer(canvas)
+                && !session.document().locked(session.current_layer())
                 && session
                     .document()
                     .layer(session.current_layer())
@@ -522,11 +512,10 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         A::Undo => session.undo_label().is_some(),
         A::Redo => session.redo_label().is_some(),
         A::InvertSelection | A::Deselect => selected,
-        A::Copy => selected && is_paint,
+        A::Copy => selected && is_paint && !session.editing_mask(),
         A::OutlineSelection | A::FillSelection => selected && (pending || session.can_paint_here()),
-        A::Cut | A::DeleteSelected | A::ClearOutside => {
-            selected && (pending || session.can_change_alpha().is_ok())
-        }
+        A::DeleteSelected | A::ClearOutside => selected && (pending || session.can_clear().is_ok()),
+        A::Cut => selected && (pending || session.can_change_alpha().is_ok()),
         A::FlipHorizontal | A::FlipVertical => {
             pending || (selected && session.can_change_alpha().is_ok())
         }
@@ -864,8 +853,6 @@ pub fn run(
         A::RotateCanvasCw90 => canvas.orient_canvas(ugu_core::ops::Orientation::RotateCw90),
         A::RotateCanvasCcw90 => canvas.orient_canvas(ugu_core::ops::Orientation::RotateCcw90),
         A::RotateCanvas180 => canvas.orient_canvas(ugu_core::ops::Orientation::Rotate180),
-        A::AddLayerMask => canvas.create_layer_mask(false),
-        A::AddLayerMaskFromSelection => canvas.create_layer_mask(true),
         A::ToggleLayerMask => canvas.toggle_layer_mask(),
         A::InvertLayerMask => canvas.invert_layer_mask(),
         A::DeleteLayerMask => canvas.delete_layer_mask(),
@@ -1041,6 +1028,8 @@ pub fn run(
         | A::SubView
         | A::AddLayer
         | A::AddGroup
+        | A::AddLayerMask
+        | A::AddLayerMaskFromSelection
         | A::AddGradientMap
         | A::AddScreentone
         | A::AddHueSaturation

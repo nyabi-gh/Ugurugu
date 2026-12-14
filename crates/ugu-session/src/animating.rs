@@ -462,6 +462,9 @@ impl Session {
     /// Before drawing with a folder current: draws on the cel it shows, or
     /// adds one when it shows none.
     pub(crate) fn draw_on_cel(&mut self) -> Result<(), EditError> {
+        if self.editing_mask() {
+            return Ok(());
+        }
         let Some(folder) = self.folder().filter(|folder| *folder == self.layer) else {
             return Ok(());
         };

@@ -146,14 +146,27 @@ impl Session {
         from: [f64; 2],
         to: [f64; 2],
     ) -> Option<GradientFill> {
-        let [from, to] = [from, to].map(|end| self.to_layer(end));
+        let [from, to] = if self.editing_mask() {
+            [from, to]
+        } else {
+            [from, to].map(|end| self.to_layer(end))
+        };
         if !from.iter().chain(&to).all(|v| v.is_finite()) {
             return None;
         }
         let settings = &tools.gradient;
         let [from, to] = [from, to].map(subpixels);
+        let mut gradient = settings.gradient.clone();
+        if self.editing_mask() {
+            // Replace mask coverage with each stop's brightness times its alpha.
+            for stop in &mut gradient.stops {
+                let [r, g, b, a] = stop.color.0.map(u32::from);
+                let alpha = ((299 * r + 587 * g + 114 * b) * a + 127_500) / 255_000;
+                stop.color = Rgba8([255, 255, 255, alpha as u8]);
+            }
+        }
         let fill = GradientFill {
-            gradient: settings.gradient.clone(),
+            gradient,
             shape: settings.shape,
             from,
             to,
@@ -177,7 +190,7 @@ impl Session {
         self.drop_live();
         self.settle()?;
         self.draw_on_cel()?;
-        let paintable = self.paintable();
+        let paintable = self.can_fill();
         if paintable.is_err() {
             self.drop_cel();
         }
@@ -202,19 +215,43 @@ impl Session {
         self.settle()?;
         self.draw_on_cel()?;
         self.with_cel(|session| {
-            session.paintable()?;
+            session.can_fill()?;
             let Some(fill) = session.gradient_between(tools, from, to) else {
                 return Ok(Outcome::NoChange);
             };
             let clip = session.layer_clip()?;
             let layer = session.layer;
-            Ok(session.history_mut()?.group("Gradient", |group| {
-                let clip = match &clip {
-                    Some(selection) => Some(selecting::stored_mask(group, selection)?),
-                    None => None,
-                };
-                group.apply(|document| command::gradient(document, layer, fill, clip))
-            })?)
+            let on_mask = session.editing_mask();
+            Ok(session.history_mut()?.group(
+                if on_mask { "Mask gradient" } else { "Gradient" },
+                |group| {
+                    let clip = match &clip {
+                        Some(selection) => Some(selecting::stored_mask(group, selection)?),
+                        None => None,
+                    };
+                    if on_mask {
+                        use ugu_core::ops::Op;
+                        let mask = match clip {
+                            Some(id) => id,
+                            None => {
+                                let all = Selection::all(group.document().canvas)
+                                    .expect("a valid canvas");
+                                selecting::stored_mask(group, &all)?
+                            }
+                        };
+                        crate::append_mask_op(group, layer, Op::ClearSelection { mask })?;
+                        return crate::append_mask_op(
+                            group,
+                            layer,
+                            Op::Gradient {
+                                fill: Box::new(fill),
+                                clip,
+                            },
+                        );
+                    }
+                    group.apply(|document| command::gradient(document, layer, fill, clip))
+                },
+            )?)
         })
     }
 }

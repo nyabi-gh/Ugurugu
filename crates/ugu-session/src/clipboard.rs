@@ -22,6 +22,9 @@ impl Session {
     /// Copies the selected part of the current layer, as shown: a pending
     /// transform is applied first.
     pub fn copy(&mut self) -> Result<Arc<Clip>, FillError> {
+        if self.editing_mask() {
+            return Err(FillError::MaskTarget);
+        }
         self.drop_live();
         self.lasso = None;
         self.settle()?;

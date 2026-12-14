@@ -39,6 +39,156 @@ fn ops(session: &Session, layer: LayerId) -> Vec<Op> {
 }
 
 #[test]
+fn mask_tools_never_write_the_paint_layer_or_its_cels() {
+    for target in ["paint", "group", "filter", "folder"] {
+        let mut s = session();
+        let mut tools = Tools::default();
+        draw(&mut s, &tools, 10.0, 60.0);
+        match target {
+            "group" => {
+                s.add_group().unwrap();
+                s.select_layer(s.document().layers[0].id).unwrap();
+            }
+            "filter" => {
+                s.add_filter_layer(ugu_core::filter::Effect::new_gaussian_blur())
+                    .unwrap();
+            }
+            "folder" => {
+                s.make_animation_folder().unwrap();
+                s.select_layer(s.folder().unwrap()).unwrap();
+            }
+            _ => {}
+        }
+        let id = s.current_layer();
+        s.select_all().unwrap();
+        let before = s.document().clone();
+        s.create_layer_mask(true, false).unwrap();
+        let count = |s: &Session| {
+            s.document()
+                .layer(id)
+                .unwrap()
+                .mask
+                .as_ref()
+                .unwrap()
+                .ops
+                .len()
+        };
+        assert!(s.can_paint_here(), "{target}");
+        for tool in [Tool::Eraser, Tool::Pen] {
+            tools.tool = tool;
+            draw(&mut s, &tools, 10.0, 60.0);
+        }
+        assert_eq!(count(&s), 2);
+        s.delete_selected().unwrap();
+        assert_eq!(count(&s), 3);
+        s.fill_selection(&tools).unwrap();
+        assert_eq!(count(&s), 4);
+        tools.tool = Tool::Shape;
+        tools.shape.paint = ShapePaint::Both;
+        s.begin_shape(&tools, [10., 10.]).unwrap();
+        s.end_shape(
+            [60., 60.],
+            Drag {
+                constrain: false,
+                centred: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(count(&s), 6);
+        tools.tool = Tool::Gradient;
+        s.begin_gradient().unwrap();
+        s.lay_gradient(&tools, [10., 10.], [80., 20.]).unwrap();
+        assert_eq!(count(&s), 8);
+        assert!(s.undo().unwrap());
+        assert_eq!(count(&s), 6);
+        assert!(s.redo().unwrap());
+        tools.tool = Tool::Fill;
+        tools.fill.reads = Reads::Visible;
+        tools.fill.by_colour = true;
+        s.bucket(&tools, [10., 30.], Some(&vec![[0; 4]; 200 * 100]))
+            .unwrap();
+        assert_eq!(count(&s), 9);
+        assert!(s.begin_transform().is_err());
+        assert!(s.translate_layer(1., 0.).is_err());
+        assert!(s.extract_selection(true).is_err());
+        assert_eq!(s.current_layer(), id);
+        assert_eq!(
+            s.document().layer(id).unwrap().kind,
+            before.layer(id).unwrap().kind
+        );
+        s.delete_layer_mask().unwrap();
+        assert_eq!(*s.document(), before);
+    }
+}
+
+#[test]
+fn disabling_an_edit_target_never_draws_blind_or_redirects_to_the_cel() {
+    for folder in [false, true] {
+        let mut s = session();
+        if folder {
+            s.make_animation_folder().unwrap();
+            s.select_layer(s.folder().unwrap()).unwrap();
+        }
+        s.select_all().unwrap();
+        s.create_layer_mask(true, false).unwrap();
+        s.toggle_layer_mask().unwrap();
+        let before = s.document().clone();
+        assert!(s.editing_mask());
+        assert_eq!(s.delete_selected(), Err(FillError::DisabledMask));
+        assert_eq!(
+            s.begin_stroke(&Tools::default(), at(24., 50., 0.)),
+            Err(StrokeRefused::DisabledMask)
+        );
+        assert!(!s.can_paint_here());
+        assert_eq!(s.document(), &before);
+        s.toggle_layer_mask().unwrap();
+        assert!(s.can_paint_here());
+        s.delete_selected().unwrap();
+        let mask = s
+            .document()
+            .layer(s.current_layer())
+            .unwrap()
+            .mask
+            .as_ref()
+            .unwrap();
+        assert_eq!(mask.ops.len(), 1);
+    }
+}
+
+#[test]
+fn a_mask_checks_parent_visibility_and_locks_even_on_a_filter() {
+    let mut s = session();
+    s.add_group().unwrap();
+    let group = s.document().layers[0].id;
+    s.select_layer(LayerId(1)).unwrap();
+    s.add_filter_layer(ugu_core::filter::Effect::new_gaussian_blur())
+        .unwrap();
+    let id = s.current_layer();
+    s.create_layer_mask(true, false).unwrap();
+    let p = at(24., 50., 0.);
+    s.update_layer(group, "Hide", |l| l.visible = false)
+        .unwrap();
+    assert_eq!(
+        s.begin_stroke(&Tools::default(), p),
+        Err(StrokeRefused::HiddenLayer)
+    );
+    s.update_layer(group, "Lock", |l| {
+        l.visible = true;
+        l.locked = true;
+    })
+    .unwrap();
+    assert_eq!(
+        s.begin_stroke(&Tools::default(), p),
+        Err(StrokeRefused::LockedLayer)
+    );
+    let before = s.document().clone();
+    assert_eq!(s.toggle_layer_mask(), Err(EditError::Locked(id)));
+    assert_eq!(s.invert_layer_mask(), Err(EditError::Locked(id)));
+    assert_eq!(s.delete_layer_mask(), Err(EditError::Locked(id)));
+    assert_eq!(*s.document(), before);
+}
+
+#[test]
 fn a_stroke_is_one_undo_step() {
     let mut session = session();
     let tools = Tools::default();
