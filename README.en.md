@@ -56,11 +56,11 @@ Search Help (F1 by default) for topics, commands and your current shortcuts.
 
 - **Wobble** — choose how strongly and how your drawing moves, and let each layer move or stay still.
 - **Animation** — key a layer to move, turn and scale it between frames, or draw each frame anew in an animation folder (Animation → Animation tools).
-- **Drawing** — pen, marker, airbrush and spray brushes with pen pressure, lines and shapes, gradients, selections and transforms, and text.
+- **Drawing** — pen, marker, airbrush, spray and color-blending brushes with a global pressure curve and start/end taper, lines and shapes, gradients, polyline and selection pen/eraser, line-aware Enclose & Fill, fill area scaling, free transform, and text.
+- **Layers and filters** — 18 blend modes, non-destructive layer masks, layer color and outline, plus Hue/Saturation, Brightness/Contrast, Level Correction, Tone Curve, Color Balance, Gaussian Blur, Gradient Map and Screentone filter layers.
 - **Pixel art** — draw crisp pixel art in pixel mode and export it enlarged.
-- **Filters and tones** — recolor and tone what lies below with gradient map and screentone filter layers, and shade in a pixel-art way with dithering and one-bit patterns.
-- **Tabs** — work on several drawings in one window.
-- **Make it yours** — arrange the panels, pick a light or dark theme and customize shortcuts. If recovery data is available, you can restore work on the next launch.
+- **Workflow and PSD** — Color Sets, Undo History and Sub View panels, multi-tab documents, and multi-layer `.psd` import/export.
+- **Make it yours** — arrange panels, pick a light or dark theme and customize shortcuts and modifier keys. If recovery data is available, you can restore work on the next launch.
 
 Settings are under **Edit → Settings** (`Ctrl+K`); on macOS they are in the app menu (`⌘K`).
 

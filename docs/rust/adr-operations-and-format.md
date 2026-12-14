@@ -16,13 +16,15 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 | `AlphaLock(bool)` | 이후에 칠할 때 기존 화소의 투명도를 보존할지 정한다. 아래 투명 픽셀 잠금 절 참조 | 없음 |
 | `Paint { stroke, clip }` | 렌더 계획에 따라 원래 획 또는 움직인 획을 그린다. `clip`은 그릴 때 있던 선택 마스크 | `Paint` + `clipMask` |
 | `Erase { stroke, clip }` | 지금까지의 결과에서 획 아래를 지운다. 뒤에 그린 획은 지우지 않는다 | `Erase`(DestinationOut) |
+| `BlendStroke { stroke, clip, mode, strength, stretch }` | 지금까지의 레이어 화소를 읽어 색을 섞거나(`Mix`) 흐리거나(`Blur`) 문지른다(`Smear`) | 없음(2026-12-14) |
 | `Fill { coverage, color, antialias, clip, behind, pattern, follow }` | 저장한 마스크를 기준으로 칠한다. `follow`가 있으면 재생할 때 경계를 옮긴다. 프레임마다 영역을 다시 탐색하지 않는다 | 2.2.13의 `fillCoverage`(새 채우기는 이미 이 방식). 구형 procedural fill은 옮기지 않는다 |
 | `PlaceImage { asset, transform, sampling }` | 자산을 변환해 지금까지의 결과 위에 그린다 | `Image` |
 | `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
-| `TransformSelection { mask, transform, sampling, keep_source }` | 이 프레임의 지금까지 결과에서 마스크 부분을 잘라 변환해 위에 그린다 | `PixelSelection`(clearSource·drawDestination) |
+| `TransformSelection { mask, transform, corners, sampling, keep_source }` | 이 프레임의 지금까지 결과에서 마스크 부분을 잘라 아핀 변환 또는 4점 투시 자유 변형(`corners`)으로 위에 그린다 | `PixelSelection`(clearSource·drawDestination), `corners`는 3.x 추가 |
 | `ClearSelection { mask }` | 이 프레임의 지금까지 결과에서 마스크 부분을 지운다 | `PixelSelection`(drawDestination=false) |
 | `Crop { offset, size }` | 캔버스 크기를 바꾸고 내용은 화소 그대로 offset만큼 옮긴다 | `Reframe`(Canvas) |
 | `Resample { size, sampling }` | 지금까지의 내용을 새 크기로 리샘플한다 | `Reframe`(Image) |
+| `OrientCanvas(orientation)` | 문서 캔버스 전체를 좌우·상하 반전하거나 90°/180° 회전한다(90° 회전 시 가로·세로 크기가 바뀜) | 없음(2026-12-14) |
 | `Isolated(Section { ops, opacity, wobble })` | 안의 연산을 새 투명 표면에서 평가한 뒤 불투명도를 곱해 위에 그린다. 캔버스를 바꾸지 않는다 | payload 없는 `CompositeBoundary` 한 쌍을 대신한다 |
 
 시험으로 고정한 의미:
@@ -127,14 +129,17 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 위치 | 필드 | 더한 때 | 내용 |
 |---|---|---|---|
 | 획 `brush` | `size_dynamics`, `wobble_scale` | M2 | 굵기 필압 0~1, 흔들림 배율 0~2 |
-| 획 `brush` | `fade` | 3.6.0 | 시작부터 가늘어져 끝나는 길이, 0 초과 2000 이하 px. 0이면 쓰지 않는다 |
+| 획 `brush` | `fade`, `taper_start`, `taper_end` | 3.6.0(`fade`), 2026-12-14(`taper_*`) | `fade`는 시작부터 가늘어져 끝나는 길이(0 초과 2000 이하 px), `taper_start`·`taper_end`는 시작·끝 테이퍼 길이. 0이면 쓰지 않는다 |
 | 획 `brush` | `tip`의 `{"image": {"image", "angle", "follow"}}` | 3.7.2 | 이미지 팁(decisions.md 6절). `image`는 `images`의 한 항목(SHA-256)이고, 그 항목은 이 팁만 쓰여도 저장한다. `angle`은 시계 방향 0 이상 360 미만 도, `follow`는 획 방향을 더할지. `airbrush` 엔진에만 있고, 없는 이미지를 가리키면 읽지 않는다. 이 획이 있으면 manifest `required`에 `"image-tip"`을 넣는다(8절) |
 | 획 `brush` | `engine`(`line`·`airbrush`·`spray`·`pixel`), `tip`(`round`·`square`), `opacity`, `flow`, `hardness`, `spacing`, `scatter`, `particle_size`, `density`, `opacity_dynamics`, `size_jitter`, `animated_jitter`, `antialias` | M4-6 | 2.2.13 `BrushSettings`의 모든 필드. `pixel`은 M5-16 픽셀 연필 |
 | 문서·레이어·`isolated`의 `wobble` | `amount`, `style`(`classic`·`smooth`·`stepped`), `poses`, 선택 `classic_poses`(1~240, 없으면 매 프레임), `detail`, `linked`, `randomness`, `broken`, `break_amount`, `break_range` | M2(`style`), 3.9.1(`classic_poses`), M4-7(나머지) | 2.2.13 `MotionSettings`. `poses`는 1~60을 그대로 두고 렌더할 때 프레임 수로 줄인다 |
 | 문서 | `pixel` | M6-17 | 문서 단위 픽셀 모드(decisions.md 픽셀 모드). 꺼져 있으면 쓰지 않으므로 그 파일의 바이트는 전과 같다. render revision은 그대로 |
 | `ops`의 연산 | `{"op": "gradient", "shape", "from", "to", "stops", "quantize", "dither", "clip"}` | 3.8.1 | `shape`는 `linear`·`radial`, `from`·`to`는 1/256 px 정수 [x, y]로 각각 ±2^23 안, `stops`·`quantize`는 필터의 `gradient_map`과 같고, `dither`는 그 아홉에 `floyd_steinberg`·`atkinson`을 더한 것. `clip`은 마스크 id 또는 `null`. 이름은 manifest `required`의 `"gradient-op"`(8절) |
+| `ops`의 연산 | `{"op": "blend_stroke", "stroke", "clip", "mode", "strength", "stretch"}`, `{"op": "orient_canvas", "orientation"}` | 2026-12-14 | 색 혼합 브러시(`mix`·`blur`·`smear`)와 문서 전체 반전·회전(`flip_horizontal`·`flip_vertical`·`rotate_cw_90`·`rotate_ccw_90`·`rotate_180`). manifest `required`는 `"blend-stroke"`·`"orient-canvas"` |
+| `ops`의 `transform_selection` | `corners` | 2026-12-14 | 선택 필드 `[[f64; 2]; 4]`(4점 투시 자유 변형). 있으면 manifest `required`에 `"free-transform"`을 넣는다 |
 | 획, `ops`의 `fill` | `pattern`: `{"width", "height", "rows"}` | 3.8.1 | 펜 획과 채우기가 칠하는 1비트 타일(decisions.md 4절). `width`·`height`는 1~8, `rows`는 `height`개의 행이고 행마다 왼쪽 화소가 최상위 비트이며 `width` 밖 비트는 0이다. 없으면 쓰지 않는다 |
-| 레이어 | `filter` | 필터 레이어 | `paint`·`group` 대신 둔다. `opacity`, `blend`, `clip_to_below`, `keys`(없으면 생략)와 `gradient_map`·`screentone` 중 하나. `gradient_map`은 `stops`(2~32개, 자리 순, `at`은 0~65536 정수, `color`는 `#rrggbbaa`), `quantize`(`"smooth"`, `{"overall": 2~64}`, `{"per_segment": 1~32}`), `dither`(`none`·`checker`·`lines`·`diagonal`·`crosshatch`·`halftone`·`bayer2`·`bayer4`·`bayer8`). `screentone`은 `shape`(`dot`·`square`·`line`·`cross`·`bayer`), `size`(2~64), `angle`(-90~90 정수 도), `ink`, `paper`(`null`이면 종이 없음). 의미는 decisions.md 4절, 이름은 manifest `required`의 `"filter-layer"`(8절) |
+| 레이어 | `mask` | 2026-12-14 | 비파괴 레이어 마스크(`enabled`, `inverted`, `reveal_all`, `initial_size`, `ops`). 페인트·그룹·필터 레이어 모두 선택 필드로 가지며, 있으면 manifest `required`에 `"layer-mask"`를 넣는다 |
+| 레이어 | `filter` | 3.8.1, 2026-12-14 | `paint`·`group` 대신 둔다. `opacity`, `blend`, `clip_to_below`, `keys`(없으면 생략)와 `gradient_map`·`screentone`·`hue_saturation`·`brightness_contrast`·`level_correction`·`tone_curve`·`color_balance`·`gaussian_blur` 중 하나. 기본 둘은 `"filter-layer"`, 확장 여섯은 `"extended-filter"`(8절) |
 | 문서 | `active_layer` | M6(2절 23) | 저장할 때 편집하던 페인트 레이어 id. 선택 필드이고, 열 때 페인트 레이어가 아니면 무시한다. 프레임은 저장하지 않는다(2.2.13과 같음). API는 `ugu_io::write_with`·`read_with`·`save_with` |
 
 그 밖의 검증 한도(`ugu_core::document::limits`): 레이어 256개, 그룹 깊이 9단계(2.2.13 파일을 받으려고 8에서 올림, ugu-import.md 2절 3), 연산 20,000개, section 깊이 16단계, 캔버스 한 변 1~4096, 프레임 2~240(`limits::FRAMES`, 3.3.0부터이고 3.2 이하는 60). 저장소(`ugu_core::store`): mask는 0~4096 안, 이미지 화소 합 4096²×64. 읽기(`ugu_io::read::limits`): 획 20,000개, mask 40,000개, 이미지 20,000개, 파일 길이 약 223MiB.
@@ -144,7 +149,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 파일 | 머리 | 내용 |
 |---|---|---|
 | 복구 설명 `recovery\<창 폴더>\tab-<n>\<0·1>.json` (M5-6, 탭마다는 문서 탭) | `format: "ugurugu.recovery"`, `version: 1` | `sequence`, `name`, `path`, `time`, `canvas`, `layer`(M6에 더함, 활성 레이어). 문서는 같은 칸의 `<0·1>.ugurugu`이고 두 세대를 번갈아 쓴다. 창 폴더는 실행하는 동안 `lock` 파일로 잠근다. 탭 전의 3.0이 창 폴더에 바로 쓴 `<0·1>`도 읽는다. 기본 폴더는 Windows `%LOCALAPPDATA%\Ugurugu Data\3\recovery`, macOS `~/Library/Application Support/Ugurugu Data/3/recovery`, Linux `$XDG_STATE_HOME/ugurugu/3/recovery`(`XDG_STATE_HOME`의 기본은 `~/.local/state`)다(`recovery.rs`) |
-| 설정 `<사용자 설정 폴더>/Ugurugu/3/settings.json`: Windows `%APPDATA%`, macOS `~/Library/Application Support`, Linux `$XDG_CONFIG_HOME`(없으면 `~/.config`)의 `ugurugu` (M5-3) | `format: "ugurugu.settings"`, `version: 1` | `language`, `accent`, `theme`(`dark`·`light`·`system`, 기본인 `dark`이면 쓰지 않음), `wobbleAnimation`, `pixelGrid`, `defaultSaveFolder`, `exportSize`, `pixelExportScale`(픽셀 모드 내보내기의 정수 배, 1·2·4·8), `checkForUpdates`(끈 때만 씀), `tools`(도구 상태, 필압 켬·끔은 `tools.tablet.pressure`, 빠른 획에서 보정을 줄이는 설정은 `tools.tablet.stabilizeBySpeed`(기본 끔), 펜·채우기의 패턴은 `tools.pattern`으로 문서의 `pattern`과 같은 글이고 없으면 쓰지 않음. `tools.gradient`는 지금 그라데이션 도구의 모양·정지점·단계·디더링, `tools.move.autoSelect`는 이동 도구의 레이어 자동 선택), `colorHistory`, `gradients`(3.8.1, 사용자가 저장한 그라데이션 프리셋: `name`(레이어 이름 길이까지), `stops`(`tools.gradient.stops`와 같은 `at`·`color`). 비면 쓰지 않고, 이름이 없거나 정지점이 그라데이션이 아닌 항목은 로그를 남기고 뺀다), `shortcutSet`(`"ugurugu"`, 기본인 클립 스튜디오 방식이면 생략), `shortcuts`(사용자가 바꾼 키와 비운 키. 세트를 바꿔 새 기본과 같아진 키도 남겨 다시 돌아갈 때 쓴다), `panels`(도크 배치), `window`(`left`·`top`·`right`·`bottom`·`maximized`, 닫을 때의 창, 작업 영역 픽셀). `myBrushes`(3.7.2, 내 브러시: `id`(`mine-<n>`), `name`, `tip`(SHA-256), `tipSize`, `size`, `angle`, `follow`, `opacity`, `flow`, `spacing`, `sizeDynamics`, `opacityDynamics`, `antialias`. 팁 PNG는 설정 파일 옆 `brush-tips\<sha256>.png`이고, 설정을 쓸 때 잠금 안에서 쓰고, 이 창이 지난번에 쓴 설정의 브러시가 가리켰는데 지금 쓰는 설정에서는 가리키지 않는 것만 지운다(못 읽어 옆에 둔 설정 파일이나 같은 폴더의 다른 설정 파일이 가리키는 팁을 지우지 않게). 지우지 못한 팁은 로그만 남기고 설정은 쓴다. `tools`보다 먼저 읽어 고른 내 브러시를 찾는다. `mine.rs`). 모르는 키는 지우지 않고 다시 쓴다. 여러 창은 `settings.json.lock`으로 차례를 지키고 바꾼 최상위 키만 덮어쓴다(decisions.md UI·단축키·번역). `settings.rs` |
+| 설정 `<사용자 설정 폴더>/Ugurugu/3/settings.json`: Windows `%APPDATA%`, macOS `~/Library/Application Support`, Linux `$XDG_CONFIG_HOME`(없으면 `~/.config`)의 `ugurugu` (M5-3) | `format: "ugurugu.settings"`, `version: 1` | `language`, `accent`, `theme`(`dark`·`light`·`system`, 기본인 `dark`이면 쓰지 않음), `wobbleAnimation`, `pixelGrid`, `rightClickAction`(`eyedropper`·`pan`·`none`, 기본이면 생략), `ctrlClickAction`(`moveLayer`·`pickLayer`·`none`, 기본이면 생략), `defaultSaveFolder`, `exportSize`, `pixelExportScale`(픽셀 모드 내보내기의 정수 배, 1·2·4·8), `checkForUpdates`(끈 때만 씀), `tools`(도구 상태, 필압 켬·끔은 `tools.tablet.pressure`, 전역 필압 커브는 `tools.tablet.pressureCurve`, 빠른 획에서 보정을 줄이는 설정은 `tools.tablet.stabilizeBySpeed`(기본 끔), 색 혼합 브러시 설정은 `tools.blend`, 스포이드 추출 대상은 `tools.eyedropper.source`, 선택 펜 크기는 `tools.selection.penWidth`, 채우기 영역 확대/축소와 에워싸고 칠하기는 `tools.fill.areaScaling`·`tools.fill.encloseAndFill`, 펜·채우기의 패턴은 `tools.pattern`, `tools.gradient`, `tools.move.autoSelect`), `colorHistory`, `customPalette`(내 팔레트 색상 목록, 비면 생략), `gradients`(3.8.1, 사용자가 저장한 그라데이션 프리셋), `shortcutSet`(`"ugurugu"`, 기본인 클립 스튜디오 방식이면 생략), `shortcuts`(사용자가 바꾼 키와 비운 키), `panels`(도크 배치), `window`(`left`·`top`·`right`·`bottom`·`maximized`), `myBrushes`(3.7.2, 내 브러시 목록과 `brush-tips\<sha256>.png`). 모르는 키는 지우지 않고 다시 쓴다. 여러 창은 `settings.json.lock`으로 차례를 지키고 바꾼 최상위 키만 덮어쓴다(decisions.md UI·단축키·번역). `settings.rs` |
 | 도구 프리셋 `*.ugurugu-tools` (M5-10) | `format: "ugurugu.tools"`, `version: 1` | `tools`(설정의 `tools`와 같은 글, `tablet`과 내 브러시 참조 제외. 설정의 `myBrushes`와 저장한 `gradients` 목록도 담지 않음)와 `motion`(`amount`, `style`, `poses`, `classicPoses`(null이면 매 프레임), `detail`, `linked`, `randomness`, `broken`, `breakAmount`, `breakRange`). 1MiB 상한, 모르는 키는 무시하고 있는 값만 덮어쓴다. 2.2.13 `.wwpreset`은 읽지 않는다. `settings/preset.rs` |
 
 ## 8. 키프레임·애니메이션 폴더와 기능 이름 (3.2.0, 3.3.0)
@@ -156,7 +161,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `paint`·`group`·`filter` | `keys` | `"keys"` | `pivot`(문서 px [x, y]), `keys`(프레임 순): `frame`(0 ≤ frame < 문서 프레임 수, 프레임마다 하나), `offset`(px, ±32767), `rotation`(도, 시계 방향, ±3600), `scale`(0.05~20), `flip`(켜졌을 때만 씀), `opacity`(0~1, 레이어 불투명도에 곱함, 1이면 쓰지 않음, 3.3.0), `ease`(`linear`·`smooth`·`hold`, 이 키에서 다음 키까지) |
 | `group` | `cels` | `"cels"` | 애니메이션 폴더의 노출표(프레임 순): `frame`, `cel`(그 그룹의 바로 아래 자식 id, `null`은 빈 프레임). 다음 노출 전까지 유지, 첫 노출 전 프레임은 마지막 노출 |
 
-3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 3.9.2에서 페인트 레이어의 색을 바꾸는 `layer-color`를 추가한다.
+3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 3.9.2에서 `layer-color`를 추가했고, 2026-12-14 CSP 호환 작업(PR #290)에서 `extended-blend`·`extended-filter`·`blend-stroke`·`free-transform`·`brush-taper`·`orient-canvas`·`layer-mask` 7종을 더해 총 23개(`FEATURES`)가 됐다.
 
 | `required` | 넣는 때 | 그 이름을 모르는 판이 읽으면(`format.rs` 주석) |
 |---|---|---|
@@ -174,5 +179,12 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `"moving-fill"` | 병합 section을 포함해 `fill.follow`가 있을 때 | 3.8.4 이하는 재생 중 채우기의 경계를 옮기지 못한다 |
 | `"classic-poses"` | 문서·레이어·병합 section 중 하나라도 `classic_poses`를 저장할 때 | 3.8.4 이하는 별도 선 모양 수를 읽지 못한다 |
 | `"pattern"` | 저장되는 획이나 `fill` 연산(그룹·병합 section 안 포함) 하나라도 `pattern`이 있을 때 | 3.7 이하는 모르는 필드라 손상된 파일로 본다 |
+| `"extended-blend"` | 기존 4종(`Normal`·`Multiply`·`Screen`·`Overlay`)과 `Add` 밖의 확장 합성 모드(`Darken`·`ColorBurn`·`LinearBurn`·`Lighten`·`ColorDodge`·`AddGlow`·`SoftLight`·`HardLight`·`Hue`·`Saturation`·`Color`·`Luminosity`·`Through`)를 쓸 때 | 3.9.2 이하는 모르는 합성 모드라 열기를 거부한다 |
+| `"extended-filter"` | `hue_saturation`·`brightness_contrast`·`level_correction`·`tone_curve`·`color_balance`·`gaussian_blur` 필터 레이어가 있을 때 | 3.9.2 이하는 모르는 필터라 열기를 거부한다 |
+| `"blend-stroke"` | `blend_stroke` 연산이 하나라도 있을 때 | 3.9.2 이하는 모르는 연산이라 열기를 거부한다 |
+| `"free-transform"` | `transform_selection`에 4점 `corners`가 있을 때 | 3.9.2 이하는 자유 변형 없이 아핀 변환만 읽거나 거절한다 |
+| `"brush-taper"` | 저장되는 획에 `taper_start` 또는 `taper_end`가 0보다 클 때 | 3.9.2 이하는 테이퍼 없이 그린다 |
+| `"orient-canvas"` | `orient_canvas` 연산이 하나라도 있을 때 | 3.9.2 이하는 캔버스 반전·회전 없이 열려 어긋난다 |
+| `"layer-mask"` | 레이어(페인트·그룹·필터) 하나라도 `mask`를 가질 때 | 3.9.2 이하는 마스크를 무시하거나 모르는 필드로 거절한다 |
 
 키가 있는 레이어의 화소는 그 프레임의 자세를 중심에 대해 크기·반전 → 회전 → 이동 순으로 적용한 위치에 그린다. 그룹의 키는 안의 레이어마다 자기 키 뒤에 곱한다(그룹 결과를 재샘플하지 않음). 검증 위반은 `DocumentError::Animation`이다.
