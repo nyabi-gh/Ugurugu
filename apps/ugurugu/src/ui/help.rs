@@ -29,11 +29,20 @@ const TOPICS: &[Topic] = &[
     topic(
         "help-start",
         &["help-start-draw", "help-files-format", "help-start-export"],
-        &[A::Brush, A::WobbleDock, A::Animate, A::Save, A::Help],
+        &[
+            A::Pen,
+            A::Brush,
+            A::WobbleDock,
+            A::Animate,
+            A::Save,
+            A::Help,
+        ],
     ),
     topic(
         "help-draw",
         &[
+            "help-drawing-tools",
+            "help-hold-tool",
             "help-brush",
             "help-start-line",
             "help-start-size",
@@ -43,22 +52,28 @@ const TOPICS: &[Topic] = &[
         ],
         &[
             A::ToolSettings,
+            A::LessDensity,
+            A::MoreDensity,
             A::LessOpacity,
             A::MoreOpacity,
             A::PreviousTool,
             A::NextTool,
+            A::Pen,
             A::Brush,
+            A::Blend,
             A::Eraser,
             A::Shape,
             A::SymmetryRuler,
             A::Symmetry,
             A::Eyedropper,
+            A::SwapColors,
             A::TransparentColor,
         ],
     ),
     topic(
         "help-selection",
         &[
+            "help-selection-shapes",
             "help-select",
             "help-selection-launcher",
             "help-selection-border",
@@ -74,6 +89,7 @@ const TOPICS: &[Topic] = &[
             A::FillSelection,
             A::OutlineSelection,
             A::Transform,
+            A::FreeTransform,
             A::ApplyTransform,
             A::Deselect,
         ],
@@ -81,6 +97,7 @@ const TOPICS: &[Topic] = &[
     topic(
         "help-stack",
         &[
+            "help-layer-bar",
             "help-multi",
             "help-layer-pick",
             "layer-color-tip",
@@ -93,9 +110,33 @@ const TOPICS: &[Topic] = &[
             A::AddLayer,
             A::AddGroup,
             A::DuplicateLayer,
+            A::Ungroup,
+            A::LayerUp,
+            A::LayerDown,
+            A::DeleteLayer,
             A::ClipBelow,
             A::SelectAbove,
             A::SelectBelow,
+        ],
+    ),
+    topic(
+        "help-masks-and-merges",
+        &[
+            "help-mask-create",
+            "help-mask-paint",
+            "help-merge-down",
+            "help-merge-still",
+        ],
+        &[
+            A::AddLayerMask,
+            A::AddLayerMaskFromSelection,
+            A::ToggleLayerMask,
+            A::InvertLayerMask,
+            A::DeleteLayerMask,
+            A::MergeDown,
+            A::MergeSelected,
+            A::MergeVisible,
+            A::MergeVisibleNew,
         ],
     ),
     topic(
@@ -105,7 +146,12 @@ const TOPICS: &[Topic] = &[
     ),
     topic(
         "help-move",
-        &["help-animate-tools", "help-move-box", "help-animate-keys"],
+        &[
+            "help-move-still",
+            "help-animate-tools",
+            "help-move-box",
+            "help-animate-keys",
+        ],
         &[A::AnimationTools, A::MoveLayer, A::ToggleKey, A::NextKey],
     ),
     topic(
@@ -127,29 +173,68 @@ const TOPICS: &[Topic] = &[
     ),
     topic(
         "help-effects",
-        &["help-filter", "help-start-pixel", "pattern-tip"],
-        &[A::Gradient, A::PixelMode, A::ColorDock],
+        &[
+            "help-filter",
+            "help-filter-mask",
+            "help-start-pixel",
+            "pattern-tip",
+        ],
+        &[
+            A::Gradient,
+            A::AddGradientMap,
+            A::AddScreentone,
+            A::AddHueSaturation,
+            A::AddBrightnessContrast,
+            A::AddLevelCorrection,
+            A::AddToneCurve,
+            A::AddColorBalance,
+            A::AddGaussianBlur,
+            A::PixelMode,
+            A::ColorDock,
+        ],
     ),
     topic(
         "help-media",
-        &["text-hint", "help-insert"],
-        &[A::Text, A::InsertImage],
+        &["text-hint", "help-insert", "help-subview"],
+        &[A::Text, A::InsertImage, A::SubView],
     ),
     topic(
         "help-files",
         &[
             "help-files-format",
             "help-files-tabs",
+            "help-history",
             "help-files-import",
             "help-files-older",
+            "help-psd-open",
             "help-recover",
         ],
-        &[A::Open, A::Save, A::SaveAs, A::NextTab, A::CloseTab],
+        &[
+            A::Open,
+            A::Save,
+            A::SaveAs,
+            A::NextTab,
+            A::CloseTab,
+            A::UndoHistory,
+            A::Undo,
+            A::Redo,
+        ],
     ),
     topic(
         "help-output",
-        &["help-start-export", "help-alpha", "help-disabled"],
-        &[A::Background, A::Export, A::ExportGif, A::ExportWebP],
+        &[
+            "help-start-export",
+            "help-alpha",
+            "help-psd-export",
+            "help-disabled",
+        ],
+        &[
+            A::Background,
+            A::Export,
+            A::ExportPsd,
+            A::ExportGif,
+            A::ExportWebP,
+        ],
     ),
     topic(
         "settings-shortcuts",
@@ -331,6 +416,32 @@ mod tests {
                 .chain(topic.actions.iter().map(|action| action.label()))
             {
                 assert_ne!(tr(id), id);
+            }
+        }
+    }
+
+    #[test]
+    fn editing_topics_are_found_by_their_current_commands() {
+        for set in [KeySet::ClipStudio, KeySet::Ugurugu] {
+            let keys = Keymap::new(&Shortcuts::in_set(set));
+            for (title, action) in [
+                ("help-draw", A::Pen),
+                ("help-draw", A::Blend),
+                ("help-selection", A::FreeTransform),
+                ("help-masks-and-merges", A::AddLayerMask),
+                ("help-masks-and-merges", A::MergeVisible),
+                ("help-effects", A::AddGaussianBlur),
+                ("help-files", A::UndoHistory),
+                ("help-media", A::SubView),
+                ("help-output", A::ExportPsd),
+            ] {
+                let query = shortcut(&keys, action).to_lowercase();
+                assert!(
+                    TOPICS
+                        .iter()
+                        .any(|topic| topic.title == title && topic.matches(&query, &keys)),
+                    "{title} not found for {query}"
+                );
             }
         }
     }
