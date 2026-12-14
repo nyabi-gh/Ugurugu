@@ -35,7 +35,7 @@ use crate::mask::Runs;
 use crate::outline::{Look, Scratch};
 use crate::patterned::paints;
 use crate::pixel;
-use crate::plan::RenderPlan;
+use crate::plan::{RenderPlan, SourceKind};
 use crate::raster::{PixelRect, document_level};
 use crate::stream::Held;
 use crate::stroke::{self, Pen, Resampler};
@@ -133,6 +133,7 @@ pub fn premultiplied([r, g, b, a]: [u8; 4]) -> [u8; 4] {
 
 pub struct Split {
     pub(crate) alpha_locked: bool,
+    on_mask: bool,
     pub layer: LayerId,
     /// Stroke sampling frame, independent of the selected cel.
     pub frame: u32,
@@ -168,7 +169,8 @@ pub struct Split {
     painted: Vec<OnceLock<Option<[u32; 4]>>>,
     /// What the paint layers not held on their own cover, when sources were
     /// put together ahead of time.
-    coverage: HashMap<LayerId, Coverage>,
+    coverage: HashMap<SourceKind, Coverage>,
+    placements: HashMap<LayerId, Moved>,
 }
 
 /// The edited layer over its outline, kept up to date by
@@ -181,8 +183,12 @@ struct EditedOutline {
 }
 
 impl Split {
+    pub fn editing_mask(&self) -> bool {
+        self.on_mask
+    }
+
     pub fn set_alpha_locked(&mut self, locked: bool) {
-        self.alpha_locked = locked;
+        self.alpha_locked = !self.on_mask && locked;
     }
 
     /// Whether the edited layer has an outline, so changes to it are shown
@@ -245,7 +251,7 @@ impl Split {
     }
 
     fn source_index(&self, layer: LayerId) -> Option<usize> {
-        if self.layer == layer {
+        if self.layer == layer && !self.on_mask {
             return self.edited;
         }
         self.layers
@@ -264,7 +270,38 @@ impl Split {
         if x >= width || y >= height {
             return Some([0; 4]);
         }
+        if let Some(moved) = self.placements.get(&layer) {
+            let x = x as usize;
+            return Some(
+                crate::transform::row(Source::Tiles(surface), moved, y as usize, x, x + 1, None)[0],
+            );
+        }
         Some(surface.pixel(x, y))
+    }
+
+    /// Mask coverage is in canvas coordinates, after any key transform.
+    pub fn mask_allows(&self, layer: &ugu_core::document::Layer, point: [f64; 2]) -> bool {
+        let Some(mask) = layer.mask.as_ref().filter(|mask| mask.enabled) else {
+            return true;
+        };
+        let [x, y] = point.map(|v| v.floor() as u32);
+        let kind = SourceKind::Mask(layer.id);
+        let edited = self.on_mask && self.layer == layer.id;
+        let index = if edited {
+            self.edited
+        } else {
+            self.layers
+                .as_ref()
+                .and_then(|order| order.iter().position(|k| *k == kind))
+        };
+        if let Some(Held::Tiles(surface)) = index.map(|at| &self.sources[at]) {
+            let [w, h] = surface.size();
+            return x < w && y < h && surface.pixel(x, y)[3] != if mask.inverted { 255 } else { 0 };
+        }
+        if mask.reveal_all && mask.ops.is_empty() && !mask.inverted {
+            return true;
+        }
+        self.coverage.get(&kind).is_some_and(|c| c.covers(x, y)) != mask.inverted
     }
 
     /// The surface holding `layer`'s shown pixels, with its outline when it
@@ -286,7 +323,10 @@ impl Split {
     /// tiles or nothing is drawn on it.
     pub fn painted(&self, layer: LayerId) -> Option<[u32; 4]> {
         let Some(index) = self.source_index(layer) else {
-            return self.coverage.get(&layer).map(Coverage::bounds);
+            return self
+                .coverage
+                .get(&SourceKind::Layer(layer))
+                .map(Coverage::bounds);
         };
         *self.painted[index].get_or_init(|| self.shown_tiles(index).and_then(TiledSurface::painted))
     }
@@ -297,7 +337,7 @@ impl Split {
         let Some(index) = self.source_index(layer) else {
             return self
                 .coverage
-                .get(&layer)
+                .get(&SourceKind::Layer(layer))
                 .map(|covered| covered.covers(x, y));
         };
         let surface = self.shown_tiles(index)?;
@@ -768,10 +808,11 @@ impl Split {
     /// The pixels of the shown image that a change to the edited layer
     /// within `rect` can reach, in a canvas of `size`.
     pub fn shown(&self, rect: PixelRect, size: [u32; 2]) -> Option<PixelRect> {
-        match &self.moved {
-            Some(moved) => moved.reach(rect, size),
-            None => Some(rect),
-        }
+        let changed = match &self.moved {
+            Some(moved) => moved.reach(rect, size)?,
+            None => rect,
+        };
+        Some(composite::expanded(&self.puts, changed, size, 1))
     }
 
     fn sources(&self) -> Vec<Source<'_>> {
@@ -831,16 +872,31 @@ impl DocumentRenderer {
         revisions: Option<&LayerRevisions>,
         display: &mut Pixmap,
     ) -> Option<Split> {
+        let on_mask = plan.mask_target == Some(layer);
+        let target = if on_mask {
+            SourceKind::Mask(layer)
+        } else {
+            SourceKind::Layer(layer)
+        };
         let cycle = plan.frame;
         let frame = i64::from(cycle);
         let stroke_frame = plan.stroke_frame(cycle).unwrap_or(0);
-        let moved = plan.steps.iter().find_map(|step| match step {
-            crate::plan::Step::Paint(id, composite) if *id == layer => composite.moved,
-            _ => None,
-        });
+        let placements: HashMap<_, _> = plan
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                crate::plan::Step::Paint(id, composite) => composite.moved.map(|m| (*id, m)),
+                _ => None,
+            })
+            .collect();
+        let moved = placements.get(&layer).copied().filter(|_| !on_mask);
         if self.over_budget(document, &plan, 1) {
-            let program = self.reduced(document, &plan, cycle, layer)?;
-            let edited_line = look_of(document, layer);
+            let program = self.reduced(document, &plan, cycle, target)?;
+            let edited_line = if on_mask {
+                None
+            } else {
+                look_of(document, layer)
+            };
             let outline = match (program.edited, edited_line) {
                 (Some(at), Some(line)) => {
                     let Held::Tiles(surface) = &program.sources[at] else {
@@ -858,7 +914,8 @@ impl DocumentRenderer {
                 moved,
                 layer,
                 frame: stroke_frame,
-                alpha_locked: document.alpha_locked(layer),
+                on_mask,
+                alpha_locked: !on_mask && document.alpha_locked(layer),
                 puts: program.puts,
                 background: None,
                 reached: reached(&program.sources, program.edited),
@@ -869,6 +926,7 @@ impl DocumentRenderer {
                 outline,
                 painted,
                 coverage: program.coverage,
+                placements,
             };
             let rect = [
                 0,
@@ -895,7 +953,7 @@ impl DocumentRenderer {
             .iter()
             .map(|&kind| match kind {
                 crate::plan::SourceKind::Layer(id) => {
-                    let surface = if id == layer {
+                    let surface = if id == layer && !on_mask {
                         self.surface(id)
                     } else {
                         self.shown_surface(id)
@@ -907,10 +965,10 @@ impl DocumentRenderer {
                 }
             })
             .collect();
-        let edited = order
-            .iter()
-            .position(|&kind| kind == crate::plan::SourceKind::Layer(layer));
-        let shown = edited.and_then(|_| self.shown_surface(layer));
+        let edited = order.iter().position(|&kind| kind == target);
+        let shown = edited
+            .filter(|_| !on_mask)
+            .and_then(|_| self.shown_surface(layer));
         // The edited layer's pixels change in place from now on, so this
         // renderer does not keep a share of them.
         self.forget(layer);
@@ -923,7 +981,8 @@ impl DocumentRenderer {
             moved,
             layer,
             frame: stroke_frame,
-            alpha_locked: document.alpha_locked(layer),
+            on_mask,
+            alpha_locked: !on_mask && document.alpha_locked(layer),
             edited,
             puts: composite::program(&plan),
             background: Some(plan.background(document)),
@@ -934,6 +993,7 @@ impl DocumentRenderer {
             outline,
             painted,
             coverage: HashMap::new(),
+            placements,
         })
     }
 }
@@ -1006,6 +1066,7 @@ pub fn composite(split: &Split, live: &[&LiveStroke], rect: PixelRect, out: &mut
 /// is dragged and stamped on them once committed, as a full render lays
 /// `Op::Gradient`.
 pub struct GradientPreview {
+    replace: bool,
     width: usize,
     /// Premultiplied, rows first.
     pixels: Vec<[u8; 4]>,
@@ -1029,11 +1090,18 @@ impl GradientPreview {
             rect = clamp([left, top, left + width, top + height].map(f64::from), size);
         }
         Self {
+            replace: false,
             width: size[0] as usize,
             pixels: fill.pixels(size, 1, threads),
             clip: clip.cloned(),
             rect,
         }
+    }
+
+    /// On a mask each stop sets absolute coverage after the selection is cleared.
+    pub fn replacing(mut self, replace: bool) -> Self {
+        self.replace = replace;
+        self
     }
 
     /// Lays the gradient over the layer pixel at `x`, `y`.
@@ -1046,7 +1114,11 @@ impl GradientPreview {
             && (top..bottom).contains(&y32)
             && inside(self.clip.as_ref(), x, y)
         {
-            src_over(pixel, &self.pixels[y * self.width + x]);
+            if self.replace {
+                *pixel = self.pixels[y * self.width + x];
+            } else {
+                src_over(pixel, &self.pixels[y * self.width + x]);
+            }
         }
     }
 }
@@ -2759,6 +2831,163 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn editing_a_reveal_all_mask_preserves_a_pass_through_group() {
+        use ugu_core::document::LayerMask;
+        let mut history = history();
+        let (group, changes) =
+            command::wrap_in_group(history.document(), LayerId(1), "pass".into()).unwrap();
+        history.edit("Group", |_| changes).unwrap();
+        let mut doc = history.document().clone();
+        let LayerKind::Group(g) = &mut doc.layers[0].kind else {
+            unreachable!()
+        };
+        g.blend = Blend::Through;
+        let LayerKind::Paint(p) = &mut g.children[0].kind else {
+            unreachable!()
+        };
+        p.blend = Blend::Multiply;
+        let original = render(&doc, 4);
+        doc.layers[0].mask = Some(LayerMask::reveal_all(doc.canvas));
+        assert_eq!(max_difference(&original, &render(&doc, 4)), 0);
+        for budget in [usize::MAX, 0] {
+            let mut renderer = DocumentRenderer::new(0);
+            renderer.set_surface_budget(budget);
+            let mut shown = canvas(&doc);
+            let plan = RenderPlan::editing_mask(&doc, group, 4);
+            let split = renderer
+                .split_plan(&doc, group, plan, None, &mut shown)
+                .unwrap();
+            assert!(split.edited.is_some());
+            assert_eq!(max_difference(&shown, &original), 0, "budget {budget}");
+        }
+    }
+
+    #[test]
+    fn masked_pass_through_and_its_clipped_sibling_agree_on_all_render_paths() {
+        use ugu_core::document::LayerMask;
+        use ugu_core::ops::{MaskId, Op};
+        let mut h = history();
+        let (group, changes) =
+            command::wrap_in_group(h.document(), LayerId(2), "pass".into()).unwrap();
+        h.edit("Group", |_| changes).unwrap();
+        let mut doc = h.document().clone();
+        let LayerKind::Group(g) = &mut doc.layers[1].kind else {
+            unreachable!()
+        };
+        g.blend = Blend::Through;
+        for blur in [false, true] {
+            if blur {
+                let (_, edits) = command::add_filter_layer(
+                    &doc,
+                    None,
+                    doc.layers.len(),
+                    "blur".into(),
+                    ugu_core::filter::Effect::new_gaussian_blur(),
+                );
+                ugu_core::edit::commit(&mut doc, edits).unwrap();
+            }
+            for inverted in [false, true] {
+                let mut mask = LayerMask::hide_all(doc.canvas);
+                mask.inverted = inverted;
+                mask.ops.push(Op::Fill {
+                    coverage: MaskId(0),
+                    color: Rgba8([255, 255, 255, 128]),
+                    antialias: false,
+                    clip: None,
+                    behind: false,
+                    follow: None,
+                    pattern: None,
+                });
+                doc.layers[1].mask = Some(mask);
+                let full = render(&doc, 4);
+                for budget in [0, usize::MAX] {
+                    let mut renderer = DocumentRenderer::new(0);
+                    renderer.set_surface_budget(budget);
+                    let mut pix = canvas(&doc);
+                    renderer.render(&doc, 4, Purpose::Display, &mut pix);
+                    assert_eq!(
+                        max_difference(&full, &pix),
+                        0,
+                        "frame, blur={blur}, budget={budget}"
+                    );
+                    for id in [LayerId(1), LayerId(2), LayerId(3), LayerId(4), group] {
+                        let plan = if id == group {
+                            RenderPlan::editing_mask(&doc, id, 4)
+                        } else {
+                            RenderPlan::new(&doc, Purpose::Display, 4)
+                        };
+                        let split = renderer.split_plan(&doc, id, plan, None, &mut pix).unwrap();
+                        assert!(split.edited.is_some(), "{id:?}");
+                        composite(&split, &[], whole(&doc), &mut pix);
+                        assert_eq!(
+                            max_difference(&full, &pix),
+                            0,
+                            "{id:?} blur={blur} budget={budget}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_under_a_blur_updates_the_entire_filtered_footprint() {
+        use ugu_core::ops::{Affine as Transform, Sampling};
+        let mut history = history();
+        for _ in 0..2 {
+            history
+                .edit("Blur", |document| {
+                    command::add_filter_layer(
+                        document,
+                        None,
+                        document.layers.len(),
+                        "blur".into(),
+                        ugu_core::filter::Effect::new_gaussian_blur(),
+                    )
+                    .1
+                })
+                .unwrap();
+        }
+        let document = history.document();
+        let selection = &document.store.masks[&ugu_core::ops::MaskId(0)];
+        let (split, _) = split(&history, LayerId(1), 4);
+        let moving = split.begin_move(selection, 2).unwrap();
+        for shrink in [1, 2] {
+            let glance = || split.glance(&moving, whole(document), shrink, 2).unwrap();
+            let mut drag = glance();
+            let at = Transform::translation(-22., -6.);
+            drag.show(Transform::translation(25., 3.), Sampling::Smooth, false);
+            drag.show(at, Sampling::Smooth, false);
+            let mut expected = glance();
+            expected.show(at, Sampling::Smooth, false);
+            let [left, top, right, bottom] = [40, 20, 96, 66];
+            let mut corner = split
+                .glance(&moving, [left, top, right, bottom], shrink, 2)
+                .unwrap();
+            corner.show(at, Sampling::Smooth, false);
+            let [x, y] = corner.origin();
+            let observed = cropped(
+                corner.pixels(),
+                [left - x, top - y, right - x, bottom - y].map(|v| v / shrink),
+            );
+            let wanted = cropped(
+                expected.pixels(),
+                [left, top, right, bottom].map(|v| v / shrink),
+            );
+            assert_eq!(
+                max_difference(&observed, &wanted),
+                0,
+                "viewport at 1/{shrink}"
+            );
+            assert_eq!(
+                max_difference(drag.pixels(), expected.pixels()),
+                0,
+                "shrink {shrink}"
+            );
         }
     }
 

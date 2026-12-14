@@ -57,6 +57,10 @@ impl Composite {
 pub enum Step {
     /// Starts a group's surface.
     Begin(LayerId),
+    /// Draw the children over a copy of the current backdrop. The group's
+    /// mask limits their combined effect, including filters and blending.
+    BeginThrough(LayerId),
+    EndThrough(LayerId, bool),
     /// Puts the group begun last over the surface below it.
     End(LayerId, Composite),
     /// Puts a paint layer's surface over the current one.
@@ -69,7 +73,7 @@ pub enum Step {
 }
 
 /// Which surface each source slot in `composite::evaluate` comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SourceKind {
     Layer(LayerId),
     Mask(LayerId),
@@ -100,6 +104,7 @@ pub enum Reference {
 pub struct RenderPlan {
     pub purpose: Purpose,
     wobble: bool,
+    pub(crate) mask_target: Option<LayerId>,
     pub steps: Vec<Step>,
     /// The paint layers drawn, in step order, with whether they change from
     /// frame to frame.
@@ -119,7 +124,17 @@ pub struct RenderPlan {
 
 impl RenderPlan {
     pub fn new(document: &Document, purpose: Purpose, frame: i64) -> Self {
-        Self::with(document, purpose, false, frame)
+        Self::with(document, purpose, false, frame, None)
+    }
+
+    /// Whether a single still discards animation from the drawn layers or masks.
+    pub fn has_motion(&self) -> bool {
+        self.animated
+            || self
+                .layers
+                .iter()
+                .chain(&self.masks)
+                .any(|&(_, moves)| moves)
     }
 
     /// Keep the chosen cels and key transforms but draw the original strokes.
@@ -140,13 +155,13 @@ impl RenderPlan {
         for step in &self.steps {
             match step {
                 Step::Paint(id, _) => order.push(SourceKind::Layer(*id)),
-                Step::Mask(id, _) => order.push(SourceKind::Mask(*id)),
+                Step::Mask(id, _) | Step::EndThrough(id, _) => order.push(SourceKind::Mask(*id)),
                 Step::Filter(_, _, filter) => {
                     if let Some((id, _)) = filter.mask {
                         order.push(SourceKind::Mask(id));
                     }
                 }
-                Step::Begin(_) | Step::End(_, _) => {}
+                Step::Begin(_) | Step::BeginThrough(_) | Step::End(_, _) => {}
             }
         }
         order
@@ -170,6 +185,7 @@ impl RenderPlan {
                     masks: Vec::new(),
                     frame: frame_in_cycle(frame, document.frames),
                     wobble: true,
+                    mask_target: None,
                     animated: false,
                     cels: Vec::new(),
                 };
@@ -181,12 +197,35 @@ impl RenderPlan {
                 }
                 plan
             }
-            Reference::Marked => Self::with(document, Purpose::Reference, true, frame),
-            Reference::Visible => Self::with(document, Purpose::Reference, false, frame),
+            Reference::Marked => Self::with(document, Purpose::Reference, true, frame, None),
+            Reference::Visible => Self::with(document, Purpose::Reference, false, frame, None),
         }
     }
 
-    fn with(document: &Document, purpose: Purpose, references: bool, frame: i64) -> Self {
+    /// The paint layer's raster for layered export and colour picking. Mask, visibility, opacity
+    /// and blend are separate channels. The current pose includes every parent.
+    pub fn raster(document: &Document, id: LayerId, frame: i64) -> Self {
+        let mut plan = Self::reference(document, Reference::Layer(id), frame);
+        if let Some(Step::Paint(_, composite)) = plan.steps.first_mut() {
+            composite.moved = document
+                .transform(id, plan.frame)
+                .and_then(|map| Moved::new(map, document.pixel));
+        }
+        plan
+    }
+
+    /// Keeps even a fresh, completely white mask as an editable source.
+    pub fn editing_mask(document: &Document, id: LayerId, frame: i64) -> Self {
+        Self::with(document, Purpose::Display, false, frame, Some(id))
+    }
+
+    fn with(
+        document: &Document,
+        purpose: Purpose,
+        references: bool,
+        frame: i64,
+        mask_target: Option<LayerId>,
+    ) -> Self {
         let mut plan = Self {
             purpose,
             steps: Vec::new(),
@@ -194,6 +233,7 @@ impl RenderPlan {
             masks: Vec::new(),
             frame: frame_in_cycle(frame, document.frames),
             wobble: true,
+            mask_target,
             animated: false,
             cels: Vec::new(),
         };
@@ -215,6 +255,7 @@ impl RenderPlan {
             masks: Vec::new(),
             frame: frame_in_cycle(frame, document.frames),
             wobble: true,
+            mask_target: None,
             animated: false,
             cels: Vec::new(),
         };
@@ -248,6 +289,8 @@ impl RenderPlan {
                 .iter()
                 .map(|step| match step {
                     Step::Begin(id) => Step::Begin(*id),
+                    Step::BeginThrough(id) => Step::BeginThrough(*id),
+                    Step::EndThrough(id, inverted) => Step::EndThrough(*id, *inverted),
                     Step::End(id, composite) => Step::End(*id, scale(composite)),
                     Step::Paint(id, composite) => Step::Paint(*id, scale(composite)),
                     Step::Mask(id, inverted) => Step::Mask(*id, *inverted),
@@ -369,10 +412,13 @@ impl RenderPlan {
             (Some(own), Some(outer)) => Some(own.then(outer)),
             (own, outer) => own.or(outer),
         };
-        let active_mask = layer
-            .mask
-            .as_ref()
-            .filter(|m| m.enabled && !(m.reveal_all && m.ops.is_empty() && !m.inverted));
+        let active_mask = layer.mask.as_ref().filter(|m| {
+            m.enabled
+                && (self.mask_target == Some(layer.id)
+                    || !m.reveal_all
+                    || !m.ops.is_empty()
+                    || m.inverted)
+        });
         if let Some(mask) = active_mask {
             let mask_moves = moves(&mask.ops, &document.store, document.wobble, document.wobble);
             self.masks.push((layer.id, mask_moves));
@@ -416,15 +462,16 @@ impl RenderPlan {
                     .iter()
                     .filter(|child| group.shows(child.id, self.frame))
                     .collect();
-                // A Through group at full opacity without clipping or a mask
-                // passes its children directly onto the parent surface so
-                // blend modes and filters inside act on layers below it.
-                if group.blend == Blend::Through
-                    && !composite.clipped
-                    && composite.opacity >= 1.0
-                    && active_mask.is_none()
-                {
-                    self.add(&shown, document, references, moved);
+                // Blend modes and filters in a pass-through group read the
+                // parent surface even when the group has an editable mask.
+                if group.blend == Blend::Through && !composite.clipped && composite.opacity >= 1.0 {
+                    if let Some(mask) = active_mask {
+                        self.steps.push(Step::BeginThrough(layer.id));
+                        self.add(&shown, document, references, moved);
+                        self.steps.push(Step::EndThrough(layer.id, mask.inverted));
+                    } else {
+                        self.add(&shown, document, references, moved);
+                    }
                 } else {
                     if composite.blend == Blend::Through {
                         composite.blend = Blend::Normal;
@@ -830,7 +877,11 @@ mod tests {
                     assert!(composite.moved.is_none(), "groups pass their moves on");
                     None
                 }
-                Step::Begin(_) | Step::Mask(..) | Step::Filter(..) => None,
+                Step::Begin(_)
+                | Step::BeginThrough(_)
+                | Step::EndThrough(..)
+                | Step::Mask(..)
+                | Step::Filter(..) => None,
             })
             .collect()
     }

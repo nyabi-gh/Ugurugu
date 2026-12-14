@@ -32,8 +32,8 @@ pub struct Moving {
     area: BezPath,
     /// Left, top, right, bottom of the selected pixels.
     bounds: [f64; 4],
-    /// Pixels of `original` the moved part is sampled from, and where.
-    source: Option<(Arc<Pixmap>, PixelRect)>,
+    /// Isolated samples of the original layer, reused for the whole drag.
+    source: Option<Arc<Pixmap>>,
     /// The moved pixels, premultiplied, and how much of each the moved
     /// selection covers, in its alpha.
     moved: Pixmap,
@@ -60,14 +60,6 @@ fn union(a: Option<PixelRect>, b: Option<PixelRect>) -> Option<PixelRect> {
     }
 }
 
-fn contains(outer: PixelRect, inner: PixelRect) -> bool {
-    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
-}
-
-fn to_f64(rect: PixelRect) -> [f64; 4] {
-    rect.map(f64::from)
-}
-
 /// `rect` of `surface` as a pixmap; tiles never drawn are transparent.
 fn copy(surface: &TiledSurface, rect: PixelRect) -> Pixmap {
     let [left, top, right, bottom] = rect;
@@ -92,25 +84,24 @@ impl Moving {
     /// edge with what is below in one step.
     fn draw(&mut self, transform: Affine, quality: ImageQuality, rect: PixelRect) -> bool {
         let size = self.original.size();
-        let Some(need) = clamp(moved_bounds(to_f64(rect), transform.inverse()), size) else {
+        if self.source.is_none() && clamp(self.bounds, size).is_none() {
             return false;
-        };
-        if !self
-            .source
-            .as_ref()
-            .is_some_and(|(_, held)| contains(*held, need))
-        {
-            // Any turn of the selection reads within half its size around it.
-            let [left, top, right, bottom] = self.bounds;
-            let reach = (right - left).max(bottom - top) / 2.0;
-            let around = clamp(
-                [left - reach, top - reach, right + reach, bottom + reach],
-                size,
-            );
-            let rect = union(Some(need), around).expect("need is a rectangle");
-            self.source = Some((Arc::new(copy(&self.original, rect)), rect));
         }
-        let (source, at) = self.source.as_ref().expect("made above");
+        let source = self.source.get_or_insert_with(|| {
+            Arc::new(self.runs.isolated_with(
+                size.map(|edge| edge as u16),
+                [0, 0],
+                1,
+                |x, y, dst| {
+                    dst.fill([0; 4]);
+                    let right = (x + dst.len()) as u32;
+                    for (left, pixels) in self.original.row(y as u32, x as u32, right) {
+                        let from = left as usize - x;
+                        dst[from..from + pixels.len()].copy_from_slice(pixels);
+                    }
+                },
+            ))
+        });
         let [width, height] = [rect[2] - rect[0], rect[3] - rect[1]].map(|edge| edge as u16);
         let moved = Affine::translate((-f64::from(rect[0]), -f64::from(rect[1]))) * transform;
         let image = Image {
@@ -126,11 +117,10 @@ impl Moving {
             f64::from(source.width()),
             f64::from(source.height()),
         );
-        let placed = moved * Affine::translate((f64::from(at[0]), f64::from(at[1])));
         self.moved.resize(width, height);
         self.cover.resize(width, height);
         self.context.reset_and_resize(width, height);
-        self.context.set_transform(placed);
+        self.context.set_transform(moved);
         self.context.set_paint(image);
         self.context.fill_rect(&image_rect);
         self.context.flush();
@@ -191,7 +181,25 @@ impl Split {
     ) -> Option<Glance> {
         let edited = self.edited?;
         let size = moving.original.size();
-        let rect = aligned(rect, shrink, size)?;
+        let puts: Vec<_> = self
+            .puts
+            .iter()
+            .map(|put| match put {
+                Put::Over(composite) => Put::Over(crate::plan::Composite {
+                    moved: None,
+                    ..*composite
+                }),
+                Put::Filter(kernel, composite) => {
+                    Put::Filter(Arc::new(kernel.shrunk(shrink)), *composite)
+                }
+                Put::MaskedFilter(kernel, composite, inverted) => {
+                    Put::MaskedFilter(Arc::new(kernel.shrunk(shrink)), *composite, *inverted)
+                }
+                put => put.clone(),
+            })
+            .collect();
+        let view = aligned(rect, shrink, size)?;
+        let rect = composite::expanded(&puts, view, size, shrink);
         let selected = aligned(clamp(moving.bounds, size)?, shrink, size)?;
         let count = usize::from(threads.max(1));
         let [left, right] = [rect[0], rect[2]];
@@ -205,10 +213,12 @@ impl Split {
                     }
                     source_index += 1;
                 }
-                Put::Backdrop | Put::Base(_) | Put::Mask(_) | Put::MaskedFilter(..) => {
-                    source_index += 1
-                }
-                Put::Begin | Put::End(_) | Put::Filter(..) => {}
+                Put::Backdrop
+                | Put::Base(_)
+                | Put::Mask(_)
+                | Put::EndThrough(_)
+                | Put::MaskedFilter(..) => source_index += 1,
+                Put::Begin | Put::BeginThrough | Put::End(_) | Put::Filter(..) => {}
             }
         }
         if moved_by_source[edited].is_some() {
@@ -264,28 +274,24 @@ impl Split {
                 line[span(from)..span(to)].fill([0; 4]);
             }
         });
+        let mask = &moving.mask;
         let source = reduce(selected, shrink, count, |y, line| {
             tiles_row(original, y, selected[0], line);
+            for (offset, px) in line.iter_mut().enumerate() {
+                let x = selected[0] as i32 + offset as i32;
+                let y = y as i32;
+                if !mask.contains(x, y) {
+                    *px = crate::mask::edge_sample(|u, v| mask.contains(u, v), x, y)
+                        .filter(|&[u, v]| {
+                            (0..size[0] as i32).contains(&u) && (0..size[1] as i32).contains(&v)
+                        })
+                        .map_or([0; 4], |[u, v]| original.pixel(u as u32, v as u32));
+                }
+            }
         });
         let out = Pixmap::new(kept.width(), kept.height());
-        let puts = self
-            .puts
-            .iter()
-            .map(|put| match put {
-                Put::Over(composite) => Put::Over(crate::plan::Composite {
-                    moved: None,
-                    ..*composite
-                }),
-                Put::Filter(kernel, composite) => {
-                    Put::Filter(Arc::new(kernel.shrunk(shrink)), *composite)
-                }
-                Put::MaskedFilter(kernel, composite, inverted) => {
-                    Put::MaskedFilter(Arc::new(kernel.shrunk(shrink)), *composite, *inverted)
-                }
-                put => put.clone(),
-            })
-            .collect();
         Some(Glance {
+            view,
             rect,
             shrink,
             puts,
@@ -409,7 +415,7 @@ impl Split {
         keep_source: bool,
     ) -> Option<PixelRect> {
         let size = moving.original.size();
-        let moved = clamp(crate::free_warp::quad_bounds(corners), size);
+        let moved = clamp(ops::quad_bounds(corners), size);
         let cleared = (!keep_source).then(|| clamp(moving.bounds, size)).flatten();
         let now = union(moved, cleared);
         let rect = union(moving.shown, now)?;
@@ -469,6 +475,8 @@ impl Split {
 /// for `show_move` when the drag ends; averaging before blending makes this
 /// differ from the full image made smaller by a level or so.
 pub struct Glance {
+    /// The requested view, and its input including the filter halo.
+    view: PixelRect,
     rect: PixelRect,
     shrink: u32,
     puts: Vec<Put>,
@@ -514,7 +522,7 @@ impl Glance {
 
     /// The canvas rectangle and shrink it was made for.
     pub fn view(&self) -> (PixelRect, u32) {
-        (self.rect, self.shrink)
+        (self.view, self.shrink)
     }
 
     /// Shows the transform as `show_move` would, smaller. Returns the
@@ -535,7 +543,23 @@ impl Glance {
         let moved = moving
             .then(|| clamp(moved_bounds(self.bounds, kurbo), size))
             .flatten();
-        let moved = moved.filter(|&rect| self.draw(kurbo, quality(sampling, transform), rect));
+        // Start at the same canvas tile even if the viewport clips a
+        // move. Vello interpolation rounds differently when panning would
+        // change where a scanline starts.
+        let bounds = moved_bounds(self.bounds, kurbo);
+        let [dx, dy] = std::array::from_fn(|axis| {
+            let available = self.origin()[axis] / self.shrink % crate::document::TILE_EDGE;
+            let before_view = (1.0 - bounds[axis].floor()).max(0.) as u32;
+            available.min(before_view)
+        });
+        let moved = moved.filter(|&[l, t, r, b]| {
+            let shifted = Affine::translate((f64::from(dx), f64::from(dy))) * kurbo;
+            self.draw(
+                shifted,
+                quality(sampling, transform),
+                [l, t, r + dx, b + dy],
+            )
+        });
         let changed = match self.shown {
             Some((before, kept)) if kept == keep => union(before, moved),
             _ => Some([0, 0, size[0], size[1]]),
@@ -563,7 +587,7 @@ impl Glance {
                 return;
             };
             if (high..low).contains(&y) {
-                let row = (y - high) * moved_width;
+                let row = (y - high + dy as usize) * moved_width + dx as usize;
                 for (target, (source, cover)) in line[from..to].iter_mut().zip(
                     moved_pixels[row..row + to - from]
                         .iter()
@@ -587,6 +611,7 @@ impl Glance {
             }
         });
         let sources: Vec<Source<'_>> = self.sources.iter().map(Source::Whole).collect();
+        let rect = composite::expanded(&self.puts, rect, size, 1);
         composite::evaluate_at(
             &self.puts,
             self.background,

@@ -141,6 +141,11 @@ impl TiledSurface {
     /// on up to `threads` threads; `None` when all are. Only reached tiles
     /// count, as in `painted`.
     pub fn coverage(&self, threads: usize) -> Option<Coverage> {
+        self.alpha_coverage(threads, false)
+    }
+
+    /// Inverted masks block only fully opaque pixels, including in sparse tiles.
+    pub(crate) fn alpha_coverage(&self, threads: usize, opaque_only: bool) -> Option<Coverage> {
         let pixmap = self.pixmap.as_ref()?;
         let origin = [self.span[0] * self.edge, self.span[1] * self.edge];
         let width = usize::from(pixmap.width());
@@ -149,7 +154,7 @@ impl TiledSurface {
         let mut bits = vec![0_u64; words * height];
         // Thread start-up outweighs scanning about this many pixels.
         let found = if threads <= 1 || width * height <= 65_536 {
-            self.cover_rows(0, pixmap.data(), &mut bits, width)
+            self.cover_rows(0, pixmap.data(), &mut bits, width, opaque_only)
         } else {
             let per_thread = height.div_ceil(threads);
             let parts = pixmap
@@ -160,8 +165,9 @@ impl TiledSurface {
                 let bands: Vec<_> = parts
                     .enumerate()
                     .map(|(band, (pixels, lines))| {
-                        scope
-                            .spawn(move || self.cover_rows(band * per_thread, pixels, lines, width))
+                        scope.spawn(move || {
+                            self.cover_rows(band * per_thread, pixels, lines, width, opaque_only)
+                        })
                     })
                     .collect();
                 bands
@@ -194,6 +200,7 @@ impl TiledSurface {
         pixels: &[vello_cpu::color::PremulRgba8],
         lines: &mut [u64],
         width: usize,
+        opaque_only: bool,
     ) -> Option<[u32; 4]> {
         let origin = [self.span[0] * self.edge, self.span[1] * self.edge];
         let words = width.div_ceil(64);
@@ -204,10 +211,13 @@ impl TiledSurface {
             .zip(lines.chunks_exact_mut(words));
         for (y, (row, line)) in (first..).zip(rows) {
             for (word, pixels) in line.iter_mut().zip(row.chunks(64)) {
-                *word = pixels
-                    .iter()
-                    .enumerate()
-                    .fold(0, |word, (at, pixel)| word | u64::from(pixel.a != 0) << at);
+                *word = pixels.iter().enumerate().fold(0, |word, (at, pixel)| {
+                    word | u64::from(if opaque_only {
+                        pixel.a == 255
+                    } else {
+                        pixel.a != 0
+                    }) << at
+                });
             }
             let tile_row = self.span[1] + (y / edge) as u32;
             for column in self.span[0]..self.span[2] {

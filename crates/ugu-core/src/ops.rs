@@ -97,6 +97,21 @@ impl Affine {
     }
 }
 
+/// Bounds `[left, top, right, bottom]` of the 4 destination corners.
+pub fn quad_bounds(corners: [[f64; 2]; 4]) -> [f64; 4] {
+    let mut left = f64::INFINITY;
+    let mut top = f64::INFINITY;
+    let mut right = f64::NEG_INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    for [x, y] in corners {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x);
+        bottom = bottom.max(y);
+    }
+    [left, top, right, bottom]
+}
+
 /// Row-major 3×3 projective transform (homography) mapping `[x, y, 1]` to
 /// `[x'/w, y'/w]`, used by [`Op::FreeTransform`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,6 +234,14 @@ impl Orientation {
             Self::FlipHorizontal | Self::FlipVertical | Self::Rotate180 => [w, h],
             Self::RotateCw90 | Self::RotateCcw90 => [h, w],
         }
+    }
+
+    /// The same pixel mapping for selection, editing and rasterization.
+    pub fn affine(self, size: [u32; 2]) -> Affine {
+        let [a, d] = self.map_offset([1., 0.]);
+        let [b, e] = self.map_offset([0., 1.]);
+        let [x, y] = self.map_point([0., 0.], size);
+        Affine([a, b, x, d, e, y])
     }
 
     /// Maps a point in `[0..w, 0..h]` to the oriented canvas.

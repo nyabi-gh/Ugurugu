@@ -18,7 +18,7 @@ use vello_cpu::Pixmap;
 
 use crate::composite::{Kept, Put, Stream};
 use crate::document::{DocumentRenderer, scaled_size};
-use crate::plan::{Composite, RenderPlan, Step};
+use crate::plan::{Composite, RenderPlan, SourceKind, Step};
 use crate::tile::{Coverage, Pixel, TiledSurface};
 
 /// A step's pixels kept by the editing split.
@@ -45,6 +45,10 @@ enum Node {
 }
 
 impl Node {
+    fn through(&self) -> bool {
+        matches!(self,Self::Group(composite,Some(_),_) if composite.blend==ugu_core::ops::Blend::Through)
+    }
+
     fn composite(&self) -> Composite {
         match self {
             Self::Paint(_, composite)
@@ -76,7 +80,19 @@ fn tree(steps: &[Step]) -> Vec<Node> {
     let mut levels: Vec<Level> = vec![(None, Vec::new())];
     for step in steps {
         match step {
-            Step::Begin(_) => levels.push((None, Vec::new())),
+            Step::Begin(_) | Step::BeginThrough(_) => levels.push((None, Vec::new())),
+            Step::EndThrough(id, inverted) => {
+                let (_, children) = levels.pop().expect("a group was begun");
+                let (_, parent) = levels.last_mut().expect("the document level");
+                parent.push(Node::Group(
+                    Composite {
+                        blend: ugu_core::ops::Blend::Through,
+                        ..Composite::PLAIN
+                    },
+                    Some((*id, *inverted)),
+                    children,
+                ));
+            }
             Step::Mask(id, inverted) => {
                 levels.last_mut().expect("inside a group").0 = Some((*id, *inverted));
             }
@@ -100,14 +116,19 @@ fn tree(steps: &[Step]) -> Vec<Node> {
     levels.pop().expect("the document level").1
 }
 
-/// The child indices from the top that lead to paint layer `layer`.
-fn path_to(nodes: &[Node], layer: LayerId) -> Option<Vec<usize>> {
+/// The child indices to an editable paint or mask source.
+fn path_to(nodes: &[Node], target: SourceKind) -> Option<Vec<usize>> {
     nodes
         .iter()
         .enumerate()
         .find_map(|(index, node)| match node {
-            Node::Paint(id, _) => (*id == layer).then(|| vec![index]),
-            Node::Group(_, _, children) => path_to(children, layer).map(|mut rest| {
+            Node::Paint(id, _) => (target == SourceKind::Layer(*id)).then(|| vec![index]),
+            Node::Group(_, Some((id, _)), _) | Node::Filter(_, _, Some((id, _)))
+                if target == SourceKind::Mask(*id) =>
+            {
+                Some(vec![index])
+            }
+            Node::Group(_, _, children) => path_to(children, target).map(|mut rest| {
                 rest.insert(0, index);
                 rest
             }),
@@ -122,7 +143,7 @@ pub struct Program {
     pub edited: Option<usize>,
     /// Where each paint layer drawn on the way shows anything, as its
     /// surface is let go.
-    pub coverage: HashMap<LayerId, Coverage>,
+    pub coverage: HashMap<SourceKind, Coverage>,
 }
 
 /// What the renderer needs to run nodes one step at a time.
@@ -131,7 +152,7 @@ struct Run<'a> {
     frame: Option<u32>,
     shrink: u32,
     /// Takes note of what each paint layer drawn covers.
-    coverage: Option<&'a RefCell<HashMap<LayerId, Coverage>>>,
+    coverage: Option<&'a RefCell<HashMap<SourceKind, Coverage>>>,
 }
 
 impl DocumentRenderer {
@@ -167,7 +188,7 @@ impl DocumentRenderer {
         document: &Document,
         plan: &RenderPlan,
         frame: u32,
-        layer: LayerId,
+        target: SourceKind,
     ) -> Option<Program> {
         let coverage = RefCell::new(HashMap::new());
         let run = Run {
@@ -184,7 +205,7 @@ impl DocumentRenderer {
             edited: None,
             coverage: HashMap::new(),
         };
-        match path_to(&nodes, layer) {
+        match path_to(&nodes, target) {
             Some(path) => {
                 self.reduce(&run, &nodes, &path, Some(background), &mut program)?;
             }
@@ -208,15 +229,20 @@ impl DocumentRenderer {
         program: &mut Program,
     ) -> Option<()> {
         let at = path[0];
-        let element = &siblings[at];
-        let before = self.stream(run, &siblings[..at], background)?;
+        // A clipped element reads its base even when a filter intervenes.
+        // A pass-through base also needs the backdrop it was drawn over.
+        let need_base =
+            siblings[at].composite().clipped || matches!(siblings[at], Node::Filter(..));
+        let base = siblings[..at]
+            .iter()
+            .rposition(Node::is_base)
+            .filter(|_| need_base);
+        let first = base.filter(|&i| siblings[i].through()).unwrap_or(at);
+        let before = self.stream(run, &siblings[..first], background)?;
         program.puts.push(Put::Backdrop);
         program.sources.push(Held::Whole(Arc::new(before)));
-        if element.composite().clipped
-            && let Some(base) = siblings[..at].iter().rposition(Node::is_base)
-        {
+        if let Some(base) = base.filter(|&i| i < first) {
             let mut kept = self.alone(run, &siblings[base])?;
-            // The base is cut to where it is shown.
             if let Some(moved) = siblings[base].composite().moved {
                 let size = scaled_size(run.document.canvas, run.shrink);
                 kept = Kept::Whole(crate::transform::whole(kept.source(), &moved, size));
@@ -226,66 +252,77 @@ impl DocumentRenderer {
                 .push(Put::Base(siblings[base].composite().opacity));
             program.sources.push(kept.into());
         }
-        match element {
-            Node::Paint(id, composite) => {
-                let kept = Kept::Tiles(self.layer_own(run, *id)?);
-                program.edited = Some(program.sources.len());
-                program.puts.push(Put::Over(*composite));
-                program.sources.push(kept.into());
-            }
-            Node::Group(composite, mask, children) => {
-                program.puts.push(Put::Begin);
-                self.reduce(run, children, &path[1..], None, program)?;
-                if let Some((mask_id, inverted)) = mask {
-                    let mask_surface = self.mask_own(run, *mask_id)?;
-                    program.puts.push(Put::Mask(*inverted));
-                    program.sources.push(Kept::Tiles(mask_surface).into());
-                }
-                program.puts.push(Put::End(*composite));
-            }
-            Node::Filter(..) => unreachable!("the path leads to a paint layer"),
-        }
-        // What comes after, each on its own with what is clipped to it, and
-        // laid over in turn as a full render lays it: put together ahead of
-        // time, layers round differently (decisions.md section 2).
-        let rest = &siblings[at + 1..];
-        let mut index = self.each_clipped(run, rest, 0, program)?;
-        while let Some(node) = rest.get(index) {
-            self.lay(run, node, program)?;
-            index = self.each_clipped(run, rest, index + 1, program)?;
+        for (index, node) in siblings.iter().enumerate().skip(first) {
+            self.lay(run, node, (index == at).then_some(&path[1..]), program)?;
         }
         Some(())
     }
 
-    /// Puts the clipped nodes of `nodes` from `index` on into `program` on
-    /// their own; returns the index after them.
-    fn each_clipped(
+    /// Keep isolated siblings as one surface. Pass-through groups have to
+    /// blend with the live backdrop, so keep the children in drawing order.
+    /// An empty path edits this node, None edits a different node.
+    fn lay(
         &mut self,
         run: &Run<'_>,
-        nodes: &[Node],
-        mut index: usize,
+        node: &Node,
+        path: Option<&[usize]>,
         program: &mut Program,
-    ) -> Option<usize> {
-        while let Some(node) = nodes.get(index).filter(|node| node.composite().clipped) {
-            self.lay(run, node, program)?;
-            index += 1;
-        }
-        Some(index)
-    }
-
-    /// Puts `node` into `program` on its own: a filter as it is (plus its mask
-    /// when masked), anything else drawn alone as a source.
-    fn lay(&mut self, run: &Run<'_>, node: &Node, program: &mut Program) -> Option<()> {
+    ) -> Option<()> {
         match node {
+            Node::Group(_, Some((id, inverted)), children) if node.through() => {
+                program.puts.push(Put::BeginThrough);
+                for (index, child) in children.iter().enumerate() {
+                    let nested = path
+                        .and_then(|p| p.split_first())
+                        .filter(|(at, _)| **at == index)
+                        .map(|(_, path)| path);
+                    self.lay(run, child, nested, program)?;
+                }
+                if path == Some(&[]) {
+                    program.edited = Some(program.sources.len());
+                }
+                program.puts.push(Put::EndThrough(*inverted));
+                program
+                    .sources
+                    .push(Kept::Tiles(self.mask_own(run, *id)?).into());
+                return Some(());
+            }
+            Node::Group(composite, mask, children) if path.is_some() => {
+                let path = path.expect("editing this group or a child");
+                program.puts.push(Put::Begin);
+                if path.is_empty() {
+                    let children = self.stream(run, children, None)?;
+                    program.puts.push(Put::Backdrop);
+                    program.sources.push(Held::Whole(Arc::new(children)));
+                    program.edited = Some(program.sources.len());
+                } else {
+                    self.reduce(run, children, path, None, program)?;
+                }
+                if let Some((id, inverted)) = mask {
+                    program.puts.push(Put::Mask(*inverted));
+                    program
+                        .sources
+                        .push(Kept::Tiles(self.mask_own(run, *id)?).into());
+                }
+                program.puts.push(Put::End(*composite));
+                return Some(());
+            }
+            Node::Paint(id, _) if path.is_some() => {
+                program.edited = Some(program.sources.len());
+                program
+                    .sources
+                    .push(Kept::Tiles(self.layer_own(run, *id)?).into());
+            }
             Node::Filter(_, _, None) => {}
-            Node::Filter(_, _, Some((mask_id, _))) => {
-                let mask_surface = self.mask_own(run, *mask_id)?;
-                program.sources.push(Kept::Tiles(mask_surface).into());
+            Node::Filter(_, _, Some((id, _))) => {
+                if path.is_some() {
+                    program.edited = Some(program.sources.len());
+                }
+                program
+                    .sources
+                    .push(Kept::Tiles(self.mask_own(run, *id)?).into());
             }
-            _ => {
-                let kept = self.alone(run, node)?;
-                program.sources.push(kept.into());
-            }
+            _ => program.sources.push(self.alone(run, node)?.into()),
         }
         program.puts.push(node.put());
         Some(())
@@ -325,7 +362,13 @@ impl DocumentRenderer {
             return None;
         }
         let mask = run.document.layer(id)?.mask.as_ref()?;
-        Some(self.draw_mask_alone(run.document, run.frame, run.shrink, mask))
+        let surface = self.draw_mask_alone(run.document, run.frame, run.shrink, mask);
+        if let Some(coverage) = run.coverage
+            && let Some(covered) = surface.alpha_coverage(self.thread_count(), mask.inverted)
+        {
+            coverage.borrow_mut().insert(SourceKind::Mask(id), covered);
+        }
+        Some(surface)
     }
 
     /// What paint layer `id` shows: its pixels over its outline.
@@ -341,7 +384,7 @@ impl DocumentRenderer {
         if let Some(coverage) = run.coverage
             && let Some(covered) = shown.coverage(self.thread_count())
         {
-            coverage.borrow_mut().insert(id, covered);
+            coverage.borrow_mut().insert(SourceKind::Layer(id), covered);
         }
         Some(shown)
     }
@@ -367,6 +410,11 @@ impl DocumentRenderer {
             for node in nodes {
                 match node {
                     Node::Paint(_, composite) => puts.push(Put::Over(*composite)),
+                    Node::Group(_, Some((_, inverted)), children) if node.through() => {
+                        puts.push(Put::BeginThrough);
+                        program(children, puts);
+                        puts.push(Put::EndThrough(*inverted));
+                    }
                     Node::Group(composite, mask, children) => {
                         puts.push(Put::Begin);
                         program(children, puts);
@@ -393,6 +441,12 @@ impl DocumentRenderer {
                 Node::Paint(id, composite) => {
                     let surface = self.layer_alone(run, *id)?;
                     stream.step(Put::Over(*composite), Some(Kept::Tiles(surface)));
+                }
+                Node::Group(_, Some((id, inverted)), children) if node.through() => {
+                    stream.step(Put::BeginThrough, None);
+                    self.feed(run, children, stream)?;
+                    let surface = self.mask_own(run, *id)?;
+                    stream.step(Put::EndThrough(*inverted), Some(Kept::Tiles(surface)));
                 }
                 Node::Group(composite, mask, children) => {
                     stream.step(Put::Begin, None);

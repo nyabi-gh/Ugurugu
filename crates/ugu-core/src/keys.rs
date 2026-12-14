@@ -175,6 +175,71 @@ impl Keys {
         })
     }
 
+    /// Conjugate the pose by the canvas orientation. A mirror reverses
+    /// turns. A quarter-turn makes the horizontal flip vertical, expressed
+    /// by a half-turn after the flip.
+    pub(crate) fn orient(&mut self, turn: crate::ops::Orientation, size: [u32; 2], frames: u32) {
+        use crate::ops::Orientation::*;
+        self.pivot = turn.map_point(self.pivot, size);
+        for key in &mut self.keys {
+            key.pose.offset = turn.map_offset(key.pose.offset);
+            if matches!(turn, FlipHorizontal | FlipVertical) {
+                key.pose.rotation = -key.pose.rotation;
+            }
+        }
+        if !matches!(turn, RotateCw90 | RotateCcw90) || !self.keys.iter().any(|k| k.pose.flip) {
+            return;
+        }
+        // Use the same sign throughout a run so multi-turn interpolation
+        // is preserved, including near the document's rotation limits.
+        let max_turn = self
+            .keys
+            .iter()
+            .filter(|k| k.pose.flip)
+            .map(|k| k.pose.rotation)
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap();
+        let half = if max_turn > 0. { -180. } else { 180. };
+        let adjustment = |pose: Pose| {
+            if !pose.flip {
+                0.
+            } else if (pose.rotation + half).abs() <= limits::ROTATION {
+                half
+            } else {
+                -half
+            }
+        };
+        // Flip is held until the next key, while rotation interpolates.
+        // Where the correction changes, keep the actual intermediate
+        // poses. Interpolating the correction would add a spurious spin.
+        let mut extra = Vec::new();
+        for (i, key) in self.keys.iter().enumerate() {
+            let next = &self.keys[(i + 1) % self.keys.len()];
+            if key.ease == Ease::Hold || adjustment(key.pose) == adjustment(next.pose) {
+                continue;
+            }
+            let end = if next.frame < key.frame {
+                next.frame + frames
+            } else {
+                next.frame
+            };
+            for at in key.frame + 1..end {
+                let frame = at % frames;
+                let pose = self.pose(frame, frames).expect("has keys");
+                extra.push(Key {
+                    frame,
+                    pose,
+                    ease: Ease::Linear,
+                });
+            }
+        }
+        self.keys.extend(extra);
+        self.keys.sort_unstable_by_key(|k| k.frame);
+        for key in &mut self.keys {
+            key.pose.rotation += adjustment(key.pose);
+        }
+    }
+
     /// How much the keys fade the layer on `frame`: 1 without keys.
     pub fn opacity(&self, frame: u32, frames: u32) -> f64 {
         self.pose(frame, frames).map_or(1.0, |pose| pose.opacity)

@@ -1,6 +1,6 @@
 # 3.x 백로그
 
-2026-10-12 정리, 2026-12-13 갱신. 3.x(Rust, `apps/ugurugu`, `crates/*`)에 아직 열려 있는 일을 모은다. M0~M6 계획과 검토 보고서를 지우기 전에 거기서 뽑았다. 지운 문서는 git `c65ccf1`에 있다(`git show c65ccf1:docs/rust/m6-plan.md` 등). 출처 칸의 줄 번호는 그 커밋 기준이다. 어디 칸은 줄 번호가 아니라 함수 이름으로 가리킨다(줄 번호는 코드가 바뀌면 어긋난다).
+2026-10-12 정리, 2026-12-14 갱신. 3.x(Rust, `apps/ugurugu`, `crates/*`)에 아직 열려 있는 일을 모은다. M0~M6 계획과 검토 보고서를 지우기 전에 거기서 뽑았다. 지운 문서는 git `c65ccf1`에 있다(`git show c65ccf1:docs/rust/m6-plan.md` 등). 출처 칸의 줄 번호는 그 커밋 기준이다. 어디 칸은 줄 번호가 아니라 함수 이름으로 가리킨다(줄 번호는 코드가 바뀌면 어긋난다).
 
 - C++ 2.x와 웹 판은 더 유지하지 않는다(사용자 결정). 2.x 전용 항목과 2.x 릴리스는 버렸다. 2.2.13 소스는 `v2.2.13` 태그에만 있고(2026-10-13 저장소에서 지움), 비교 기준과 `.ugu` fixture를 새로 만드는 생성기(`tools/FixtureGenerator.cpp`)가 필요하면 `051a15e^`를 빌드한다.
 - 각 항목은 지금 코드에서 싸게 확인할 수 있는 것은 확인했다. 확인하지 않은 영향·원인은 **가설**로 적는다.
@@ -144,6 +144,7 @@
 | B3-236 | 코어·세션의 상태·잠금 정리 남은 것 | ① `remove_layer`는 레이어 트리만 훑어 `kept.assets`를 구하지만 `Change::RemoveAsset`은 전체 `store.strokes`를 보므로, 유효한 파일에 미참조 획이 같은 팁 자산을 쥐고 있으면 레이어 삭제가 영구 거절된다(확인). ② 키 없는 레이어의 `Session::set_pivot`이 문서를 dirty로 만들지만 `write::keys`는 저장하지 않고 `set_pose`·`paste_key`가 덮어쓴다(확인). ③ `add_layer`·`remove_layer`·`duplicate_layer`·`move_layer*`·`ungroup`에 잠긴 그룹 검사 누락(확인). (제자리 `move_layer`, `drop_live()`, `escape()`의 `posing`·`live` 취소, 키 편집의 `posing.clear()`는 수정됨) | `crates/ugu-core/src/command.rs` `remove_layer`, `edit.rs` `RemoveAsset`, `crates/ugu-session/src/lib.rs`·`animating.rs` | 2026-12-04 코드 검토 |
 | B3-237 | 색 선택기 키보드 1프레임 지연 | `ui/picker.rs`에서 ① `bar`가 마커를 그린 뒤에 `hue`·`opacity`가 화살표 이동을 적용해 키보드 조작 시 바 마커가 1단계 뒤처지고, ② `plane`이 `hue`보다 먼저 그려져 색상 변경 프레임에 SV 평면이 1프레임 늦는다(확인). (0폭 NaN 나눗셈은 수정됨) | `apps/ugurugu/src/ui/picker.rs` `show`·`bar`·`hue`·`opacity` | 2026-12-04 코드 검토 |
 | B3-238 | 362배 초과 축소 가중치 넘침과 2.x 가져오기 마스크 검증 누락 | ① `image::shrink`의 `spans`가 반올림 오차를 최댓값 하나에서 빼므로 축소 비율이 약 362를 넘으면 최댓값이 0으로 잘려 가중치 합이 65536을 넘는다(3971→1에서 축당 +2.98%, 반투명은 `rgb > alpha` 가능, 산술 확인). ② `legacy::Importer::packed`가 `binary_mask` 캐시 키에 캔버스 크기를 넣지 않아 `reframe` 뒤 같은 id를 재사용하면 캔버스 불일치 검사를 건너뛴다(확인) | `crates/ugu-io/src/image.rs` `spans`, `crates/ugu-io/src/legacy.rs` `packed` | 2026-12-04 코드 검토 |
+| B3-246 | 부드러운 변형에서 멀리 떨어진 투명 픽셀까지 선택할 때의 반올림 차이 | 투명한 608×704 문서의 x=425~495 홀수 열, y=570~641에 불투명한 빨간 줄을 그린다. [412,566,96,88] 영역만 선택하거나 (0,0) 한 픽셀도 함께 선택해 각각 0.7717249723927104배로 줄이고 (112.20400395840949,142.30199673627627)만큼 평행 이동한다. 두 그림 사이의 차이는 수정 전후 모두 280픽셀, 채널당 최대 1단계였다. 같은 선택에서 캔버스와 내보내기를 비교한 경우와 구분한다 | `crates/ugu-render/src/document.rs`의 `Step::Move` | 2026-12-14 macOS arm64, 8스레드, `5b919944`와 선택 경계 수정본 |
 
 ### 기능·UI
 

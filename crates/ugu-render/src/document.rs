@@ -258,6 +258,7 @@ enum Step<'a> {
         pen: Pen,
         clip: Option<&'a ugu_core::store::Mask>,
         mode: ops::BlendBrushMode,
+        alpha_locked: bool,
         strength: f32,
         stretch: f32,
     },
@@ -283,15 +284,17 @@ struct Reframe {
     /// From the canvas before to the canvas after, in document pixels.
     map: Affine,
     quality: ImageQuality,
-    resample: bool,
+    /// Requires a separate input canvas, even for an integer crop after a pixel read.
+    separate: bool,
 }
 
 impl Reframe {
     fn of(op: &Op, from: [u32; 2]) -> Option<Self> {
-        let (map, quality, resample, to) = match *op {
+        let (map, quality, separate, to) = match *op {
             Op::Crop { offset, size } => (
                 Affine::translate((f64::from(offset[0]), f64::from(offset[1]))),
-                ImageQuality::Low,
+                // Integer crops become fractional in a reduced preview.
+                ImageQuality::Medium,
                 false,
                 size,
             ),
@@ -308,14 +311,7 @@ impl Reframe {
                 size,
             ),
             Op::OrientCanvas(orientation) => {
-                let [wf, hf] = from.map(f64::from);
-                let map = match orientation {
-                    ops::Orientation::FlipHorizontal => Affine::new([-1.0, 0.0, 0.0, 1.0, wf, 0.0]),
-                    ops::Orientation::FlipVertical => Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, hf]),
-                    ops::Orientation::RotateCw90 => Affine::new([0.0, 1.0, -1.0, 0.0, hf, 0.0]),
-                    ops::Orientation::RotateCcw90 => Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, wf]),
-                    ops::Orientation::Rotate180 => Affine::new([-1.0, 0.0, 0.0, -1.0, wf, hf]),
-                };
+                let map = affine(orientation.affine(from));
                 (map, ImageQuality::Low, true, orientation.new_size(from))
             }
             _ => return None,
@@ -325,7 +321,7 @@ impl Reframe {
             to,
             map,
             quality,
-            resample,
+            separate,
         })
     }
 
@@ -342,7 +338,7 @@ impl Reframe {
         if kept[0] >= kept[2] || kept[1] >= kept[3] {
             return None;
         }
-        if self.resample {
+        if self.separate {
             // Smooth sampling spreads a pixel into its neighbours.
             kept = [kept[0] - 1.0, kept[1] - 1.0, kept[2] + 1.0, kept[3] + 1.0];
         }
@@ -366,7 +362,7 @@ fn crops(steps: &[Step<'_>]) -> Vec<Crops> {
     let mut canvases = vec![Vec::new()];
     for step in steps {
         match step {
-            Step::Canvas(reframe) if reframe.resample => canvases.push(Vec::new()),
+            Step::Canvas(reframe) if reframe.separate => canvases.push(Vec::new()),
             Step::Canvas(reframe) => canvases.last_mut().expect("one at least").push(*reframe),
             _ => {}
         }
@@ -523,6 +519,26 @@ impl DocumentRenderer {
         look: &outline::Look,
     ) -> TiledSurface {
         outline::around(surface, look, self.threads, &mut self.outline_scratch)
+    }
+
+    /// The mask's own alpha at full resolution before inversion, as drawn
+    /// in the editing view and still exports.
+    pub fn mask_alpha(
+        &mut self,
+        document: &Document,
+        mask: &ugu_core::document::LayerMask,
+    ) -> Vec<u8> {
+        let surface = self.draw_mask_alone(document, None, 1, mask);
+        let [w, h] = document.canvas;
+        let mut alpha = vec![0; (w * h) as usize];
+        for (y, row) in alpha.chunks_exact_mut(w as usize).enumerate() {
+            for (x, run) in surface.row(y as u32, 0, w) {
+                for (to, px) in row[x as usize..].iter_mut().zip(run) {
+                    *to = px[3];
+                }
+            }
+        }
+        alpha
     }
 
     /// Renders a layer mask onto a surface of its own, with every thread.
@@ -1094,20 +1110,19 @@ impl Raster {
             Some(pixmap) if [pixmap.width(), pixmap.height()] == extent => pixmap,
             _ => Pixmap::new(extent[0], extent[1]),
         };
-        let timings = self.draw_steps(&steps, at, origin, Affine::IDENTITY, &mut pixmap);
+        let timings = self.draw_steps(&steps, at, origin, &mut pixmap);
         surface.set(span, pixmap, reached);
         timings
     }
 
     /// Draws `steps` at 1/`shrink` of their size into `pixmap`, which covers
-    /// the scaled last canvas from `origin`; `shift` takes them to it. Steps
-    /// before a resample draw on the whole of their own canvas.
+    /// the scaled last canvas from `origin`. Steps before a resample
+    /// draw on the whole of their own canvas.
     fn draw_steps(
         &mut self,
         steps: &[Step<'_>],
         at: &Frame<'_>,
         origin: [u32; 2],
-        shift: Affine,
         pixmap: &mut Pixmap,
     ) -> Timings {
         let Frame {
@@ -1124,7 +1139,7 @@ impl Raster {
         let areas: Vec<Area> = steps
             .iter()
             .filter_map(|step| match step {
-                Step::Canvas(reframe) if reframe.resample => Some(Area {
+                Step::Canvas(reframe) if reframe.separate => Some(Area {
                     origin: [0, 0],
                     size: scaled_size(reframe.from, shrink).map(|edge| edge as u16),
                 }),
@@ -1136,18 +1151,16 @@ impl Raster {
         let mut timings = Timings::default();
         // Sections that move selections are drawn first, each on its own.
         let mut sections = Vec::new();
-        let (mut canvas, mut part) = (0, 0);
+        let mut canvas = 0;
         for step in steps {
             match step {
                 Step::Section { steps, .. } => {
                     let area = areas[canvas];
                     let mut section = Pixmap::new(area.size[0], area.size[1]);
-                    let moved = shift * crops[canvas].shifts[part];
-                    timings += self.draw_steps(steps, at, area.origin, moved, &mut section);
+                    timings += self.draw_steps(steps, at, area.origin, &mut section);
                     sections.push(Arc::new(section));
                 }
-                Step::Canvas(reframe) if reframe.resample => (canvas, part) = (canvas + 1, 0),
-                Step::Canvas(_) => part += 1,
+                Step::Canvas(reframe) if reframe.separate => canvas += 1,
                 _ => {}
             }
         }
@@ -1199,6 +1212,7 @@ impl Raster {
             let fresh = carried.is_some();
             if !fresh
                 && let Some(Step::Blend {
+                    alpha_locked,
                     stroke,
                     pen,
                     clip,
@@ -1219,7 +1233,7 @@ impl Raster {
                         pen,
                         frame.unwrap_or(0),
                         *clip,
-                        locked,
+                        *alpha_locked,
                         *mode,
                         *strength,
                         *stretch,
@@ -1244,18 +1258,13 @@ impl Raster {
                 }) = rest.first()
             {
                 if let Some(source) = &so_far {
-                    let net = shift * cuts.shifts[part];
-                    let shifted_corners = corners.map(|[x, y]| {
-                        let p = net * vello_cpu::kurbo::Point::new(x, y);
-                        [p.x, p.y]
-                    });
                     crate::free_warp::warp_on_pixmap(
                         source,
                         &mut target,
                         area.origin,
                         shrink,
                         mask,
-                        shifted_corners,
+                        *corners,
                         *sampling,
                         *keep_source,
                     );
@@ -1271,7 +1280,7 @@ impl Raster {
                 continue;
             }
             let preserve = locked;
-            let mut here = base * shift * cuts.shifts[part];
+            let mut here = base * cuts.shifts[part];
             // A move that cuts away every pixel of the run leaves nothing of
             // what was drawn before but what it moves.
             let replaced = !fresh
@@ -1282,7 +1291,7 @@ impl Raster {
                     Some(reframe) => {
                         let before = areas[canvas - 1].base(shrink);
                         self.context
-                            .set_transform(base * reframe.map * before.inverse());
+                            .set_transform(here * reframe.map * before.inverse());
                         self.put_image(so_far, reframe.quality);
                     }
                     None if replaced || preserve => {}
@@ -1442,7 +1451,12 @@ impl Raster {
                         self.context
                             .push_layer(Some(&ready.area), None, None, None, None);
                         self.context.set_transform(moved * here.inverse());
-                        self.put_image(source, *quality);
+                        if covers(ready, here, area.size) {
+                            self.put_image(source, *quality);
+                        } else {
+                            let image = ready.runs.isolated(source, area.origin, shrink);
+                            self.put_image(&Arc::new(image), *quality);
+                        }
                         self.context.pop_layer();
                         self.context.set_transform(here);
                     }
@@ -1458,7 +1472,7 @@ impl Raster {
                         self.context.pop_layer();
                         self.context.set_transform(here);
                     }
-                    Step::Canvas(reframe) if reframe.resample => {
+                    Step::Canvas(reframe) if reframe.separate => {
                         carried = Some(*reframe);
                         break;
                     }
@@ -1467,7 +1481,7 @@ impl Raster {
                             self.context.pop_layer();
                         }
                         part += 1;
-                        here = base * shift * cuts.shifts[part];
+                        here = base * cuts.shifts[part];
                         self.context.set_transform(here);
                     }
                 }
@@ -1856,6 +1870,22 @@ fn layer_steps<'a>(
         &mut size,
         &mut steps,
     );
+    // A pixel read needs the original canvas, including pixels that a
+    // later crop removes or moves. Finish that run before applying the crop.
+    let mut reads_pixels = false;
+    for step in &mut steps {
+        match step {
+            Step::Move { .. }
+            | Step::FreeMove { .. }
+            | Step::Blend { .. }
+            | Step::Section { .. } => reads_pixels = true,
+            Step::Canvas(reframe) => {
+                reframe.separate |= reads_pixels;
+                reads_pixels = false;
+            }
+            _ => {}
+        }
+    }
     steps
 }
 
@@ -1999,7 +2029,7 @@ fn step_bounds(steps: &[Step<'_>], out: &mut Vec<[f64; 4]>) {
                     .map(|bounds| moved_bounds(bounds.map(f64::from), *transform)),
             ),
             Step::FreeMove { corners, .. } => {
-                out.push(crate::free_warp::quad_bounds(*corners));
+                out.push(ops::quad_bounds(*corners));
             }
             Step::Blend { stroke, pen, .. } => {
                 out.push(stroke::bounds(&stroke.points, pen));
@@ -2107,7 +2137,7 @@ fn op_bounds(
                 }
             }
             Op::FreeTransform { corners, .. } => {
-                out.push(crate::free_warp::quad_bounds(*corners));
+                out.push(ops::quad_bounds(*corners));
             }
             Op::Blend { stroke, .. } => {
                 if let Some(stroke) = store.strokes.get(stroke) {
@@ -2234,6 +2264,7 @@ pub fn surface_estimate(document: &Document, plan: &RenderPlan, shrink: u32, edg
 /// as a path and, for an antialiased fill, the pixels just outside it.
 pub(crate) struct Ready {
     area: BezPath,
+    runs: Runs,
     fringe: Option<BezPath>,
     /// Left, top, right, bottom of both; `None` when they hold no pixel.
     bounds: Option<[i32; 4]>,
@@ -2322,6 +2353,7 @@ impl DrawCache {
                     fringe: None,
                     bounds: runs.bounds(),
                     rectangle: runs.is_rectangle(),
+                    runs,
                 }
             },
         )
@@ -2344,6 +2376,7 @@ impl DrawCache {
                 });
             Ready {
                 area: area.path(),
+                runs: area,
                 fringe: fringe.map(|fringe| fringe.path()),
                 bounds,
                 rectangle: false,
@@ -2614,6 +2647,7 @@ fn collect<'a>(
                 };
                 let clip = clip.and_then(|id| store.masks.get(&id));
                 steps.push(Step::Blend {
+                    alpha_locked: locked,
                     stroke,
                     pen: Pen::new(
                         stroke,
@@ -5289,6 +5323,226 @@ mod tests {
         })
     }
 
+    fn solid(document: &mut Document, bounds: [i32; 4], color: [u8; 4]) -> Op {
+        Op::Fill {
+            coverage: add_mask(document, bounds, |_, _| true),
+            color: Rgba8(color),
+            antialias: false,
+            clip: None,
+            behind: false,
+            follow: None,
+            pattern: None,
+        }
+    }
+
+    #[test]
+    fn locked_blend_strokes_match_the_editing_split_and_keep_alpha() {
+        use ugu_core::ops::BlendBrushMode::*;
+        for mode in [Mix, Blur, Smear] {
+            let mut doc = document();
+            doc.wobble.amount = 0.;
+            let fill = solid(&mut doc, [0, 0, 48, 48], RED);
+            let stroke = line(&mut doc, 40., 58., 24., BLUE, true);
+            paint_layer(&mut doc).ops = vec![fill, Op::AlphaLock(true)];
+            let mut display = Pixmap::new(96, 48);
+            let mut split = DocumentRenderer::new(0)
+                .split(&doc, LayerId(1), 0, None, &mut display)
+                .unwrap();
+            let before = display.clone();
+            let changed = split
+                .stamp_blend(&doc.store.strokes[&stroke], None, mode, 1., 0.5)
+                .unwrap();
+            crate::compose::composite(&split, &[], changed, &mut display);
+            paint_layer(&mut doc).ops.push(Op::Blend {
+                stroke,
+                clip: None,
+                mode,
+                strength: 1.,
+                stretch: 0.5,
+            });
+            let after = render(&doc, 0, 0);
+            assert_eq!(max_difference(&display, &after), 0, "{mode:?}");
+            assert!(
+                after.data_as_u8_slice().iter().skip(3).step_by(4).eq(before
+                    .data_as_u8_slice()
+                    .iter()
+                    .skip(3)
+                    .step_by(4))
+            );
+        }
+    }
+
+    #[test]
+    fn cropping_carries_the_results_of_blending_and_free_warps_including_offscreen_sources() {
+        use ugu_core::ops::{BlendBrushMode::*, Sampling};
+        let mut doc = document();
+        doc.wobble.amount = 0.;
+        let fill = solid(&mut doc, [5, 8, 30, 28], RED);
+        let mask = add_mask(&mut doc, [5, 8, 30, 28], |x, y| x != 20 || y < 12);
+        let stroke = line(&mut doc, 26., 45., 24., BLUE, true);
+        let mut edits = vec![Op::FreeTransform {
+            mask,
+            corners: [[53., 8.], [83., 8.], [83., 36.], [53., 36.]],
+            sampling: Sampling::Nearest,
+            keep_source: false,
+        }];
+        edits.extend([Mix, Blur, Smear].map(|mode| Op::Blend {
+            stroke,
+            clip: Some(mask),
+            mode,
+            strength: 1.,
+            stretch: 0.5,
+        }));
+        for edit in edits {
+            let mut ops = vec![fill.clone(), edit.clone()];
+            let before = render(&with_ops(&doc, ops.clone()), 0, 0);
+            for (offset, size) in [([32, 7], [160, 64]), ([-40, 0], [56, 48])] {
+                ops.push(crop(offset, size));
+                let after = render(&reframed(&doc, doc.canvas, ops.clone()), 0, 0);
+                for y in 0..after.height() {
+                    for x in 0..after.width() {
+                        assert_eq!(
+                            at(&after, x, y),
+                            cropped_at(&before, offset, x, y),
+                            "{edit:?} {x},{y}"
+                        );
+                    }
+                }
+                ops.pop();
+            }
+        }
+    }
+
+    #[test]
+    fn transformed_selection_holes_never_read_the_surrounding_colour() {
+        use ugu_core::ops::Sampling;
+        let mut doc = document();
+        let hole = |x: i32, y: i32| (x - 19).pow(2) + (y - 24).pow(2) <= 4 * 4;
+        let source = add_mask(&mut doc, [6, 10, 26, 28], |x, y| !hole(x, y));
+        let colour = solid(&mut doc, [0, 0, 38, 48], [0, 0, 255, 255]);
+        let red = Op::Fill {
+            coverage: source,
+            color: Rgba8([255, 0, 0, 255]),
+            antialias: false,
+            clip: None,
+            behind: false,
+            follow: None,
+            pattern: None,
+        };
+        let turn =
+            ops::Affine::rotation_about(0.43, [19., 24.]).then(ops::Affine::translation(51., 0.));
+        for sampling in [Sampling::Smooth, Sampling::Nearest] {
+            let moved = Op::TransformSelection {
+                mask: source,
+                transform: turn,
+                sampling,
+                keep_source: true,
+            };
+            let clear = with_ops(&doc, vec![red.clone(), moved.clone()]);
+            let blue = with_ops(&doc, vec![colour.clone(), red.clone(), moved]);
+            let (one, two) = (render(&clear, 0, 0), render(&blue, 0, 0));
+            for y in 0..48 {
+                for x in 45..96 {
+                    assert_eq!(at(&one, x, y), at(&two, x, y), "{sampling:?} {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn free_transform_edges_do_not_depend_on_where_the_selection_started() {
+        let moved = |[x, y]: [i32; 2], [l, t]: [f64; 2]| {
+            let mut doc = document();
+            let bounds = [x, y, 3, 6];
+            let red = solid(&mut doc, bounds, [255, 0, 0, 255]);
+            let mask = add_mask(&mut doc, bounds, |_, _| true);
+            paint_layer(&mut doc).ops = vec![
+                red,
+                Op::FreeTransform {
+                    mask,
+                    corners: [[l, t], [l + 3., t], [l + 3., t + 6.], [l, t + 6.]],
+                    sampling: ops::Sampling::Smooth,
+                    keep_source: false,
+                },
+            ];
+            render(&doc, 0, 0)
+        };
+        for (origin, target) in [
+            ([0, 4], [20.25, 16.]),
+            ([93, 4], [19.75, 16.]),
+            ([5, 0], [20., 16.25]),
+            ([5, 42], [20., 15.75]),
+            ([0, 42], [20.25, 15.75]),
+            ([93, 0], [19.75, 16.25]),
+        ] {
+            let interior = moved([5, 4], target);
+            let from_edge = moved(origin, target);
+            for y in 16..22 {
+                for x in 20..23 {
+                    assert_eq!(
+                        at(&from_edge, x, y),
+                        at(&interior, x, y),
+                        "source at {origin:?}, pixel {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smooth_transforms_do_not_sample_ink_outside_the_selection() {
+        use ugu_core::ops::Sampling;
+        let mut doc = document();
+        let blue = solid(&mut doc, [0, 0, 5, 48], [0, 0, 255, 255]);
+        let red = solid(&mut doc, [5, 4, 3, 6], [255, 0, 0, 255]);
+        let mask = add_mask(&mut doc, [5, 4, 3, 6], |_, _| true);
+        paint_layer(&mut doc).ops = vec![blue, red];
+        let transform = ops::Affine::translation(5.25, 0.);
+        let corners = [[5., 4.], [8., 4.], [8., 10.], [5., 10.]].map(|p| transform.apply(p));
+        for free in [true, false] {
+            let mut display = Pixmap::new(96, 48);
+            let mut split = DocumentRenderer::new(0)
+                .split(&doc, LayerId(1), 0, None, &mut display)
+                .unwrap();
+            let mut moving = split.begin_move(&doc.store.masks[&mask], 0).unwrap();
+            let mut after = doc.clone();
+            let op = if free {
+                split
+                    .show_free_move(&mut moving, corners, Sampling::Smooth, false)
+                    .unwrap();
+                Op::FreeTransform {
+                    mask,
+                    corners,
+                    sampling: Sampling::Smooth,
+                    keep_source: false,
+                }
+            } else {
+                split
+                    .show_move(&mut moving, transform, Sampling::Smooth, false)
+                    .unwrap();
+                Op::TransformSelection {
+                    mask,
+                    transform,
+                    sampling: Sampling::Smooth,
+                    keep_source: false,
+                }
+            };
+            crate::compose::composite(&split, &[], [0, 0, 96, 48], &mut display);
+            paint_layer(&mut after).ops.push(op);
+            let full = render(&after, 0, 0);
+            for pixmap in [&full, &display] {
+                assert!(at(pixmap, 10, 6)[0] > 0);
+                assert_eq!(at(pixmap, 10, 6)[2], 0, "free={free}");
+                if !free {
+                    // Only the destination clip contributes edge coverage.
+                    assert!(at(pixmap, 10, 6)[3].abs_diff(191) <= 1);
+                    assert!(at(pixmap, 13, 6)[3].abs_diff(64) <= 1);
+                }
+            }
+            assert!(max_difference(&display, &full) <= 1);
+        }
+    }
+
     #[test]
     fn a_crop_carries_the_pixels_so_far_and_later_strokes_use_the_new_canvas() {
         let mut document = document();
@@ -6050,7 +6304,7 @@ mod tests {
             // drawn at full size, as in 2.2.13: 5.4 at 1/2 and 8.5 at 1/4.
             (reframed_work(true), 10.0),
         ];
-        for (document, limit) in cases {
+        for (index, (document, limit)) in cases.into_iter().enumerate() {
             let plan = RenderPlan::new(&document, Purpose::Display, 0);
             let full = render(&document, 2, 0);
             for shrink in [2, 4] {
@@ -6066,7 +6320,10 @@ mod tests {
                     .map(|(a, b)| (f32::from(*a) - b).abs())
                     .sum::<f32>()
                     / expected.len() as f32;
-                assert!(mean < limit, "1/{shrink} differs by {mean} on average");
+                assert!(
+                    mean < limit,
+                    "case {index}, 1/{shrink} differs by {mean} on average"
+                );
             }
         }
     }

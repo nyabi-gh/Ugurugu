@@ -1962,6 +1962,143 @@ fn transforms(session: &Session, layer: LayerId) -> Vec<Op> {
 }
 
 #[test]
+fn free_transform_preserves_the_selected_pixels_and_their_holes() {
+    for perspective in [false, true] {
+        let mut s = session();
+        drag(
+            &mut s,
+            ShapeKind::Ellipse,
+            [1., 1.],
+            [9., 9.],
+            Combine::Replace,
+        );
+        if perspective {
+            drag(
+                &mut s,
+                ShapeKind::Rectangle,
+                [3., 3.],
+                [6., 6.],
+                Combine::Subtract,
+            );
+            drag(
+                &mut s,
+                ShapeKind::Rectangle,
+                [12., 5.],
+                [15., 8.],
+                Combine::Add,
+            );
+        }
+        let original = s.selection().unwrap().clone();
+        s.begin_free_transform().unwrap();
+        let p = s.pending().unwrap();
+        let [l, t, w, h] = p.bounds();
+        let corners = if perspective {
+            [[15., 4.], [37., 2.], [40., 21.], [13., 15.]]
+        } else {
+            p.display_corners().map(|[x, y]| [x + 6., y])
+        };
+        assert!(s.set_free_corners(corners));
+        s.apply_transform().unwrap();
+        let inv = ugu_core::ops::Homography::from_rect_to_quad([l, t, l + w, t + h], corners)
+            .unwrap()
+            .inverse()
+            .unwrap();
+        let moved = s.selection().unwrap().mask().clone();
+        for y in 0..100 {
+            for x in 0..200 {
+                let expected =
+                    inv.apply([x as f64 + 0.5, y as f64 + 0.5])
+                        .is_some_and(|[sx, sy]| {
+                            original
+                                .mask()
+                                .contains(sx.floor() as i32, sy.floor() as i32)
+                        });
+                assert_eq!(moved.contains(x, y), expected, "at {x},{y}");
+            }
+        }
+        s.delete_selected().unwrap();
+        let Some(Op::ClearSelection { mask }) = ops(&s, s.current_layer()).last().cloned() else {
+            panic!("delete")
+        };
+        assert_eq!(s.document().store.masks[&mask], moved);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.selection(), Some(&original));
+    }
+}
+
+#[test]
+fn free_transform_flips_swap_the_corners_of_the_current_quad() {
+    for horizontal in [true, false] {
+        let mut s = session();
+        s.select_all().unwrap();
+        s.begin_free_transform().unwrap();
+        let quad = [[1., 5.], [175., 0.], [160., 92.], [10., 98.]];
+        assert!(s.set_free_corners(quad));
+        let [tl, tr, br, bl] = quad;
+        let flipped = if horizontal {
+            [tr, tl, bl, br]
+        } else {
+            [bl, br, tr, tl]
+        };
+        s.flip(horizontal).unwrap();
+        assert_eq!(s.pending().unwrap().display_corners(), flipped);
+        s.flip(horizontal).unwrap();
+        assert_eq!(s.pending().unwrap().display_corners(), quad);
+        s.flip(horizontal).unwrap();
+        assert!(matches!(s.apply_transform(), Ok(Outcome::Committed(_))));
+        let Some(Op::FreeTransform { corners, .. }) = ops(&s, s.current_layer()).last().cloned()
+        else {
+            panic!("free")
+        };
+        for (a, b) in corners
+            .into_iter()
+            .flatten()
+            .zip(flipped.into_iter().flatten())
+        {
+            assert!((a - b).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn nudging_follows_the_same_selection_as_dragging() {
+    let mut s = session();
+    drag(
+        &mut s,
+        ShapeKind::Ellipse,
+        [1., 1.],
+        [9., 9.],
+        Combine::Replace,
+    );
+    let before = s.selection().unwrap().clone();
+    s.translate_layer(1., 0.).unwrap();
+    assert_eq!(
+        s.selection().map(AsRef::as_ref),
+        before.cropped([1, 0], [200, 100]).as_ref()
+    );
+    let [
+        Op::TransformSelection {
+            mask, transform, ..
+        },
+    ] = &transforms(&s, s.current_layer())[..]
+    else {
+        panic!("one nudge")
+    };
+    assert_eq!(&s.document().store.masks[mask], before.mask());
+    assert_eq!(*transform, Affine::translation(1., 0.));
+    assert!(s.undo().unwrap());
+    assert_eq!(s.selection(), Some(&before));
+    s.deselect().unwrap();
+    s.translate_layer(0., -1.).unwrap();
+    assert_eq!(s.selection(), None);
+    let [Op::TransformSelection { mask, .. }] = &transforms(&s, s.current_layer())[..] else {
+        panic!("one layer move")
+    };
+    assert_eq!(s.document().store.masks[mask].bounds, [0, 0, 200, 100]);
+}
+
+#[test]
 fn a_pending_transform_is_applied_as_one_step_moving_the_selection_along() {
     let mut session = session();
     let layer = session.current_layer();

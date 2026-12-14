@@ -215,6 +215,7 @@ impl<'a> Finder<'a> {
                     Affine::translation(f64::from(offset[0]), f64::from(offset[1])),
                     size,
                 ),
+                Op::OrientCanvas(turn) => (turn.affine(size), turn.new_size(size)),
                 Op::Resample { size: next, .. } => {
                     let scale = |axis: usize| f64::from(next[axis]) / f64::from(size[axis]);
                     (
@@ -246,7 +247,10 @@ impl<'a> Finder<'a> {
         let mut canvas = 0;
         for op in ops {
             self.visit_op(op, canvas, found);
-            if matches!(op, Op::Crop { .. } | Op::Resample { .. }) {
+            if matches!(
+                op,
+                Op::Crop { .. } | Op::Resample { .. } | Op::OrientCanvas(_)
+            ) {
                 canvas += 1;
             }
         }
@@ -708,6 +712,51 @@ mod tests {
         assert_eq!((found.colored, found.sized), (2, 1));
         assert_eq!(found.color, None, "black and red");
         assert_eq!(found.width, Some(4.0));
+    }
+
+    #[test]
+    fn restyling_follows_orientations_in_a_chain_of_canvas_changes() {
+        use crate::ops::Orientation::*;
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        for turn in [
+            FlipHorizontal,
+            FlipVertical,
+            Rotate180,
+            RotateCw90,
+            RotateCcw90,
+        ] {
+            let old = stroke(&[[10., 10.], [14., 10.]], 2., red);
+            let fresh = stroke(&[[10., 10.], [14., 10.]], 2., blue);
+            let size = [80, 60];
+            let [w, h] = turn.new_size(size);
+            let end = [w / 2, h / 2];
+            let ops = vec![
+                paint(0),
+                Op::Crop {
+                    offset: [4, 2],
+                    size,
+                },
+                Op::OrientCanvas(turn),
+                paint(1),
+                Op::Resample {
+                    size: end,
+                    sampling: Sampling::Nearest,
+                },
+            ];
+            let (doc, layer) = document(vec![old, fresh], vec![], ops);
+            let hit = |[x, y]: [f64; 2]| {
+                let selected =
+                    rectangle([x / 2. - 1., y / 2. - 1.], [x / 2. + 1., y / 2. + 1.], end);
+                touched(&doc, layer, &selected).color
+            };
+            assert_eq!(
+                hit(turn.map_point([16., 12.], size)),
+                Some(Rgba8(red)),
+                "{turn:?}"
+            );
+            assert_eq!(hit([12., 10.]), Some(Rgba8(blue)), "{turn:?}");
+        }
     }
 
     #[test]

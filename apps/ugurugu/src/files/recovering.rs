@@ -7,7 +7,7 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use ugu_core::ops::Op;
+use ugu_core::ops::{Affine, Op};
 use ugu_session::Session;
 
 use super::*;
@@ -168,6 +168,34 @@ fn a_pending_transform_is_written_in_and_stays_pending() {
     files.keep_recovery(&mut canvas, later);
     files.keep_recovery(&mut canvas, later + recovery::QUIET);
     assert_eq!(written(&mut files, &mut canvas, &events), [1, 2]);
+    files.end();
+}
+
+#[test]
+fn recovery_writes_each_new_free_transform_even_on_the_same_revision() {
+    let root = Root::new("files-free-pending");
+    let (mut files, mut canvas, events) = setup(&root);
+    canvas.edit(Session::select_all).unwrap();
+    canvas.edit(Session::begin_free_transform).unwrap();
+    let original = canvas.session().pending().unwrap().display_corners();
+    let revision = canvas.session().revision();
+    for dx in [32.0, 64.0, 96.0] {
+        let moved = original.map(|[x, y]| [x + dx, y]);
+        assert!(canvas.edit(|session| session.set_free_corners(moved)));
+        let (done, written) = channel();
+        files.keep_for_session_end(&mut canvas, done);
+        written.recv_timeout(Duration::from_secs(10)).unwrap();
+        while let Ok(event) = events.try_recv() {
+            files.handle(event, &mut canvas);
+        }
+        let tab = recovery::tab_folder(&folder(&files), canvas.generation());
+        let slot = files.recovery.as_ref().unwrap().tabs[&canvas.generation()].sequence % 2;
+        let file = File::open(tab.join(format!("{slot}.ugurugu"))).unwrap();
+        let (document, _) = ugu_io::read::read(std::io::BufReader::new(file)).unwrap();
+        let expected = canvas.session().settled_document().unwrap().unwrap();
+        assert_eq!(document.layers, expected.layers);
+        assert_eq!(canvas.session().revision(), revision);
+    }
     files.end();
 }
 

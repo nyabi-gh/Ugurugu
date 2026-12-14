@@ -9,6 +9,25 @@
 use ugu_core::store::Mask;
 use vello_cpu::kurbo::BezPath;
 
+/// The destination clip provides the coverage of the moved selection.
+/// Repeat its outermost samples for the filter footprint, so the same
+/// edge neither takes on the colour outside nor gets faded twice.
+pub(crate) fn edge_sample(inside: impl Fn(i32, i32) -> bool, x: i32, y: i32) -> Option<[i32; 2]> {
+    [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+    ]
+    .into_iter()
+    .map(|[dx, dy]| [x + dx, y + dy])
+    .find(|&[x, y]| inside(x, y))
+}
+
 /// Pixels per row, as runs from a left edge to a right edge (exclusive),
 /// sorted and apart from each other.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,6 +38,86 @@ pub struct Runs {
 }
 
 impl Runs {
+    pub(crate) fn isolated(
+        &self,
+        source: &vello_cpu::Pixmap,
+        origin: [u32; 2],
+        shrink: u32,
+    ) -> vello_cpu::Pixmap {
+        let pixels = source.data_as_u8_slice().as_chunks::<4>().0;
+        self.isolated_with(
+            [source.width(), source.height()],
+            origin,
+            shrink,
+            |x, y, dst| {
+                let at = y * usize::from(source.width()) + x;
+                dst.copy_from_slice(&pixels[at..at + dst.len()]);
+            },
+        )
+    }
+
+    /// Translating the sampler to a tighter box can round interior samples
+    /// differently. Keep the image origin but only copy selected runs and
+    /// the one-pixel border needed for interpolation.
+    pub(crate) fn isolated_with(
+        &self,
+        [w, h]: [u16; 2],
+        origin: [u32; 2],
+        shrink: u32,
+        copy: impl Fn(usize, usize, &mut [[u8; 4]]),
+    ) -> vello_cpu::Pixmap {
+        let mut image = vello_cpu::Pixmap::new(w, h);
+        let width = usize::from(w);
+        let height = i32::from(h);
+        let [ox, oy] = origin.map(|v| v as i32);
+        let scale = shrink as i32;
+        let dest = image.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+        let row = |y: i32| self.row((y + oy) * scale + scale / 2);
+        let edge = |x: i32| {
+            let first = (x + scale - 1 - scale / 2).div_euclid(scale);
+            (first - ox).clamp(0, width as i32) as usize
+        };
+        for y in 0..height {
+            let current = row(y);
+            let at = y as usize * width;
+            let dst = &mut dest[at..at + width];
+            let paint = |dst: &mut [[u8; 4]], sy: i32, sides: bool| {
+                if !(0..height).contains(&sy) {
+                    return;
+                }
+                let runs = row(sy);
+                if sy != y && runs == current {
+                    return;
+                }
+                for &[l, r] in runs.iter().rev() {
+                    let (l, r) = (edge(l), edge(r));
+                    if l >= r {
+                        continue;
+                    }
+                    if sides {
+                        if l > 0 {
+                            copy(l, sy as usize, &mut dst[l - 1..l]);
+                        }
+                        if r < width {
+                            copy(r - 1, sy as usize, &mut dst[r..=r]);
+                        }
+                    } else {
+                        copy(l, sy as usize, &mut dst[l..r]);
+                    }
+                }
+            };
+            // Reverse of edge_sample's priority. Fill diagonals, then
+            // vertical and horizontal neighbours, then the selected pixels.
+            for sides in [true, false] {
+                paint(dst, y + 1, sides);
+                paint(dst, y - 1, sides);
+            }
+            paint(dst, y, true);
+            paint(dst, y, false);
+        }
+        image
+    }
+
     pub fn from_mask(mask: &Mask) -> Self {
         let [left, top, width, height] = mask.bounds;
         let row_bytes = Mask::row_bytes(width);
@@ -285,6 +384,54 @@ mod tests {
     fn ring(x: i32, y: i32) -> bool {
         let d = (x - 26) * (x - 26) + (y - 18) * (y - 18);
         (40..200).contains(&d)
+    }
+
+    #[test]
+    fn a_moving_selection_keeps_the_source_coordinates_and_only_its_own_colours() {
+        let mut source = vello_cpu::Pixmap::new(37, 25);
+        for (i, pixel) in source
+            .data_as_u8_slice_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            pixel.copy_from_slice(&[(i % 37) as u8, (i / 37) as u8, 127, 255]);
+        }
+        for mask in [mask([3, 2, 37, 29], disc), mask([-2, -3, 48, 52], ring)] {
+            let runs = Runs::from_mask(&mask);
+            for scale in [1, 2, 3, 4] {
+                for [ox, oy] in [[0, 0], [2, 3], [12, 8]] {
+                    let sampled = runs.isolated(&source, [ox as u32, oy as u32], scale as u32);
+                    assert_eq!([sampled.width(), sampled.height()], [37, 25]);
+                    let pixels = sampled.data_as_u8_slice().as_chunks::<4>().0;
+                    let inside = |x, y| {
+                        (0..37).contains(&x)
+                            && (0..25).contains(&y)
+                            && mask.contains(
+                                (ox + x) * scale + scale / 2,
+                                (oy + y) * scale + scale / 2,
+                            )
+                    };
+                    for y in 0..25 {
+                        for x in 0..37 {
+                            let from = if inside(x, y) {
+                                Some([x, y])
+                            } else {
+                                edge_sample(inside, x, y)
+                            };
+                            let expected =
+                                from.map_or([0; 4], |[u, v]| [u as u8, v as u8, 127, 255]);
+                            assert_eq!(
+                                pixels[(y * 37 + x) as usize],
+                                expected,
+                                "at {x},{y}, {ox},{oy} 1/{scale}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

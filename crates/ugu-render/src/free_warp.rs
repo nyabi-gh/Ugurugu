@@ -4,7 +4,7 @@
 //! Deterministic projective (homography) warp for [`ugu_core::ops::Op::FreeTransform`].
 //! Used identically by the full layer renderer and live transform previews.
 
-use ugu_core::ops::{Homography, Sampling};
+use ugu_core::ops::{Sampling, quad_bounds};
 use ugu_core::store::Mask;
 use vello_cpu::Pixmap;
 
@@ -20,7 +20,14 @@ fn sample_nearest(src: &[Pixel], sw: usize, sh: usize, x: f64, y: f64) -> Pixel 
     src[iy as usize * sw + ix as usize]
 }
 
-fn sample_bilinear(src: &[Pixel], sw: usize, sh: usize, x: f64, y: f64) -> Pixel {
+fn sample_bilinear(
+    src: &[Pixel],
+    sw: usize,
+    sh: usize,
+    x: f64,
+    y: f64,
+    selected: impl Fn(isize, isize) -> bool,
+) -> Pixel {
     let fx = x - 0.5;
     let fy = y - 0.5;
     let x0 = fx.floor() as isize;
@@ -28,8 +35,9 @@ fn sample_bilinear(src: &[Pixel], sw: usize, sh: usize, x: f64, y: f64) -> Pixel
     let tx = ((fx - x0 as f64).clamp(0.0, 1.0) * 256.0).round() as u32;
     let ty = ((fy - y0 as f64).clamp(0.0, 1.0) * 256.0).round() as u32;
     let at = |ix: isize, iy: isize| -> Pixel {
-        if ix < 0 || iy < 0 || ix >= sw as isize || iy >= sh as isize {
-            [0; 4]
+        if ix < 0 || iy < 0 || ix >= sw as isize || iy >= sh as isize || !selected(ix, iy) {
+            // Clamp to the selected centre at both canvas and mask edges.
+            sample_nearest(src, sw, sh, x, y)
         } else {
             src[iy as usize * sw + ix as usize]
         }
@@ -53,21 +61,6 @@ fn sample_bilinear(src: &[Pixel], sw: usize, sh: usize, x: f64, y: f64) -> Pixel
     })
 }
 
-/// Bounds `[left, top, right, bottom]` of the 4 destination corners.
-pub fn quad_bounds(corners: [[f64; 2]; 4]) -> [f64; 4] {
-    let mut left = f64::INFINITY;
-    let mut top = f64::INFINITY;
-    let mut right = f64::NEG_INFINITY;
-    let mut bottom = f64::NEG_INFINITY;
-    for [x, y] in corners {
-        left = left.min(x);
-        top = top.min(y);
-        right = right.max(x);
-        bottom = bottom.max(y);
-    }
-    [left, top, right, bottom]
-}
-
 /// Warps the masked pixels of `source` (positioned at `origin` in `1/shrink`
 /// scaled coordinates) into `target` (same size & origin) using the projective
 /// mapping from `mask.bounds` to `corners`.
@@ -82,17 +75,8 @@ pub fn warp_on_pixmap(
     sampling: Sampling,
     keep_source: bool,
 ) {
-    let [ml, mt, mw, mh] = mask.bounds;
-    let rect = [
-        f64::from(ml),
-        f64::from(mt),
-        f64::from(ml + mw),
-        f64::from(mt + mh),
-    ];
-    let Some(homography) = Homography::from_rect_to_quad(rect, corners) else {
-        return;
-    };
-    let Some(inv) = homography.inverse() else {
+    let [_, mt, _, mh] = mask.bounds;
+    let Some(inv) = mask.inverse_warp(corners) else {
         return;
     };
     let width = usize::from(target.width());
@@ -145,7 +129,12 @@ pub fn warp_on_pixmap(
             let sy = sy_doc / shrink_f - oy;
             let sampled = match sampling {
                 Sampling::Nearest => sample_nearest(src_pixels, sw, sh, sx, sy),
-                Sampling::Smooth => sample_bilinear(src_pixels, sw, sh, sx, sy),
+                Sampling::Smooth => sample_bilinear(src_pixels, sw, sh, sx, sy, |ix, iy| {
+                    mask.contains(
+                        ((ox + ix as f64 + 0.5) * shrink_f).floor() as i32,
+                        ((oy + iy as f64 + 0.5) * shrink_f).floor() as i32,
+                    )
+                }),
             };
             if sampled[3] != 0 {
                 src_over(&mut dst_pixels[y * width + x], &sampled);

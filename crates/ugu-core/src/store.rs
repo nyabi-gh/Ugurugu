@@ -181,6 +181,12 @@ pub struct Mask {
 }
 
 impl Mask {
+    /// The inverse used to sample a free transform, in document coordinates.
+    pub fn inverse_warp(&self, corners: [[f64; 2]; 4]) -> Option<crate::ops::Homography> {
+        let [l, t, w, h] = self.bounds.map(f64::from);
+        crate::ops::Homography::from_rect_to_quad([l, t, l + w, t + h], corners)?.inverse()
+    }
+
     pub fn row_bytes(width: i32) -> usize {
         (width.max(0) as usize).div_ceil(8)
     }

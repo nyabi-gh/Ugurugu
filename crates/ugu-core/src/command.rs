@@ -1239,7 +1239,7 @@ pub fn merge_down(document: &Document, above: LayerId) -> Result<Vec<Change>, Ed
 pub fn crop_canvas(document: &Document, offset: [i32; 2], size: [u32; 2]) -> Vec<Change> {
     let shift = offset.map(f64::from);
     let point = |[x, y]: [f64; 2]| [x + shift[0], y + shift[1]];
-    let mut changes = rekeyed(document, &point, &|offset| offset);
+    let mut changes = rekeyed(document, |keys| keys.pivot = point(keys.pivot));
     changes.extend(canvas_change(document, size, Op::Crop { offset, size }));
     changes
 }
@@ -1249,7 +1249,12 @@ pub fn resample_image(document: &Document, size: [u32; 2], sampling: Sampling) -
     let factor: [f64; 2] =
         std::array::from_fn(|axis| f64::from(size[axis]) / f64::from(document.canvas[axis]));
     let scale = |[x, y]: [f64; 2]| [x * factor[0], y * factor[1]];
-    let mut changes = rekeyed(document, &scale, &scale);
+    let mut changes = rekeyed(document, |keys| {
+        keys.pivot = scale(keys.pivot);
+        for key in &mut keys.keys {
+            key.pose.offset = scale(key.pose.offset);
+        }
+    });
     changes.extend(canvas_change(
         document,
         size,
@@ -1258,22 +1263,13 @@ pub fn resample_image(document: &Document, size: [u32; 2], sampling: Sampling) -
     changes
 }
 
-/// The keyed layers with their pivots moved by `point` and their key
-/// offsets by `offset`, as what they move goes with a canvas change.
-fn rekeyed(
-    document: &Document,
-    point: &dyn Fn([f64; 2]) -> [f64; 2],
-    offset: &dyn Fn([f64; 2]) -> [f64; 2],
-) -> Vec<Change> {
+/// Apply the canvas change to keyed groups as well as their children.
+fn rekeyed(document: &Document, change: impl Fn(&mut Keys)) -> Vec<Change> {
     let mut changes = Vec::new();
     each_layer(&document.layers, &mut |layer| {
         if !layer.keys().is_empty() {
             let mut copy = layer.clone();
-            let keys = copy.keys_mut();
-            keys.pivot = point(keys.pivot);
-            for key in &mut keys.keys {
-                key.pose.offset = offset(key.pose.offset);
-            }
+            change(copy.keys_mut());
             changes.push(Change::ReplaceLayer(copy));
         }
         true
@@ -1286,9 +1282,9 @@ fn rekeyed(
 pub fn orient_canvas(document: &Document, orientation: ops::Orientation) -> Vec<Change> {
     let old_size = document.canvas;
     let new_size = orientation.new_size(old_size);
-    let point = |p: [f64; 2]| orientation.map_point(p, old_size);
-    let offset = |d: [f64; 2]| orientation.map_offset(d);
-    let mut changes = rekeyed(document, &point, &offset);
+    let mut changes = rekeyed(document, |keys| {
+        keys.orient(orientation, old_size, document.frames);
+    });
     changes.extend(canvas_change(
         document,
         new_size,
@@ -2177,6 +2173,68 @@ mod tests {
         far.pose.scale = 1.0;
         wild.layers[0].keys_mut().set(far);
         assert!(wild.validate().is_err());
+    }
+
+    #[test]
+    fn orienting_the_canvas_moves_keyed_pixels_on_every_frame_including_the_loop() {
+        use crate::keys::Ease;
+        use crate::ops::Orientation::*;
+        for (flips, angles) in [
+            ([false, false], [90., -35.]),
+            ([true, true], [0., 3550.]),
+            ([true, false], [40., -700.]),
+            ([false, true], [-10., 260.]),
+            ([true, true], [-3600., 3600.]),
+        ] {
+            let mut doc = Document::new([72, 48]);
+            doc.frames = 12;
+            let keys = doc.layers[0].keys_mut();
+            keys.pivot = [15., 19.];
+            for i in 0..2 {
+                let mut k = key([2, 8][i], 3.);
+                k.pose.offset = [[2., -2.], [-1., 3.]][i];
+                k.pose.flip = flips[i];
+                k.pose.rotation = angles[i];
+                k.pose.scale = [0.8, 1.2][i];
+                k.pose.opacity = [0.4, 1.][i];
+                k.ease = [Ease::Smooth, Ease::Linear][i];
+                keys.set(k);
+            }
+            for turn in [
+                FlipHorizontal,
+                FlipVertical,
+                RotateCw90,
+                RotateCcw90,
+                Rotate180,
+            ] {
+                let mut after = doc.clone();
+                run(&mut after, |doc| orient_canvas(doc, turn)).unwrap();
+                let before = doc.layers[0].keys();
+                let after = after.layers[0].keys();
+                let point = |p| turn.map_point(p, doc.canvas);
+                for frame in 0..doc.frames {
+                    let at = |keys: &crate::keys::Keys| {
+                        keys.at(frame, doc.frames).unwrap_or(ops::Affine::IDENTITY)
+                    };
+                    for pixel in [[1.5, 2.5], [17.5, 23.5], [50., 20.]] {
+                        let want = point(at(before).apply(pixel));
+                        let got = at(after).apply(point(pixel));
+                        assert!(
+                            (want[0] - got[0]).abs() < 1e-8 && (want[1] - got[1]).abs() < 1e-8,
+                            "{turn:?} frame {frame}, {flips:?} {angles:?}: {want:?} vs {got:?}"
+                        );
+                    }
+                    assert!(
+                        (before.opacity(frame, doc.frames) - after.opacity(frame, doc.frames))
+                            .abs()
+                            < 1e-10
+                    );
+                }
+                if flips[0] == flips[1] && angles != [-3600., 3600.] {
+                    assert_eq!(after.keys.len(), before.keys.len());
+                }
+            }
+        }
     }
 
     #[test]

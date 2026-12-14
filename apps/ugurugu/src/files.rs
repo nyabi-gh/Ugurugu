@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use ugu_core::document::{Document, LayerId, limits};
 use ugu_core::history::StateId;
-use ugu_core::ops::{Affine, AssetId};
+use ugu_core::ops::{AssetId, Sampling};
 use ugu_core::store::Asset;
 use ugu_platform::dialog::{Dialog, FileType};
 use ugu_session::TextStyle;
@@ -326,7 +326,7 @@ struct Mark {
     /// Which of the window's documents.
     generation: u64,
     revision: u64,
-    transform: Option<(LayerId, Affine, bool)>,
+    transform: Option<(ugu_session::Pending, Sampling)>,
     /// Where, which layout, and what the text is drawn with.
     text: Option<(LayerId, [f64; 2], usize, TextStyle)>,
 }
@@ -342,7 +342,7 @@ impl Mark {
             revision: session.revision(),
             transform: session
                 .pending()
-                .map(|pending| (pending.layer, pending.transform, pending.keep_source)),
+                .map(|pending| (pending.clone(), session.transform_sampling())),
             text: session.placed_text().map(|placed| {
                 (
                     placed.layer,

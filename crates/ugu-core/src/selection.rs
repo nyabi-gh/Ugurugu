@@ -944,6 +944,44 @@ impl Selection {
         result.selection()
     }
 
+    /// Map the original mask with the same pixel-centre rule as FreeTransform.
+    /// A hole or a gap between islands stays outside the selection.
+    pub fn projected(&self, corners: [[f64; 2]; 4]) -> Option<Self> {
+        let [l, t, w, h] = self.mask.bounds.map(f64::from);
+        let [dx, dy] = [corners[0][0] - l, corners[0][1] - t];
+        if dx.fract() == 0.
+            && dy.fract() == 0.
+            && corners
+                == [[l, t], [l + w, t], [l + w, t + h], [l, t + h]].map(|[x, y]| [x + dx, y + dy])
+        {
+            return self.cropped([dx as i32, dy as i32], self.canvas);
+        }
+        let inv = self.mask.inverse_warp(corners)?;
+        let [l, t, r, b] = crate::ops::quad_bounds(corners);
+        let [width, height] = self.canvas.map(|v| v as usize);
+        let mut pixels = Canvas::empty(self.canvas);
+        let right = (r.ceil() as usize).min(width);
+        for y in t.floor() as usize..(b.ceil() as usize).min(height) {
+            let mut start = None;
+            for x in l.floor() as usize..right {
+                let inside = inv
+                    .apply([x as f64 + 0.5, y as f64 + 0.5])
+                    .is_some_and(|[sx, sy]| {
+                        self.mask.contains(sx.floor() as i32, sy.floor() as i32)
+                    });
+                if inside {
+                    start.get_or_insert(x);
+                } else if let Some(from) = start.take() {
+                    pixels.fill(y, from, x);
+                }
+            }
+            if let Some(from) = start {
+                pixels.fill(y, from, right);
+            }
+        }
+        pixels.selection()
+    }
+
     /// Where the selected pixels land when `transform` moves them: every
     /// canvas pixel a moved pixel square overlaps. The renderer draws moved
     /// content cut to that shape with soft edges, so later strokes cut to

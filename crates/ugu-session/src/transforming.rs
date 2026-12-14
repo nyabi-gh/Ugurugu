@@ -49,6 +49,11 @@ impl Session {
         self.pending.as_ref()
     }
 
+    /// Sampling used both when applying and when saving a pending transform.
+    pub fn transform_sampling(&self) -> Sampling {
+        self.sampling(self.style.sampling)
+    }
+
     /// Starts transforming the selected part of the current layer; `false`
     /// when a transform is already pending.
     pub fn begin_transform(&mut self) -> Result<bool, FillError> {
@@ -176,7 +181,7 @@ impl Session {
         true
     }
 
-    /// Translates the entire current paint layer by `(dx, dy)` in one undo step
+    /// Translates the selection, or the whole layer when there is none,
     /// without creating animation keyframes (for still-image `K` move & arrow nudges).
     pub fn translate_layer(&mut self, dx: f64, dy: f64) -> Result<Outcome, FillError> {
         if dx == 0.0 && dy == 0.0 {
@@ -186,15 +191,28 @@ impl Session {
         self.lasso = None;
         self.settle()?;
         self.can_change_alpha()?;
-        let selection = Selection::all(self.document().canvas).ok_or(FillError::NothingThere)?;
-        let layer = self.layer;
-        let transform = Affine::translation(dx, dy);
-        let sampling = self.sampling(self.style.sampling);
+        let canvas = self.document().canvas;
+        let (selection, layer_bounds) = if let Some(selection) = self.selection() {
+            (selection.clone(), None)
+        } else {
+            let [w, h] = canvas.map(f64::from);
+            (
+                Arc::new(Selection::all(canvas).ok_or(FillError::NothingThere)?),
+                Some([0., 0., w, h]),
+            )
+        };
+        let pending = Pending {
+            layer: self.layer,
+            selection,
+            transform: Affine::translation(dx, dy),
+            free_corners: None,
+            keep_source: false,
+            layer_bounds,
+        };
+        let sampling = self.transform_sampling();
+        let moved = self.layer_transform();
         Ok(self.history.group("Move layer", |group| {
-            let mask = selecting::stored_mask(group, &selection)?;
-            group.apply(|document| {
-                command::transform_selection(document, layer, mask, transform, sampling, false)
-            })
+            transform_into(group, &pending, sampling, moved)
         })?)
     }
 
@@ -240,7 +258,7 @@ impl Session {
             self.ended = Some(Ended::Dropped);
             return Ok(Outcome::NoChange);
         }
-        let sampling = self.sampling(self.style.sampling);
+        let sampling = self.transform_sampling();
         let moved = self.layer_transform();
         let outcome = match self.history.group("Transform selection", |group| {
             transform_into(group, &pending, sampling, moved)
@@ -279,6 +297,14 @@ impl Session {
     pub fn flip(&mut self, horizontally: bool) -> Result<(), FillError> {
         self.begin_transform()?;
         let pending = self.pending.as_ref().expect("begun above");
+        if let Some([tl, tr, br, bl]) = pending.free_corners {
+            self.set_free_corners(if horizontally {
+                [tr, tl, bl, br]
+            } else {
+                [bl, br, tr, tl]
+            });
+            return Ok(());
+        }
         let [left, top, width, height] = pending.bounds();
         let scale = if horizontally {
             [-1.0, 1.0]
@@ -345,7 +371,7 @@ impl Session {
         if let Some(pending) = &self.pending
             && !pending.is_identity()
         {
-            let sampling = self.sampling(self.style.sampling);
+            let sampling = self.transform_sampling();
             let moved = self.layer_transform();
             scratch.group("", |group| transform_into(group, pending, sampling, moved))?;
         }
@@ -401,6 +427,9 @@ impl Pending {
         moved: Option<Affine>,
     ) -> Option<(Arc<Selection>, [[f64; 2]; 4])> {
         let corners = self.free_corners?;
+        if moved.is_none() && self.layer_bounds.is_none() {
+            return Some((self.selection.clone(), corners));
+        }
         let [l, t, w, h] = self.bounds();
         let hom = Homography::from_rect_to_quad([l, t, l + w, t + h], corners)?;
         let (selection, back) = match moved {
@@ -471,13 +500,15 @@ fn transform_into(
                     pending.keep_source,
                 )
             })?;
-        }
-        if pending.layer_bounds.is_none()
-            && let Some(corners) = pending.free_corners
-        {
-            let canvas = group.document().canvas;
-            let quad_sel = Selection::of_contours(&[corners.to_vec()], canvas);
-            group.select(quad_sel);
+            if pending.layer_bounds.is_none() {
+                let projected = selection.projected(corners);
+                group.select(match moved {
+                    Some(map) => projected.and_then(|area| area.transformed(map)),
+                    None => projected,
+                });
+            }
+        } else if pending.layer_bounds.is_none() {
+            group.select(None);
         }
         return Ok(());
     }
