@@ -347,6 +347,11 @@ picker-blue | Blue | 파랑 | 青 | 蓝
 layers | Layers | 레이어 | レイヤー | 图层
 navigator | Navigator | 내비게이터 | ナビゲーター | 导航器
 navigator-picture | The whole canvas. Click or drag to move the canvas view. | 캔버스 전체입니다. 클릭하거나 드래그해서 캔버스 보기를 옮깁니다. | キャンバス全体です。クリックかドラッグでキャンバス表示を移動します。 | 整个画布。点击或拖动以移动画布视图。
+layer-more | More layer commands | 레이어 더보기 | レイヤーのその他の操作 | 更多图层操作
+layer-mask-exists | This layer already has a mask. Click its mask icon to edit it. | 마스크가 이미 있습니다. 레이어 옆 마스크 아이콘을 눌러 편집하세요. | すでにマスクがあります。レイヤーのマスクアイコンから編集できます。 | 此图层已有蒙版。点击该图层的蒙版图标进行编辑。
+layer-keep-paint | Keep at least one paint layer. | 페인트 레이어를 한 장 이상 남겨야 합니다. | 描画レイヤーを1枚以上残してください。 | 请至少保留一个绘画图层。
+layer-select-one | Select a single layer. | 레이어를 한 장만 선택하세요. | レイヤーを1枚だけ選択してください。 | 请只选择一个图层。
+layer-group-target | Select a paint layer or group to include in the folder. | 함께 묶을 페인트 레이어나 그룹을 선택하세요. | フォルダーに入れる描画レイヤーかグループを選択してください。 | 请选择要放入文件夹的绘画图层或组。
 layer-add | Add layer | 레이어 추가 | レイヤーを追加 | 添加图层
 layer-add-group | Add group containing the selected layer | 선택한 레이어를 포함하는 그룹 추가 | 選択したレイヤーを含むグループを追加 | 添加包含所选图层的组
 layer-ungroup | Ungroup the selected group | 선택한 그룹 해제 | 選択したグループを解除 | 取消所选组的编组

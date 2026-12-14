@@ -2579,7 +2579,7 @@ pub fn navigator(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, ro
 }
 
 pub fn layers(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
-    panels.layers.show(ui, canvas);
+    panels.layers.show(ui, canvas, &panels.keys);
 }
 
 /// The animation bar: play, the frame and frame count, the animation

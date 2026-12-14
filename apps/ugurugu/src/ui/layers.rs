@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, FontId, Rect, Sense, Stroke, Ui, Vec2};
 use ugu_core::command;
 use ugu_core::document::limits::OUTLINE_WIDTH;
 use ugu_core::document::{Document, Layer, LayerId, LayerKind};
@@ -24,8 +24,11 @@ use ugu_session::Session;
 use crate::canvas::Canvas;
 use crate::i18n::{tr, tr_with};
 use crate::icons::{self, Glyph};
+use crate::shortcuts::Keymap;
 use crate::theme;
 use crate::widgets;
+
+mod commands;
 
 const ROW: f32 = 56.0;
 /// As Photoshop starts a layer's Stroke, and seen on any picture.
@@ -34,8 +37,6 @@ const NEW_OUTLINE: Outline = Outline {
     color: Rgba8([255, 0, 0, 255]),
 };
 const INDENT: f32 = 14.0;
-/// `widgets::icon_button`'s side for a 16pt glyph.
-const DELETE_SIDE: f32 = 16.0 + 8.0;
 const THUMB: Vec2 = Vec2::new(48.0, 32.0);
 
 /// A layer's value while a control changes it, before it is committed.
@@ -590,7 +591,7 @@ impl LayerDock {
         ROW * 2.0 + self.below
     }
 
-    pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
+    pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
         // Rows are drawn before what is done to them is applied, so a change
         // needs another frame to show, on screen and to screen readers.
         let state = |dock: &Self, canvas: &Canvas| {
@@ -603,13 +604,13 @@ impl LayerDock {
             )
         };
         let before = state(self, canvas);
-        self.draw(ui, canvas);
+        self.draw(ui, canvas, keys);
         if state(self, canvas) != before {
             ui.ctx().request_repaint();
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
+    fn draw(&mut self, ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
         self.refresh_thumbnails(ui.ctx(), canvas);
         let current = canvas.session().current_layer();
         let mut rows = Vec::new();
@@ -670,7 +671,7 @@ impl LayerDock {
 
         let list_end = ui.cursor().top();
         ui.add_space(theme::space::XS);
-        self.buttons(ui, canvas);
+        commands::show(ui, canvas, keys);
         ui.add_space(theme::space::XS);
         self.properties(ui, canvas, current);
         let below = ui.cursor().top() - list_end;
@@ -1198,120 +1199,6 @@ impl LayerDock {
             .then_some(target)
     }
 
-    fn buttons(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
-        let document = canvas.session().document();
-        let merge_refused = merge_refusal(document, canvas.session().current_layer());
-        let able = |action| can(action, canvas);
-        let (ungroup, duplicate, up, down, remove) = (
-            able(LayerAction::Ungroup),
-            able(LayerAction::Duplicate),
-            able(LayerAction::Up),
-            able(LayerAction::Down),
-            able(LayerAction::Delete),
-        );
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 1.0;
-            if widgets::icon_button(ui, Glyph::Add, 16.0, tr("layer-add"), true).clicked() {
-                chosen = Some(LayerAction::Add);
-            }
-            if text_button(
-                ui,
-                Glyph::Add,
-                "G",
-                tr("layer-add-group"),
-                able(LayerAction::AddGroup),
-            )
-            .clicked()
-            {
-                chosen = Some(LayerAction::AddGroup);
-            }
-            let filter = text_button(ui, Glyph::Add, "F", tr("layer-add-filter"), true);
-            egui::Popup::menu(&filter).show(|ui| {
-                let items = [
-                    (LayerAction::AddGradientMap, tr("layer-add-gradient-map")),
-                    (LayerAction::AddScreentone, tr("layer-add-screentone")),
-                    (
-                        LayerAction::AddHueSaturation,
-                        tr("layer-add-hue-saturation"),
-                    ),
-                    (
-                        LayerAction::AddBrightnessContrast,
-                        tr("layer-add-brightness-contrast"),
-                    ),
-                    (
-                        LayerAction::AddLevelCorrection,
-                        tr("layer-add-level-correction"),
-                    ),
-                    (LayerAction::AddToneCurve, tr("layer-add-tone-curve")),
-                    (LayerAction::AddColorBalance, tr("layer-add-color-balance")),
-                    (LayerAction::AddGaussianBlur, tr("layer-add-gaussian-blur")),
-                ];
-                let width = items
-                    .iter()
-                    .map(|(_, text)| widgets::menu_item_width(ui, text, ""))
-                    .fold(0.0, f32::max);
-                for (action, text) in items {
-                    if widgets::menu_item(ui, width, text, "", None, true).clicked() {
-                        chosen = Some(action);
-                        ui.close();
-                    }
-                }
-            });
-            if text_button(ui, Glyph::Remove, "G", tr("layer-ungroup"), ungroup).clicked() {
-                chosen = Some(LayerAction::Ungroup);
-            }
-            // Making layers, then what a layer holds, then the order.
-            ui.add_space(theme::space::XS);
-            if widgets::icon_button(ui, Glyph::Duplicate, 16.0, tr("layer-duplicate"), duplicate)
-                .clicked()
-            {
-                chosen = Some(LayerAction::Duplicate);
-            }
-            let merge = widgets::icon_button_tip(
-                ui,
-                Glyph::MergeDown,
-                16.0,
-                tr("layer-merge"),
-                merge_refused.unwrap_or(tr("layer-merge")),
-                able(LayerAction::MergeDown),
-            );
-            if merge.clicked() {
-                chosen = Some(LayerAction::MergeDown);
-            }
-            ui.add_space(theme::space::XS);
-            if widgets::icon_button(ui, Glyph::MoveUp, 16.0, tr("layer-up"), up).clicked() {
-                chosen = Some(LayerAction::Up);
-            }
-            if widgets::icon_button(ui, Glyph::MoveDown, 16.0, tr("layer-down"), down).clicked() {
-                chosen = Some(LayerAction::Down);
-            }
-            // Apart from the rest at the far end, so it is not hit by mistake.
-            // A right-to-left layout with no room left starts at the cursor
-            // and grows back over the buttons before it, so it is used only
-            // when the button fits; otherwise the button follows the rest.
-            let delete = |ui: &mut Ui| {
-                widgets::icon_button(ui, Glyph::Delete, 16.0, tr("layer-delete"), remove)
-            };
-            let fits = ui.available_width() >= theme::space::XS + DELETE_SIDE;
-            let deleted = if fits {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    delete(ui)
-                })
-                .inner
-            } else {
-                ui.add_space(theme::space::XS);
-                delete(ui)
-            };
-            if deleted.clicked() {
-                chosen = Some(LayerAction::Delete);
-            }
-        });
-        if let Some(action) = chosen {
-            run(action, canvas);
-        }
-    }
-
     fn properties(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
         let selected_count = canvas.session().selected_layers().len();
         if selected_count > 1 {
@@ -1358,7 +1245,6 @@ impl LayerDock {
         let is_paint = matches!(layer.kind, LayerKind::Paint(_));
         let mask_state = layer.mask.as_ref().map(|m| m.enabled);
         let editing_mask = canvas.session().editing_mask();
-        let has_selection = canvas.session().selection().is_some();
         let mut alpha_lock = document.alpha_locked(current);
         let editable = !document.locked(current);
         let parent = document.position(current).and_then(|(parent, _)| parent);
@@ -1468,69 +1354,52 @@ impl LayerDock {
             canvas.report(result);
         }
 
-        // Non-destructive layer mask controls.
-        ui.add_space(theme::space::XS);
         if let Some(mask_enabled) = mask_state {
-            let mut edit_mode = editing_mask;
-            widgets::segmented(
-                ui,
-                &mut edit_mode,
-                &[
-                    (false, tr("layer-mask-target-layer")),
-                    (true, tr("layer-mask")),
-                ],
-                2,
-            );
-            if edit_mode != editing_mask {
-                canvas.set_editing_mask(edit_mode);
-            }
-            let mut enabled = mask_enabled;
-            if widgets::checkbox(ui, &mut enabled, tr("layer-mask-toggle")).changed() {
-                canvas.toggle_layer_mask();
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if widgets::button(
+            ui.add_space(theme::space::XS);
+            ui.add_enabled_ui(editable, |ui| {
+                let mut edit_mode = editing_mask;
+                widgets::segmented(
                     ui,
-                    tr("layer-mask-invert"),
-                    widgets::Emphasis::Secondary,
-                    true,
-                )
-                .clicked()
-                {
-                    canvas.invert_layer_mask();
+                    &mut edit_mode,
+                    &[
+                        (false, tr("layer-mask-target-layer")),
+                        (true, tr("layer-mask")),
+                    ],
+                    2,
+                );
+                if edit_mode != editing_mask {
+                    canvas.set_editing_mask(edit_mode);
                 }
-                if widgets::button(
-                    ui,
-                    tr("layer-mask-delete"),
-                    widgets::Emphasis::Secondary,
-                    true,
-                )
-                .clicked()
-                {
-                    canvas.delete_layer_mask();
+                let mut enabled = mask_enabled;
+                if widgets::checkbox(ui, &mut enabled, tr("layer-mask-toggle")).changed() {
+                    canvas.toggle_layer_mask();
                 }
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if widgets::button(ui, tr("layer-mask-add"), widgets::Emphasis::Secondary, true)
-                    .clicked()
-                {
-                    canvas.create_layer_mask(false);
-                }
-                if has_selection
-                    && widgets::button(
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if widgets::button(
                         ui,
-                        tr("layer-mask-from-selection"),
+                        tr("layer-mask-invert"),
                         widgets::Emphasis::Secondary,
                         true,
                     )
                     .clicked()
-                {
-                    canvas.create_layer_mask(true);
-                }
-            });
+                    {
+                        canvas.invert_layer_mask();
+                    }
+                    if widgets::button(
+                        ui,
+                        tr("layer-mask-delete"),
+                        widgets::Emphasis::Secondary,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        canvas.delete_layer_mask();
+                    }
+                });
+            })
+            .response
+            .on_disabled_hover_text(tr("edit-locked"));
         }
 
         let shown = draft(&mut self.opacity, current, opacity);
@@ -1759,56 +1628,6 @@ fn one_line(
         width.max(10.0),
     );
     painter.layout_job(job)
-}
-
-/// A glyph followed by a letter, as 2.2.13's "+ G" button.
-fn text_button(
-    ui: &mut Ui,
-    glyph: Glyph,
-    letter: &str,
-    name: &str,
-    enabled: bool,
-) -> egui::Response {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme::radius::CONTROL),
-            theme::hover(),
-        );
-    }
-    let ink = if enabled {
-        theme::text()
-    } else {
-        theme::disabled()
-    };
-    icons::paint(
-        ui.painter(),
-        Rect::from_center_size(
-            egui::pos2(rect.left() + 10.0, rect.center().y),
-            Vec2::splat(15.0),
-        ),
-        glyph,
-        ink,
-        0.0,
-    );
-    ui.painter().text(
-        egui::pos2(rect.left() + 18.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        letter,
-        FontId::proportional(theme::BODY),
-        ink,
-    );
-    if response.has_focus() {
-        crate::widgets::focus_ring(ui.painter(), rect, theme::radius::CONTROL);
-    }
-    response.on_hover_text(name)
 }
 
 /// Moves `ids` (bottom first) to where they were dropped, as one undo step.
@@ -2303,7 +2122,7 @@ mod tests {
             },
             |ui| {
                 ui.allocate_ui(vec2(300.0, 500.0), |ui| {
-                    dock.show(ui, &mut canvas);
+                    dock.show(ui, &mut canvas, &Keymap::default());
                 });
             },
         );
@@ -2321,35 +2140,52 @@ mod tests {
     }
 
     #[test]
-    fn delete_never_covers_the_other_layer_buttons() {
+    fn layer_buttons_stay_in_order_and_fit_the_strip_at_each_dock_width() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
-        let mut dock = LayerDock::default();
-        for width in (150..=460).step_by(10).map(|width| width as f32) {
-            let mut output = ctx.run_ui(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
-                    ..RawInput::default()
-                },
-                |ui| {
-                    ui.allocate_ui(vec2(width, 100.0), |ui| {
-                        dock.buttons(ui, &mut canvas);
+        let keys = Keymap::default();
+        for scale in [1., 1.25, 1.5, 2.] {
+            ctx.set_pixels_per_point(scale);
+            // Include room taken up by padding and scroll bars at the narrow end.
+            for width in [112, 128, 137, 149]
+                .into_iter()
+                .chain((150..=460).step_by(5))
+            {
+                let width = width as f32;
+                let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                    ui.allocate_ui(vec2(width, 100.), |ui| {
+                        commands::show(ui, &mut canvas, &keys);
                     });
-                },
-            );
-            output.textures_delta.clear();
-            let tree = output.platform_output.accesskit_update.unwrap();
-            let bounds = |name: &str| {
-                tree.nodes
-                    .iter()
-                    .find(|(_, node)| node.label().is_some_and(|label| label == name))
-                    .and_then(|(_, node)| node.bounds())
-                    .unwrap_or_else(|| panic!("no {name} at {width}"))
-            };
-            let down = bounds(tr("layer-down"));
-            let delete = bounds(tr("layer-delete"));
-            assert!(delete.x0 >= down.x1, "at {width}: {down:?} and {delete:?}");
+                });
+                output.textures_delta.clear();
+                let tree = output.platform_output.accesskit_update.unwrap();
+                let rects = [
+                    "layer-more",
+                    "layer-add",
+                    "layer-add-group",
+                    "layer-merge",
+                    "layer-mask-add",
+                    "layer-delete",
+                ]
+                .map(|name| {
+                    tree.nodes
+                        .iter()
+                        .find(|(_, node)| node.label() == Some(tr(name)))
+                        .and_then(|(_, node)| node.bounds())
+                        .unwrap_or_else(|| panic!("missing {name} at {width} pt"))
+                });
+                for pair in rects.windows(2) {
+                    assert!(
+                        pair[0].x1 <= pair[1].x0,
+                        "overlap at {width} pt, {scale}x: {pair:?}"
+                    );
+                    assert_eq!(pair[0].y0, pair[1].y0);
+                    assert_eq!(pair[0].y1, pair[1].y1);
+                }
+                assert_eq!(rects[0].x0, 0.);
+                assert_eq!(rects.last().unwrap().x1, f64::from(width));
+            }
         }
     }
 
@@ -2371,7 +2207,7 @@ mod tests {
                 },
                 |ui| {
                     ui.allocate_ui(vec2(300.0, 500.0), |ui| {
-                        dock.show(ui, canvas);
+                        dock.show(ui, canvas, &Keymap::default());
                     });
                 },
             );

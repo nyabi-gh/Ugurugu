@@ -160,16 +160,37 @@ pub fn icon_button_tip(
     tip: &str,
     enabled: bool,
 ) -> Response {
+    sized_icon_button(
+        ui,
+        glyph,
+        glyph_size,
+        Vec2::splat(glyph_size + 8.),
+        name,
+        tip,
+        enabled,
+    )
+}
+
+/// A compact command bar keeps the full target height even when its width shrinks.
+pub fn sized_icon_button(
+    ui: &mut Ui,
+    glyph: Glyph,
+    glyph_size: f32,
+    size: Vec2,
+    name: &str,
+    tip: &str,
+    enabled: bool,
+) -> Response {
     let enabled = enabled && ui_enabled(ui);
-    let side = glyph_size + 8.0;
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
-    if enabled && response.hovered() {
+    let hovered = enabled && response.hovered();
+    if hovered {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(theme::radius::CONTROL),
@@ -181,12 +202,17 @@ pub fn icon_button_tip(
     } else {
         theme::disabled()
     };
-    icons::paint(
+    icons::paint_on(
         ui.painter(),
         Rect::from_center_size(rect.center(), Vec2::splat(glyph_size)),
         glyph,
         ink,
         0.0,
+        if hovered {
+            theme::hover()
+        } else {
+            theme::panel()
+        },
     );
     if response.has_focus() {
         focus_ring(ui.painter(), rect, theme::radius::CONTROL);

@@ -83,6 +83,11 @@ pub enum Glyph {
     AlphaLock,
     /// Blend / smudge droplet.
     Blend,
+    LayerMore,
+    LayerAdd,
+    GroupAdd,
+    LayerMask,
+    LayerTrash,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -102,6 +107,8 @@ type Points = Vec<[f64; 2]>;
 struct Shapes {
     lines: Vec<Points>,
     fills: Vec<Points>,
+    cutouts: Vec<Points>,
+    badge: bool,
 }
 
 fn quad(start: [f64; 2], control: [f64; 2], end: [f64; 2], steps: u32) -> Points {
@@ -512,11 +519,74 @@ fn shapes(glyph: Glyph) -> Shapes {
             lines.push(vec![[6.0, 6.0], [18.0, 18.0]]);
             lines.push(vec![[18.0, 6.0], [6.0, 18.0]]);
         }
+        Glyph::LayerMore => {
+            for x in [5., 12., 19.] {
+                shapes.fills.push(circle([x, 12.], 1.95, 16));
+            }
+        }
+        Glyph::LayerAdd => {
+            // A sheet with a folded lower left corner.
+            lines.push(vec![
+                [10.5, 20.],
+                [7., 20.],
+                [2.5, 15.5],
+                [2.5, 3.],
+                [20., 3.],
+                [20., 10.],
+            ]);
+            shapes.fills.push(vec![[2.5, 14.], [8.5, 14.], [8.5, 20.]]);
+            shapes.badge = true;
+        }
+        Glyph::GroupAdd => {
+            lines.push(vec![
+                [2., 9.],
+                [2., 4.],
+                [9., 4.],
+                [11.5, 6.5],
+                [20., 6.5],
+                [20., 9.],
+            ]);
+            shapes
+                .fills
+                .push(vec![[1., 9.], [21., 9.], [21., 20.], [1., 20.]]);
+            shapes.cutouts.push(circle([17.5, 17.5], 7.4, 32));
+            shapes.badge = true;
+        }
         Glyph::MergeDown => {
-            // An arrow down onto the layer below.
-            lines.push(vec![[12.0, 3.4], [12.0, 14.0]]);
-            lines.push(vec![[6.6, 9.0], [12.0, 14.4], [17.4, 9.0]]);
-            lines.push(vec![[4.6, 19.8], [19.4, 19.8]]);
+            // Above and below are offset so the arrow lands inside the lower sheet.
+            lines.push(vec![
+                [8.5, 7.5],
+                [8.5, 2.5],
+                [21.5, 2.5],
+                [21.5, 13.5],
+                [16.5, 13.5],
+            ]);
+            lines.push(vec![
+                [6., 10.5],
+                [2.5, 10.5],
+                [2.5, 21.5],
+                [15.5, 21.5],
+                [15.5, 17.5],
+            ]);
+            shapes
+                .fills
+                .push(vec![[9., 7.], [12., 7.], [12., 14.], [9., 14.]]);
+            shapes
+                .fills
+                .push(vec![[5.5, 13.], [15.5, 13.], [10.5, 18.]]);
+        }
+        Glyph::LayerMask => {
+            shapes
+                .fills
+                .push(vec![[1., 3.5], [23., 3.5], [23., 20.5], [1., 20.5]]);
+            shapes.cutouts.push(circle([12., 12.], 5.8, 32));
+        }
+        Glyph::LayerTrash => {
+            lines.push(vec![[3., 6.], [21., 6.]]);
+            lines.push(vec![[9., 5.5], [9., 2.5], [15., 2.5], [15., 5.5]]);
+            lines.push(vec![[5., 6.], [6., 21.], [18., 21.], [19., 6.]]);
+            lines.push(vec![[9.5, 9.], [10., 18.]]);
+            lines.push(vec![[14.5, 9.], [14., 18.]]);
         }
         Glyph::Key => shapes.fills.push(diamond([12.0, 12.0], 6.4)),
         Glyph::KeyPrevious => {
@@ -761,6 +831,17 @@ fn wobbled(source: &[[f64; 2]], seed: u64, amplitude: f64, phase: f64) -> Points
 /// Draws `glyph` filling the square `rect` in `color`; `phase` moves its
 /// wobble, 0 at rest.
 pub fn paint(painter: &egui::Painter, rect: Rect, glyph: Glyph, color: Color32, phase: f64) {
+    paint_on(painter, rect, glyph, color, phase, crate::theme::panel());
+}
+
+pub fn paint_on(
+    painter: &egui::Painter,
+    rect: Rect,
+    glyph: Glyph,
+    color: Color32,
+    phase: f64,
+    background: Color32,
+) {
     let scale = rect.width() / 24.0;
     let to_screen = |points: Points| -> Vec<Pos2> {
         points
@@ -789,6 +870,12 @@ pub fn paint(painter: &egui::Painter, rect: Rect, glyph: Glyph, color: Color32, 
             | Glyph::MirrorHorizontal
             | Glyph::MirrorVertical
             | Glyph::Confirm
+            | Glyph::LayerMore
+            | Glyph::LayerAdd
+            | Glyph::GroupAdd
+            | Glyph::MergeDown
+            | Glyph::LayerMask
+            | Glyph::LayerTrash
     ) {
         for line in shapes.lines {
             painter.add(Shape::line(
@@ -798,6 +885,23 @@ pub fn paint(painter: &egui::Painter, rect: Rect, glyph: Glyph, color: Color32, 
         }
         for fill in shapes.fills {
             painter.add(Shape::convex_polygon(to_screen(fill), color, Stroke::NONE));
+        }
+        for hole in shapes.cutouts {
+            painter.add(Shape::convex_polygon(
+                to_screen(hole),
+                background,
+                Stroke::NONE,
+            ));
+        }
+        if shapes.badge {
+            let center = rect.min + egui::vec2(17.5, 17.5) * scale;
+            painter.circle_filled(center, 5.8 * scale, color);
+            for offset in [egui::vec2(3.8, 0.), egui::vec2(0., 3.8)] {
+                painter.line_segment(
+                    [center - offset * scale, center + offset * scale],
+                    Stroke::new(1.8 * scale, background),
+                );
+            }
         }
         return;
     }

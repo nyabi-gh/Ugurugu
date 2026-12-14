@@ -206,6 +206,67 @@ fn tab_goes_round_every_control_and_each_has_a_name() {
 }
 
 #[test]
+fn layer_more_runs_a_command_and_closes_after_a_filter() {
+    let mut window = Window::new();
+    window.tab_to_label(tr("layer-more"));
+    window.key(NONE, Key::Enter);
+    assert!(window.popup());
+    window.tab_to_label(tr("layer-duplicate"));
+    window.key(NONE, Key::Enter);
+    assert!(!window.popup());
+    assert_eq!(window.canvas.session().document().layers.len(), 2);
+    window.click_named(tr("layer-more"));
+    window.click_named(tr("layer-add-filter"));
+    window.click_named(tr("layer-add-gaussian-blur"));
+    assert!(!window.popup());
+    assert_eq!(window.canvas.session().document().layers.len(), 3);
+    assert!(window.canvas.edit(Session::undo).unwrap());
+    assert_eq!(window.canvas.session().document().layers.len(), 2);
+}
+
+#[test]
+fn the_layer_bar_has_one_mask_button_that_uses_the_selection() {
+    use ugu_core::selection::Combine;
+    use ugu_session::{ShapeKind, Tools};
+    let mut window = Window::new();
+    let button_count = |window: &Window, label| {
+        window
+            .tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some(label) && node.role() == Role::Button)
+            .count()
+    };
+    assert_eq!(button_count(&window, tr("layer-mask-add")), 1);
+    window
+        .canvas
+        .edit(|session| {
+            session.begin_selection(ShapeKind::Rectangle, [1., 2.], Combine::Replace);
+            session.end_selection(&Tools::default(), [8., 9.])
+        })
+        .unwrap();
+    window.frame(Vec::new());
+    assert_eq!(button_count(&window, tr("layer-mask-add")), 0);
+    assert_eq!(button_count(&window, tr("layer-mask-from-selection")), 1);
+    window.click_named(tr("layer-mask-from-selection"));
+    let session = window.canvas.session();
+    assert!(session.editing_mask());
+    let mask = session.document().layers[0].mask.as_ref().unwrap();
+    assert!(!mask.reveal_all);
+    let [ugu_core::ops::Op::Fill { coverage, .. }] = mask.ops[..] else {
+        panic!("expected a mask filled from the selection");
+    };
+    assert_eq!(
+        &session.document().store.masks[&coverage],
+        session.selection().unwrap().mask()
+    );
+    assert!(window.canvas.edit(Session::undo).unwrap());
+    assert!(window.canvas.session().document().layers[0].mask.is_none());
+}
+
+#[test]
 fn tab_crosses_the_status_bar_left_to_right() {
     let mut window = Window::new();
     window.tab_to_label(tr("canvas-zoom"));

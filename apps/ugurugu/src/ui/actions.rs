@@ -671,6 +671,11 @@ fn tip(action: Action) -> Option<&'static str> {
 /// reads as either action.
 pub fn glyph(action: Action) -> Option<Glyph> {
     Some(match action {
+        A::AddLayer => Glyph::LayerAdd,
+        A::AddGroup => Glyph::GroupAdd,
+        A::MergeDown => Glyph::MergeDown,
+        A::AddLayerMask => Glyph::LayerMask,
+        A::DeleteLayer => Glyph::LayerTrash,
         A::Undo => Glyph::Undo,
         A::Redo => Glyph::Redo,
         A::TurnLeft => Glyph::TurnLeft,
