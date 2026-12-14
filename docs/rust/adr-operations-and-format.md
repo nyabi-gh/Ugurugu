@@ -1,6 +1,7 @@
 # ADR: 레이어 연산의 의미와 `.ugurugu` 파일 스키마 (M0 12일차)
 
-상태: 확정(2026-10-07, 사용자 확인).
+2026-10-07에 확정한 첫 결정과 이후의 추가 사항을 함께 기록한다. 현재 소스의 **스키마와 렌더 리비전은 각각 1**이다. 새 기능이 필요한 문서는 [8절의 기능 이름](#8-키프레임애니메이션-폴더와-필수-기능)으로 구별한다. 개발판과 [3.9.2 정식판](../../release-notes/3.9.2.en.md)의 차이도 이 표에서 확인할 수 있다.
+
 실행 가능한 명세: `crates/ugu-core/src/ops.rs`(연산·병합 규칙), `crates/ugu-core/src/semantics.rs`(참조 평가기와 의미 시험). 실제 렌더러(Vello CPU)는 같은 입력에서 이 시험과 같은 결과를 내야 한다.
 
 ## 1. 배경
@@ -32,12 +33,23 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 
 - 지우개는 앞선 결과에만 작용한다(`an_eraser_reaches_only_what_came_before_it`).
 - 선택 변형은 프레임마다 그 프레임의 결과를 옮긴다. 0프레임 래스터를 모든 프레임에 붙이지 않는다(`a_selection_transform_moves_each_frames_own_result`).
-- 채우기는 선이 움직여도 coverage가 그대로다(`a_fill_keeps_its_coverage_while_lines_move`).
+- `follow`가 없는 채우기의 coverage는 선이 움직여도 그대로다(`a_fill_keeps_its_coverage_while_lines_move`). 움직임을 기록하는 경우는 [채우기의 가장자리](#채우기의-가장자리)에서 다룬다.
 - 자르기는 표시 영역 변경, 리사이즈는 앞선 내용의 변환이며, 뒤의 획은 바뀐 캔버스 좌표로 그린다(`a_crop_moves_the_canvas_and_a_resample_scales_what_came_before`).
 
 ### 선택과 자동 선택
 
-선택 자체는 문서 연산이 아니라 세션 상태(마스크)다. 선택이 문서에 남는 것은 그것을 쓰는 연산이 확정될 때뿐이다: 선택 안에 그린 획의 `clip`, 선택 이동·변형(`TransformSelection`·`FreeTransform`), 삭제(`ClearSelection`), 선택 안 채우기(`Fill`의 `clip`). 자동 선택(참조 범위 3종: 현재 레이어·참조 레이어·보이는 레이어 전체)과 채우기는 클릭 시 현재 프레임의 참조 이미지에서 마스크를 계산하고, 그 결과를 저장한다. 새 페인트통 채우기는 픽셀 모드를 제외하고 참조 범위도 기록한다. 이 계산은 세션이 불변 snapshot으로 작업자에게 맡긴다(계획 5.1절).
+선택 자체는 세션에 둔다. 선택을 이용한 연산을 적용하면 해당 연산에서 사용하는 마스크가 문서에 남는다. 획과 채우기는 `clip`, 일반·자유 변형은 `mask`, 삭제는 `ClearSelection`을 쓴다. 자동 선택과 채우기는 현재 프레임의 활성 레이어, 참조 레이어 또는 표시된 모든 레이어를 작업자에게 불변 사본으로 넘겨 영역을 구한다. 선을 따라 움직이는 채우기는 [채우기의 가장자리](#채우기의-가장자리)에 적은 참조 정보도 기록한다.
+
+`FreeTransform`은 경계 사각형의 네 모서리와 원본 선택 마스크를 함께 쓴다. 선택 안의 구멍은 비워 둔다. 아핀 변형과 자유 변형에서 경계 바깥의 색을 끌어오지 않도록 한 규칙과 변경 전후 결과는 [측정 근거 163절](evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14)에 있다.
+
+### 레이어 마스크
+
+페인트·그룹·필터 공통의 `LayerDto.mask`는 선택 필드다. `LayerMaskDto`는 `enabled`, `inverted`, `reveal_all`, `initial_size`, `ops`를 저장한다. [정의](../../crates/ugu-io/src/format.rs)와 [저장할 자원 수집](../../crates/ugu-io/src/write.rs)을 함께 본다.
+
+- `initial_size`의 별도 표면을 만들고 `reveal_all`이 참이면 알파 255, 거짓이면 0에서 시작한다. 선택 영역으로 만들면 0에서 시작하고 선택 비트가 켜진 곳을 불투명하게 채우는 `Fill`을 넣는다.
+- `ops`를 순서대로 평가한다. `inverted`이면 평가한 알파 `a` 대신 `255 - a`를 쓴다. `enabled`를 끄면 합성에 적용하지 않지만 마스크와 연산은 그대로 저장한다.
+- `masks.bin`은 선택·칠 영역 등에 쓰는 비트 마스크 자원을 담는다. 레이어 마스크 자체는 `document.json`에 있고 그 연산이 참조하는 획·비트 마스크·이미지를 함께 저장한다. 편집 대상이 레이어인지 마스크인지는 세션 상태다.
+- 마스크가 있으면 꺼 둔 상태에서도 `required`에 `layer-mask`를 넣는다. [PSD 내보내기](../manual/ko/README.md#psd로-주고받기)에서는 페인트와 그룹의 마스크를 현재 프레임의 픽셀 마스크로 바꾼다.
 
 ### 투명 픽셀 잠금
 
@@ -57,13 +69,15 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 
 `behind`를 끈 채우기는 M4-3에서 고정한 규칙(2.2.13 `applyFillStroke`와 같음)을 쓴다. coverage ∩ clip 안의 화소는 채우기 색(premultiplied)으로 **대체**한다(위에 덮어 그리지 않는다). `antialias`면 coverage 밖이면서 4-이웃 중 하나가 coverage 안인 화소 ∩ clip에 `기존 + 색 × (1 − 기존 alpha)`로 뒤에 깐다. 브러시 불투명도는 쓰지 않고 색의 alpha만 쓴다. 시험: `semantics::a_fill_replaces_what_it_covers_and_goes_behind_its_edge`(참조 평가기), `document::tests::a_fill_replaces_what_it_covers_and_goes_behind_its_edge`(렌더러, 덮은 화소는 바이트 단위로 같고 가장자리는 1단계 이내).
 
-## 3. 결정: 병합은 isolated section으로 표현한다
+## 3. 병합과 결합
 
-아래 레이어 B 위로 위 레이어 A를 병합하면 결과 레이어는 다음과 같다.
+### 아래 레이어와 병합
 
-- B가 불투명(opacity 1)이면 `B.ops + [Isolated(A.ops, A.opacity, A.wobble)]`
-- 아니면 `[Isolated(B.ops, B.opacity, B.wobble), Isolated(A.ops, A.opacity, A.wobble)]`
-- 결과 레이어는 Normal, 불투명도 1, wobble은 B의 것
+[아래 레이어와 병합](../../crates/ugu-core/src/ops.rs)은 이웃한 두 페인트 레이어의 연산 순서와 각 레이어의 지우개 범위를 유지한다. 위를 A, 아래를 B라고 하자. 프레임마다 같은 자세를 만드는 키는 연산 끝의 전체 영역 변형에 반영하고 키의 불투명도는 레이어 불투명도에 곱한다. 그 결과를 각각 `ops`와 `opacity`로 적으면 다음과 같다.
+
+- B의 유효 불투명도가 1이면 `B.ops + [Isolated(A.ops, A.opacity, A.wobble)]`를 쓴다.
+- 그 외에는 `[Isolated(B.ops, B.opacity, B.wobble), Isolated(A.ops, A.opacity, A.wobble)]`를 쓴다. 이때 B의 투명 픽셀 잠금이 켜져 있으면 마지막에 `AlphaLock(true)`를 붙인다.
+- 결과의 합성 모드는 일반, 불투명도는 1이며 B의 우글거림 설정을 쓴다. 결과에 별도 키를 남기지 않는다.
 
 그래서 다음이 성립한다(시험 `merging_keeps_every_frame_and_each_eraser_in_its_own_layer`, `an_eraser_added_after_a_merge_reaches_both_layers`).
 
@@ -79,12 +93,22 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 |---|---|
 | `Blend` | Normal이 아닌 합성 모드는 아래 레이어들과의 관계로 정의되므로, 레이어 안 구간으로 옮기면 모양이 바뀐다 |
 | `Clipping` | 클리핑 관계가 바뀐다 |
-| `Outline` | 외곽선은 한 레이어의 화소 둘레를 그리므로, 두 레이어를 합친 둘레가 달라진다 |
+| `Outline` | 외곽선이나 레이어 컬러를 합친 그림에 적용하면 대상이 달라진다 |
+| `Mask` | 위나 아래에 있는 마스크를 잃거나 그 적용 대상이 바뀐다. 같은 이유로 마스크가 있는 그룹의 해제도 거절한다 |
 | `CanvasEpoch` | A가 시작한 캔버스가 B가 끝난 캔버스와 다르다 |
 | `CanvasChange` | A 안의 자르기·리사이즈가 B까지 움직인다. 불투명하지 않은 B의 자르기·리사이즈도 section 안에 들어가므로 거절한다 |
 | `Animated` | 어느 레이어가 프레임마다 움직이거나, 둘이 애니메이션 폴더의 셀이거나, 키가 레이어를 한 자리에 두는데 그 레이어를 담은 그룹도 키로 움직인다. 병합 전에는 두 이동이 화소에서 한 번 읽히는데, 레이어의 이동을 구워 넣으면 두 번 적용된다 |
 
 병합을 거듭하면 section이 중첩된다. 깊이는 문서 검증에서 16단계로 제한한다(`ugu_core::document::limits::SECTION_DEPTH`). 참조가 아니라 값으로 담으므로 순환은 생길 수 없다.
+
+### 현재 프레임을 이미지로 결합
+
+[표시·선택 레이어 결합](../../apps/ugurugu/src/canvas/merge.rs)은 우글거림을 뺀 현재 프레임을 렌더한다. 새 페인트 레이어에는 `PlaceImage` 하나(항등 변환, `Nearest`)를 넣는다. 합성 모드는 일반, 불투명도는 1이며 별도 키·마스크가 없다. 원본 대체는 대상 레이어를 제거하고, 복사본 결합은 원본을 남긴다. [결합 명령](../../crates/ugu-core/src/command.rs)은 같은 이미지 자산이 이미 있으면 재사용한다.
+
+- **표시 레이어 복사본 결합**은 보이는 최상위 레이어 중 참조 레이어를 제외하고 합성해 문서 맨 위에 추가한다.
+- **교체 위치**는 `raster_merge_position`에서 검사한다. 다른 부모 또는 중간에 끼어드는 보이는 형제(`Position`), 제거될 숨긴 레이어·참조 레이어·불투명도 0인 레이어(`Protected`), 외부의 아래 그림을 읽는 합성·필터(`Backdrop`), 일부만 남는 클리핑 묶음(`Clipping`)을 거절한다. 잠금과 상위 그룹의 키·셀 조건도 검사한다.
+- **선택한 레이어**는 공통 부모 안에서 합성한다. 결합 결과를 다시 트리에 넣었을 때 부모의 불투명도·마스크·합성이 한 번만 적용된다.
+- **확인**은 교체로 움직임이 사라지거나 현재 배경에서 색이 달라질 때 필요하다. 사용자는 복사본 결합, 원본 대체, 취소를 고른다. [현재 배경에서의 색 보정](decisions.md#4-편집레이어선택변형텍스트채우기)과 [배경 변경 후의 차이](evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14)를 구분한다.
 
 ## 4. 결정: `.ugurugu` 파일 스키마 1
 
@@ -95,7 +119,7 @@ manifest.json        {"format":"ugurugu-document","schema":1,"render_revision":1
                       "document_id":"<uuid>","required":[]}
 document.json        캔버스·배경·프레임 수·FPS·문서 wobble, 레이어 트리, 연산, 획·마스크·자산 표
 strokes.bin          모든 획의 점 데이터
-masks.bin            모든 마스크의 비트
+masks.bin            연산이 참조하는 비트 마스크 자원
 images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 ```
 
@@ -153,7 +177,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | 설정 `<사용자 설정 폴더>/Ugurugu/3/settings.json`: Windows `%APPDATA%`, macOS `~/Library/Application Support`, Linux `$XDG_CONFIG_HOME`(없으면 `~/.config`)의 `ugurugu` (M5-3) | `format: "ugurugu.settings"`, `version: 1` | `language`, `accent`, `theme`(`dark`·`light`·`system`, 기본인 `dark`이면 쓰지 않음), `wobbleAnimation`, `pixelGrid`, `rightClickAction`(`eyedropper`·`pan`·`none`, 기본이면 생략), `ctrlClickAction`(`moveLayer`·`pickLayer`·`none`, 기본이면 생략), `defaultSaveFolder`, `exportSize`, `pixelExportScale`(픽셀 모드 내보내기의 정수 배, 1·2·4·8), `checkForUpdates`(끈 때만 씀), `tools`(도구 상태, 필압 켬·끔은 `tools.tablet.pressure`, 전역 필압 커브는 `tools.tablet.pressureCurve`, 빠른 획에서 보정을 줄이는 설정은 `tools.tablet.stabilizeBySpeed`(기본 끔), 색 혼합 브러시 설정은 `tools.blend`, 스포이드 추출 대상은 `tools.eyedropper.source`, 선택 펜 크기는 `tools.selection.penWidth`, 채우기 영역 확대/축소와 에워싸고 칠하기는 `tools.fill.areaScaling`·`tools.fill.encloseAndFill`, 펜·채우기의 패턴은 `tools.pattern`, `tools.gradient`, `tools.move.autoSelect`), `colorHistory`, `customPalette`(내 팔레트 색상 목록, 비면 생략), `gradients`(3.8.1, 사용자가 저장한 그라데이션 프리셋), `shortcutSet`(`"ugurugu"`, 기본인 클립 스튜디오 방식이면 생략), `shortcuts`(사용자가 바꾼 키와 비운 키), `panels`(도크 배치), `window`(`left`·`top`·`right`·`bottom`·`maximized`), `myBrushes`(3.7.2, 내 브러시 목록과 `brush-tips\<sha256>.png`). 모르는 키는 지우지 않고 다시 쓴다. 여러 창은 `settings.json.lock`으로 차례를 지키고 바꾼 최상위 키만 덮어쓴다(decisions.md UI·단축키·번역). `settings.rs` |
 | 도구 프리셋 `*.ugurugu-tools` (M5-10) | `format: "ugurugu.tools"`, `version: 1` | `tools`(설정의 `tools`와 같은 글, `tablet`과 내 브러시 참조 제외. 설정의 `myBrushes`와 저장한 `gradients` 목록도 담지 않음)와 `motion`(`amount`, `style`, `poses`, `classicPoses`(null이면 매 프레임), `detail`, `linked`, `randomness`, `broken`, `breakAmount`, `breakRange`). 1MiB 상한, 모르는 키는 무시하고 있는 값만 덮어쓴다. 2.2.13 `.wwpreset`은 읽지 않는다. `settings/preset.rs` |
 
-## 8. 키프레임·애니메이션 폴더와 기능 이름 (3.2.0, 3.3.0)
+## 8. 키프레임·애니메이션 폴더와 필수 기능
 
 3.2.0은 schema 1에 선택 필드 둘을 더한다. 쓰지 않으면 생략해 3.1까지의 문서는 바이트가 그대로이고, 쓴 문서는 manifest `required`에 기능 이름을 넣어 3.1 이하가 "새 판에서 만든 파일"로 거절하게 한다(`deny_unknown_fields`만으로는 "손상된 파일"이 된다). 읽기는 `required`에 아는 이름(`ugu_io::format::FEATURES`)만 있을 때 연다. `render_revision`은 1 그대로다(키·셀 없는 문서의 화소는 바뀌지 않음). 필드 이름은 `crates/ugu-io/src/format.rs`, 의미는 `crates/ugu-core/src/keys.rs`와 decisions.md 4절 "키프레임과 애니메이션 폴더"다.
 
@@ -162,7 +186,9 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `paint`·`group`·`filter` | `keys` | `"keys"` | `pivot`(문서 px [x, y]), `keys`(프레임 순): `frame`(0 ≤ frame < 문서 프레임 수, 프레임마다 하나), `offset`(px, ±32767), `rotation`(도, 시계 방향, ±3600), `scale`(0.05~20), `flip`(켜졌을 때만 씀), `opacity`(0~1, 레이어 불투명도에 곱함, 1이면 쓰지 않음, 3.3.0), `ease`(`linear`·`smooth`·`hold`, 이 키에서 다음 키까지) |
 | `group` | `cels` | `"cels"` | 애니메이션 폴더의 노출표(프레임 순): `frame`, `cel`(그 그룹의 바로 아래 자식 id, `null`은 빈 프레임). 다음 노출 전까지 유지, 첫 노출 전 프레임은 마지막 노출 |
 
-3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 3.9.2에서 `layer-color`를 추가했고, 2026-12-14 CSP 호환 작업(PR #290)에서 `extended-blend`·`extended-filter`·`blend-stroke`·`free-transform`·`brush-taper`·`orient-canvas`·`layer-mask` 7종을 더해 총 23개(`FEATURES`)가 됐다.
+3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 3.9.2에서 `layer-color`를 추가했고, 3.10.0 개발판([PR #290](https://github.com/nyabi-gh/Ugurugu/pull/290))에서 `extended-blend`·`extended-filter`·`blend-stroke`·`free-transform`·`brush-taper`·`orient-canvas`·`layer-mask` 7종을 더해 총 23개(`FEATURES`)가 됐다.
+
+[읽기](../../crates/ugu-io/src/read.rs)는 알 수 없는 필수 기능과 지원하지 않는 렌더 리비전을 거절한다. [쓰기](../../crates/ugu-io/src/write.rs)는 실제로 저장할 레이어와 연산, 사용하는 획을 조사한다. 앱의 버전 문자열이나 단축키 방식만으로 파일 호환성을 판정할 수 없다.
 
 | `required` | 넣는 때 | 그 이름을 모르는 판이 읽으면(`format.rs` 주석) |
 |---|---|---|

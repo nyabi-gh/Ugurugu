@@ -2,6 +2,16 @@
 
 지난 출시, 뒤에 바뀐 시제품·중간 상태, PR·Windows Sandbox 확인 기록을 [evidence.md](evidence.md)에서 나눴다. 원래 `## N.` 절 번호는 그대로다. 여기서 말하는 공통 환경과 측정 방법은 evidence.md에 있다. 전체 문서의 길잡이는 [문서 안내](../README.md)다.
 
+## 3.9.2 출시 확인
+
+[PR #289](https://github.com/nyabi-gh/Ugurugu/pull/289)의 `578ceca2`에 태그 `v3.9.2`가 있다. 2026-12-13 [출시 작업](https://github.com/nyabi-gh/Ugurugu/actions/runs/49105284005)에서 소스 확인, 세 플랫폼 빌드, GitHub 게시가 모두 성공했다. [정식 릴리스](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.2)에서 Windows x64 설치 파일, macOS arm64 DMG, Linux x64 AppImage를 확인했다. [이 버전의 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)와 [변경 사항](../../release-notes/3.9.2.en.md)은 태그 시점 기준이다.
+
+## 3.9.2 이후 개발판 검증
+
+[PR #290](https://github.com/nyabi-gh/Ugurugu/pull/290)의 추가 기능을 [PR #292](https://github.com/nyabi-gh/Ugurugu/pull/292)에서 다시 점검했다. 편집·내보내기 시험은 [측정 근거 163절](evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14)에 있다. `293816ea`에서 `14dd0593`으로 바뀐 파일은 [다음 버전 변경 사항](../../release-notes/3.10.0.en.md)뿐이다.
+
+2026-12-14 `14dd0593`의 [PR 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49228429390)와 [main 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49229486019)는 각각 11개 작업이 모두 성공했다. 세 운영체제의 패키지 검사와 Quality gate를 포함한다. PR 검사에서 macOS는 1,208개, Linux는 1,234개, Windows 디버그와 릴리스는 각각 1,197개 시험이 통과했다. 각 실행에서 15개씩 무시했다. macOS의 실제 대화 상자 시험은 CI에서 실행했다. 이 결과는 개발판 검사이며 배포 기록은 위의 태그별 항목에 둔다.
+
 ## 3.9.1 출시 확인
 
 2026-12-13에 [3.9.0 출시 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49065266907)가 철회된 `owned_ttf_parser 0.25.1`을 찾아 패키지 생성 전에 중단됐다. 로컬 검사는 통과했지만 GitHub에서 같은 결과가 나오지 않았다. 태그는 그대로 두었다.
