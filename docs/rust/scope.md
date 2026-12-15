@@ -38,7 +38,7 @@ Windows의 입력 경로는 처음부터 Win32 Pointer API(`WM_POINTER*`)이고 
 
 ## 3. 기능표
 
-표는 현재 소스 트리를 기준으로 한다. [3.10.2](../../release-notes/3.10.2.en.md)는 [3.9.2](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)와 단축키 및 파일 호환성이 다르다. [출시 검사](evidence-log.md#3102-출시-확인)와 [실제 장치에서 남은 확인](backlog.md#2-열린-gate)을 구분한다. WinTab은 장치 확보 뒤 결정한다. 마지막 열은 [결정 기록](decisions.md)의 절 번호다. 레이어 편집, PSD, 서브 뷰와 입력은 [회귀 시험](evidence.md#165-레이어-편집과-파일-교환-2026-12-14)에서 확인했다.
+표는 현재 소스 트리를 기준으로 한다. [3.10.3](../../release-notes/3.10.3.en.md)는 [3.9.2](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)와 단축키 및 파일 호환성이 다르다. [3.10.2 출시 검사](evidence-log.md#3102-출시-확인)와 [실제 장치에서 남은 확인](backlog.md#2-열린-gate)을 구분한다. WinTab은 장치 확보 뒤 결정한다. 마지막 열은 [결정 기록](decisions.md)의 절 번호다. 레이어 편집, PSD, 서브 뷰와 입력은 [회귀 시험](evidence.md#165-레이어-편집과-파일-교환-2026-12-14)에서 확인했다.
 
 | 기능 | 상태 | decisions.md |
 |---|---|---|
@@ -89,7 +89,7 @@ Windows의 입력 경로는 처음부터 Win32 Pointer API(`WM_POINTER*`)이고 
 | WinTab | 보류(장치 확보 뒤) | 3절 |
 | 한국어·영어·일본어·간체 중국어(`zh-Hans`, 2026-10-16, 3.4.0), 단축키 사용자 지정, 설정 | 확정. 간체 중국어는 원어민 검토를 받지 않았다(backlog B3-142) | 9절 |
 | [패널 이동](../manual/ko/README.md#패널-옮기기)·탭·분리·접기·배치 저장 | 3.10.0에서는 손잡이로 묶음을 옮긴다. 3.10.1부터는 제목과 빈 곳에서도 옮길 수 있다 | 9절 |
-| [도구 순서 변경](../manual/ko/README.md#도구-순서-바꾸기)과 [레이어 속성 아이콘](../manual/ko/README.md#레이어-속성-아이콘) | [개발판 두 줄 배치 검사](../../BUILDING.md#tool-order-panel-dragging-and-layer-controls) · [3.10.1 작업 공간 검증](evidence-log.md#3100-이후-작업-공간-검증). 도구 순서는 앱 설정에 저장한다 | 9절 |
+| [도구 순서 변경](../manual/ko/README.md#도구-순서-바꾸기)과 [레이어 속성 아이콘](../manual/ko/README.md#레이어-속성-아이콘) | [두 줄 배치 검사](../../BUILDING.md#tool-order-panel-dragging-and-layer-controls) · [3.10.1 작업 공간 검증](evidence-log.md#3100-이후-작업-공간-검증). 도구 순서는 앱 설정에 저장한다 | 9절 |
 | 내비게이터 패널(캔버스 전체와 보이는 영역, 확대·회전 슬라이더) | 확정(3.5.0) | 2·9절 |
 | [작업 내역](../manual/ko/README.md#작업-내역)에서 단계 이동, 가장 오래된 상태 표시, 단계 이름·선택 상태 전달 | [접근성 트리 검사](evidence.md#입력과-접근성) | 4·9절 |
 | [서브 뷰](../manual/ko/README.md#서브-뷰)에서 참고 이미지 읽기·이동·확대·반전·색 추출, 열기 실패 시 이전 보기 유지 | [장치 한도와 색 추출 시험](evidence.md#psd와-서브-뷰) | 9절 |

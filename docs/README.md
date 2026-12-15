@@ -2,15 +2,15 @@
 
 [한국어](../README.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [빌드와 검사](../BUILDING.md#checks) · [기여 방법](../CONTRIBUTING.md) · [보안 제보](../SECURITY.md)
 
-## 3.10.2 정식판
+## 3.10.3 정식판
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.2) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.2/docs/manual/ko/README.md) · [정식판 단축키 대조](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.2/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.2.en.md) · [출시 확인](rust/evidence-log.md#3102-출시-확인)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.3) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.3/docs/manual/ko/README.md) · [정식판 단축키 대조](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.3/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.3.en.md)
 
 **3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [이전 버전 안내](#이전-버전)
 
 ## 사용 설명서
 
-개발판 · [레이어 버튼 두 줄 배치](manual/ko/README.md#레이어-하단-버튼) · [변경 사항](../release-notes/3.10.3.en.md)
+[레이어 버튼 두 줄 배치](manual/ko/README.md#레이어-하단-버튼)
 
 [사용 설명서](manual/ko/README.md) · [단축키 대조](manual/ko/shortcuts.md) · [작업 공간 검증 기록](rust/evidence-log.md#3100-이후-작업-공간-검증)
 
@@ -41,6 +41,7 @@
 
 ## 이전 버전
 
+- 3.10.2 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.2/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.10.2.en.md) · [출시 확인](rust/evidence-log.md#3102-출시-확인)
 - 3.10.1 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.1/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.10.1.en.md) · [출시 확인](rust/evidence-log.md#3101-출시-확인)
 - 3.10.0 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)
 - 3.9.2 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.9.2.en.md) · [출시 확인](rust/evidence-log.md#392-출시-확인)
