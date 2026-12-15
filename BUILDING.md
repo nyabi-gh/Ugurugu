@@ -7,7 +7,7 @@ Build Ugurugu 3 from the repository root with the Rust version in
 
 A checkout may contain features ahead of the version in [Cargo.toml](Cargo.toml).
 Use a release tag to reproduce a shipped version. The [documentation index](docs/README.md)
-links to the instructions for the current release and the development build.
+links to the current manual and release notes.
 
 ## Ugurugu 3 (Windows)
 

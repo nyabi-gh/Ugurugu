@@ -22,13 +22,13 @@
 
 ## ダウンロード
 
-| プラットフォーム | 動作環境 | 3.9.2 のファイル |
+| プラットフォーム | 動作環境 | 3.10.0 のファイル |
 | --- | --- | --- |
-| Windows | Windows 10 以降、x64 | [Windows インストーラー](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.9.2/Ugurugu-3.9.2-Windows-x64-Setup.exe) |
-| macOS | macOS 14 以降、Apple Silicon | [macOS ディスクイメージ](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.9.2/Ugurugu-3.9.2-macOS-arm64.dmg) |
-| Linux | x86_64、glibc 2.35 以降、X11 または Wayland、Vulkan ドライバー | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.9.2/Ugurugu-3.9.2-Linux-x64.AppImage) |
+| Windows | Windows 10 以降、x64 | [Windows インストーラー](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.0/Ugurugu-3.10.0-Windows-x64-Setup.exe) |
+| macOS | macOS 14 以降、Apple Silicon | [macOS ディスクイメージ](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.0/Ugurugu-3.10.0-macOS-arm64.dmg) |
+| Linux | x86_64、glibc 2.35 以降、X11 または Wayland、Vulkan ドライバー | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.0/Ugurugu-3.10.0-Linux-x64.AppImage) |
 
-macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォルダーに移します。Linux ではダウンロード先で `chmod +x Ugurugu-3.9.2-Linux-x64.AppImage` を実行してからファイルを開きます。
+macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォルダーに移します。Linux ではダウンロード先で `chmod +x Ugurugu-3.10.0-Linux-x64.AppImage` を実行してからファイルを開きます。
 
 ## はじめに
 

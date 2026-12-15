@@ -2,17 +2,11 @@
 
 [한국어](../README.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [빌드와 검사](../BUILDING.md#checks) · [기여 방법](../CONTRIBUTING.md) · [보안 제보](../SECURITY.md)
 
-## 3.9.2 정식판
+## 3.10.0 정식판
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.2) · [3.9.2 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.9.2.en.md) · [출시 확인](rust/evidence-log.md#392-출시-확인)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증)
 
-설치 파일로 시작했다면 위의 **3.9.2 사용 설명서**를 보세요. 이 버전에서는 Ctrl+클릭(macOS는 ⌘+클릭)으로 그림의 레이어를 찾습니다. P와 B는 모두 브러시를 선택합니다.
-
-## 3.10.0 개발판
-
-[사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [다음 버전 변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증) · [PR #293 병합 확인](rust/evidence-log.md#pr-293-병합-확인)
-
-이 저장소의 사용 설명서와 F1 도움말은 개발 중인 기능까지 다룹니다. 빌드에 표시되는 버전은 [작업 공간의 버전](../Cargo.toml)을 따릅니다. 3.9.2에서 계속 편집할 원본은 다른 이름으로 보관하세요.
+**3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [3.9.2 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)
 
 | 찾는 내용 | 바로 가기 |
 | --- | --- |

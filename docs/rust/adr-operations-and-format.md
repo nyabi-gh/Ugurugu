@@ -1,6 +1,6 @@
 # ADR: 레이어 연산의 의미와 `.ugurugu` 파일 스키마 (M0 12일차)
 
-2026-10-07에 확정한 첫 결정과 이후의 추가 사항을 함께 기록한다. 현재 소스의 **스키마와 렌더 리비전은 각각 1**이다. 새 기능이 필요한 문서는 [8절의 기능 이름](#8-키프레임애니메이션-폴더와-필수-기능)으로 구별한다. 개발판과 [3.9.2 정식판](../../release-notes/3.9.2.en.md)의 차이도 이 표에서 확인할 수 있다.
+2026-10-07에 확정한 첫 결정과 이후의 추가 사항을 함께 기록한다. 현재 소스의 **스키마와 렌더 리비전은 각각 1**이다. 새 기능이 필요한 문서는 [8절의 기능 이름](#8-키프레임애니메이션-폴더와-필수-기능)으로 구별한다. 3.10.0과 [3.9.2 정식판](../../release-notes/3.9.2.en.md)의 차이도 이 표에서 확인할 수 있다.
 
 실행 가능한 명세: `crates/ugu-core/src/ops.rs`(연산·병합 규칙), `crates/ugu-core/src/semantics.rs`(참조 평가기와 의미 시험). 실제 렌더러(Vello CPU)는 같은 입력에서 이 시험과 같은 결과를 내야 한다.
 
@@ -190,7 +190,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `paint`·`group`·`filter` | `keys` | `"keys"` | `pivot`(문서 px [x, y]), `keys`(프레임 순): `frame`(0 ≤ frame < 문서 프레임 수, 프레임마다 하나), `offset`(px, ±32767), `rotation`(도, 시계 방향, ±3600), `scale`(0.05~20), `flip`(켜졌을 때만 씀), `opacity`(0~1, 레이어 불투명도에 곱함, 1이면 쓰지 않음, 3.3.0), `ease`(`linear`·`smooth`·`hold`, 이 키에서 다음 키까지) |
 | `group` | `cels` | `"cels"` | 애니메이션 폴더의 노출표(프레임 순): `frame`, `cel`(그 그룹의 바로 아래 자식 id, `null`은 빈 프레임). 다음 노출 전까지 유지, 첫 노출 전 프레임은 마지막 노출 |
 
-3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 3.9.2에서 `layer-color`를 추가했고, 3.10.0 개발판([PR #290](https://github.com/nyabi-gh/Ugurugu/pull/290))에서 `extended-blend`·`extended-filter`·`blend-stroke`·`free-transform`·`brush-taper`·`orient-canvas`·`layer-mask` 7종을 더해 총 23개(`FEATURES`)가 됐다.
+3.3.0은 같은 방식으로 기능 이름 셋을 더했다(`ugu_io::write`의 `required`가 쓰는 문서를 보고 넣는다). 3.6.0이 `brush-fade`와 `layer-outline`을, 3.7.2가 `layer-lock`과 `image-tip`을, 3.8.1이 `filter-layer`·`gradient-op`·`pattern`을 더했다. 3.9.1은 `classic-poses`·`moving-fill`·`alpha-lock`을 추가했다. 3.9.2에서 `layer-color`를 추가했고, 3.10.0([PR #290](https://github.com/nyabi-gh/Ugurugu/pull/290))에서 `extended-blend`·`extended-filter`·`blend-stroke`·`free-transform`·`brush-taper`·`orient-canvas`·`layer-mask` 7종을 더해 총 23개(`FEATURES`)가 됐다.
 
 [읽기](../../crates/ugu-io/src/read.rs)는 알 수 없는 필수 기능과 지원하지 않는 렌더 리비전을 거절한다. [쓰기](../../crates/ugu-io/src/write.rs)는 실제로 저장할 레이어와 연산, 사용하는 획을 조사한다. 앱의 버전 문자열이나 단축키 방식만으로 파일 호환성을 판정할 수 없다.
 

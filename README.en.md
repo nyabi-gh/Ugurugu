@@ -22,13 +22,13 @@
 
 ## Download
 
-| Platform | Requirements | Download for 3.9.2 |
+| Platform | Requirements | Download for 3.10.0 |
 | --- | --- | --- |
-| Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.9.2/Ugurugu-3.9.2-Windows-x64-Setup.exe) |
-| macOS | macOS 14 or later, Apple Silicon | [macOS disk image](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.9.2/Ugurugu-3.9.2-macOS-arm64.dmg) |
-| Linux | x86_64, glibc 2.35 or later, X11 or Wayland, a Vulkan driver | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.9.2/Ugurugu-3.9.2-Linux-x64.AppImage) |
+| Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.0/Ugurugu-3.10.0-Windows-x64-Setup.exe) |
+| macOS | macOS 14 or later, Apple Silicon | [macOS disk image](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.0/Ugurugu-3.10.0-macOS-arm64.dmg) |
+| Linux | x86_64, glibc 2.35 or later, X11 or Wayland, a Vulkan driver | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.0/Ugurugu-3.10.0-Linux-x64.AppImage) |
 
-On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `chmod +x Ugurugu-3.9.2-Linux-x64.AppImage` in the download folder, then open the file.
+On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `chmod +x Ugurugu-3.10.0-Linux-x64.AppImage` in the download folder, then open the file.
 
 ## Getting started
 

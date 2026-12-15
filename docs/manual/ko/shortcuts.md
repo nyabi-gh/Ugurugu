@@ -1,10 +1,10 @@
 # 클립 스튜디오 페인트 방식 단축키 대조
 
-2026-12-14 · Ugurugu 3.10.0 개발판 · [사용 설명서로](README.md)
+2026-12-15 · Ugurugu 3.10.0 · [사용 설명서로](README.md)
 
 기본값은 **클립 스튜디오 페인트 방식**입니다. Ctrl+Alt+Shift+K로 단축키 설정을 열어 [기존 Ugurugu 방식](README.md#단축키)과 비교하세요. 직접 배정한 키가 기본값보다 우선합니다. F1을 누르면 현재 키로 검색할 수 있습니다.
 
-[3.9.2 정식판](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)에서는 P와 B가 모두 브러시를 고르고 Ctrl+클릭으로 레이어를 찾습니다. **개발판에서는 P와 B가 나뉘고, Ctrl+드래그로 그림을 옮기며, Ctrl+Shift+클릭으로 레이어를 찾습니다.**
+[3.9.2 정식판](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)에서는 P와 B가 모두 브러시를 고르고 Ctrl+클릭으로 레이어를 찾습니다. **3.10.0에서는 P와 B가 나뉘고, Ctrl+드래그로 그림을 옮기며, Ctrl+Shift+클릭으로 레이어를 찾습니다.**
 
 ## 비교 기준
 
