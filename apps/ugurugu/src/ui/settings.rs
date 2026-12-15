@@ -217,7 +217,7 @@ pub fn show(
             let body = ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(SIDEBAR);
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    sidebar_spacing(ui);
                     for tab in Tab::ALL {
                         let item = sidebar_item(ui, tab.title(), dialog.tab == tab);
                         if item.clicked() {
@@ -341,6 +341,10 @@ fn confirm_restore(ctx: &egui::Context, dialog: &mut Dialog) -> bool {
         dialog.confirming_restore = false;
     }
     restore
+}
+
+fn sidebar_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.y = theme::space::S;
 }
 
 /// A tab in the list on the left: a bar in the accent and a raised fill
@@ -544,25 +548,35 @@ fn drawing(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
             CtrlClickAction::PickLayer => tr("modifier-pick-layer"),
             CtrlClickAction::None => tr("modifier-none"),
         };
-        widgets::setting_row(ui, false, tr("settings-ctrl-click"), None, |ui| {
-            egui::ComboBox::from_id_salt("settings-ctrl-click")
-                .width(160.0)
-                .selected_text(cc_label(settings.ctrl_click_action))
-                .show_ui(ui, |ui| {
-                    for choice in [
-                        CtrlClickAction::MoveLayer,
-                        CtrlClickAction::PickLayer,
-                        CtrlClickAction::None,
-                    ] {
-                        widgets::choice(
-                            ui,
-                            &mut settings.ctrl_click_action,
-                            choice,
-                            cc_label(choice),
-                        );
-                    }
-                });
-        });
+        widgets::setting_row(
+            ui,
+            false,
+            tr(if cfg!(target_os = "macos") {
+                "settings-command-click"
+            } else {
+                "settings-ctrl-click"
+            }),
+            None,
+            |ui| {
+                egui::ComboBox::from_id_salt("settings-ctrl-click")
+                    .width(160.0)
+                    .selected_text(cc_label(settings.ctrl_click_action))
+                    .show_ui(ui, |ui| {
+                        for choice in [
+                            CtrlClickAction::MoveLayer,
+                            CtrlClickAction::PickLayer,
+                            CtrlClickAction::None,
+                        ] {
+                            widgets::choice(
+                                ui,
+                                &mut settings.ctrl_click_action,
+                                choice,
+                                cc_label(choice),
+                            );
+                        }
+                    });
+            },
+        );
     });
 }
 
@@ -699,23 +713,17 @@ fn save_folder(ui: &mut egui::Ui, files: &mut Files, settings: &mut Settings) {
         .map(|folder| folder.display().to_string())
         .unwrap_or_default();
     widgets::card(ui, |ui| {
-        widgets::setting_row(
-            ui,
-            true,
-            tr("settings-default-folder"),
-            Some(tr("settings-default-folder-hint")),
-            |ui| {
-                let choose = widgets::button(
-                    ui,
-                    tr("settings-choose"),
-                    widgets::Emphasis::Secondary,
-                    true,
-                );
-                if choose.clicked() {
-                    files.choose_save_folder();
-                }
-            },
-        );
+        widgets::setting_row(ui, true, tr("settings-default-folder"), None, |ui| {
+            let choose = widgets::button(
+                ui,
+                tr("settings-choose"),
+                widgets::Emphasis::Secondary,
+                true,
+            );
+            if choose.clicked() {
+                files.choose_save_folder();
+            }
+        });
         egui::Frame::new()
             .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(theme::radius::CONTROL))
@@ -920,26 +928,32 @@ fn key_set(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
 fn shortcuts(ui: &mut egui::Ui, dialog: &mut Dialog, canvas: &Canvas, settings: &mut Settings) {
     let keys = Keymap::new(&settings.shortcuts);
     let query = dialog.search.trim().to_lowercase();
-    let shown: Vec<Action> = Action::ALL
-        .iter()
-        .copied()
-        .filter(|&action| {
-            query.is_empty()
-                || actions::label(action, canvas)
-                    .to_lowercase()
-                    .contains(&query)
-                || keys.bindings(action).to_lowercase().contains(&query)
-        })
-        .collect();
-    if shown.is_empty() {
-        ui.label(egui::RichText::new(tr("settings-shortcuts-no-match")).color(theme::muted()));
-        return;
-    }
-    widgets::card(ui, |ui| {
-        for (index, &action) in shown.iter().enumerate() {
-            shortcut_row(ui, index == 0, dialog, canvas, settings, &keys, action);
+    let mut first = true;
+    for (title, group) in actions::shortcut_groups() {
+        let whole_group = query.is_empty() || title.to_lowercase().contains(&query);
+        let mut shown = group
+            .filter(|&action| {
+                whole_group
+                    || actions::label(action, canvas)
+                        .to_lowercase()
+                        .contains(&query)
+                    || keys.bindings(action).to_lowercase().contains(&query)
+            })
+            .peekable();
+        if shown.peek().is_none() {
+            continue;
         }
-    });
+        widgets::section(ui, title, first);
+        first = false;
+        widgets::card(ui, |ui| {
+            for (index, action) in shown.enumerate() {
+                shortcut_row(ui, index == 0, dialog, canvas, settings, &keys, action);
+            }
+        });
+    }
+    if first {
+        ui.label(egui::RichText::new(tr("settings-shortcuts-no-match")).color(theme::muted()));
+    }
 }
 
 fn shortcut_row(
@@ -1163,6 +1177,19 @@ fn about(ui: &mut egui::Ui, dialog: &mut Dialog) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focused_sidebar_item_has_room_for_its_outline() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            sidebar_spacing(ui);
+            let item = sidebar_item(ui, "Shortcuts", true);
+            let next = sidebar_item(ui, "About", false);
+            assert!(item.rect.expand(3.0).bottom() < next.rect.top());
+        });
+        output.textures_delta.clear();
+    }
 
     /// What a frame with `keys` pressed gives a waiting shortcut, and the
     /// keys left for the rest of the dialog.

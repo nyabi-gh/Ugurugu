@@ -3,7 +3,7 @@
 
 //! Offline help stays open beside the canvas.
 
-use crate::i18n::tr;
+use crate::i18n::{args, tr, tr_with};
 use crate::shortcuts::{Action as A, Keymap};
 use crate::widgets;
 
@@ -45,6 +45,9 @@ const TOPICS: &[Topic] = &[
             "help-hold-tool",
             "help-brush",
             "help-start-line",
+            #[cfg(target_os = "macos")]
+            "help-start-size-mac",
+            #[cfg(not(target_os = "macos"))]
             "help-start-size",
             "help-start-fade",
             "help-shapes",
@@ -100,6 +103,7 @@ const TOPICS: &[Topic] = &[
             "help-layer-bar",
             "help-multi",
             "help-layer-pick",
+            "help-layer-drag",
             "layer-color-tip",
             "help-alpha-lock",
             "help-clip",
@@ -275,6 +279,20 @@ fn shortcut(keys: &Keymap, action: A) -> String {
     format!("{}   {shown}", tr(action.label()))
 }
 
+fn paragraph(id: &'static str) -> String {
+    match id {
+        "help-layer-pick" | "help-layer-drag" | "help-multi" | "help-select" => {
+            let modifier = if cfg!(target_os = "macos") {
+                "⌘"
+            } else {
+                "Ctrl"
+            };
+            tr_with(id, &args([("modifier", modifier.to_owned())]))
+        }
+        _ => tr(id).to_owned(),
+    }
+}
+
 impl Topic {
     fn text_matches(&self, query: &str) -> bool {
         query.is_empty()
@@ -282,7 +300,7 @@ impl Topic {
             || self
                 .paragraphs
                 .iter()
-                .any(|id| tr(id).to_lowercase().contains(query))
+                .any(|id| paragraph(id).to_lowercase().contains(query))
     }
 
     fn matches(&self, query: &str, keys: &Keymap) -> bool {
@@ -291,6 +309,24 @@ impl Topic {
                 .actions
                 .iter()
                 .any(|&action| shortcut(keys, action).to_lowercase().contains(query))
+    }
+}
+
+fn show_shortcuts(
+    ui: &mut egui::Ui,
+    title: &str,
+    group: impl Iterator<Item = A>,
+    keys: &Keymap,
+    filter: &str,
+) {
+    let rows = group
+        .map(|action| shortcut(keys, action))
+        .filter(|row| filter.is_empty() || row.to_lowercase().contains(filter));
+    for (index, row) in rows.enumerate() {
+        if index == 0 {
+            widgets::section(ui, title, false);
+        }
+        ui.label(row);
     }
 }
 
@@ -384,18 +420,29 @@ impl Guide {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         widgets::panel_heading(ui, tr(topic.title));
-                        for paragraph in topic.paragraphs {
-                            ui.label(tr(paragraph));
-                            ui.add_space(crate::theme::space::M);
-                        }
-                        ui.separator();
-                        let filter =
-                            topic.title == "settings-shortcuts" && !topic.text_matches(&query);
-                        for &action in topic.actions {
-                            let row = shortcut(keys, action);
-                            if !filter || row.to_lowercase().contains(&query) {
-                                ui.label(row);
+                        let show_all =
+                            query.is_empty() || tr(topic.title).to_lowercase().contains(&query);
+                        for &id in topic.paragraphs {
+                            let text = paragraph(id);
+                            if show_all || text.to_lowercase().contains(&query) {
+                                ui.horizontal_top(|ui| {
+                                    ui.weak("•");
+                                    ui.add(egui::Label::new(text).wrap());
+                                });
+                                ui.add_space(crate::theme::space::XS);
                             }
+                        }
+                        let filter = if show_all { "" } else { &query };
+                        if topic.title == "settings-shortcuts" {
+                            for (title, group) in super::actions::shortcut_groups() {
+                                show_shortcuts(ui, title, group, keys, filter);
+                            }
+                        } else {
+                            let commands =
+                                topic.actions.iter().copied().filter(|&action| {
+                                    !show_all || !keys.bindings(action).is_empty()
+                                });
+                            show_shortcuts(ui, tr("settings-shortcuts"), commands, keys, filter);
                         }
                     });
             });
@@ -411,13 +458,26 @@ mod tests {
     #[test]
     fn headings_paragraphs_and_commands_resolve() {
         for topic in TOPICS {
+            for &id in topic.paragraphs {
+                assert_ne!(paragraph(id), id);
+            }
             for id in std::iter::once(topic.title)
-                .chain(topic.paragraphs.iter().copied())
                 .chain(topic.actions.iter().map(|action| action.label()))
             {
                 assert_ne!(tr(id), id);
             }
         }
+    }
+
+    #[test]
+    fn layer_gestures_use_the_platform_command_key() {
+        let key = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl"
+        };
+        assert!(paragraph("help-layer-pick").contains(key));
+        assert!(paragraph("help-layer-drag").contains(key));
     }
 
     #[test]

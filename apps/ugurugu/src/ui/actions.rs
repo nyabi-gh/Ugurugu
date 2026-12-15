@@ -218,6 +218,26 @@ pub const MENUS: [(&str, egui::Key, &[Entry]); 9] = [
     ("menu-help", egui::Key::H, HELP),
 ];
 
+/// Group the commands that only work on the canvas with their related menus.
+pub(super) fn shortcut_groups() -> impl Iterator<Item = (&'static str, impl Iterator<Item = Action>)>
+{
+    MENUS.into_iter().map(|(title, _, entries)| {
+        let extra: &[Action] = match title {
+            "menu-edit" => &[A::Escape],
+            "menu-view" => &[A::RotateView, A::ZoomView, A::Hand],
+            _ => &[],
+        };
+        let commands = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Do(action) => Some(*action),
+                Gap => None,
+            })
+            .chain(extra.iter().copied());
+        (without_access_key(tr(title)), commands)
+    })
+}
+
 /// The menus as the macOS menu bar holds them: About, Settings and Quit in
 /// the app's own menu, where every Mac app has them, with the system's
 /// items. `modal`: a dialog is up, which the window's menus would be
@@ -308,7 +328,6 @@ fn edit_role(action: Action) -> Option<ugu_platform::menu::EditRole> {
 
 /// A title without the "(F)" of Korean, Japanese and Chinese menus, whose
 /// letter opens the window's menu with Alt and means nothing in the system's.
-#[cfg(target_os = "macos")]
 fn without_access_key(title: &str) -> &str {
     title
         .strip_suffix(')')
@@ -1426,6 +1445,15 @@ mod tests {
         };
         sync_animation_tools(&mut canvas, &mut layout);
         assert_eq!(canvas.onion_settings(), layout.onion);
+    }
+
+    #[test]
+    fn every_shortcut_is_listed_once() {
+        let mut grouped: Vec<_> = shortcut_groups().flat_map(|(_, group)| group).collect();
+        grouped.sort_unstable();
+        assert_eq!(grouped, A::ALL);
+        assert_ne!(tr(A::Mirror.label()), tr(A::FlipCanvasHorizontal.label()));
+        assert_ne!(tr(A::Symmetry.label()), tr(A::SymmetryRuler.label()));
     }
 
     #[test]

@@ -1370,36 +1370,36 @@ fn row_with<R>(
         egui::pos2(rect.left(), rect.center().y - text_height / 2.0),
         egui::vec2(text_width, text_height),
     );
-    ui.scope_builder(
+    // The row already advanced the cursor. A scope would advance it again
+    // to the bottom of the control and lose the padding before the divider.
+    let mut labels = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(text_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(egui::RichText::new(title).color(theme::text())).wrap());
-            if let Some(description) = description {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(description)
-                            .size(theme::SMALL)
-                            .color(theme::muted()),
-                    )
-                    .wrap(),
-                );
-            }
-        },
     );
+    labels.spacing_mut().item_spacing.y = 2.0;
+    labels.add(egui::Label::new(egui::RichText::new(title).color(theme::text())).wrap());
+    if let Some(description) = description {
+        labels.add(
+            egui::Label::new(
+                egui::RichText::new(description)
+                    .size(theme::SMALL)
+                    .color(theme::muted()),
+            )
+            .wrap(),
+        );
+    }
     let control_rect = Rect::from_min_max(
         egui::pos2(rect.right() - control_width, rect.top()),
         rect.right_bottom(),
     );
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(control_rect)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        control,
+    control(
+        &mut ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(control_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        ),
     )
-    .inner
 }
 
 /// Between a dialog's edge and what is in it.
@@ -1670,6 +1670,27 @@ pub fn menu_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setting_controls_leave_padding_on_both_sides_of_the_divider() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let control = |ui: &mut Ui| {
+                egui::ComboBox::from_id_salt(ui.next_auto_id())
+                    .selected_text("Test")
+                    .show_ui(ui, |_| {})
+                    .response
+                    .rect
+            };
+            let first = setting_row(ui, true, "Theme", None, control);
+            let divider = ui.cursor().top() - ui.spacing().item_spacing.y;
+            let second = setting_row(ui, false, "Language", None, control);
+            assert_eq!(divider - first.bottom(), theme::space::L);
+            assert_eq!(second.top() - divider, theme::space::L);
+        });
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn a_value_bar_s_caption_reads_over_its_fill() {
