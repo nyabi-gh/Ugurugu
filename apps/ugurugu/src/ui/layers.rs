@@ -86,6 +86,8 @@ pub struct LayerDock {
     /// How tall the buttons and properties under the list were last drawn,
     /// which the list leaves room for.
     below: f32,
+    /// Space the selection summary replaces when extending a selection.
+    single_below: f32,
     /// Other documents' folded groups, by generation, while another is shown.
     folded_elsewhere: HashMap<u64, HashSet<LayerId>>,
 }
@@ -355,6 +357,18 @@ pub fn can(action: LayerAction, canvas: &Canvas) -> bool {
     }
 }
 
+pub(super) fn selection_locked(canvas: &Canvas) -> bool {
+    let session = canvas.session();
+    let ids = session.selected_layers();
+    !ids.is_empty()
+        && ids.iter().all(|&id| {
+            session
+                .document()
+                .layer(id)
+                .is_some_and(|layer| layer.locked)
+        })
+}
+
 /// Does `action` to the selected layer(s) as one step, or says why not.
 pub fn run(action: LayerAction, canvas: &mut Canvas) {
     let result = match action {
@@ -409,16 +423,8 @@ pub fn run(action: LayerAction, canvas: &mut Canvas) {
             })
         }
         LayerAction::Lock => {
-            let id = canvas.session().current_layer();
-            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
-            let Some(locked) = canvas
-                .session()
-                .document()
-                .layer(id)
-                .map(|layer| !layer.locked)
-            else {
-                return;
-            };
+            let locked = !selection_locked(canvas);
+            let ids = canvas.session().selected_layers().to_vec();
             canvas.edit(|session| {
                 session.update_layers(&ids, "Lock layer", |layer| layer.locked = locked)
             })
@@ -577,6 +583,7 @@ impl LayerDock {
         self.effect = None;
         self.dragging = None;
         self.thumbnails.clear();
+        self.single_below = 0.;
     }
 
     /// Forgets the folded groups of documents no longer open.
@@ -675,7 +682,14 @@ impl LayerDock {
         commands::show(ui, canvas, keys);
         ui.add_space(theme::space::XS);
         self.properties(ui, canvas, canvas.session().current_layer());
-        let below = ui.cursor().top() - list_end;
+        let measured = ui.cursor().top() - list_end;
+        if canvas.session().selected_layers().len() <= 1 {
+            self.single_below = measured;
+        }
+        let below = measured.max(self.single_below);
+        if below > measured {
+            ui.add_space(below - measured);
+        }
         if below != self.below {
             self.below = below;
             ui.ctx().request_repaint();
@@ -1241,11 +1255,7 @@ impl LayerDock {
             layer.clip_to_below(),
             layer.reference,
         );
-        let locked = canvas
-            .session()
-            .selected_layers()
-            .iter()
-            .all(|id| document.layer(*id).is_some_and(|l| l.locked));
+        let locked = selection_locked(canvas);
         let is_group = matches!(layer.kind, LayerKind::Group(_));
         let is_paint = single && matches!(layer.kind, LayerKind::Paint(_));
         let mask_state = layer.mask.as_ref().map(|m| m.enabled);
@@ -1322,11 +1332,7 @@ impl LayerDock {
             canvas.report(result);
         }
         if lock {
-            let ids = canvas.session().selected_layers().to_vec();
-            let result = canvas.edit(|session| {
-                session.update_layers(&ids, "Lock layer", |layer| layer.locked = !locked)
-            });
-            canvas.report(result);
+            run(LayerAction::Lock, canvas);
         }
         if selected_count > 1 {
             let summary = tr_with(
@@ -2339,7 +2345,7 @@ mod tests {
     }
 
     #[test]
-    fn multiple_layers_keep_the_lock_in_the_same_column() {
+    fn layer_lock_stays_in_place_when_selection_changes() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
@@ -2355,7 +2361,7 @@ mod tests {
                 },
                 |ui| {
                     ui.allocate_ui(vec2(210., 600.), |ui| {
-                        dock.properties(ui, canvas, canvas.session().current_layer())
+                        dock.draw(ui, canvas, &Keymap::default())
                     });
                 },
             );
@@ -2371,17 +2377,34 @@ mod tests {
                 .bounds()
                 .unwrap()
         };
+        frame(&mut canvas, vec![]);
         let before = lock(frame(&mut canvas, vec![]));
         canvas
             .edit(|s| s.select_layer_range(first, &[first, second]))
             .unwrap();
         assert_eq!(canvas.session().selected_layers().len(), 2);
-        assert_eq!(lock(frame(&mut canvas, vec![])), before);
+        // Check the selection frame and the next layout using its measured height.
+        for _ in 0..2 {
+            assert_eq!(lock(frame(&mut canvas, vec![])), before);
+        }
         click(&mut canvas, &mut frame, tr("layer-lock"));
         for id in [first, second] {
             assert!(canvas.session().document().locked(id));
         }
         canvas.edit(|s| s.undo()).unwrap();
+        for id in [first, second] {
+            assert!(!canvas.session().document().locked(id));
+        }
+
+        canvas
+            .edit(|s| s.update_layer(first, "Lock", |layer| layer.locked = true))
+            .unwrap();
+        assert_eq!(canvas.session().current_layer(), first);
+        click(&mut canvas, &mut frame, tr("layer-lock"));
+        for id in [first, second] {
+            assert!(canvas.session().document().locked(id));
+        }
+        click(&mut canvas, &mut frame, tr("layer-lock"));
         for id in [first, second] {
             assert!(!canvas.session().document().locked(id));
         }

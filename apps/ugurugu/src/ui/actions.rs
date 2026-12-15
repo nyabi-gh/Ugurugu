@@ -644,11 +644,7 @@ fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
             .document()
             .layer(canvas.session().current_layer())
             .map(|layer| layer.visible),
-        A::LockLayer => canvas
-            .session()
-            .document()
-            .layer(canvas.session().current_layer())
-            .map(|layer| layer.locked),
+        A::LockLayer => Some(layers::selection_locked(canvas)),
         A::MultipleReference => Some(canvas.tools().fill.reads != ugu_session::Reads::Current),
         A::ToggleLayerMask => canvas
             .session()
@@ -1385,6 +1381,34 @@ mod tests {
             seen.len() > 20,
             "the bars, the rail and the selection's buttons"
         );
+    }
+
+    #[test]
+    fn layer_lock_treats_a_mixed_selection_as_unlocked() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        let first = canvas.session().current_layer();
+        layers::run(LayerAction::Lock, &mut canvas);
+        canvas.edit(Session::add_layer).unwrap();
+        let second = canvas.session().current_layer();
+        canvas
+            .edit(|s| s.select_layer_range(first, &[first, second]))
+            .unwrap();
+        assert_eq!(canvas.session().current_layer(), first);
+        let locks =
+            |c: &Canvas| [first, second].map(|id| c.session().document().layer(id).unwrap().locked);
+        let marked = |c: &Canvas| checked(A::LockLayer, c, &Layout::default());
+        assert_eq!(locks(&canvas), [true, false]);
+        assert_eq!(marked(&canvas), Some(false));
+        layers::run(LayerAction::Lock, &mut canvas);
+        assert_eq!(locks(&canvas), [true, true]);
+        assert_eq!(marked(&canvas), Some(true));
+        layers::run(LayerAction::Lock, &mut canvas);
+        assert_eq!(locks(&canvas), [false, false]);
+        assert_eq!(marked(&canvas), Some(false));
+        canvas.edit(|s| s.undo()).unwrap();
+        assert_eq!(locks(&canvas), [true, true]);
+        canvas.edit(|s| s.undo()).unwrap();
+        assert_eq!(locks(&canvas), [true, false]);
     }
 
     #[test]

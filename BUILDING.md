@@ -122,7 +122,7 @@ Run this focused suite from the repository root. It uses in-memory egui
 frames and the accessibility tree, so it does not open a native window.
 
 ```sh
-cargo test -p ugurugu --locked --bin ugurugu -- ui::rail:: ui::dock:: layout::tests:: tool_order_menu default_drawing_keys layer_properties_share layer_buttons_stay layer_commands_and_toggles multiple_layers_keep
+cargo test -p ugurugu --locked --bin ugurugu -- ui::rail:: ui::dock:: layout::tests:: tool_order_menu default_drawing_keys layer_properties_share layer_buttons_stay layer_commands_and_toggles layer_lock_
 ```
 
 The tests cover saved tool order, pointer and keyboard reordering, tool
