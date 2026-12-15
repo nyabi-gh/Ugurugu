@@ -2,6 +2,20 @@
 
 지난 출시, 뒤에 바뀐 시제품·중간 상태, PR·Windows Sandbox 확인 기록을 [evidence.md](evidence.md)에서 나눴다. 원래 `## N.` 절 번호는 그대로다. 여기서 말하는 공통 환경과 측정 방법은 evidence.md에 있다. 전체 문서의 길잡이는 [문서 안내](../README.md)다.
 
+## 3.10.1 출시 확인
+
+2026-12-15 [작업 공간 변경](https://github.com/nyabi-gh/Ugurugu/pull/300)과 [설정·도움말 개선](https://github.com/nyabi-gh/Ugurugu/pull/301)을 포함한 [출시 PR #302](https://github.com/nyabi-gh/Ugurugu/pull/302)의 커밋 [`d5fc3ae3`](https://github.com/nyabi-gh/Ugurugu/commit/d5fc3ae3ebd3d91ce227d94dbb8ef277042103e2)에 [v3.10.1](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.1) 태그를 붙였다. [변경 사항](../../release-notes/3.10.1.en.md) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.1/docs/manual/ko/README.md)
+
+| 단계 | 확인 결과 |
+| --- | --- |
+| 로컬 macOS | 작업자 8개로 `cargo test --workspace --locked`와 릴리스 빌드 시험을 실행했다. 각각 1,287개 통과, 16개 제외. 태그 대상 커밋에서 새 Cargo 홈으로 `cargo deny --locked check advisories` 통과 |
+| [PR 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49459861828)와 [main 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49460863379) | 각각 11개 작업 통과. Windows·macOS·Linux 테스트 및 패키지 검사 포함 |
+| [정식 배포](https://github.com/nyabi-gh/Ugurugu/actions/runs/49462737526) | Windows 설치·실행·제거, macOS Developer ID 서명·공증, macOS와 Linux 패키지 실행, GitHub 게시 성공 |
+| 다운로드 | 최신 정식판의 Windows x64 설치 파일, macOS arm64 DMG, Linux x64 AppImage 주소가 한국어·영어·일본어 README의 링크와 모두 일치했다. |
+| [자동 업데이트](https://github.com/nyabi-gh/Ugurugu/releases/tag/updates) | `releases.win-x64.json`, `releases.osx-arm64.json`, `releases.linux-x64.json`의 3.10.1 항목에서 파일명과 크기, SHA-256을 GitHub에 게시한 각 패키지의 메타데이터와 대조했다. |
+
+[작업 공간 시험](#3100-이후-작업-공간-검증)에 이어 설정 탭 다섯 개와 레이어 도움말을 한국어 어두운 테마로 메모리에서 렌더링했다. 단축키 탭에 포커스를 둔 채 정보 탭 위에 포인터를 올렸을 때 테두리가 가려지지 않는지 확인했다. 기존 설치본의 실제 자동 업데이트와 [펜·터치 장치 검사](backlog.md#2-열린-gate)는 이번 검증에 포함하지 않았다.
+
 ## 3.10.0 이후 작업 공간 검증
 
 2026-12-15 macOS에서 [개발판 커밋 `35457183`](https://github.com/nyabi-gh/Ugurugu/commit/3545718355c9b45699f546fd9f2e874dc3bfa11a)의 [작업 공간 회귀 시험](../../BUILDING.md#tool-order-panel-dragging-and-layer-controls) 27개를 실행해 모두 통과했다. 작업자 8개를 사용하고 설정·복구·로그 경로를 임시 폴더로 분리했다.

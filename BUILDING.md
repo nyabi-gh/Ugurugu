@@ -108,11 +108,12 @@ to include advisories. The repository checks advisories weekly and before
 a release. See [release verification](#release-verification) for checking
 a tag candidate against a fresh registry index.
 
-For a focused check of F1, shortcut assignments and translations, run the
-following tests. They include a layout test rendered in memory.
+Check F1 search, shortcut grouping, translations and the Settings layout
+with the following tests. They check that the focus outline fits between
+tabs and that dropdowns have room above and below each divider.
 
 ```sh
-cargo test -p ugurugu --locked --bin ugurugu -- ui::help:: ui::keyboard::help_opens shortcuts:: i18n::
+cargo test -p ugurugu --locked --bin ugurugu -- ui::help:: ui::keyboard::help_opens ui::settings:: every_shortcut_is_listed setting_controls_leave_padding shortcuts:: i18n::
 ```
 
 #### Tool order, panel dragging and layer controls
@@ -236,14 +237,16 @@ After publication, check that the [latest release](https://github.com/nyabi-gh/U
 is the intended tag and that the three installer links in each README match its assets.
 On the [updates release](https://github.com/nyabi-gh/Ugurugu/releases/tag/updates),
 check that each platform’s `releases.*.json` lists the new version and points
-to an uploaded package. Record the commit, CI runs and publication checks in
+to an uploaded package. Compare its `FileName`, `Size` and `SHA256` with the
+GitHub asset name, byte count and SHA-256 digest. Record the commit, CI runs
+and publication checks in
 [the release log](docs/rust/evidence-log.md).
 
 Keep the tag in place if release verification fails. A `v3.*` tag cannot
 be moved. Fix the dependency on a branch and release the next version
 after CI passes on all platforms. Verify publication and all three download
 artifacts on the release page. See the [3.9.1 failure and follow-up](docs/rust/evidence-log.md#391-출시-확인)
-and the [3.10.0 release record](docs/rust/evidence-log.md#3100-출시-확인).
+and the [3.10.1 release record](docs/rust/evidence-log.md#3101-출시-확인).
 
 ## Ugurugu 3 (macOS)
 

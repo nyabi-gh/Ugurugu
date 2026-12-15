@@ -53,6 +53,8 @@ If Ugurugu finds unsaved work at startup, choose **Recover**, review the project
 
 ## Upgrading to 3.10.1
 
+Choose **Help → Check for updates…** and check the installed version in **Settings → About**. Projects saved in 3.10.0 open directly in 3.10.1.
+
 - **Keep a separate copy if you still edit in 3.9.2.** Files that use layer masks or Free Transform won’t open in 3.9.2.
 - With the default shortcuts, press **P** for Pen, **B** for Brush and **J** for Blend. While drawing, **Ctrl+drag** moves artwork and **Ctrl+Shift+click** picks a layer. Use ⌘ on Mac.
 - Exchange layers with other apps via PSD. A PSD captures the current frame, so save your animation as a `.ugurugu` project.

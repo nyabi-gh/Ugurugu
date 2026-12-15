@@ -1,10 +1,10 @@
 # 클립 스튜디오 페인트 방식 단축키 대조
 
-2026-12-15 · 3.10.1 기준 · [3.10.0 정식판 단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/shortcuts.md) · [사용 설명서로](README.md)
+2026-12-15 · 3.10.1 기준 · [3.10.1 정식판 단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.1/docs/manual/ko/shortcuts.md) · [사용 설명서로](README.md)
 
-기본값은 **클립 스튜디오 페인트 방식**입니다. Ctrl+Alt+Shift+K로 단축키 설정을 열어 [기존 Ugurugu 방식](README.md#단축키)과 비교하세요. 직접 배정한 키가 기본값보다 우선합니다. F1을 누르면 현재 키로 검색할 수 있습니다.
+기본값은 **클립 스튜디오 페인트 방식**입니다. Ctrl+Alt+Shift+K로 단축키 설정을 열어 [기존 Ugurugu 방식](README.md#단축키)과 비교하세요. 직접 배정한 키가 기본값보다 우선합니다. F1을 누르면 현재 키로 검색할 수 있습니다. 개별 키를 바꾸거나 초기화하려면 [설정과 도움말](README.md#설정과-도움말)을 보세요.
 
-[3.9.2 정식판](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)에서는 P와 B가 모두 브러시를 고르고 Ctrl+클릭으로 레이어를 찾습니다. 3.10.0 기본 설정에서 **P는 펜, B는 브러시, J는 색 혼합**입니다. 그리기 도구에서 Ctrl+드래그로 그림을 옮기고 Ctrl+Shift+클릭으로 [레이어를 찾습니다](README.md#레이어를-고르는-방법).
+[3.9.2 정식판](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)에서는 P와 B가 모두 브러시를 고르고 Ctrl+클릭으로 레이어를 찾습니다. 3.10.0과 3.10.1의 기본 설정에서 **P는 펜, B는 브러시, J는 색 혼합**입니다. 그리기 도구에서 Ctrl+드래그로 그림을 옮기고 Ctrl+Shift+클릭으로 [레이어를 찾습니다](README.md#레이어를-고르는-방법).
 
 ## 비교 기준
 
