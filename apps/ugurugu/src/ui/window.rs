@@ -79,6 +79,9 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
     files.ask_psd(ui.ctx(), canvas);
     files.ask_new_document(ui.ctx(), canvas);
     super::dialogs(ui.ctx(), canvas, files, settings, panels, typed);
+    if let Some(path) = files.subview_path.take() {
+        panels.subview.load_image(ui.ctx(), path);
+    }
     let bar = |fill, x, y| {
         egui::Frame::new()
             .fill(fill)
@@ -92,6 +95,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                 super::menu_bar(ui, canvas, files, clipboard, panels)
             });
     }
+    panels.dialog_open = files.asking();
     egui::Panel::bottom("status")
         .frame(bar(theme::status(), 8, 2))
         .show_separator_line(false)
@@ -212,6 +216,9 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
         });
     if !panels.layout.panels_hidden {
         super::dock_floating(ui, canvas, panels);
+    }
+    if std::mem::take(&mut panels.subview.pick_requested) {
+        files.pick_subview();
     }
     if std::mem::take(&mut panels.pick_font) {
         files.import_font(canvas);

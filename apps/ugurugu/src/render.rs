@@ -391,8 +391,7 @@ impl RenderThread {
                 let _ = wake.send(ToRender::Repaint(info.delay));
             });
         }
-        let mut panels = Panels::with_native_menu(cfg!(target_os = "macos"));
-        panels.subview.set_owner(hwnd);
+        let panels = Panels::with_native_menu(cfg!(target_os = "macos"));
         let mut render = Self {
             window,
             hwnd,
@@ -647,7 +646,6 @@ impl RenderThread {
     #[cfg(target_os = "macos")]
     fn dialog_is_up(&self) -> bool {
         self.files.asking()
-            || self.panels.subview.asking()
             || self
                 .egui_ctx
                 .memory(|memory| memory.top_modal_layer().is_some())

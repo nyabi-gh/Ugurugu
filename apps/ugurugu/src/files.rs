@@ -223,6 +223,7 @@ pub struct Recovered {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Open,
+    SubView,
     SaveAs(u64),
     ExportImage(u64),
     ExportPsd(u64, i64),
@@ -456,6 +457,7 @@ pub struct Files {
     /// Only the exact (tab generation, revision) the user discarded.
     discarded: Vec<(u64, u64)>,
     busy_dialog: bool,
+    pub subview_path: Option<PathBuf>,
     /// The default save folder from the settings, `None` for Documents.
     default_save_folder: Option<PathBuf>,
     recent_files: Vec<PathBuf>,
@@ -585,6 +587,7 @@ impl Files {
             opening: 0,
             discarded: Vec::new(),
             busy_dialog: false,
+            subview_path: None,
             default_save_folder: None,
             recent_files: Vec::new(),
             recent_changed: false,
@@ -1358,6 +1361,15 @@ impl Files {
         }
     }
 
+    pub fn pick_subview(&mut self) {
+        if !self.asking() {
+            self.pick(
+                Purpose::SubView,
+                Dialog::Open(file_type("type-image", &["png", "jpg", "jpeg", "webp"])),
+            );
+        }
+    }
+
     pub fn import_font(&mut self, canvas: &Canvas) {
         self.pick(
             Purpose::ImportFont(canvas.generation()),
@@ -2016,6 +2028,7 @@ impl Files {
                 };
                 match purpose {
                     Purpose::Open => self.open_path(path, canvas),
+                    Purpose::SubView => self.subview_path = Some(path),
                     Purpose::SaveAs(generation)
                     | Purpose::ExportImage(generation)
                     | Purpose::ExportPsd(generation, _)
@@ -2885,6 +2898,24 @@ mod tests {
     use std::time::Duration;
     use ugu_core::document::LayerKind;
     use ugu_session::Session;
+
+    #[test]
+    fn subview_uses_the_document_picker_without_opening_a_tab() {
+        let (mut files, mut canvas, _events) = setup();
+        let generation = canvas.generation();
+        files.busy_dialog = true;
+        files.pick_subview();
+        files.import_font(&canvas);
+        assert!(files.asking());
+        let path = PathBuf::from("reference.png");
+        files.handle(
+            FileEvent::Picked(Purpose::SubView, Some(path.clone())),
+            &mut canvas,
+        );
+        assert!(!files.asking());
+        assert_eq!(files.subview_path.take(), Some(path));
+        assert_eq!(canvas.generation(), generation);
+    }
 
     fn setup() -> (Files, Canvas, Receiver<FileEvent>) {
         let (sender, events) = channel();

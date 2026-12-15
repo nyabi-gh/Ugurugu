@@ -915,7 +915,7 @@ fn key_set(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
         ui,
         tr("settings-shortcuts-reset"),
         widgets::Emphasis::Secondary,
-        settings.shortcuts.to_json().is_some(),
+        settings.shortcuts.has_overrides(),
     )
     .clicked()
     {

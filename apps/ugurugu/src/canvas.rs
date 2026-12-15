@@ -7253,6 +7253,56 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_blend_has_no_ring_or_join_guide() {
+        for mask in [false, true] {
+            let (mut c, r) = animated_canvas();
+            if mask {
+                c.create_layer_mask(false);
+                assert!(c.session().editing_mask());
+            } else {
+                c.edit(|s| s.set_pixel_mode(true)).unwrap();
+            }
+            stroke_through(&mut c, &[[30., 40.], [80., 40.]]);
+            settle(&mut c, &r);
+            c.set_tool(Tool::Blend).unwrap();
+            c.set_modifiers(true, false);
+            assert!(c.brush_cursor([80., 60.]).is_none());
+            assert!(c.join_guide([80., 60.]).is_none());
+        }
+    }
+
+    #[test]
+    fn blend_and_selection_brush_cursors_follow_drag_samples() {
+        use ugu_session::ShapeKind;
+        for (tool, shape) in [
+            (Tool::Blend, ShapeKind::Pen),
+            (Tool::Select, ShapeKind::Pen),
+            (Tool::Select, ShapeKind::Erase),
+        ] {
+            let (mut c, _r) = animated_canvas();
+            c.set_tool(tool).unwrap();
+            c.tools_mut().selection_shape = shape;
+            let p = c.to_client([45., 40.]);
+            assert!(c.brush_cursor(p).is_some());
+            c.apply(CanvasInput::Begin(
+                Gesture::Draw,
+                PointerKind::Mouse,
+                press(p[0], p[1]),
+            ));
+            c.apply(CanvasInput::Extend(press(p[0] + 10., p[1])));
+            assert!(matches!(
+                c.interaction,
+                Interaction::Blending { .. } | Interaction::Selecting
+            ));
+            let Some(BrushCursor::Circle { centre, eraser, .. }) = c.brush_cursor(p) else {
+                panic!("missing drag cursor for {tool:?} {shape:?}");
+            };
+            assert_eq!(centre, [p[0] + 10., p[1]]);
+            assert_eq!(eraser, shape == ShapeKind::Erase);
+        }
+    }
+
+    #[test]
     fn blend_tool_live_preview_blends_without_black_dabs_and_restores_on_cancel() {
         let (mut canvas, renders) = animated_canvas();
         canvas.tools_mut().color = ugu_core::ops::Rgba8([255, 0, 0, 255]);

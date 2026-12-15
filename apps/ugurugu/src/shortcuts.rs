@@ -762,6 +762,10 @@ impl Shortcuts {
         }
     }
 
+    pub fn has_overrides(&self) -> bool {
+        !self.changed.is_empty()
+    }
+
     /// Resets only shortcut overrides, keeping the active key set.
     pub fn reset_overrides(&mut self) {
         self.changed.clear();
@@ -1219,6 +1223,15 @@ mod tests {
             .assign(Action::Animate, Some(plain(Key::P)))
             .unwrap();
         assert_eq!(shortcuts.to_json(), None);
+    }
+
+    #[test]
+    fn unknown_shortcuts_survive_reset_without_enabling_it() {
+        let data = serde_json::json!({"futureAction":"Ctrl+M"});
+        let mut keys = Shortcuts::parse(&data, KeySet::Ugurugu);
+        keys.reset_overrides();
+        assert!(!keys.has_overrides());
+        assert_eq!(keys.to_json(), Some(data));
     }
 
     #[test]

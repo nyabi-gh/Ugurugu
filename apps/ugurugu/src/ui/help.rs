@@ -305,6 +305,9 @@ impl Topic {
 
     fn matches(&self, query: &str, keys: &Keymap) -> bool {
         self.text_matches(query)
+            || (self.title == "settings-shortcuts"
+                && super::actions::shortcut_groups()
+                    .any(|(title, _)| title.to_lowercase().contains(query)))
             || self
                 .actions
                 .iter()
@@ -319,9 +322,10 @@ fn show_shortcuts(
     keys: &Keymap,
     filter: &str,
 ) {
+    let whole_group = filter.is_empty() || title.to_lowercase().contains(filter);
     let rows = group
         .map(|action| shortcut(keys, action))
-        .filter(|row| filter.is_empty() || row.to_lowercase().contains(filter));
+        .filter(|row| whole_group || row.to_lowercase().contains(filter));
     for (index, row) in rows.enumerate() {
         if index == 0 {
             widgets::section(ui, title, false);
@@ -502,6 +506,30 @@ mod tests {
                         .any(|topic| topic.title == title && topic.matches(&query, &keys)),
                     "{title} not found for {query}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn searching_a_menu_title_includes_every_command() {
+        let keys = Keymap::new(&Shortcuts::in_set(KeySet::ClipStudio));
+        let shortcuts = TOPICS
+            .iter()
+            .find(|t| t.title == "settings-shortcuts")
+            .unwrap();
+        let ctx = egui::Context::default();
+        for (title, group) in super::super::actions::shortcut_groups() {
+            let query = title.to_lowercase();
+            assert!(shortcuts.matches(&query, &keys));
+            let commands: Vec<_> = group.collect();
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                show_shortcuts(ui, title, commands.iter().copied(), &keys, &query)
+            });
+            output.textures_delta.clear();
+            for action in commands {
+                let row = shortcut(&keys, action);
+                let visible=output.shapes.iter().any(|shape|matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text()==row));
+                assert!(visible, "{title} {row}");
             }
         }
     }

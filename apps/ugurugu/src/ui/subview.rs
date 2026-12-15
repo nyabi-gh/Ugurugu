@@ -6,12 +6,9 @@
 //! the drawing color on click, as in Clip Studio Paint's Sub View palette.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use ugu_core::ops::Rgba8;
-use ugu_platform::dialog::{Dialog, FileType};
 
 use crate::canvas::Canvas;
 use crate::i18n::tr;
@@ -28,29 +25,20 @@ pub struct SubView {
     flipped: bool,
     pending: Option<std::sync::mpsc::Receiver<LoadResult>>,
     failure: Option<Failure>,
-    owner: isize,
-    asking: Arc<AtomicBool>,
+    pub pick_requested: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
-    Dialog,
     Read(PathBuf),
     Decode(PathBuf),
     TooLarge(PathBuf),
     Worker,
 }
 
-type LoadResult = Result<Option<Loaded>, Failure>;
+type LoadResult = Result<Loaded, Failure>;
 
-fn load(chosen: Result<Option<PathBuf>, impl std::fmt::Display>, max_side: usize) -> LoadResult {
-    let Some(path) = chosen.map_err(|error| {
-        tracing::warn!(%error,"Sub View file dialog failed");
-        Failure::Dialog
-    })?
-    else {
-        return Ok(None);
-    };
+fn load(path: PathBuf, max_side: usize) -> LoadResult {
     let file = std::fs::File::open(&path).map_err(|error| {
         tracing::warn!(%error,"Sub View image could not be opened");
         Failure::Read(path.clone())
@@ -65,7 +53,7 @@ fn load(chosen: Result<Option<PathBuf>, impl std::fmt::Display>, max_side: usize
                 }
             },
         )?;
-    Ok(Some(Loaded { path, size, rgba }))
+    Ok(Loaded { path, size, rgba })
 }
 
 struct Loaded {
@@ -88,12 +76,16 @@ impl Loaded {
 }
 
 impl SubView {
-    pub fn set_owner(&mut self, owner: isize) {
-        self.owner = owner;
-    }
-
-    pub fn asking(&self) -> bool {
-        self.asking.load(Ordering::Relaxed)
+    pub fn load_image(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pending = Some(rx);
+        self.failure = None;
+        let ctx = ctx.clone();
+        let max_side = ctx.input(|input| input.max_texture_side);
+        std::thread::spawn(move || {
+            let _ = tx.send(load(path, max_side));
+            ctx.request_repaint();
+        });
     }
 
     pub fn forget_textures(&mut self) {
@@ -103,7 +95,7 @@ impl SubView {
     fn accept(&mut self, result: LoadResult, ctx: &egui::Context) {
         self.failure = None;
         match result {
-            Ok(Some(image)) => match image.texture(ctx) {
+            Ok(image) => match image.texture(ctx) {
                 Ok(texture) => {
                     self.image = Some(image);
                     self.texture = Some(texture);
@@ -113,7 +105,6 @@ impl SubView {
                 }
                 Err(failure) => self.failure = Some(failure),
             },
-            Ok(None) => {}
             Err(failure) => self.failure = Some(failure),
         }
     }
@@ -131,42 +122,17 @@ impl SubView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
+    pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas, dialog_open: bool) {
         self.poll(ui.ctx());
 
         // Toolbar row.
         ui.horizontal(|ui| {
-            let busy = self.pending.is_some() || self.asking();
+            let busy = self.pending.is_some() || dialog_open;
             if widgets::button(ui, tr("subview-load"), widgets::Emphasis::Secondary, !busy)
                 .clicked()
             {
-                let (tx, rx) = std::sync::mpsc::channel();
-                self.pending = Some(rx);
-                let filter = FileType {
-                    name: tr("type-image"),
-                    extensions: &["png", "jpg", "jpeg", "webp"],
-                };
                 self.failure = None;
-                let ctx = ui.ctx().clone();
-                let max_side = ui.input(|input| input.max_texture_side);
-                let owner = self.owner;
-                let asking = self.asking.clone();
-                asking.store(true, Ordering::Relaxed);
-                std::thread::spawn(move || {
-                    struct Reset(Arc<AtomicBool>);
-                    impl Drop for Reset {
-                        fn drop(&mut self) {
-                            self.0.store(false, Ordering::Relaxed);
-                        }
-                    }
-                    let chosen = {
-                        let _guard = Reset(asking);
-                        ugu_platform::dialog::pick(owner, &Dialog::Open(filter))
-                    };
-                    let result = load(chosen, max_side);
-                    let _ = tx.send(result);
-                    ctx.request_repaint();
-                });
+                self.pick_requested = true;
             }
             if self.image.is_some() {
                 if widgets::icon_toggle(
@@ -208,7 +174,6 @@ impl SubView {
         }
         if let Some(error) = self.failure.as_ref().or(restore_error.as_ref()) {
             let (message, path) = match error {
-                Failure::Dialog => (tr("dialog-failed"), None),
                 Failure::Read(path) => (tr("subview-read-failed"), Some(path)),
                 Failure::Decode(path) => (tr("subview-decode-failed"), Some(path)),
                 Failure::TooLarge(path) => (tr("subview-large"), Some(path)),
@@ -316,7 +281,7 @@ mod tests {
             events,
             ..RawInput::default()
         };
-        let mut output = ctx.run_ui(input, |ui| view.show(ui, canvas));
+        let mut output = ctx.run_ui(input, |ui| view.show(ui, canvas, false));
         output.textures_delta.clear();
         output
     }
@@ -329,8 +294,7 @@ mod tests {
         image::RgbaImage::new(width, height).save(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         view.pending = Some(rx);
-        tx.send(load(Ok::<_, String>(Some(path.clone())), max_side))
-            .unwrap();
+        tx.send(load(path.clone(), max_side)).unwrap();
         std::fs::remove_file(&path).unwrap();
         path
     }
@@ -400,11 +364,11 @@ mod tests {
                 .flat_map(|i| [10 + i as u8, 40, 60, 128])
                 .collect();
             view.accept(
-                Ok(Some(Loaded {
+                Ok(Loaded {
                     path: "pixels.png".into(),
                     size,
                     rgba,
-                })),
+                }),
                 &ctx,
             );
             for flipped in [false, true] {
@@ -455,7 +419,7 @@ mod tests {
     #[test]
     fn image_load_errors_retain_the_previous_reference_and_view() {
         let ctx = egui::Context::default();
-        let open = |path| load(Ok::<_, String>(Some(path)), 2048);
+        let open = |path| load(path, 2048);
         let mut view = SubView::default();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         view.accept(open(dir.join("../../resources/icons/Ugurugu.png")), &ctx);
@@ -470,10 +434,6 @@ mod tests {
         let damaged = dir.join("Cargo.toml");
         view.accept(open(damaged.clone()), &ctx);
         assert_eq!(view.failure, Some(Failure::Decode(damaged)));
-        view.accept(load(Err("file dialog failed"), 2048), &ctx);
-        assert_eq!(view.failure, Some(Failure::Dialog));
-        view.accept(load(Ok::<_, String>(None), 2048), &ctx);
-        assert_eq!(view.failure, None);
         let (tx, rx) = std::sync::mpsc::channel();
         view.pending = Some(rx);
         drop(tx);
@@ -496,7 +456,7 @@ mod tests {
             // Left pixel transparent black; right pixel opaque green.
             rgba: vec![0, 0, 0, 0, 20, 200, 40, 255],
         };
-        view.accept(Ok(Some(loaded)), &ctx);
+        view.accept(Ok(loaded), &ctx);
 
         // Clicking a fully transparent pixel leaves the current drawing color unchanged.
         let before = Rgba8([180, 30, 50, 255]);
@@ -563,11 +523,11 @@ mod tests {
         assert!(view.pending.is_none());
         // Late send from the old background worker is discarded.
         assert!(
-            tx.send(Ok(Some(Loaded {
+            tx.send(Ok(Loaded {
                 path: PathBuf::from("late.png"),
                 size: [1, 1],
                 rgba: vec![255, 0, 0, 255],
-            })))
+            }))
             .is_err()
         );
         view.poll(&ctx);

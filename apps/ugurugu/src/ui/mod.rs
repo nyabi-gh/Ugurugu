@@ -67,6 +67,7 @@ pub struct Panels {
     pub subview: subview::SubView,
     pub navigator: navigator::Navigator,
     presets: brushes::Presets,
+    dialog_open: bool,
     pick_font: bool,
     /// Where the panels are, and whether they and the animation bar are
     /// open.
@@ -517,7 +518,7 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         Tool::Select => return selection_settings(ui, canvas),
         Tool::Wand | Tool::Fill => return fill_settings(ui, canvas, tool == Tool::Fill),
         Tool::Gradient => return gradient_settings(ui, canvas),
-        Tool::Text => return text::settings(ui, canvas, &mut panels.pick_font),
+        Tool::Text => return text::settings(ui, canvas, &mut panels.pick_font, panels.dialog_open),
         Tool::Move => return motion::settings(ui, canvas, &panels.keys),
         Tool::Symmetry => return symmetry_settings(ui, canvas),
         Tool::Blend => return blend_settings(ui, canvas),
@@ -2449,7 +2450,7 @@ pub fn undo_history(ui: &mut egui::Ui, canvas: &mut Canvas) {
 }
 
 pub fn subview(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
-    panels.subview.show(ui, canvas);
+    panels.subview.show(ui, canvas, panels.dialog_open);
 }
 
 pub fn navigator(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels, room: Option<f32>) {

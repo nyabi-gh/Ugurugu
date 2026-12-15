@@ -1096,6 +1096,9 @@ pub fn shortcuts(
                 continue;
             }
         };
+        if files.asking() {
+            continue;
+        }
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
         use crate::input::Gesture;
@@ -1149,7 +1152,8 @@ pub fn shortcuts(
 
     // Arrow keys nudge the current layer by 1px (Shift = 10px) in still-image
     // Move tool mode when no text field, modal, menu, or focused widget holds focus.
-    if canvas.tool() == Tool::Move
+    if !files.asking()
+        && canvas.tool() == Tool::Move
         && !canvas.animation_tools()
         && canvas.session().pending().is_none()
         && !ctx.text_edit_focused()

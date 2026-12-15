@@ -159,16 +159,23 @@ impl BlendDamage {
                     b.min((y + 1) * EDGE),
                 ];
                 let cell = self.cells.entry((y, x)).or_default();
-                cell.retain(|&other| {
-                    let separate = other[2] < part[0]
-                        || part[2] < other[0]
-                        || other[3] < part[1]
-                        || part[3] < other[1];
-                    if !separate {
-                        part = union_rect(part, other);
+                // A union can reach a rectangle skipped earlier in the same cell.
+                loop {
+                    let before = cell.len();
+                    cell.retain(|&other| {
+                        let separate = other[2] < part[0]
+                            || part[2] < other[0]
+                            || other[3] < part[1]
+                            || part[3] < other[1];
+                        if !separate {
+                            part = union_rect(part, other);
+                        }
+                        separate
+                    });
+                    if cell.len() == before {
+                        break;
                     }
-                    separate
-                });
+                }
                 cell.push(part);
             }
         }
@@ -2343,6 +2350,15 @@ mod tests {
     }
 
     #[test]
+    fn merged_damage_rechecks_earlier_rectangles() {
+        let mut damage = BlendDamage::default();
+        for rect in [[1, 1, 3, 3], [0, 5, 8, 8], [5, 0, 8, 6]] {
+            damage.add(rect);
+        }
+        assert_eq!(damage.rects().collect::<Vec<_>>(), [[0, 0, 8, 8]]);
+    }
+
+    #[test]
     fn mirrored_preview_preserves_render_extent_until_commit() {
         let mut history = History::new(Document::new([1024, 256]), false);
         let layer = LayerId(1);
@@ -3051,6 +3067,67 @@ mod tests {
                 "{layer:?} after a stroke: {off} pixels differ by more than a level, \
                  most by {}",
                 max_difference(&shown, &full)
+            );
+        }
+    }
+
+    #[test]
+    fn free_drag_spans_match_full_warps_across_tiles() {
+        use crate::free_warp::{Warp, warp_on_pixmap};
+        use ugu_core::ops::Sampling;
+        let mut history = History::new(Document::new([640, 480]), false);
+        let layer = LayerId(1);
+        history
+            .edit("Draw", |d| {
+                command::draw(
+                    d,
+                    layer,
+                    stroke([50., 50.], [500., 370.], [255, 40, 110, 200], 1),
+                    false,
+                    None,
+                )
+            })
+            .unwrap();
+        let (mut split, _) = split(&history, layer, 0);
+        let original = split.edited_tiles().unwrap().to_pixmap();
+        let mask = ugu_core::store::Mask {
+            bounds: [64, 48, 320, 256],
+            bits: vec![0xf7; 40 * 256].into(),
+        };
+        let mut moving = split.begin_move(&mask, 8).unwrap();
+        let mut expected = Pixmap::new(640, 480);
+        for (corners, sampling, keep) in [
+            (
+                [[210., 70.], [610., 95.], [550., 380.], [220., 360.]],
+                Sampling::Smooth,
+                false,
+            ),
+            (
+                [[-65., -42.], [220., 5.], [200., 270.], [-30., 250.]],
+                Sampling::Nearest,
+                true,
+            ),
+            (
+                [[80., 80.], [120., 80.], [120., 110.], [80., 110.]],
+                Sampling::Smooth,
+                true,
+            ),
+            ([[10., 10.]; 4], Sampling::Nearest, false),
+        ] {
+            split.show_free_move(&mut moving, corners, sampling, keep);
+            warp_on_pixmap(
+                &original,
+                &mut expected,
+                [0, 0],
+                1,
+                &mask,
+                Warp::Preview(corners),
+                sampling,
+                keep,
+            );
+            assert_eq!(
+                max_difference(&split.edited_tiles().unwrap().to_pixmap(), &expected),
+                0
             );
         }
     }

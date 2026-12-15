@@ -134,7 +134,8 @@ impl Presets {
                 .map_or(tr("brush-mine"), |brush| brush.name.as_str()),
         };
         // CollapsingHeader extends to fit plain text, including user brush names.
-        let width = ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x;
+        let width =
+            (ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x).max(1.0);
         let label = egui::WidgetText::from(name).into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),

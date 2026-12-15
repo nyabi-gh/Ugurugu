@@ -311,7 +311,8 @@ impl Editor {
             points.remove(idx);
             self.curve_drag = None;
         }
-        if response.drag_started_by(egui::PointerButton::Primary)
+        let dragging = response.drag_started_by(egui::PointerButton::Primary);
+        if (dragging || response.clicked())
             && let Some(pos) = response.interact_pointer_pos()
         {
             let hit = points
@@ -320,13 +321,13 @@ impl Editor {
                 .find(|(_, pt)| to_screen(**pt).distance(pos) <= 10.0)
                 .map(|(i, _)| i);
             if let Some(i) = hit {
-                self.curve_drag = Some(i);
+                self.curve_drag = dragging.then_some(i);
             } else if points.len() < *limits::CURVE_POINTS.end() {
                 let pt = to_data(pos);
                 let insert_at = points.partition_point(|p| p[0] < pt[0]);
                 if insert_at > 0 && insert_at < points.len() && points[insert_at][0] != pt[0] {
                     points.insert(insert_at, pt);
-                    self.curve_drag = Some(insert_at);
+                    self.curve_drag = dragging.then_some(insert_at);
                 }
             }
         }
@@ -942,4 +943,55 @@ fn signed_bar(
     *value = shown
         .round()
         .clamp(f32::from(*range.start()), f32::from(*range.end())) as i16;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clicking_the_graph_inserts_one_point_without_starting_a_drag() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::default();
+        let Effect::ToneCurve(mut curve) = Effect::new_tone_curve() else {
+            unreachable!()
+        };
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.tone_curve(ui, &mut curve),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let output = frame(vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.rect.size() == egui::vec2(148., 148.) => {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for _ in 0..2 {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                press(true),
+                press(false),
+            ]);
+        }
+        assert_eq!(curve.master, [[0, 0], [128, 128], [255, 255]]);
+        assert_eq!(editor.curve_drag, None);
+    }
 }

@@ -11,17 +11,23 @@ use vello_cpu::Pixmap;
 use crate::compose::src_over;
 use crate::tile::Pixel;
 
-fn sample_nearest(src: &[Pixel], sw: usize, sh: usize, x: f64, y: f64) -> Pixel {
+fn sample_nearest(
+    src: impl Fn(usize, usize) -> Pixel,
+    sw: usize,
+    sh: usize,
+    x: f64,
+    y: f64,
+) -> Pixel {
     let ix = x.floor() as isize;
     let iy = y.floor() as isize;
     if ix < 0 || iy < 0 || ix >= sw as isize || iy >= sh as isize {
         return [0; 4];
     }
-    src[iy as usize * sw + ix as usize]
+    src(ix as usize, iy as usize)
 }
 
 fn sample_bilinear(
-    src: &[Pixel],
+    src: impl Fn(usize, usize) -> Pixel,
     sw: usize,
     sh: usize,
     x: f64,
@@ -37,9 +43,9 @@ fn sample_bilinear(
     let at = |ix: isize, iy: isize| -> Pixel {
         if ix < 0 || iy < 0 || ix >= sw as isize || iy >= sh as isize || !selected(ix, iy) {
             // Clamp to the selected centre at both canvas and mask edges.
-            sample_nearest(src, sw, sh, x, y)
+            sample_nearest(&src, sw, sh, x, y)
         } else {
-            src[iy as usize * sw + ix as usize]
+            src(ix as usize, iy as usize)
         }
     };
     let p00 = at(x0, y0);
@@ -80,60 +86,82 @@ pub fn warp_on_pixmap(
     sampling: Sampling,
     keep_source: bool,
 ) {
-    let [_, mt, _, mh] = mask.bounds;
     let width = usize::from(target.width());
-    let height = usize::from(target.height());
     let sw = usize::from(source.width());
     let sh = usize::from(source.height());
     let src_pixels = source.data_as_u8_slice().as_chunks::<4>().0;
     let dst_pixels = target.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+    let put = warp_rows(
+        [sw, sh],
+        origin,
+        shrink,
+        mask,
+        warp,
+        sampling,
+        keep_source,
+        |x, y| src_pixels[y * sw + x],
+    );
+    dst_pixels.copy_from_slice(src_pixels);
+    for (y, line) in dst_pixels.chunks_exact_mut(width).enumerate() {
+        put(y, 0, line);
+    }
+}
+
+/// Applies one span over restored source pixels, in the source coordinate system.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn warp_rows(
+    [sw, sh]: [usize; 2],
+    origin: [u32; 2],
+    shrink: u32,
+    mask: &Mask,
+    warp: Warp,
+    sampling: Sampling,
+    keep_source: bool,
+    src: impl Fn(usize, usize) -> Pixel,
+) -> impl Fn(usize, usize, &mut [Pixel]) {
+    let [_, mt, _, mh] = mask.bounds;
     let shrink_f = f64::from(shrink.max(1));
     let ox = f64::from(origin[0]);
     let oy = f64::from(origin[1]);
 
-    // Copy source to target first so a degenerate warp stays a no-op.
-    dst_pixels.copy_from_slice(src_pixels);
     let corners = match warp {
         Warp::Preview(c) | Warp::Stored(c) => c,
     };
-    let (inv, legacy) = if let Some(inv) = mask.inverse_warp(corners) {
-        (inv, false)
+    let mapping = if let Some(inv) = mask.inverse_warp(corners) {
+        Some((inv, false))
     } else if matches!(warp, Warp::Stored(_)) {
         let [l, t, w, h] = mask.bounds.map(f64::from);
-        let Some(inv) = ugu_core::ops::Homography::from_stored_quad([l, t, l + w, t + h], corners)
+        ugu_core::ops::Homography::from_stored_quad([l, t, l + w, t + h], corners)
             .and_then(|hom| hom.inverse())
-        else {
-            return;
-        };
-        (inv, true)
+            .map(|inv| (inv, true))
     } else {
-        return;
+        None
     };
-    if !keep_source {
-        for y in 0..height {
-            let doc_y = ((oy + y as f64 + 0.5) * shrink_f).floor() as i32;
-            if doc_y < mt || doc_y >= mt + mh {
-                continue;
-            }
-            for x in 0..width {
-                let doc_x = ((ox + x as f64 + 0.5) * shrink_f).floor() as i32;
-                if mask.contains(doc_x, doc_y) {
-                    dst_pixels[y * width + x] = [0; 4];
+    // Compute destination pixel rect from quad bounds.
+    let [ql, qt, qr, qb] = quad_bounds(corners);
+    let x0 = ((ql / shrink_f - ox).floor() as isize).clamp(0, sw as isize) as usize;
+    let y0 = ((qt / shrink_f - oy).floor() as isize).clamp(0, sh as isize) as usize;
+    let x1 = ((qr / shrink_f - ox).ceil() as isize).clamp(0, sw as isize) as usize;
+    let y1 = ((qb / shrink_f - oy).ceil() as isize).clamp(0, sh as isize) as usize;
+
+    move |y, left, line| {
+        let Some((inv, legacy)) = mapping else { return };
+        let right = left + line.len();
+        let row = ((oy + y as f64 + 0.5) * shrink_f).floor() as i32;
+        if !keep_source && (mt..mt + mh).contains(&row) {
+            for (offset, pixel) in line.iter_mut().enumerate() {
+                let column = ((ox + (left + offset) as f64 + 0.5) * shrink_f).floor() as i32;
+                if mask.contains(column, row) {
+                    *pixel = [0; 4];
                 }
             }
         }
-    }
+        if !(y0..y1).contains(&y) {
+            return;
+        }
 
-    // Compute destination pixel rect from quad bounds.
-    let [ql, qt, qr, qb] = quad_bounds(corners);
-    let x0 = ((ql / shrink_f - ox).floor() as isize).clamp(0, width as isize) as usize;
-    let y0 = ((qt / shrink_f - oy).floor() as isize).clamp(0, height as isize) as usize;
-    let x1 = ((qr / shrink_f - ox).ceil() as isize).clamp(0, width as isize) as usize;
-    let y1 = ((qb / shrink_f - oy).ceil() as isize).clamp(0, height as isize) as usize;
-
-    for y in y0..y1 {
         let doc_y = (oy + y as f64 + 0.5) * shrink_f;
-        for x in x0..x1 {
+        for x in x0.max(left)..x1.min(right) {
             let doc_x = (ox + x as f64 + 0.5) * shrink_f;
             let point = [doc_x, doc_y];
             let mapped = if legacy {
@@ -152,8 +180,8 @@ pub fn warp_on_pixmap(
             let sx = sx_doc / shrink_f - ox;
             let sy = sy_doc / shrink_f - oy;
             let sampled = match sampling {
-                Sampling::Nearest => sample_nearest(src_pixels, sw, sh, sx, sy),
-                Sampling::Smooth => sample_bilinear(src_pixels, sw, sh, sx, sy, |ix, iy| {
+                Sampling::Nearest => sample_nearest(&src, sw, sh, sx, sy),
+                Sampling::Smooth => sample_bilinear(&src, sw, sh, sx, sy, |ix, iy| {
                     mask.contains(
                         ((ox + ix as f64 + 0.5) * shrink_f).floor() as i32,
                         ((oy + iy as f64 + 0.5) * shrink_f).floor() as i32,
@@ -161,7 +189,7 @@ pub fn warp_on_pixmap(
                 }),
             };
             if sampled[3] != 0 {
-                src_over(&mut dst_pixels[y * width + x], &sampled);
+                src_over(&mut line[x - left], &sampled);
             }
         }
     }

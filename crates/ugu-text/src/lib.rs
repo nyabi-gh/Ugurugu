@@ -39,42 +39,123 @@ pub struct Fonts {
     fallback: &'static str,
 }
 
-// Skrifa decodes individual outlines lazily. A damaged simple glyph with
-// flag bytes but no points can panic during the first preview.
-fn validate_outlines(font: &FontRef<'_>) -> Option<()> {
+// A stale directory entry can be distinguished from damaged outline data
+// when the whole-file checksum still agrees with the corrected directory.
+fn prepare_outlines(bytes: &mut [u8]) -> Option<()> {
+    let font = FontRef::new(bytes).ok()?;
     font.outline_glyphs().format()?;
+    let mut correction = 0u32;
+    let mut mismatch = false;
+    let mut glyf_start = None;
+    let mut loca_start = None;
     for record in font.table_directory().table_records() {
         let tag = record.tag();
-        if !matches!(
-            &tag.to_be_bytes(),
-            b"glyf" | b"loca" | b"CFF " | b"CFF2" | b"VARC"
-        ) {
-            continue;
+        match &tag.to_be_bytes() {
+            b"glyf" => glyf_start = Some(record.offset() as usize),
+            b"loca" => loca_start = Some(record.offset() as usize),
+            b"CFF " | b"CFF2" | b"VARC" => {}
+            _ => continue,
         }
-        let data = font.table_data(tag)?;
-        if compute_checksum(data.as_bytes()) != record.checksum() {
+        let table = font.table_data(tag)?.as_bytes();
+        let start = record.offset() as usize;
+        if bytes.get(start..start.checked_add(table.len())?)?.as_ptr() != table.as_ptr() {
             return None;
         }
-        if tag.to_be_bytes() == *b"glyf" {
-            let loca = font.loca(None).ok()?;
-            let glyf = font.glyf().ok()?;
-            let count = font.maxp().ok()?.num_glyphs();
-            validate_glyphs(&loca, &glyf, count)?;
+        let actual = compute_checksum(table);
+        if actual != record.checksum() {
+            mismatch = true;
+            correction = correction.wrapping_add(actual.wrapping_sub(record.checksum()));
+        }
+    }
+    if mismatch {
+        const SFNT_SUM: u32 = 0xb1b0_afba;
+        let sum = compute_checksum(bytes);
+        if sum != SFNT_SUM && sum.wrapping_add(correction) != SFNT_SUM {
+            return None;
+        }
+    }
+    if let Some(start) = glyf_start {
+        let loca = font.loca(None).ok()?;
+        let count = font.maxp().ok()?.num_glyphs();
+        let glyf = font.glyf().ok()?;
+        let empty = validate_glyphs(&loca, &glyf, count)?;
+        if !empty.is_empty() {
+            let offsets = (0..=loca.len())
+                .map(|i| loca.get_raw(i))
+                .collect::<Option<Vec<_>>>()?;
+            let short = matches!(loca, Loca::Short(_));
+            compact_empty(bytes, start, loca_start?, short, &offsets, &empty)?;
+            let repaired = FontRef::new(bytes).ok()?;
+            if !validate_glyphs(&repaired.loca(None).ok()?, &repaired.glyf().ok()?, count)?
+                .is_empty()
+            {
+                return None;
+            }
         }
     }
     Some(())
 }
 
-fn validate_glyphs(loca: &Loca<'_>, glyf: &Glyf<'_>, count: u16) -> Option<()> {
+// Skrifa requires an instruction length even for header-only glyphs and
+// interprets trailing alignment bytes as point flags. Use a zero-length
+// loca entry for these empty outlines in the in-memory, unhinted font.
+fn validate_glyphs(loca: &Loca<'_>, glyf: &Glyf<'_>, count: u16) -> Option<Vec<usize>> {
     if loca.len() != usize::from(count) || !loca.all_offsets_are_ascending() {
         return None;
     }
-    for id in 0..count {
-        if let Some(Glyph::Simple(glyph)) = loca.get_glyf(GlyphId::new(id.into()), glyf).ok()?
+    let mut empty = Vec::new();
+    for id in 0..usize::from(count) {
+        let start = loca.get_raw(id)? as usize;
+        let end = loca.get_raw(id + 1)? as usize;
+        let data = glyf.offset_data().as_bytes().get(start..end)?;
+        if data.len() == 10 && data.starts_with(&[0, 0]) {
+            empty.push(id);
+            continue;
+        }
+        if let Some(Glyph::Simple(glyph)) = loca.get_glyf(GlyphId::new(id as u32), glyf).ok()?
             && glyph.num_points() == 0
-            && !glyph.glyph_data().is_empty()
         {
-            return None;
+            let used = 12 + usize::from(glyph.instruction_length());
+            let padding = data.get(used..)?;
+            if !padding.is_empty() {
+                if padding.len() > 3 || !end.is_multiple_of(2) || padding.iter().any(|b| *b != 0) {
+                    return None;
+                }
+                empty.push(id);
+            }
+        }
+    }
+    Some(empty)
+}
+
+fn compact_empty(
+    bytes: &mut [u8],
+    glyf: usize,
+    loca: usize,
+    short: bool,
+    offsets: &[u32],
+    empty: &[usize],
+) -> Option<()> {
+    let mut next = empty.iter().copied().peekable();
+    let mut write = offsets[0] as usize;
+    for (id, pair) in offsets.windows(2).enumerate() {
+        if next.next_if_eq(&id).is_none() {
+            let start = pair[0] as usize;
+            let end = pair[1] as usize;
+            bytes.copy_within(glyf + start..glyf + end, glyf + write);
+            write += end - start;
+        }
+        let index = id + 1;
+        if short {
+            let offset = loca + 2 * index;
+            bytes
+                .get_mut(offset..offset + 2)?
+                .copy_from_slice(&((write / 2) as u16).to_be_bytes());
+        } else {
+            let offset = loca + 4 * index;
+            bytes
+                .get_mut(offset..offset + 4)?
+                .copy_from_slice(&(write as u32).to_be_bytes());
         }
     }
     Some(())
@@ -100,9 +181,8 @@ impl Fonts {
 
     /// Give each file its own family so an installed face or another weight
     /// of the same family cannot win the font match.
-    pub fn add_file(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
-        let font = FontRef::new(&bytes).ok()?;
-        validate_outlines(&font)?;
+    pub fn add_file(&mut self, name: &str, mut bytes: Vec<u8>) -> Option<String> {
+        prepare_outlines(&mut bytes)?;
         if let Some((alias, _)) = self
             .imported
             .iter()
@@ -320,6 +400,21 @@ mod tests {
     }
 
     #[test]
+    fn header_only_and_padded_empty_glyphs_keep_the_next_glyph_intact() {
+        use skrifa::raw::{FontData, FontRead};
+        let mut data = [0; 44];
+        data[24..36].copy_from_slice(&[0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 0]);
+        data[36..].copy_from_slice(&[0, 0, 0, 5, 0, 12, 0, 18]);
+        let loca = Loca::read(FontData::new(&data[36..]), false).unwrap();
+        let glyf = Glyf::read(FontData::new(&data[..36])).unwrap();
+        let empty = validate_glyphs(&loca, &glyf, 3).unwrap();
+        assert_eq!(empty, [0, 1]);
+        compact_empty(&mut data, 0, 36, true, &[0, 10, 24, 36], &empty).unwrap();
+        assert_eq!(&data[36..], &[0, 0, 0, 0, 0, 0, 0, 6]);
+        assert_eq!(&data[..12], &data[24..36]);
+    }
+
+    #[test]
     fn empty_glyphs_cannot_carry_point_flags() {
         use skrifa::raw::{FontData, FontRead};
         let glyf = Glyf::read(FontData::new(&[0; 16])).unwrap();
@@ -328,6 +423,23 @@ mod tests {
         let damaged = Loca::read(FontData::new(&[0, 0, 0, 8]), false).unwrap();
         assert!(validate_glyphs(&empty, &glyf, 1).is_some());
         assert!(validate_glyphs(&damaged, &glyf, 1).is_none());
+    }
+
+    #[test]
+    fn missing_outline_checksum_keeps_the_original_outlines() {
+        let mut bytes = include_bytes!("../../../resources/fonts/PretendardJP-Medium.otf").to_vec();
+        let i = bytes[12..]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .position(|r| &r[..4] == b"CFF ")
+            .unwrap()
+            * 16
+            + 12;
+        bytes[i + 4..i + 8].fill(0);
+        let mut fonts = Fonts::new("en");
+        let name = fonts.add_file("Demo", bytes).unwrap();
+        assert!(!fonts.outline("Ug", Some(&name), 64.).contours.is_empty());
     }
 
     #[test]

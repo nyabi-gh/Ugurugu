@@ -41,7 +41,9 @@ impl Canvas {
         }
         let (position, eraser_end) = match self.interaction {
             Interaction::Idle if !self.picks() => (pointer, self.hover_eraser),
-            Interaction::Drawing { .. } => (self.drawn_at?, self.hover_eraser),
+            Interaction::Drawing { .. } | Interaction::Blending { .. } | Interaction::Selecting => {
+                (self.drawn_at?, self.hover_eraser)
+            }
             Interaction::BrushSizing { start, .. } => (start, false),
             _ => return None,
         };
@@ -68,6 +70,9 @@ impl Canvas {
             return None;
         }
         if !eraser && tool == Tool::Blend {
+            if !self.blend_available() {
+                return None;
+            }
             return Some(BrushCursor::Circle {
                 centre: position,
                 radius: (f64::from(self.tools.blend.width) * self.tab.scale / 2.0).max(1.0),
@@ -95,6 +100,10 @@ impl Canvas {
         })
     }
 
+    fn blend_available(&self) -> bool {
+        !self.tab.session.pixel_mode() && !self.tab.session.editing_mask()
+    }
+
     /// The straight line a press at `pointer` would start its stroke with,
     /// from where the last stroke lifted to `pointer`, in client physical
     /// pixels; `None` unless the press would draw a joined stroke.
@@ -109,7 +118,8 @@ impl Canvas {
         }
         // The tools whose press `apply` makes a stroke.
         let strokes = match self.tools.tool {
-            Tool::Pen | Tool::Eraser | Tool::Blend => true,
+            Tool::Pen | Tool::Eraser => true,
+            Tool::Blend => self.hover_eraser || self.blend_available(),
             Tool::Shape => self.hover_eraser,
             _ => false,
         };

@@ -60,20 +60,30 @@ fn union(a: Option<PixelRect>, b: Option<PixelRect>) -> Option<PixelRect> {
     }
 }
 
-/// `rect` of `surface` as a pixmap; tiles never drawn are transparent.
-fn copy(surface: &TiledSurface, rect: PixelRect) -> Pixmap {
+fn update_rows(
+    surface: &mut TiledSurface,
+    rect: PixelRect,
+    threads: u16,
+    put: impl Fn(u32, &mut [Pixel]) + Sync,
+) {
     let [left, top, right, bottom] = rect;
-    let width = (right - left) as usize;
-    let mut pixmap = Pixmap::new(width as u16, (bottom - top) as u16);
-    let out = pixmap.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
-    for y in top..bottom {
-        let line = (y - top) as usize * width;
-        for (x, part) in surface.row(y, left, right) {
-            let from = line + (x - left) as usize;
-            out[from..from + part.len()].copy_from_slice(part);
+    if threads <= 1 || (right - left) * (bottom - top) <= 65_536 {
+        for (y, line) in surface.rows_mut(rect) {
+            put(y, line);
         }
+        return;
     }
-    pixmap
+    let mut rows: Vec<_> = surface.rows_mut(rect).collect();
+    let chunk = rows.len().div_ceil(usize::from(threads));
+    std::thread::scope(|scope| {
+        for part in rows.chunks_mut(chunk) {
+            scope.spawn(|| {
+                for (y, line) in part {
+                    put(*y, line);
+                }
+            });
+        }
+    });
 }
 
 impl Moving {
@@ -364,7 +374,7 @@ impl Split {
         };
         let surface = Arc::make_mut(surface);
         surface.ensure(rect);
-        let [left, top, right, bottom] = rect;
+        let [left, _, right, _] = rect;
         let moved_width = usize::from(moving.moved.width());
         let moved_pixels = moving.moved.data_as_u8_slice().as_chunks::<4>().0;
         let cover = moving.cover.data_as_u8_slice().as_chunks::<4>().0;
@@ -401,23 +411,7 @@ impl Split {
                 }
             }
         };
-        let mut rows: Vec<_> = surface.rows_mut(rect).collect();
-        // Thread start-up outweighs the work below about this many pixels.
-        let threads = if (right - left) * (bottom - top) > 65_536 {
-            usize::from(moving.threads.max(1))
-        } else {
-            1
-        };
-        let chunk = rows.len().div_ceil(threads);
-        std::thread::scope(|scope| {
-            for part in rows.chunks_mut(chunk) {
-                scope.spawn(|| {
-                    for (y, line) in part {
-                        put(*y, line);
-                    }
-                });
-            }
-        });
+        update_rows(surface, rect, moving.threads, put);
         self.clear_edited_painted();
         Some(rect)
     }
@@ -443,28 +437,26 @@ impl Split {
         };
         let surface = Arc::make_mut(surface);
         surface.ensure(rect);
-        let full = [0, 0, size[0], size[1]];
-        let src_pix = copy(&moving.original, full);
-        let mut dst_pix = Pixmap::new(size[0] as u16, size[1] as u16);
-        crate::free_warp::warp_on_pixmap(
-            &src_pix,
-            &mut dst_pix,
+        let [left, _, right, _] = rect;
+        let original = &moving.original;
+        let warp = crate::free_warp::warp_rows(
+            size.map(|v| v as usize),
             [0, 0],
             1,
             &moving.mask,
             crate::free_warp::Warp::Preview(corners),
             sampling,
             keep_source,
+            |x, y| original.pixel(x as u32, y as u32),
         );
-        let dst_pixels = dst_pix.data_as_u8_slice().as_chunks::<4>().0;
-        let [left, top, right, bottom] = rect;
-        let stride = size[0] as usize;
-        for (y, line) in surface.rows_mut(rect) {
-            let start = y as usize * stride + left as usize;
-            let len = (right - left) as usize;
-            line.copy_from_slice(&dst_pixels[start..start + len]);
-        }
-        let _ = (top, bottom);
+        update_rows(surface, rect, moving.threads, |y, line| {
+            line.fill([0; 4]);
+            for (x, part) in original.row(y, left, right) {
+                let start = (x - left) as usize;
+                line[start..start + part.len()].copy_from_slice(part);
+            }
+            warp(y as usize, left as usize, line);
+        });
         self.clear_edited_painted();
         Some(rect)
     }
