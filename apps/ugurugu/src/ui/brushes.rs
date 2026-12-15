@@ -116,7 +116,29 @@ impl Presets {
         self.category = None;
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas, tool: Tool) {
+    /// Leave the size control visible when the gallery would fill the dock.
+    pub fn picker(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas, tool: Tool) {
+        const GALLERY_AND_SIZE: f32 = 280.0;
+        if ui.clip_rect().height() >= GALLERY_AND_SIZE {
+            self.show(ui, canvas, tool);
+            return;
+        }
+        let id = canvas.brushes().get(tool).preset.id;
+        let name = match id {
+            PresetId::Builtin(key) => tr(key),
+            PresetId::Mine(_) => canvas
+                .tools()
+                .mine
+                .iter()
+                .find(|brush| brush.preset.id == id)
+                .map_or(tr("brush-mine"), |brush| brush.name.as_str()),
+        };
+        egui::CollapsingHeader::new(name)
+            .id_salt(("preset-picker", tool == Tool::Eraser))
+            .show(ui, |ui| self.show(ui, canvas, tool));
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas, tool: Tool) {
         let scale = ui.ctx().pixels_per_point();
         let pressure = canvas.tools().uses_pressure;
         let ink = theme::text();

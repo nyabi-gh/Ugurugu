@@ -683,7 +683,9 @@ fn gradient_to_json(gradient: &ugu_session::GradientSettings) -> Value {
 
 pub(super) fn to_json(tools: &Tools) -> Value {
     let mut text = Map::new();
-    if let Some(family) = &tools.text.family {
+    if let Some(family) = &tools.text.family
+        && !ugu_text::Fonts::is_file_family(family)
+    {
         text.insert("family".to_owned(), family.clone().into());
     }
     text.insert("size".to_owned(), tools.text.size.into());
@@ -978,6 +980,15 @@ mod tests {
         assert_eq!(parse(&to_json(&tools)), tools);
         assert_eq!(parse(&to_json(&Tools::default())), Tools::default());
         assert_eq!(parse(&Value::Null), Tools::default());
+    }
+
+    #[test]
+    fn file_fonts_are_local_to_the_window_but_text_options_survive() {
+        let mut tools = changed();
+        tools.text.family = Some("[OTF] Demo".into());
+        let saved = to_json(&tools);
+        tools.text.family = None;
+        assert_eq!(parse(&saved), tools);
     }
 
     #[test]

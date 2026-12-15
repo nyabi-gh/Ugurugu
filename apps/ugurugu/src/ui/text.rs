@@ -11,7 +11,7 @@ use crate::canvas::Canvas;
 use crate::i18n::tr;
 use crate::{theme, widgets};
 
-pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
+pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, pick_font: &mut bool) {
     let label = widgets::field_label(ui, tr("text-content-label"));
     let mut content = canvas.session().text_content.clone();
     let edit = ui
@@ -43,15 +43,20 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
         .height(320.0)
         .show_ui(ui, |ui| {
             widgets::choice(ui, &mut family, None, tr("text-font-default"));
-            for name in canvas.font_families().to_vec() {
-                let chosen = Some(name.clone());
-                widgets::choice(ui, &mut family, chosen, &name);
+            for name in canvas.font_families() {
+                widgets::choice(ui, &mut family, Some(name.clone()), name);
             }
         });
     if family != canvas.tools().text.family {
         canvas.set_text(|_, settings| settings.family = family);
     }
 
+    if widgets::button(ui, tr("text-font-open"), widgets::Emphasis::Secondary, true)
+        .on_hover_text(tr("text-font-open-tip"))
+        .clicked()
+    {
+        *pick_font = true;
+    }
     let mut size = canvas.tools().text.size;
     widgets::form_row(ui, tr("text-size"), |ui| {
         widgets::number(

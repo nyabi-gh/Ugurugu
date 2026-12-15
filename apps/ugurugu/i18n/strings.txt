@@ -286,7 +286,6 @@ stabilization-name | Stroke stabilization | 손떨림 보정 | 手ぶれ補正 |
 stroke-fade | Fade | 페이드 | フェード | 渐细
 stroke-fade-name | Stroke fade length | 선 페이드 길이 | ストロークのフェードの長さ | 笔触渐细长度
 stroke-fade-tip | The stroke narrows over this length from where it starts, and ends there. 0 turns it off. | 선이 시작점부터 이 길이에 걸쳐 가늘어지다가 거기서 끝납니다. 0이면 꺼집니다. | ストロークは始点からこの長さをかけて細くなり、そこで終わります。0でオフになります。 | 笔触从起点开始在此长度内逐渐变细，并在此结束。设为 0 即关闭。
-antialiasing | Anti-aliasing | 안티앨리어싱 | アンチエイリアス | 抗锯齿
 antialiasing-name | Anti-aliasing | 안티앨리어싱 | アンチエイリアス | 抗锯齿
 antialiasing-tip | Smooth stroke edges | 선 가장자리를 부드럽게 | 線の縁を滑らかにします | 让笔触边缘平滑
 symmetry | Symmetry ruler | 대칭자 | 対称定規 | 对称尺
@@ -593,6 +592,13 @@ tool-text-rail | Text | 텍스트 | テキスト | 文字
 text-content-label | Text | 텍스트 | テキスト | 文字
 text-content-hint | Type the text to place… | 배치할 텍스트를 입력하세요… | 配置するテキストを入力… | 输入要放置的文字…
 text-font | Font | 글꼴 | フォント | 字体
+text-font-open | Open font… | 글꼴 파일 열기… | フォントを開く… | 打开字体…
+text-font-open-tip | Use a TTF or OTF file in this window without installing it. | 설치하지 않은 TTF·OTF 글꼴을 이 창에서 사용합니다. | TTF・OTF をインストールせずにこのウィンドウで使います。 | 无需安装即可在此窗口使用 TTF 或 OTF 字体。
+type-font | Fonts (TTF, OTF) | 글꼴 (TTF, OTF) | フォント (TTF, OTF) | 字体 (TTF, OTF)
+font-open-failed | Could not open the font | 글꼴을 열지 못했습니다 | フォントを開けませんでした | 无法打开字体
+font-invalid | Choose a TTF or OTF file with glyph outlines. | 글자 윤곽이 있는 TTF 또는 OTF 파일을 선택하세요. | アウトラインを含む TTF または OTF ファイルを選んでください。 | 请选择含字形轮廓的 TTF 或 OTF 文件。
+font-too-large | Fonts must be 64 MiB or smaller. | 64 MiB 이하의 글꼴을 선택하세요. | 64 MiB 以下のフォントを選んでください。 | 请选择不超过 64 MiB 的字体。
+font-opened | %1 is available until this window closes. | 이 창을 닫을 때까지 %1 글꼴을 사용합니다. | このウィンドウを閉じるまで %1 を使えます。 | 关闭此窗口前可使用 %1。 | args=name
 text-font-default | Default | 기본 | 既定 | 默认
 text-size | Size | 크기 | サイズ | 大小
 text-filled | Fill the letters | 글자 채우기 | 文字を塗りつぶす | 填充文字

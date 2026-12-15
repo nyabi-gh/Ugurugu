@@ -2,12 +2,13 @@
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
 //! The outlines of placed text: Parley lays the lines out with the
-//! installed fonts, falling back for characters a font lacks, and Skrifa
+//! installed and imported fonts, falling back for characters a font lacks, and Skrifa
 //! gives each glyph's contours, flattened to polygons in document pixels.
 //! The document keeps only what is drawn from them, so the text looks the
 //! same on a PC without the font.
 
 use kurbo::{BezPath, PathEl};
+use parley::fontique::{Blob, FontInfoOverride};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, Layout, LayoutContext,
     PositionedLayoutItem, StyleProperty,
@@ -21,9 +22,10 @@ use ugu_core::text::Outline;
 /// document pixels.
 const TOLERANCE: f64 = 0.2;
 
-/// The fonts installed and the scratch space for laying text out.
+/// Available fonts and scratch space for laying text out.
 pub struct Fonts {
     fonts: FontContext,
+    imported: Vec<(String, Blob<u8>)>,
     layouts: LayoutContext<()>,
     /// Families tried after the chosen one, for characters it lacks.
     fallback: &'static str,
@@ -36,12 +38,57 @@ impl Fonts {
     pub fn new(language: &str) -> Self {
         Self {
             fonts: FontContext::new(),
+            imported: Vec::new(),
             layouts: LayoutContext::new(),
             fallback: fallback(language),
         }
     }
 
-    /// The installed font families, sorted.
+    /// File aliases only exist in this window and must not be saved in presets.
+    pub fn is_file_family(name: &str) -> bool {
+        name.starts_with("[TTF] ") || name.starts_with("[OTF] ")
+    }
+
+    /// Give each file its own family so an installed face or another weight
+    /// of the same family cannot win the font match.
+    pub fn add_file(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
+        let font = FontRef::new(&bytes).ok()?;
+        font.outline_glyphs().format()?;
+        if let Some((alias, _)) = self
+            .imported
+            .iter()
+            .find(|(_, data)| data.as_ref() == bytes)
+        {
+            return Some(alias.clone());
+        }
+        let kind = if bytes.starts_with(b"OTTO") {
+            "OTF"
+        } else {
+            "TTF"
+        };
+        let base = format!("[{kind}] {}", name.replace(['"', '\\', '\n', '\r'], "_"));
+        let mut alias = base.clone();
+        let mut suffix = 2;
+        while self.fonts.collection.family_id(&alias).is_some() {
+            alias = format!("{base} ({suffix})");
+            suffix += 1;
+        }
+        let data: Blob<u8> = bytes.into();
+        let registered = self.fonts.collection.register_fonts(
+            data.clone(),
+            Some(FontInfoOverride {
+                family_name: Some(&alias),
+                ..Default::default()
+            }),
+        );
+        if registered.is_empty() {
+            return None;
+        }
+        self.imported.push((alias.clone(), data));
+        Some(alias)
+    }
+
+    /// The installed and imported font families, sorted.
     pub fn families(&mut self) -> Vec<String> {
         let mut names: Vec<String> = self
             .fonts
@@ -221,6 +268,20 @@ mod tests {
             .zip(contour.iter().cycle().skip(1))
             .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
             .sum()
+    }
+
+    #[test]
+    fn a_font_file_is_selectable_once_and_supplies_the_outlines() {
+        let mut fonts = Fonts::new("en");
+        let data = include_bytes!("../../../resources/fonts/PretendardJP-Medium.otf");
+        assert!(fonts.add_file("Broken", vec![1, 2, 3]).is_none());
+        let name = fonts.add_file("Demo", data.to_vec()).unwrap();
+        assert!(Fonts::is_file_family(&name));
+        assert_eq!(fonts.add_file("Copy", data.to_vec()), Some(name.clone()));
+        assert_eq!(fonts.families().iter().filter(|n| **n == name).count(), 1);
+        let outline = fonts.outline("Ug", Some(&name), 64.);
+        assert!(!outline.contours.is_empty());
+        assert_ne!(outline.contours, fonts.outline("Ug", None, 64.).contours);
     }
 
     #[test]

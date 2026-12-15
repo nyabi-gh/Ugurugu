@@ -67,6 +67,7 @@ pub struct Panels {
     pub subview: subview::SubView,
     pub navigator: navigator::Navigator,
     presets: brushes::Presets,
+    pick_font: bool,
     /// Where the panels are, and whether they and the animation bar are
     /// open.
     pub layout: Layout,
@@ -516,7 +517,7 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         Tool::Select => return selection_settings(ui, canvas),
         Tool::Wand | Tool::Fill => return fill_settings(ui, canvas, tool == Tool::Fill),
         Tool::Gradient => return gradient_settings(ui, canvas),
-        Tool::Text => return text::settings(ui, canvas),
+        Tool::Text => return text::settings(ui, canvas, &mut panels.pick_font),
         Tool::Move => return motion::settings(ui, canvas, &panels.keys),
         Tool::Symmetry => return symmetry_settings(ui, canvas),
         Tool::Blend => return blend_settings(ui, canvas),
@@ -550,8 +551,8 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         Tool::Shape => shape_settings(ui, canvas),
         Tool::Pen | Tool::Eraser => {}
     }
-    // The size and the rows under it come before the presets, so that a
-    // short panel keeps them in view.
+    // A preset can change the size, stabilization and available controls.
+    panels.presets.picker(ui, canvas, tool);
     let mut settings = *canvas.brushes().get(tool);
     let before = settings;
     ui.add_space(theme::space::XS);
@@ -652,28 +653,22 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
         )
         .on_hover_text(tr("stabilization-tip"));
         settings.stabilizer = stabilization / 100.0;
-        widgets::check_row(
+        widgets::checkbox(
             ui,
-            tr("stabilization-speed"),
-            tr("stabilization-speed"),
             &mut canvas.tools_mut().stabilize_by_speed,
+            tr("stabilization-speed"),
         )
         .on_hover_text(tr("stabilization-speed-tip"));
     }
     // A pixel brush never antialiases, nor a soft or image tip. Unlike
     // 2.2.13's, whose erasers always antialias, an eraser has the choice
-    // too. A shape's switch is also its fill's edge.
+    // too. A shape's checkbox is also its fill's edge.
     let antialias_counts = ugu_render::dab::antialias_counts(&settings.preset.brush);
     if !pixel
         && (tool == Tool::Shape || (matches!(tool, Tool::Pen | Tool::Eraser) && antialias_counts))
     {
-        widgets::check_row(
-            ui,
-            tr("antialiasing"),
-            tr("antialiasing-name"),
-            &mut settings.antialias,
-        )
-        .on_hover_text(tr("antialiasing-tip"));
+        widgets::checkbox(ui, &mut settings.antialias, tr("antialiasing-name"))
+            .on_hover_text(tr("antialiasing-tip"));
     }
     if !pixel {
         ui.add_space(theme::space::XS);
@@ -755,12 +750,6 @@ pub fn tool_settings(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels
     }
     if settings != before {
         *canvas.brushes_mut().get_mut(tool) = settings;
-    }
-    ui.add_space(theme::space::S);
-    panels.presets.show(ui, canvas, tool);
-    // A preset chosen sets the width and stabilizer shown above it.
-    if *canvas.brushes().get(tool) != settings {
-        ui.ctx().request_repaint();
     }
 }
 
@@ -1056,12 +1045,7 @@ fn selection_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
     }
     // Pixel mode never blends edges.
     if paints && !canvas.session().pixel_mode() {
-        widgets::check_row(
-            ui,
-            tr("fill-antialias"),
-            tr("fill-antialias"),
-            &mut fill.antialias,
-        );
+        widgets::checkbox(ui, &mut fill.antialias, tr("fill-antialias"));
     }
     if paints != canvas.tools().lasso_paints || fill != canvas.tools().fill {
         let tools = canvas.tools_mut();
@@ -1189,12 +1173,7 @@ fn fill_settings(ui: &mut egui::Ui, canvas: &mut Canvas, bucket: bool) {
     }
     if bucket && !canvas.session().pixel_mode() {
         ui.add_space(theme::space::XS);
-        widgets::check_row(
-            ui,
-            tr("fill-antialias"),
-            tr("fill-antialias"),
-            &mut fill.antialias,
-        );
+        widgets::checkbox(ui, &mut fill.antialias, tr("fill-antialias"));
     }
     if fill != canvas.tools().fill {
         canvas.tools_mut().fill = fill;
@@ -2947,16 +2926,16 @@ mod tests {
         canvas.choose_preset(Tool::Pen, preset);
         let pen = shown(&mut canvas, &mut panels);
         assert!(has(&pen, "tip-angle-name"), "{pen:?}");
-        // An image tip is not antialiased: the switch would do nothing.
+        // An image tip is not antialiased: the checkbox would do nothing.
         assert!(!has(&pen, "antialiasing-name"), "{pen:?}");
-        // A shape is drawn with the pen's brush and its tip, and the switch
-        // is its fill's edge.
+        // A shape is drawn with the pen's brush and its tip, and the checkbox
+        // also controls its fill's edge.
         canvas.choose_tool(Tool::Shape);
         let shape = shown(&mut canvas, &mut panels);
         assert!(has(&shape, "tip-angle-name"), "{shape:?}");
         assert!(has(&shape, "tip-follow-name"), "{shape:?}");
         assert!(has(&shape, "antialiasing-name"), "{shape:?}");
-        // The ink pen is a line, which the switch smooths.
+        // The ink pen is a line, which the checkbox smooths.
         canvas.choose_tool(Tool::Pen);
         canvas.choose_preset(Tool::Pen, ugu_core::brush::BRUSHES[0]);
         assert!(has(&shown(&mut canvas, &mut panels), "antialiasing-name"));

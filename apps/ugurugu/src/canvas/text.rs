@@ -3,8 +3,8 @@
 
 //! The text tool on the canvas, as 2.2.13's: a click places the text's top
 //! left, a drag on placed text moves it, and Enter or the panel applies it.
-//! The text is laid out here with the installed fonts and shown on the
-//! edited layer as applying it would draw it.
+//! Text uses installed fonts and files opened in this window. The preview
+//! on the edited layer shows how the applied text will look.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -87,7 +87,15 @@ impl Typesetter {
 }
 
 impl Canvas {
-    /// The installed font families, sorted.
+    pub fn add_font_file(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
+        let family = self.typesetter.fonts().add_file(name, bytes)?;
+        self.typesetter.families.clear();
+        self.typesetter.laid = None;
+        self.set_text(|_, text| text.family = Some(family.clone()));
+        Some(family)
+    }
+
+    /// The installed and imported font families, sorted.
     pub fn font_families(&mut self) -> &[String] {
         if self.typesetter.families.is_empty() {
             self.typesetter.families = self.typesetter.fonts().families();

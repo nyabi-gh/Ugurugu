@@ -213,6 +213,9 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
     if !panels.layout.panels_hidden {
         super::dock_floating(ui, canvas, panels);
     }
+    if std::mem::take(&mut panels.pick_font) {
+        files.import_font(canvas);
+    }
     super::actions::end_frame(ui.ctx());
     Shown { canvas_area, ants }
 }
@@ -624,6 +627,23 @@ mod tests {
                     "{size:?}: the wheel at {wheel:?} with {tool:?}, at {first:?} with the pen"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn presets_precede_the_brush_controls() {
+        use crate::i18n::tr;
+        let mut shown = Shown::new();
+        let output = shown.frames([1600.0, 1000.0]);
+        let preset = bounds(&output, tr("ink-pen")).unwrap();
+        let size = bounds(&output, tr("brush-size")).unwrap();
+        assert!(preset.y1 <= size.y0, "{preset:?} {size:?}");
+        for id in ["stabilization-speed", "antialiasing-name"] {
+            let option = bounds(&output, tr(id)).unwrap();
+            assert!(
+                option.y0 >= size.y1 && (option.x0 - size.x0).abs() < 1.,
+                "{id}: {option:?} {size:?}"
+            );
         }
     }
 

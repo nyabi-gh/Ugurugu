@@ -193,6 +193,7 @@ pub enum FileEvent {
     Inserted(PathBuf, u64, Result<(AssetId, Asset), String>),
     /// A tool preset file read.
     ToolsRead(PathBuf, u64, Result<Vec<u8>, PresetError>),
+    FontRead(PathBuf, u64, Result<Vec<u8>, String>),
     ToolsWritten(PathBuf, Result<(), String>),
     /// This window's recovery folder is locked, and the folders of windows
     /// no longer running were found.
@@ -228,6 +229,7 @@ pub enum Purpose {
     ExportAnimation(u64),
     InsertImage(u64),
     ImportTools(u64),
+    ImportFont(u64),
     ExportTools(u64),
     /// The default save folder, for the settings.
     SaveFolder,
@@ -292,6 +294,7 @@ enum Job {
         generation: u64,
     },
     ReadTools(PathBuf, u64),
+    ReadFont(PathBuf, u64),
     WriteTools {
         path: PathBuf,
         bytes: Vec<u8>,
@@ -1355,6 +1358,13 @@ impl Files {
         }
     }
 
+    pub fn import_font(&mut self, canvas: &Canvas) {
+        self.pick(
+            Purpose::ImportFont(canvas.generation()),
+            Dialog::Open(file_type("type-font", &["ttf", "otf"])),
+        );
+    }
+
     pub fn insert_image(&mut self, canvas: &Canvas) {
         self.pick(
             Purpose::InsertImage(canvas.generation()),
@@ -2013,6 +2023,7 @@ impl Files {
                     | Purpose::InsertImage(generation)
                     | Purpose::ExportTools(generation)
                     | Purpose::ImportTools(generation)
+                    | Purpose::ImportFont(generation)
                         if generation != canvas.generation() =>
                     {
                         // The active tab changed while the native dialog was
@@ -2052,12 +2063,34 @@ impl Files {
                     }
                     Purpose::InsertImage(_) => self.insert_from(path, canvas),
                     Purpose::ImportTools(generation) => self.import_tools_from(path, generation),
+                    Purpose::ImportFont(generation) => {
+                        if self
+                            .to_worker
+                            .send(Job::ReadFont(path, generation))
+                            .is_err()
+                        {
+                            self.fail(tr("font-open-failed").to_owned());
+                        }
+                    }
                     Purpose::ExportTools(_) => {
                         let wobble = canvas.session().document().wobble;
                         let bytes = preset::write(canvas.tools(), wobble);
                         let _ = self.to_worker.send(Job::WriteTools { path, bytes });
                     }
                     Purpose::SaveFolder => self.chosen_save_folder = Some(path),
+                }
+            }
+            FileEvent::FontRead(path, generation, read) => {
+                if generation != canvas.generation() {
+                    return;
+                }
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                match read {
+                    Ok(bytes) => match canvas.add_font_file(&stem, bytes) {
+                        Some(name) => self.say(tr_with("font-opened", &args_name(name))),
+                        None => self.fail(tr("font-invalid").to_owned()),
+                    },
+                    Err(error) => self.fail(format!("{}: {error}", tr("font-open-failed"))),
                 }
             }
             FileEvent::ToolsRead(path, generation, read) => {
@@ -2656,6 +2689,10 @@ fn failure(job: &Job) -> Option<Box<dyn FnOnce(String) -> FileEvent + Send>> {
             let (path, generation) = (path.clone(), *generation);
             Box::new(move |error| FileEvent::Inserted(path, generation, Err(error)))
         }
+        Job::ReadFont(path, generation) => {
+            let (path, generation) = (path.clone(), *generation);
+            Box::new(move |error| FileEvent::FontRead(path, generation, Err(error)))
+        }
         Job::ReadTools(path, generation) => {
             let (path, generation) = (path.clone(), *generation);
             Box::new(move |error| {
@@ -2680,6 +2717,19 @@ fn failure(job: &Job) -> Option<Box<dyn FnOnce(String) -> FileEvent + Send>> {
             return None;
         }
     })
+}
+
+fn read_font(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(tr("font-too-large").to_owned());
+    }
+    Ok(bytes)
 }
 
 fn run(job: Job, active_recovery: &mut Option<(PathBuf, File)>) -> Option<FileEvent> {
@@ -2710,6 +2760,10 @@ fn run(job: Job, active_recovery: &mut Option<(PathBuf, File)>) -> Option<FileEv
                 state,
                 result,
             }
+        }
+        Job::ReadFont(path, generation) => {
+            let read = read_font(&path);
+            FileEvent::FontRead(path, generation, read)
         }
         Job::ReadTools(path, generation) => {
             let read = preset::load(&path);
@@ -3173,6 +3227,35 @@ mod tests {
             panic!("a paint layer");
         };
         assert!(matches!(paint.ops[..], [ugu_core::ops::Op::Paint { .. }]));
+    }
+
+    #[test]
+    fn an_external_font_refreshes_the_list_and_bad_files_leave_the_selection_alone() {
+        let (mut files, mut canvas, events) = setup();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../resources/fonts/PretendardJP-Medium.otf");
+        let count = canvas.font_families().len();
+        let generation = canvas.generation();
+        files.handle(
+            FileEvent::Picked(Purpose::ImportFont(generation), Some(path.clone())),
+            &mut canvas,
+        );
+        files.handle(next(&events), &mut canvas);
+        let family = canvas.tools().text.family.clone().unwrap();
+        assert!(ugu_text::Fonts::is_file_family(&family));
+        assert_eq!(canvas.font_families().len(), count + 1);
+        assert!(canvas.font_families().contains(&family));
+        files.handle(
+            FileEvent::FontRead(path.clone(), generation + 1, Ok(vec![])),
+            &mut canvas,
+        );
+        assert!(!files.failing());
+        files.handle(
+            FileEvent::FontRead(path, generation, Ok(vec![])),
+            &mut canvas,
+        );
+        assert!(files.failing());
+        assert_eq!(canvas.tools().text.family.as_ref(), Some(&family));
     }
 
     #[test]

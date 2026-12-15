@@ -98,9 +98,8 @@ const SPLIT_STEP: f32 = 16.0;
 /// Tool settings when another group of its area takes what is left: as
 /// tall whatever the tool shows, which then scrolls.
 const TOOL_SETTINGS_HEIGHT: f32 = 300.0;
-/// Under its head, a panel that scrolls shows at least this: Tool
-/// settings its size, opacity, stabilization and antialiasing rows, the
-/// others a row or two.
+/// Reserve room for the compact preset picker and brush controls in
+/// Tool settings, and a row or two under other panel headers.
 const TOOL_ROWS: f32 = 144.0;
 const ROWS_LEAST: f32 = 60.0;
 /// A panel's group before it was first measured.
