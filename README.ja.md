@@ -68,6 +68,12 @@ macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォ�
 
 [変更点の一覧（英語）](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.2)
 
+## 開発版のレイヤーパネル
+
+レイヤー一覧の下には、上段に追加・結合・削除などの操作、下段にクリッピング・参照・ロックなどの設定が並びます。参照レイヤーのアイコンは従来どおり灯台です。
+
+[ボタンの配置を見る](docs/manual/layer-bar.png) · [開発版の変更点（英語）](release-notes/3.10.3.en.md)
+
 [不具合の報告](https://github.com/nyabi-gh/Ugurugu/issues) · [セキュリティの問題を非公開で報告](SECURITY.md)
 
 ## クレジットとライセンス

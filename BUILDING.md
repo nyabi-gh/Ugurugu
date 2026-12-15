@@ -122,12 +122,14 @@ Run this focused suite from the repository root. It uses in-memory egui
 frames and the accessibility tree, so it does not open a native window.
 
 ```sh
-cargo test -p ugurugu --locked --bin ugurugu -- ui::rail:: ui::dock:: layout::tests:: tool_order_menu default_drawing_keys layer_properties_share layer_buttons_stay
+cargo test -p ugurugu --locked --bin ugurugu -- ui::rail:: ui::dock:: layout::tests:: tool_order_menu default_drawing_keys layer_properties_share layer_buttons_stay layer_commands_and_toggles multiple_layers_keep
 ```
 
 The tests cover saved tool order, pointer and keyboard reordering, tool
 cycling, panel and tab drags, resizing, and undoing layer property changes.
-See the [verification record](docs/rust/evidence-log.md#3100-이후-작업-공간-검증)
+They also check that both rows align above opacity at different panel widths
+and display scales, and that selecting multiple layers keeps the lock in place.
+See the [earlier workspace verification record](docs/rust/evidence-log.md#3100-이후-작업-공간-검증)
 for the tested revision and remaining visual checks.
 
 #### Layer editing and file exchange

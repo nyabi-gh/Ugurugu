@@ -69,6 +69,8 @@ are at the `v2.2.13` tag.
   using a release to the manual at its tag.
 - When changing the toolbar or layer controls, compare the [icon guide](docs/manual/tool-icons.png)
   with the [glyphs](apps/ugurugu/src/icons.rs) and check the [keyboard and drag tests](BUILDING.md#tool-order-panel-dragging-and-layer-controls).
+  Check the [two rows of layer buttons](docs/manual/ko/README.md#레이어-하단-버튼)
+  in both themes and verify the lock position with multiple layers selected.
   Keep the icon order in the guide aligned with the [default layout](apps/ugurugu/src/layout.rs).
 - Use the [documentation index](docs/README.md) to find the design record,
   file format, test evidence and open issues. Document format changes need

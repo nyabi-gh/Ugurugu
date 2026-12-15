@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
 //! The layer dock, after 2.2.13's: rows with a thumbnail, "opacity  blend"
-//! over the name, and visibility and wobble toggles; a row of buttons; and
+//! over the name, and visibility and wobble toggles; two rows of buttons; and
 //! the current layer's blend mode, group, clipping, reference flag and
 //! opacity. Layers move by dragging, into a group by dropping on it, and
 //! are renamed by double-click or F2. Groups also fold, which 2.2.13's list
@@ -674,7 +674,7 @@ impl LayerDock {
         ui.add_space(theme::space::XS);
         commands::show(ui, canvas, keys);
         ui.add_space(theme::space::XS);
-        self.properties(ui, canvas, current);
+        self.properties(ui, canvas, canvas.session().current_layer());
         let below = ui.cursor().top() - list_end;
         if below != self.below {
             self.below = below;
@@ -1230,6 +1230,104 @@ impl LayerDock {
 
     fn properties(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
         let selected_count = canvas.session().selected_layers().len();
+        let single = selected_count <= 1;
+        let document = canvas.session().document();
+        let Some(layer) = document.layer(current) else {
+            return;
+        };
+        let (opacity, blend, clipped, reference) = (
+            layer.opacity(),
+            layer.blend(),
+            layer.clip_to_below(),
+            layer.reference,
+        );
+        let locked = canvas
+            .session()
+            .selected_layers()
+            .iter()
+            .all(|id| document.layer(*id).is_some_and(|l| l.locked));
+        let is_group = matches!(layer.kind, LayerKind::Group(_));
+        let is_paint = single && matches!(layer.kind, LayerKind::Paint(_));
+        let mask_state = layer.mask.as_ref().map(|m| m.enabled);
+        let editing_mask = canvas.session().editing_mask();
+        let alpha_lock = document.alpha_locked(current);
+        let has_color = matches!(&layer.kind, LayerKind::Paint(p) if p.layer_color.is_some());
+        let has_outline = matches!(&layer.kind, LayerKind::Paint(p) if p.outline.is_some());
+        let editable = !document.locked(current);
+        let [clip, mark, lock, alpha, color, outline] = ui
+            .horizontal(|ui| {
+                let mut strip = commands::Strip::new(ui);
+                let mut toggle = |glyph, key, hint, checked, enabled| {
+                    let (size, glyph_size) = strip.next(ui);
+                    let name = tr(key);
+                    let tip = format!("{name}\n{}", tr(hint));
+                    ui.add_enabled_ui(enabled, |ui| {
+                        widgets::sized_icon_toggle(
+                            ui,
+                            glyph,
+                            glyph_size,
+                            size,
+                            name,
+                            &tip,
+                            checked && (single || glyph == Glyph::Lock),
+                        )
+                        .on_disabled_hover_text(&tip)
+                        .clicked()
+                    })
+                    .inner
+                };
+                [
+                    toggle(Glyph::LayerClip, "clip", "clip-tip", clipped, single),
+                    toggle(
+                        Glyph::Reference,
+                        "reference",
+                        "reference-tip",
+                        reference,
+                        is_paint,
+                    ),
+                    toggle(Glyph::Lock, "layer-lock", "layer-lock-tip", locked, true),
+                    toggle(
+                        Glyph::AlphaLock,
+                        "alpha-lock",
+                        "alpha-lock-tip",
+                        alpha_lock,
+                        is_paint && editable,
+                    ),
+                    toggle(
+                        Glyph::LayerColor,
+                        "layer-color",
+                        "layer-color-tip",
+                        has_color,
+                        is_paint,
+                    ),
+                    toggle(
+                        Glyph::Outline,
+                        "layer-outline",
+                        "layer-outline-tip",
+                        has_outline,
+                        is_paint,
+                    ),
+                ]
+            })
+            .inner;
+        if clip {
+            toggle_clip(canvas);
+        }
+        if mark {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Reference layer", |layer| {
+                    layer.reference = !reference
+                })
+            });
+            canvas.report(result);
+        }
+        if lock {
+            let ids = canvas.session().selected_layers().to_vec();
+            let result = canvas.edit(|session| {
+                session.update_layers(&ids, "Lock layer", |layer| layer.locked = !locked)
+            });
+            canvas.report(result);
+        }
         if selected_count > 1 {
             let summary = tr_with(
                 "layers-selected",
@@ -1240,55 +1338,19 @@ impl LayerDock {
                     .size(theme::SMALL)
                     .color(theme::muted()),
             );
-            let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
-            let all_locked = ids.iter().all(|id| {
-                canvas
-                    .session()
-                    .document()
-                    .layer(*id)
-                    .is_some_and(|layer| layer.locked)
-            });
-            if widgets::icon_toggle(
-                ui,
-                Glyph::Lock,
-                20.,
-                tr("layer-lock"),
-                tr("layer-lock-tip"),
-                all_locked,
-            )
-            .clicked()
-            {
-                let lock = !all_locked;
-                let result = canvas.edit(|session| {
-                    session.update_layers(&ids, "Lock layer", |layer| layer.locked = lock)
-                });
-                canvas.report(result);
-            }
             return;
         }
+        if alpha {
+            let result = canvas.edit(|session| session.set_alpha_lock(!alpha_lock));
+            canvas.report(result);
+        }
+
         let document = canvas.session().document();
-        let Some(layer) = document.layer(current) else {
-            return;
-        };
-        let (opacity, blend, clipped, reference, locked) = (
-            layer.opacity(),
-            layer.blend(),
-            layer.clip_to_below(),
-            layer.reference,
-            layer.locked,
-        );
-        let is_paint = matches!(layer.kind, LayerKind::Paint(_));
-        let mask_state = layer.mask.as_ref().map(|m| m.enabled);
-        let editing_mask = canvas.session().editing_mask();
-        let alpha_lock = document.alpha_locked(current);
-        let has_color = matches!(&layer.kind, LayerKind::Paint(p) if p.layer_color.is_some());
-        let has_outline = matches!(&layer.kind, LayerKind::Paint(p) if p.outline.is_some());
-        let editable = !document.locked(current);
         let parent = document.position(current).and_then(|(parent, _)| parent);
         let mut groups = Vec::new();
         groups_outside(&document.layers, current, &mut groups);
 
-        let modes: &[Blend] = if matches!(layer.kind, LayerKind::Group(_)) {
+        let modes: &[Blend] = if is_group {
             &Blend::GROUP_MODES
         } else {
             &Blend::LAYER_MODES
@@ -1350,78 +1412,6 @@ impl LayerDock {
             self.opacity = None;
         }
 
-        let [clip, mark, lock, alpha, color, outline] = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.;
-                let side = (ui.available_width() / 6.)
-                    .floor()
-                    .min(theme::CONTROL_HEIGHT);
-                let gap = ((ui.available_width() - 6. * side) / 2.).min(10.);
-                let mut toggle = |glyph, key, hint, checked, enabled| {
-                    if matches!(glyph, Glyph::Lock | Glyph::LayerColor) {
-                        ui.add_space(gap);
-                    }
-                    let name = tr(key);
-                    let tip = format!("{name}\n{}", tr(hint));
-                    ui.add_enabled_ui(enabled, |ui| {
-                        widgets::icon_toggle(ui, glyph, side - 8., name, &tip, checked)
-                            .on_disabled_hover_text(&tip)
-                            .clicked()
-                    })
-                    .inner
-                };
-                [
-                    toggle(Glyph::LayerClip, "clip", "clip-tip", clipped, true),
-                    toggle(
-                        Glyph::Reference,
-                        "reference",
-                        "reference-tip",
-                        reference,
-                        is_paint,
-                    ),
-                    toggle(Glyph::Lock, "layer-lock", "layer-lock-tip", locked, true),
-                    toggle(
-                        Glyph::AlphaLock,
-                        "alpha-lock",
-                        "alpha-lock-tip",
-                        alpha_lock,
-                        is_paint && editable,
-                    ),
-                    toggle(
-                        Glyph::LayerColor,
-                        "layer-color",
-                        "layer-color-tip",
-                        has_color,
-                        is_paint,
-                    ),
-                    toggle(
-                        Glyph::Outline,
-                        "layer-outline",
-                        "layer-outline-tip",
-                        has_outline,
-                        is_paint,
-                    ),
-                ]
-            })
-            .inner;
-        if clip {
-            toggle_clip(canvas);
-        }
-        if mark {
-            let result = canvas.edit(|session| {
-                session.update_layer(current, "Reference layer", |layer| {
-                    layer.reference = !reference
-                })
-            });
-            canvas.report(result);
-        }
-        if lock {
-            run(LayerAction::Lock, canvas);
-        }
-        if alpha {
-            let result = canvas.edit(|session| session.set_alpha_lock(!alpha_lock));
-            canvas.report(result);
-        }
         self.color_controls(ui, canvas, current, color);
         self.outline_controls(ui, canvas, current, outline);
 
@@ -2346,6 +2336,106 @@ mod tests {
         };
         assert_eq!(count(tr("layer-locked")), 1, "the group");
         assert_eq!(count(tr("layer-locked-by-group")), 1, "the layer in it");
+    }
+
+    #[test]
+    fn multiple_layers_keep_the_lock_in_the_same_column() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let first = canvas.session().current_layer();
+        canvas.edit(|s| s.add_layer()).unwrap();
+        let second = canvas.session().current_layer();
+        let mut dock = LayerDock::default();
+        let mut frame = |canvas: &mut Canvas, events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.allocate_ui(vec2(210., 600.), |ui| {
+                        dock.properties(ui, canvas, canvas.session().current_layer())
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let lock = |tree: egui::accesskit::TreeUpdate| {
+            tree.nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(tr("layer-lock")))
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap()
+        };
+        let before = lock(frame(&mut canvas, vec![]));
+        canvas
+            .edit(|s| s.select_layer_range(first, &[first, second]))
+            .unwrap();
+        assert_eq!(canvas.session().selected_layers().len(), 2);
+        assert_eq!(lock(frame(&mut canvas, vec![])), before);
+        click(&mut canvas, &mut frame, tr("layer-lock"));
+        for id in [first, second] {
+            assert!(canvas.session().document().locked(id));
+        }
+        canvas.edit(|s| s.undo()).unwrap();
+        for id in [first, second] {
+            assert!(!canvas.session().document().locked(id));
+        }
+    }
+
+    #[test]
+    fn layer_commands_and_toggles_align_in_two_rows_before_opacity() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let keys = Keymap::default();
+        let mut dock = LayerDock::default();
+        for scale in [1., 1.25, 1.5, 2.] {
+            ctx.set_pixels_per_point(scale);
+            for width in [112., 132., 169., 210., 280., 460.] {
+                let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                    ui.allocate_ui(vec2(width, 600.), |ui| dock.draw(ui, &mut canvas, &keys));
+                });
+                output.textures_delta.clear();
+                let tree = output.platform_output.accesskit_update.unwrap();
+                let bounds = |key| {
+                    tree.nodes
+                        .iter()
+                        .find(|(_, node)| node.label() == Some(tr(key)))
+                        .and_then(|(_, node)| node.bounds())
+                        .unwrap_or_else(|| panic!("missing {key}"))
+                };
+                let mut right = 0.;
+                for (command, toggle) in [
+                    ("layer-more", "clip"),
+                    ("layer-add", "reference"),
+                    ("layer-add-group", "layer-lock"),
+                    ("layer-merge", "alpha-lock"),
+                    ("layer-mask-add", "layer-color"),
+                    ("layer-delete", "layer-outline"),
+                ] {
+                    let a = bounds(command);
+                    let b = bounds(toggle);
+                    assert!(
+                        a.y1 <= b.y0 && b.y1 <= bounds("blend-mode-name").y0,
+                        "{command} {toggle} {a:?} {b:?}"
+                    );
+                    assert_eq!((a.x0, a.x1), (b.x0, b.x1), "{width} {scale} {toggle}");
+                    assert!(
+                        // ScrollArea snaps the list edge to a physical pixel.
+                        b.x0 >= right
+                            && (b.x1 * f64::from(scale)).round()
+                                <= f64::from(width * scale).round(),
+                        "{width} {toggle} {b:?}"
+                    );
+                    right = b.x1;
+                }
+            }
+        }
     }
 
     #[test]

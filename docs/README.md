@@ -10,6 +10,8 @@
 
 ## 사용 설명서
 
+개발판 · [레이어 버튼 두 줄 배치](manual/ko/README.md#레이어-하단-버튼) · [변경 사항](../release-notes/3.10.3.en.md)
+
 [사용 설명서](manual/ko/README.md) · [단축키 대조](manual/ko/shortcuts.md) · [작업 공간 검증 기록](rust/evidence-log.md#3100-이후-작업-공간-검증)
 
 [설정과 도움말](manual/ko/README.md#설정과-도움말) · [패널 옮기기](manual/ko/README.md#패널-옮기기) · [도구 순서와 아이콘](manual/ko/README.md#도구-순서-바꾸기) · [레이어 속성 아이콘](manual/ko/README.md#레이어-속성-아이콘)

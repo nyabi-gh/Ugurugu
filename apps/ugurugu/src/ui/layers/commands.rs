@@ -87,16 +87,46 @@ fn refusal(command: LayerAction, canvas: &Canvas) -> Option<&'static str> {
     }))
 }
 
+/// Both rows use the same six columns, even when the dock is narrow.
+pub(super) struct Strip {
+    left: f32,
+    span: f32,
+    width: f32,
+    column: usize,
+}
+
+impl Strip {
+    pub(super) fn new(ui: &mut Ui) -> Self {
+        ui.spacing_mut().item_spacing.x = 0.;
+        let room = ui.available_width();
+        let width = (room / (BAR.len() + 1) as f32)
+            .floor()
+            .min(theme::CONTROL_HEIGHT);
+        Self {
+            left: ui.cursor().left(),
+            span: room - width,
+            width,
+            column: 0,
+        }
+    }
+
+    pub(super) fn next(&mut self, ui: &mut Ui) -> (egui::Vec2, f32) {
+        // Anchor each column independently so rounding cannot push Delete past the edge.
+        let x = self.left + self.span * self.column as f32 / BAR.len() as f32;
+        ui.add_space(x - ui.cursor().left());
+        self.column += 1;
+        (
+            vec2(self.width, theme::CONTROL_HEIGHT),
+            (self.width - 3.).min(22.),
+        )
+    }
+}
+
 pub(super) fn show(ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
     let mut chosen = None;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.;
-        let room = ui.available_width();
-        let width = ((room - 6.) / (BAR.len() + 1) as f32)
-            .floor()
-            .min(theme::CONTROL_HEIGHT);
-        let size = vec2(width, theme::CONTROL_HEIGHT);
-        let glyph = (width - 3.).min(21.);
+        let mut strip = Strip::new(ui);
+        let (size, glyph) = strip.next(ui);
         let more = widgets::sized_icon_button(
             ui,
             Glyph::LayerMore,
@@ -116,15 +146,8 @@ pub(super) fn show(ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
                 ui.close();
             }
         });
-        // Advance left to right in focus order, reserving the whole strip
-        // before giving spare space to the gap after More.
-        let slack = ui.available_width() - width * BAR.len() as f32;
-        let delete_gap = if slack >= 12. { 6. } else { 0. };
-        ui.add_space(slack - delete_gap);
         for button in BAR {
-            if button == A::DeleteLayer {
-                ui.add_space(delete_gap);
-            }
+            let (size, glyph) = strip.next(ui);
             let action = if button == A::AddLayerMask && canvas.session().selection().is_some() {
                 A::AddLayerMaskFromSelection
             } else {

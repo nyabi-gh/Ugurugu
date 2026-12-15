@@ -478,9 +478,9 @@ group | Group | 그룹 | グループ | 组
 group-parent | Parent layer group | 상위 레이어 그룹 | 親レイヤーグループ | 所属图层组
 group-none | No group | 그룹 없음 | グループなし | 无组
 clip | Clip to layer below | 아래 레이어에 클리핑 | 下のレイヤーでクリッピング | 剪贴到下方图层
-clip-tip | Limit this layer to the opacity of the base layer below it | 이 레이어를 아래 기준 레이어의 불투명 영역 안에 표시합니다 | このレイヤーを下の基準レイヤーの不透明領域内に表示します | 仅在下方基础图层的不透明区域内显示此图层
+clip-tip | Show this layer only where the base layer below has paint. | 아래 기준 레이어에 그림이 있는 부분에만 이 레이어가 보입니다. | 下の基準レイヤーに描かれた部分にだけ、このレイヤーを表示します。 | 仅在下方基础图层有绘画内容的区域显示此图层。
 reference | Reference layer | 참조 레이어 | 参照レイヤー | 参照图层
-reference-tip | Use this layer when selection and paint bucket tools reference marked layers | 표시한 레이어를 참조하는 선택 도구와 페인트 통에서 이 레이어 사용 | マークしたレイヤーを参照する選択ツールや塗りつぶしでこのレイヤーを使用 | 当选择工具和油漆桶参照标记的图层时使用此图层
+reference-tip | Mark this layer as a boundary for fills and selections that use reference layers. | 참조 레이어를 기준으로 채우거나 선택할 때 이 레이어의 그림을 경계로 사용합니다. | 参照レイヤーを使って塗りつぶしや選択をするとき、このレイヤーの絵を境界にします。 | 使用参照图层填充或选择时，将此图层的图像用作边界。
 alpha-lock | Lock transparent pixels | 투명 픽셀 잠금 | 透明ピクセルをロック | 锁定透明像素
 alpha-lock-tip | Recolor existing marks without changing their opacity. Unlock to erase, delete or move selected pixels. | 그린 부분의 투명도를 유지하면서 색만 바꿉니다. 지우거나 선택한 부분을 삭제·이동하려면 잠금을 풀어 주세요. | 描いた部分の透明度を保って色だけを変えます。消しゴムを使うときや選択範囲を削除・移動するときはロックを解除してください。 | 只改变已绘制部分的颜色，保持透明度不变。擦除、删除或移动选区前请先解锁。
 layer-lock | Lock layer | 레이어 잠금 | レイヤーをロック | 锁定图层
@@ -740,7 +740,7 @@ help-select | Transform affects the selection or, if empty, the active paint lay
 help-selection-launcher | While a selection is active, the floating launcher below it gives quick access to deselect, crop, invert, expand, shrink, delete, clear outside, fill, transform and tone actions. | 선택 영역 아래의 런처에서 자르기, 반전, 채우기, 변형 등을 바로 실행하세요. | 選択範囲があると下にランチャーが表示され、選択解除、切り抜き、反転、拡張・縮小、消去、選択範囲外を消去、塗りつぶし、変形、網点レイヤー作成をすぐに行えます。 | 存在选区时，下方的浮动启动器可快速执行取消选择、裁剪、反选、扩大或收缩、删除、清除选区外部、填充、变换和新建点阵网点图层等操作。
 help-selection-border | Choose Edit → Outline selection to stroke the inside, center or outside edge of the selection with the current color. | 편집 → 선택 영역 테두리 그리기에서 안쪽·중앙·바깥쪽을 고르세요. | 編集 → 選択範囲をフチ取り で、現在の色を使って選択範囲の内側・境界線上・外側に線を引けます。 | 选择“编辑 → 选区描边”，可用当前颜色沿选区的内侧、居中或外侧边缘描边。
 help-stack | Layers and clipping | 레이어와 클리핑 | レイヤーとクリッピング | 图层和剪贴
-help-layer-bar | Hover over layer buttons for names and shortcuts. Open ⋯ for more actions. | 레이어 버튼에 마우스를 올려 단축키를 확인하세요. | レイヤーボタンにカーソルを合わせると名前とキーが表示されます。その他の操作は ⋯ から選べます。 | 悬停在图层按钮上可查看名称和快捷键。更多操作见 ⋯。
+help-layer-bar | The first row below the layer list contains commands such as Add layer. The second row toggles layer properties. Hover over a button for details. | 레이어 목록 아래 첫 줄에서 레이어를 추가하거나 병합합니다. 둘째 줄에서 클리핑 등 속성을 켜고 끕니다. 버튼에 포인터를 올리면 설명이 나옵니다. | レイヤー一覧の下の1段目でレイヤーの追加や結合、2段目でクリッピングなどの設定ができます。ボタンにカーソルを合わせると説明が表示されます。 | 图层列表下方第一行可添加或合并图层，第二行可切换剪贴等图层属性。将鼠标悬停在按钮上可查看说明。
 help-multi | %1+click a thumbnail to select painted pixels or a name to toggle a layer selection. Shift+click selects a range. | %1+클릭은 썸네일에서 픽셀 선택, 이름에서 다중 선택입니다. Shift+클릭으로 범위를 선택하세요. | %1+クリックでサムネイルなら描画部分、名前なら個々のレイヤーを選択します。Shift+クリックで範囲選択します。 | 按住 %1 点击缩略图可选中绘制区域，点击名称可多选图层。Shift+点击可连续选择。 | args=modifier
 help-alpha-lock | Turn on Lock transparent pixels in Layers to recolor existing strokes and fills on that layer while keeping transparent pixels untouched. | 투명 픽셀 잠금을 켜면 이미 칠한 부분만 다시 칠할 수 있습니다. | レイヤーパネルで「透明ピクセルをロック」をオンにすると、透明な部分を変えずに描いた線や塗りの色だけを塗り替えられます。 | 在图层面板中开启“锁定透明像素”，可以在不改变透明区域的前提下重新为已有的笔触和填充上色。
 help-clip | Add a layer above the base color and turn on clipping to shade inside the base. A locked group locks its children too. | 위 레이어에서 클리핑을 켜면 밑색 안에만 칠해집니다. | 下塗りの上に新規レイヤーを置き、クリッピングを有効にして下塗りの内側に影を描きます。グループのロックは中のレイヤーにも適用されます。 | 在底色上方新建图层并启用剪贴，即可在底色范围内画阴影。锁定组也会锁定其中的图层。

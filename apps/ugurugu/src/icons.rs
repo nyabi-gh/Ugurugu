@@ -681,9 +681,19 @@ fn shapes(glyph: Glyph) -> Shapes {
             }
         }
         Glyph::LayerClip => {
-            lines.push(vec![[3., 15.], [3., 20.], [21., 20.], [21., 15.]]);
-            lines.push(vec![[17., 4.], [17., 9.], [9., 9.], [9., 15.]]);
-            lines.push(vec![[5., 11.], [9., 15.], [13., 11.]]);
+            // An indented layer points to the base underneath it.
+            lines.push(vec![
+                [10., 3.],
+                [22., 3.],
+                [22., 11.],
+                [10., 11.],
+                [10., 3.],
+            ]);
+            shapes
+                .fills
+                .push(vec![[2., 16.], [22., 16.], [22., 22.], [2., 22.]]);
+            lines.push(vec![[7., 5.], [4.5, 5.], [4.5, 11.]]);
+            shapes.fills.push(vec![[0.5, 9.5], [8.5, 9.5], [4.5, 14.]]);
         }
         Glyph::Reference => {
             shapes.fills.push(vec![[7., 7.], [12., 2.], [17., 7.]]);
@@ -695,10 +705,7 @@ fn shapes(glyph: Glyph) -> Shapes {
                 lines.push(vec![[x, 10.], [y, 12.]]);
             }
         }
-        Glyph::LayerColor => {
-            lines.push(vec![[15., 7.], [15., 3.], [3., 3.], [3., 15.], [7., 15.]]);
-            shapes.fills.push(square(15., 15., 6.));
-        }
+        Glyph::LayerColor => {} // The two swatches are painted in colour.
         Glyph::Outline => {
             lines.push(circle([12., 12.], 9., 32));
             lines.push(circle([12., 12.], 5., 24));
@@ -834,6 +841,19 @@ pub fn paint_on(
             .map(|[x, y]| rect.min + egui::vec2(x as f32 * scale, y as f32 * scale))
             .collect()
     };
+    if glyph == Glyph::LayerColor {
+        let (light, blue) = if color == crate::theme::disabled() {
+            (background, color)
+        } else {
+            (Color32::WHITE, Color32::from_rgb(54, 134, 255))
+        };
+        for (x, y, fill) in [(8.5, 8.5, light), (15.5, 15.5, blue)] {
+            let centre = rect.min + egui::vec2(x, y) * scale;
+            painter.circle_filled(centre, 8. * scale, background);
+            painter.circle(centre, 6.3 * scale, fill, Stroke::new(1.6 * scale, color));
+        }
+        return;
+    }
     let seed = (glyph as u64).wrapping_mul(0x51ED_2701).wrapping_add(7);
     let shapes = shapes(glyph);
     if glyph == Glyph::Gradient {
@@ -885,7 +905,6 @@ pub fn paint_on(
             | Glyph::LayerMask
             | Glyph::LayerClip
             | Glyph::Reference
-            | Glyph::LayerColor
             | Glyph::Outline
             | Glyph::Lock
             | Glyph::AlphaLock

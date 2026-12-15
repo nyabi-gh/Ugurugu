@@ -68,6 +68,12 @@ Choose **Help → Check for updates…** and check the installed version in **Se
 
 [Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.2)
 
+## Layers in the development build
+
+Below the layer list, the first row holds commands such as Add, Merge and Delete. The second row holds properties such as clipping, reference and lock. Reference layers keep the lighthouse icon.
+
+[View the button layout](docs/manual/layer-bar.png) · [Development notes](release-notes/3.10.3.en.md)
+
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
 
 ## Credits and license

@@ -233,14 +233,33 @@ pub fn icon_toggle(
     tip: &str,
     checked: bool,
 ) -> Response {
+    sized_icon_toggle(
+        ui,
+        glyph,
+        glyph_size,
+        Vec2::splat(glyph_size + 8.),
+        name,
+        tip,
+        checked,
+    )
+}
+
+pub fn sized_icon_toggle(
+    ui: &mut Ui,
+    glyph: Glyph,
+    glyph_size: f32,
+    size: Vec2,
+    name: &str,
+    tip: &str,
+    checked: bool,
+) -> Response {
     let enabled = ui_enabled(ui);
-    let side = glyph_size + 8.0;
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, checked, name)
     });
@@ -263,12 +282,17 @@ pub fn icon_toggle(
     };
     ui.painter()
         .rect_filled(rect, CornerRadius::same(theme::radius::CONTROL), fill);
-    icons::paint(
+    icons::paint_on(
         ui.painter(),
         Rect::from_center_size(rect.center(), Vec2::splat(glyph_size)),
         glyph,
         ink,
         0.0,
+        if fill == Color32::TRANSPARENT {
+            theme::panel()
+        } else {
+            fill
+        },
     );
     if response.has_focus() {
         focus_ring(ui.painter(), rect, theme::radius::CONTROL);

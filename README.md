@@ -68,6 +68,12 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 [전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.2)
 
+## 개발판 레이어 패널
+
+레이어 목록 아래 첫 줄에는 추가·병합·삭제 같은 명령이, 둘째 줄에는 클리핑·참조·잠금 같은 속성이 있습니다. 참조 레이어는 기존 등대 아이콘을 유지합니다.
+
+[버튼 배치 보기](docs/manual/layer-bar.png) · [개발판 변경 사항(영어)](release-notes/3.10.3.en.md)
+
 [문제 신고](https://github.com/nyabi-gh/Ugurugu/issues) · [보안 문제 제보](SECURITY.md)
 
 ## 크레딧과 라이선스
