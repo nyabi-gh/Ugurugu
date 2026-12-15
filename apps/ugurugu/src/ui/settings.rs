@@ -817,7 +817,27 @@ fn shortcuts_header(
     settings: &mut Settings,
     typed: &[Chord],
 ) {
-    if let Some(action) = dialog.capturing
+    key_set(ui, dialog, settings);
+    ui.add_space(theme::space::S);
+    let search = ui.add(
+        egui::TextEdit::singleline(&mut dialog.search)
+            .hint_text(tr("settings-shortcuts-search"))
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(
+                theme::space::M as i8,
+                theme::space::S as i8,
+            )),
+    );
+    search.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::TextEdit,
+            true,
+            tr("settings-shortcuts-search"),
+        )
+    });
+    if search.gained_focus() || search.clicked() {
+        dialog.capturing = None;
+    } else if let Some(action) = dialog.capturing
         && let Some(pressed) = pressed(ui.ctx(), typed)
     {
         dialog.capturing = None;
@@ -837,24 +857,6 @@ fn shortcuts_header(
                 });
         }
     }
-    key_set(ui, dialog, settings);
-    ui.add_space(theme::space::S);
-    ui.add(
-        egui::TextEdit::singleline(&mut dialog.search)
-            .hint_text(tr("settings-shortcuts-search"))
-            .desired_width(f32::INFINITY)
-            .margin(egui::Margin::symmetric(
-                theme::space::M as i8,
-                theme::space::S as i8,
-            )),
-    )
-    .widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::TextEdit,
-            true,
-            tr("settings-shortcuts-search"),
-        )
-    });
     ui.add_space(theme::space::XS);
     ui.label(
         egui::RichText::new(tr("settings-shortcuts-hint"))
@@ -1189,6 +1191,65 @@ mod tests {
             assert!(item.rect.expand(3.0).bottom() < next.rect.top());
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn clicking_search_ends_a_pending_shortcut_assignment() {
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let canvas = Canvas::new(Files::new_canvas(), |_| {});
+        let mut dialog = Dialog::capturing(Action::Fit);
+        let mut settings = Settings::default();
+        let original = settings.shortcuts.key(Action::Fit);
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(CONTENT.x);
+                    shortcuts_header(ui, &mut dialog, &canvas, &mut settings, &[]);
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update
+        };
+        let tree = frame(vec![]).unwrap();
+        let search = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(tr("settings-shortcuts-search")))
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        let pos = egui::pos2(search.x0 as f32 + 8., search.y0 as f32 + 8.);
+        let modifiers = Modifiers::NONE;
+        frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            }]);
+        }
+        frame(vec![
+            Event::Key {
+                key: egui::Key::L,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+            Event::Text("l".into()),
+        ]);
+        assert_eq!(dialog.search, "l");
+        assert_eq!(settings.shortcuts.key(Action::Fit), original);
+        assert!(dialog.refusal.is_none());
     }
 
     /// What a frame with `keys` pressed gives a waiting shortcut, and the

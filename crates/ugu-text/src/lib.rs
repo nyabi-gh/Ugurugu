@@ -15,6 +15,14 @@ use parley::{
 };
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::raw::{
+    TableProvider,
+    tables::{
+        compute_checksum,
+        glyf::{Glyf, Glyph},
+        loca::Loca,
+    },
+};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use ugu_core::text::Outline;
 
@@ -29,6 +37,47 @@ pub struct Fonts {
     layouts: LayoutContext<()>,
     /// Families tried after the chosen one, for characters it lacks.
     fallback: &'static str,
+}
+
+// Skrifa decodes individual outlines lazily. A damaged simple glyph with
+// flag bytes but no points can panic during the first preview.
+fn validate_outlines(font: &FontRef<'_>) -> Option<()> {
+    font.outline_glyphs().format()?;
+    for record in font.table_directory().table_records() {
+        let tag = record.tag();
+        if !matches!(
+            &tag.to_be_bytes(),
+            b"glyf" | b"loca" | b"CFF " | b"CFF2" | b"VARC"
+        ) {
+            continue;
+        }
+        let data = font.table_data(tag)?;
+        if compute_checksum(data.as_bytes()) != record.checksum() {
+            return None;
+        }
+        if tag.to_be_bytes() == *b"glyf" {
+            let loca = font.loca(None).ok()?;
+            let glyf = font.glyf().ok()?;
+            let count = font.maxp().ok()?.num_glyphs();
+            validate_glyphs(&loca, &glyf, count)?;
+        }
+    }
+    Some(())
+}
+
+fn validate_glyphs(loca: &Loca<'_>, glyf: &Glyf<'_>, count: u16) -> Option<()> {
+    if loca.len() != usize::from(count) || !loca.all_offsets_are_ascending() {
+        return None;
+    }
+    for id in 0..count {
+        if let Some(Glyph::Simple(glyph)) = loca.get_glyf(GlyphId::new(id.into()), glyf).ok()?
+            && glyph.num_points() == 0
+            && !glyph.glyph_data().is_empty()
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 impl Fonts {
@@ -53,7 +102,7 @@ impl Fonts {
     /// of the same family cannot win the font match.
     pub fn add_file(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
         let font = FontRef::new(&bytes).ok()?;
-        font.outline_glyphs().format()?;
+        validate_outlines(&font)?;
         if let Some((alias, _)) = self
             .imported
             .iter()
@@ -268,6 +317,34 @@ mod tests {
             .zip(contour.iter().cycle().skip(1))
             .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
             .sum()
+    }
+
+    #[test]
+    fn empty_glyphs_cannot_carry_point_flags() {
+        use skrifa::raw::{FontData, FontRead};
+        let glyf = Glyf::read(FontData::new(&[0; 16])).unwrap();
+        // Short loca offsets are measured in pairs of bytes.
+        let empty = Loca::read(FontData::new(&[0, 0, 0, 0]), false).unwrap();
+        let damaged = Loca::read(FontData::new(&[0, 0, 0, 8]), false).unwrap();
+        assert!(validate_glyphs(&empty, &glyf, 1).is_some());
+        assert!(validate_glyphs(&damaged, &glyf, 1).is_none());
+    }
+
+    #[test]
+    fn damaged_outlines_are_rejected_before_registration() {
+        let mut bytes = include_bytes!("../../../resources/fonts/PretendardJP-Medium.otf").to_vec();
+        let font = FontRef::new(&bytes).unwrap();
+        let table = font
+            .table_directory()
+            .table_records()
+            .iter()
+            .find(|record| record.tag().to_be_bytes() == *b"CFF ")
+            .unwrap();
+        let last = (table.offset() + table.length() - 1) as usize;
+        bytes[last] ^= 1;
+        let mut fonts = Fonts::new("en");
+        assert!(fonts.add_file("Damaged", bytes).is_none());
+        assert!(fonts.imported.is_empty());
     }
 
     #[test]

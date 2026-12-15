@@ -133,9 +133,20 @@ impl Presets {
                 .find(|brush| brush.preset.id == id)
                 .map_or(tr("brush-mine"), |brush| brush.name.as_str()),
         };
-        egui::CollapsingHeader::new(name)
+        // CollapsingHeader extends to fit plain text, including user brush names.
+        let width = ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x;
+        let label = egui::WidgetText::from(name).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            width,
+            egui::TextStyle::Button,
+        );
+        let header = egui::CollapsingHeader::new(label.clone())
             .id_salt(("preset-picker", tool == Tool::Eraser))
             .show(ui, |ui| self.show(ui, canvas, tool));
+        if label.elided {
+            header.header_response.on_hover_text(label.text());
+        }
     }
 
     fn show(&mut self, ui: &mut egui::Ui, canvas: &mut Canvas, tool: Tool) {

@@ -648,6 +648,25 @@ mod tests {
     }
 
     #[test]
+    fn a_long_preset_name_keeps_the_size_control_inside_a_short_dock() {
+        use crate::i18n::tr;
+        let mut shown = Shown::new();
+        let size = [1152.0, 576.0];
+        let before = bounds(&shown.frames(size), tr("brush-size")).unwrap();
+        let name = "M".repeat(ugu_core::document::limits::LAYER_NAME_CHARS);
+        let tip = ugu_io::import::from_rgba([2, 2], [0, 0, 0, 255].repeat(4), [512, 512]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(1, name.clone(), tip);
+        let preset = mine.preset;
+        shown.canvas.tools_mut().mine.push(mine);
+        shown.canvas.choose_preset(ugu_session::Tool::Pen, preset);
+        let output = shown.frames(size);
+        let header = bounds(&output, &name).unwrap();
+        let after = bounds(&output, tr("brush-size")).unwrap();
+        assert!(header.x1 <= before.x1, "{header:?} {before:?}");
+        assert_eq!(after.x1, before.x1);
+    }
+
+    #[test]
     fn small_windows_show_the_wheel_the_brush_size_and_the_layer_buttons() {
         use crate::i18n::tr;
         // 1920 by 1080 at 150%: the first window, and about it maximized.
