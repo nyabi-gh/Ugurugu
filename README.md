@@ -28,15 +28,15 @@
 
 ## 다운로드
 
-**[3.10.1 정식판 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.1/docs/manual/ko/README.md)**
+**[3.10.2 정식판 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.2/docs/manual/ko/README.md)**
 
-| 플랫폼 | 지원 환경 | 3.10.1 설치 파일 |
+| 플랫폼 | 지원 환경 | 3.10.2 설치 파일 |
 | --- | --- | --- |
-| Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.1/Ugurugu-3.10.1-Windows-x64-Setup.exe) |
-| macOS | macOS 14 이상, Apple Silicon | [macOS 디스크 이미지](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.1/Ugurugu-3.10.1-macOS-arm64.dmg) |
-| Linux | x86_64, glibc 2.35 이상, X11 또는 Wayland, Vulkan 드라이버 | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.1/Ugurugu-3.10.1-Linux-x64.AppImage) |
+| Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.2/Ugurugu-3.10.2-Windows-x64-Setup.exe) |
+| macOS | macOS 14 이상, Apple Silicon | [macOS 디스크 이미지](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.2/Ugurugu-3.10.2-macOS-arm64.dmg) |
+| Linux | x86_64, glibc 2.35 이상, X11 또는 Wayland, Vulkan 드라이버 | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.2/Ugurugu-3.10.2-Linux-x64.AppImage) |
 
-macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 옮기세요. Linux에서는 다운로드한 폴더에서 `chmod +x Ugurugu-3.10.1-Linux-x64.AppImage`를 실행한 뒤 파일을 여세요.
+macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 옮기세요. Linux에서는 다운로드한 폴더에서 `chmod +x Ugurugu-3.10.2-Linux-x64.AppImage`를 실행한 뒤 파일을 여세요.
 
 ## 처음 시작하기
 
@@ -51,7 +51,7 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 시작할 때 저장하지 않은 작업이 발견되면 **복구**를 선택하고 내용을 확인한 뒤 저장하세요.
 
-## 3.10.1로 업데이트하기
+## 3.10.2로 업데이트하기
 
 기존 사용자는 **도움말 → 업데이트 확인…**을 선택하세요. 설치 버전은 [설정 → 정보](docs/manual/ko/README.md#설정과-도움말)에서 확인할 수 있습니다. 3.10.0에서 저장한 프로젝트는 그대로 열 수 있습니다.
 
@@ -59,14 +59,14 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 - 기본 단축키는 **P** 펜, **B** 브러시, **J** 색 혼합입니다. 그리기 도구에서 **Ctrl+드래그**로 그림을 옮기고 **Ctrl+Shift+클릭**으로 [레이어를 선택](docs/manual/ko/README.md#레이어를-고르는-방법)합니다. Mac에서는 Ctrl 대신 ⌘를 쓰세요.
 - 다른 앱과 레이어를 주고받으려면 [PSD로 내보내세요](docs/manual/ko/README.md#psd로-주고받기). PSD에는 현재 프레임이 담기므로 애니메이션은 `.ugurugu`로 저장하세요.
 
-## 3.10.1에서 달라진 작업 공간
+## 3.10.2에서 달라진 점
 
-- [왼쪽 도구 막대](docs/manual/ko/README.md#도구-순서-바꾸기)에서 아이콘을 끌어 자주 쓰는 도구를 나란히 놓으세요. 다시 시작해도 순서가 유지됩니다.
-- [패널의 빈 곳](docs/manual/ko/README.md#패널-옮기기)을 끌면 탭 묶음이 함께 이동합니다. 탭 하나만 옮기려면 탭 이름을 잡으세요.
-- 불투명도 아래에 [레이어 속성 아이콘](docs/manual/ko/README.md#레이어-속성-아이콘) 여섯 개가 모였습니다. 체크무늬 자물쇠는 투명 픽셀 잠금입니다.
-- 설정과 F1 도움말에서 단축키를 메뉴별로 찾을 수 있습니다. 도움말을 검색하면 일치하는 설명과 단축키가 표시됩니다.
+- 도구 설정 맨 위에서 브러시를 먼저 고르세요. 목록이 접혀 있으면 현재 프리셋 이름을 누르세요.
+- 글자 도구에서 [TTF·OTF 파일](docs/manual/ko/README.md)을 열면 설치 없이 현재 창에서 쓸 수 있습니다.
+- 색 혼합과 선택 펜·지우개를 끄는 동안 브러시 원이 계속 보입니다. 자유 변형은 바뀐 영역만 갱신합니다.
+- 톤 커브를 클릭하면 제어점이 추가됩니다. F1 도움말에서 메뉴 이름을 검색하면 해당 단축키가 모두 표시됩니다.
 
-[전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.1)
+[전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.2)
 
 [문제 신고](https://github.com/nyabi-gh/Ugurugu/issues) · [보안 문제 제보](SECURITY.md)
 
