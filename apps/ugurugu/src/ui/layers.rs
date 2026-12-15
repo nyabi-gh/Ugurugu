@@ -1067,26 +1067,31 @@ impl LayerDock {
                 }
             }
         } else {
-            let mut badges = Vec::new();
-            if row.folded.is_some() {
-                badges.push("G");
-            }
-            if row.clipped {
-                badges.push("↳");
-            }
-            if row.reference {
-                badges.push("R");
-            }
             let mut x = text_left;
-            for badge in badges {
-                let galley = painter.layout_no_wrap(
-                    badge.to_owned(),
+            if row.folded.is_some() {
+                let group = painter.layout_no_wrap(
+                    "G".into(),
                     FontId::proportional(theme::BODY),
                     theme::accent_ink(),
                 );
-                let width = galley.size().x;
-                painter.galley(egui::pos2(x, name_pos.y), galley, theme::accent_ink());
-                x += width + 5.0;
+                x += group.size().x + 5.;
+                painter.galley(name_pos, group, theme::accent_ink());
+            }
+            for (shown, glyph, key) in [
+                (row.clipped, Glyph::LayerClip, "clip"),
+                (row.reference, Glyph::Reference, "reference"),
+            ] {
+                if shown {
+                    let mark =
+                        Rect::from_min_size(egui::pos2(x, name_pos.y + 1.), Vec2::splat(14.));
+                    icons::paint(&painter, mark, glyph, dim(theme::accent_ink()), 0.);
+                    ui.interact(mark, response.id.with(key), Sense::hover())
+                        .on_hover_text(tr(key))
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, tr(key))
+                        });
+                    x += 17.;
+                }
             }
             let name_color = if row.visible {
                 theme::text()
@@ -1243,11 +1248,17 @@ impl LayerDock {
                     .layer(*id)
                     .is_some_and(|layer| layer.locked)
             });
-            let mut lock = all_locked;
-            if widgets::checkbox(ui, &mut lock, tr("layer-lock"))
-                .on_hover_text(tr("layer-lock-tip"))
-                .changed()
+            if widgets::icon_toggle(
+                ui,
+                Glyph::Lock,
+                20.,
+                tr("layer-lock"),
+                tr("layer-lock-tip"),
+                all_locked,
+            )
+            .clicked()
             {
+                let lock = !all_locked;
                 let result = canvas.edit(|session| {
                     session.update_layers(&ids, "Lock layer", |layer| layer.locked = lock)
                 });
@@ -1269,7 +1280,9 @@ impl LayerDock {
         let is_paint = matches!(layer.kind, LayerKind::Paint(_));
         let mask_state = layer.mask.as_ref().map(|m| m.enabled);
         let editing_mask = canvas.session().editing_mask();
-        let mut alpha_lock = document.alpha_locked(current);
+        let alpha_lock = document.alpha_locked(current);
+        let has_color = matches!(&layer.kind, LayerKind::Paint(p) if p.layer_color.is_some());
+        let has_outline = matches!(&layer.kind, LayerKind::Paint(p) if p.outline.is_some());
         let editable = !document.locked(current);
         let parent = document.position(current).and_then(|(parent, _)| parent);
         let mut groups = Vec::new();
@@ -1312,6 +1325,106 @@ impl LayerDock {
             canvas.report(result);
         }
 
+        let shown = draft(&mut self.opacity, current, opacity);
+        let mut percent = *shown * 100.0;
+        let slider = widgets::ValueBar {
+            label: tr("opacity"),
+            name: tr("opacity"),
+            suffix: "%",
+            decimals: 0,
+            scale: widgets::Scale::Even,
+        }
+        .show(ui, &mut percent, 0.0..=100.0);
+        let value = percent.round() / 100.0;
+        *shown = value;
+        // One undo step when the drag ends, as 2.2.13 commits on release.
+        if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && value != opacity {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
+                    LayerKind::Paint(paint) => paint.opacity = value,
+                    LayerKind::Group(group) => group.opacity = value,
+                    LayerKind::Filter(filter) => filter.opacity = value,
+                })
+            });
+            canvas.report(result);
+            self.opacity = None;
+        }
+
+        let [clip, mark, lock, alpha, color, outline] = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                let side = (ui.available_width() / 6.)
+                    .floor()
+                    .min(theme::CONTROL_HEIGHT);
+                let gap = ((ui.available_width() - 6. * side) / 2.).min(10.);
+                let mut toggle = |glyph, key, hint, checked, enabled| {
+                    if matches!(glyph, Glyph::Lock | Glyph::LayerColor) {
+                        ui.add_space(gap);
+                    }
+                    let name = tr(key);
+                    let tip = format!("{name}\n{}", tr(hint));
+                    ui.add_enabled_ui(enabled, |ui| {
+                        widgets::icon_toggle(ui, glyph, side - 8., name, &tip, checked)
+                            .on_disabled_hover_text(&tip)
+                            .clicked()
+                    })
+                    .inner
+                };
+                [
+                    toggle(Glyph::LayerClip, "clip", "clip-tip", clipped, true),
+                    toggle(
+                        Glyph::Reference,
+                        "reference",
+                        "reference-tip",
+                        reference,
+                        is_paint,
+                    ),
+                    toggle(Glyph::Lock, "layer-lock", "layer-lock-tip", locked, true),
+                    toggle(
+                        Glyph::AlphaLock,
+                        "alpha-lock",
+                        "alpha-lock-tip",
+                        alpha_lock,
+                        is_paint && editable,
+                    ),
+                    toggle(
+                        Glyph::LayerColor,
+                        "layer-color",
+                        "layer-color-tip",
+                        has_color,
+                        is_paint,
+                    ),
+                    toggle(
+                        Glyph::Outline,
+                        "layer-outline",
+                        "layer-outline-tip",
+                        has_outline,
+                        is_paint,
+                    ),
+                ]
+            })
+            .inner;
+        if clip {
+            toggle_clip(canvas);
+        }
+        if mark {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Reference layer", |layer| {
+                    layer.reference = !reference
+                })
+            });
+            canvas.report(result);
+        }
+        if lock {
+            run(LayerAction::Lock, canvas);
+        }
+        if alpha {
+            let result = canvas.edit(|session| session.set_alpha_lock(!alpha_lock));
+            canvas.report(result);
+        }
+        self.color_controls(ui, canvas, current, color);
+        self.outline_controls(ui, canvas, current, outline);
+
         let mut target = parent;
         let shown = parent
             .and_then(|id| groups.iter().find(|(group, _)| *group == id))
@@ -1333,48 +1446,6 @@ impl LayerDock {
         });
         if target != parent {
             let result = canvas.edit(|session| session.move_to_group(target));
-            canvas.report(result);
-        }
-
-        let mut clip = clipped;
-        if widgets::checkbox(ui, &mut clip, tr("clip"))
-            .on_hover_text(tr("clip-tip"))
-            .changed()
-        {
-            toggle_clip(canvas);
-        }
-        if is_paint {
-            if ui
-                .add_enabled_ui(editable, |ui| {
-                    widgets::checkbox(ui, &mut alpha_lock, tr("alpha-lock"))
-                        .on_hover_text(tr("alpha-lock-tip"))
-                        .changed()
-                })
-                .inner
-            {
-                let result = canvas.edit(|session| session.set_alpha_lock(alpha_lock));
-                canvas.report(result);
-            }
-            let mut marked = reference;
-            if widgets::checkbox(ui, &mut marked, tr("reference"))
-                .on_hover_text(tr("reference-tip"))
-                .changed()
-            {
-                let result = canvas.edit(|session| {
-                    session
-                        .update_layer(current, "Reference layer", |layer| layer.reference = marked)
-                });
-                canvas.report(result);
-            }
-        }
-        let mut lock = locked;
-        if widgets::checkbox(ui, &mut lock, tr("layer-lock"))
-            .on_hover_text(tr("layer-lock-tip"))
-            .changed()
-        {
-            let result = canvas.edit(|session| {
-                session.update_layer(current, "Lock layer", |layer| layer.locked = lock)
-            });
             canvas.report(result);
         }
 
@@ -1426,32 +1497,6 @@ impl LayerDock {
             .on_disabled_hover_text(tr("edit-locked"));
         }
 
-        let shown = draft(&mut self.opacity, current, opacity);
-        let mut percent = *shown * 100.0;
-        let slider = widgets::ValueBar {
-            label: tr("opacity"),
-            name: tr("opacity"),
-            suffix: "%",
-            decimals: 0,
-            scale: widgets::Scale::Even,
-        }
-        .show(ui, &mut percent, 0.0..=100.0);
-        let value = percent.round() / 100.0;
-        *shown = value;
-        // One undo step when the drag ends, as 2.2.13 commits on release.
-        if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && value != opacity {
-            let result = canvas.edit(|session| {
-                session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
-                    LayerKind::Paint(paint) => paint.opacity = value,
-                    LayerKind::Group(group) => group.opacity = value,
-                    LayerKind::Filter(filter) => filter.opacity = value,
-                })
-            });
-            canvas.report(result);
-            self.opacity = None;
-        }
-        self.color_controls(ui, canvas, current);
-        self.outline_controls(ui, canvas, current);
         self.filter_controls(ui, canvas, current);
     }
 
@@ -1489,7 +1534,7 @@ impl LayerDock {
         }
     }
 
-    fn color_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
+    fn color_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId, toggle: bool) {
         let Some(LayerKind::Paint(paint)) =
             canvas.session().document().layer(current).map(|l| &l.kind)
         else {
@@ -1506,12 +1551,11 @@ impl LayerDock {
             });
             canvas.report(result);
         };
-        let mut on = colors.is_some();
-        if widgets::checkbox(ui, &mut on, tr("layer-color"))
-            .on_hover_text(tr("layer-color-tip"))
-            .changed()
-        {
-            set(canvas, on.then_some([[0, 0, 255], [255, 255, 255]]));
+        if toggle {
+            set(
+                canvas,
+                colors.is_none().then_some([[0, 0, 255], [255, 255, 255]]),
+            );
             self.layer_color = None;
             self.color_picking = None;
             return;
@@ -1545,7 +1589,13 @@ impl LayerDock {
     }
 
     /// A paint layer's outline: whether it has one, how wide and what colour.
-    fn outline_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
+    fn outline_controls(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &mut Canvas,
+        current: LayerId,
+        toggle: bool,
+    ) {
         let Some(LayerKind::Paint(paint)) = canvas
             .session()
             .document()
@@ -1565,13 +1615,12 @@ impl LayerDock {
             });
             canvas.report(result);
         };
-        let mut on = line.is_some();
-        if widgets::checkbox(ui, &mut on, tr("layer-outline"))
-            .on_hover_text(tr("layer-outline-tip"))
-            .changed()
-        {
-            set(canvas, on.then_some(line.unwrap_or(NEW_OUTLINE)));
+        if toggle {
+            set(canvas, line.is_none().then_some(NEW_OUTLINE));
             self.outline_picking = None;
+            self.outline_width = None;
+            self.outline_color = None;
+            return;
         }
         let Some(line) = line else {
             return;
@@ -1938,6 +1987,109 @@ mod tests {
         assert_eq!(canvas.session().undo_label(), Some("Add filter layer"));
     }
 
+    fn click(
+        canvas: &mut Canvas,
+        frame: &mut dyn FnMut(&mut Canvas, Vec<egui::Event>) -> egui::accesskit::TreeUpdate,
+        label: &str,
+    ) {
+        let tree = frame(canvas, Vec::new());
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label().is_some_and(|each| each == label))
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| panic!("no {label}"));
+        let at = Pos2::new(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+            Vec::new(),
+        ] {
+            frame(canvas, events);
+        }
+    }
+
+    #[test]
+    fn layer_properties_share_a_row_and_toggle_in_one_undo_step() {
+        use egui::accesskit::Toggled;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let current = canvas.session().current_layer();
+        let mut dock = LayerDock::default();
+        let mut frame = |canvas: &mut Canvas, events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(132.0, 600.0))),
+                    events,
+                    ..RawInput::default()
+                },
+                |ui| dock.properties(ui, canvas, current),
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let tree = frame(&mut canvas, vec![]);
+        let mut previous = None;
+        for key in [
+            "clip",
+            "reference",
+            "layer-lock",
+            "alpha-lock",
+            "layer-color",
+            "layer-outline",
+        ] {
+            let label = tr(key);
+            let node = |tree: &egui::accesskit::TreeUpdate| {
+                let node = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label))
+                    .unwrap_or_else(|| panic!("missing {key}"));
+                (node.1.bounds().unwrap(), node.1.toggled())
+            };
+            let (rect, state) = node(&tree);
+            assert_eq!(state, Some(Toggled::False));
+            assert!(rect.x1 <= 132.0 && rect.width() <= 32.0, "{key}: {rect:?}");
+            if let Some((right, top)) = previous {
+                assert!(rect.x0 >= right && rect.y0 == top, "{key}: {rect:?}");
+            }
+            previous = Some((rect.x1, rect.y0));
+            click(&mut canvas, &mut frame, label);
+            let active = frame(&mut canvas, vec![]);
+            assert_eq!(node(&active).1, Some(Toggled::True), "{key}");
+            for (toggle, detail) in [
+                ("layer-color", "layer-color-dark"),
+                ("layer-outline", "layer-outline-width"),
+            ] {
+                assert_eq!(
+                    active
+                        .nodes
+                        .iter()
+                        .any(|(_, n)| n.label().is_some_and(|name| name.starts_with(tr(detail)))),
+                    key == toggle,
+                    "{key}: {detail}"
+                );
+            }
+            if key == "layer-lock" {
+                click(&mut canvas, &mut frame, tr("alpha-lock"));
+                assert!(!canvas.session().document().alpha_locked(current));
+            }
+            canvas.edit(|s| s.undo()).unwrap();
+            assert_eq!(node(&frame(&mut canvas, vec![])).1, Some(Toggled::False));
+        }
+    }
+
     #[test]
     fn a_gradient_map_is_saved_as_a_preset_and_deleted_without_an_undo_step() {
         use ugu_core::filter::{Effect, Gradient, Quantize, Stop, UNIT};
@@ -1982,38 +2134,6 @@ mod tests {
             );
             output.textures_delta.clear();
             output.platform_output.accesskit_update.unwrap()
-        };
-        let click = |canvas: &mut Canvas,
-                     frame: &mut dyn FnMut(
-            &mut Canvas,
-            Vec<egui::Event>,
-        ) -> egui::accesskit::TreeUpdate,
-                     label: &str| {
-            let tree = frame(canvas, Vec::new());
-            let bounds = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.label().is_some_and(|each| each == label))
-                .and_then(|(_, node)| node.bounds())
-                .unwrap_or_else(|| panic!("no {label}"));
-            let at = Pos2::new(
-                ((bounds.x0 + bounds.x1) / 2.0) as f32,
-                ((bounds.y0 + bounds.y1) / 2.0) as f32,
-            );
-            let button = |pressed| egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            for events in [
-                vec![egui::Event::PointerMoved(at)],
-                vec![button(true)],
-                vec![button(false)],
-                Vec::new(),
-            ] {
-                frame(canvas, events);
-            }
         };
         click(&mut canvas, &mut frame, tr("gradient-preset-save"));
         for events in [

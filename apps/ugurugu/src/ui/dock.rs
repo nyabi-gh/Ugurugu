@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
 //! The panels in the areas beside the canvas and floating over it, as
-//! 2.2.13's dock widgets. A panel's tab, or a group's handle, is dragged to
+//! 2.2.13's dock widgets. Drag a tab, or a group's handle or background, to
 //! another group (a tab there), above or below one, to the end of an area,
 //! or anywhere else to float. The handle's menu does the same from the
 //! keyboard.
@@ -25,6 +25,7 @@ use crate::{theme, widgets};
 #[derive(Default)]
 pub struct Docks {
     drag: Option<Drag>,
+    background_press: Option<Panel>,
     /// Where a dragged panel can go, found while drawing this frame.
     targets: Vec<Target>,
     /// A move chosen while drawing, made once everything is drawn.
@@ -45,6 +46,7 @@ impl Docks {
     pub fn replaced(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.drag = None;
+        self.background_press = None;
         self.chosen = None;
     }
 }
@@ -147,6 +149,9 @@ pub fn areas(
     mut extra: Option<&mut dyn FnMut(&mut Ui)>,
 ) {
     panels.docks.targets.clear();
+    if ui.input(|i| !i.pointer.primary_down() || i.pointer.primary_pressed()) {
+        panels.docks.background_press = None;
+    }
     for side in [Side::Left, Side::Right] {
         let extra = if side == Side::Right {
             extra.take()
@@ -803,6 +808,10 @@ fn group_ui(
         .copied()
         .filter(|panel| panels.layout.is_open(*panel))
         .collect();
+    // Register behind the controls. A drag sense here would also receive
+    // drags starting on click-only buttons, including Close.
+    let background = ui.make_persistent_id(("dock background", front));
+    ui.interact(Rect::NOTHING, background, Sense::CLICK);
     // The handle moves the whole group, the one in front first.
     let mut whole = vec![front];
     whole.extend(group.panels.iter().copied().filter(|panel| *panel != front));
@@ -832,10 +841,13 @@ fn group_ui(
                     }
                 }
             } else {
-                ui.label(
-                    egui::RichText::new(title(front))
-                        .size(theme::SMALL)
-                        .color(theme::muted()),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(title(front))
+                            .size(theme::SMALL)
+                            .color(theme::muted()),
+                    )
+                    .selectable(false),
                 );
             }
             widgets::right_row(ui, ("dock panel buttons", front), |ui| {
@@ -910,6 +922,9 @@ fn group_ui(
     };
     remember(ui, &mut panels.docks.leasts, front, head + least);
     let whole_rect = header.union(content);
+    if background_drag_started(ui, &mut panels.docks, background, front, holder, whole_rect) {
+        start(ui, panels, whole, origin, holder == Holder::Floating);
+    }
     let targets = &mut panels.docks.targets;
     targets.push(Target {
         hit: header,
@@ -934,6 +949,55 @@ fn group_ui(
         group: group.panels.clone(),
         hint: false,
     });
+}
+
+fn background_drag_started(
+    ui: &mut Ui,
+    docks: &mut Docks,
+    id: Id,
+    front: Panel,
+    holder: Holder,
+    rect: Rect,
+) -> bool {
+    // Include the side gutters up to the resize handles.
+    let clip = ui.clip_rect();
+    let resize = ui.style().interaction.resize_grab_radius_side;
+    let (left, right) = match holder {
+        Holder::Area {
+            side: Side::Left, ..
+        } => (0., resize),
+        Holder::Area {
+            side: Side::Right, ..
+        } => (resize, 0.),
+        Holder::Floating => (resize, resize),
+    };
+    let mut hit = rect.intersect(clip).expand2(vec2(theme::space::M, 0.));
+    hit.min.x += left;
+    hit.max.x -= right;
+    ui.set_clip_rect(clip.expand2(vec2(theme::space::M, 0.)));
+    let surface = ui
+        .interact(hit, id, Sense::CLICK)
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    ui.set_clip_rect(clip);
+    if surface.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+        docks.background_press = Some(front);
+    }
+    if docks.background_press != Some(front) || ui.ctx().dragged_id().is_some() {
+        return false;
+    }
+    // Holding still past egui's click timeout must not undock the panel.
+    let distance = ui.ctx().options(|o| o.input_options.max_click_dist);
+    let moved = ui.input(|i| {
+        i.pointer
+            .press_origin()
+            .zip(i.pointer.interact_pos())
+            .is_some_and(|(from, to)| from.distance(to) > distance)
+    });
+    if moved {
+        docks.background_press = None;
+        ui.ctx().set_dragged_id(id);
+    }
+    moved
 }
 
 fn start(ui: &Ui, panels: &mut Panels, moved: Vec<Panel>, top: Pos2, follows: bool) {
@@ -991,6 +1055,7 @@ fn finish(ui: &mut Ui, panels: &mut Panels) {
     let Some(drag) = &docks.drag else {
         return;
     };
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
     let follows = drag.follows;
     let pointer = ctx.pointer_latest_pos();
     let target = pointer.and_then(|pointer| {
@@ -1240,6 +1305,74 @@ mod tests {
             let header = self.target(Place::With(front));
             pos2(header.left() + 8.0, header.center().y)
         }
+    }
+
+    #[test]
+    fn dragging_a_title_or_empty_header_space_moves_the_panel() {
+        for offset in [36., 165.] {
+            let mut window = Window::new();
+            let header = window.target(Place::With(Panel::Layers));
+            let from = pos2(header.left() + offset, header.center().y);
+            window.drag(from, pos2(780., 430.));
+            assert_eq!(window.panels.layout.floating.len(), 1, "offset {offset}");
+            assert_eq!(window.panels.layout.floating[0].group.front, Panel::Layers);
+            window.settle();
+            let header = window.target(Place::With(Panel::Layers));
+            let at = window.panels.layout.floating[0].at;
+            let delta = vec2(-70., 45.);
+            window.drag(header.center(), header.center() + delta);
+            let moved = window.panels.layout.floating[0].at;
+            assert!((Pos2::from(moved) - Pos2::from(at) - delta).length() < 1.);
+        }
+    }
+
+    #[test]
+    fn dragging_empty_side_space_moves_all_tabs_together() {
+        let mut window = Window::new();
+        let area = window.target(Place::Before(Panel::Color));
+        let from = pos2(area.left() - 4., area.center().y);
+        let onto = window.target(Place::With(Panel::Layers)).center();
+        window.drag(from, onto);
+        let layout = &window.panels.layout;
+        assert_eq!(layout.side_of(Panel::Color), Some(Side::Right));
+        assert_eq!(layout.side_of(Panel::ColorHistory), Some(Side::Right));
+        assert_eq!(layout.side_of(Panel::ToolSettings), Some(Side::Left));
+    }
+
+    #[test]
+    fn dragging_the_empty_layer_list_moves_the_panel_but_a_row_stays_put() {
+        let mut window = Window::new();
+        let area = window.target(Place::Before(Panel::Layers));
+        let to = pos2(840., 400.);
+        window.drag(pos2(area.center().x, area.top() + 28.), to);
+        assert!(window.panels.layout.floating.is_empty());
+        let blank = pos2(area.center().x, area.top() + 84.);
+        window.drag(blank, to);
+        assert_eq!(window.panels.layout.floating[0].group.front, Panel::Layers);
+    }
+
+    #[test]
+    fn holding_the_pointer_still_on_a_panel_does_not_detach_it() {
+        let mut window = Window::new();
+        window
+            .ctx
+            .options_mut(|o| o.input_options.max_click_duration = 0.);
+        let from = window.target(Place::With(Panel::Layers)).center();
+        window.frame(vec![Event::PointerMoved(from)]);
+        window.frame(vec![Window::button(from, true)]);
+        window.frame(vec![]);
+        window.frame(vec![Window::button(from, false)]);
+        assert!(window.panels.layout.floating.is_empty());
+    }
+
+    #[test]
+    fn dragging_from_a_title_button_does_not_move_the_panel() {
+        let mut window = Window::new();
+        let header = window.target(Place::With(Panel::Layers));
+        let from = pos2(header.right() - 10., header.center().y);
+        let before = window.panels.layout.clone();
+        window.drag(from, pos2(780., 430.));
+        assert_eq!(window.panels.layout, before);
     }
 
     #[test]

@@ -1119,6 +1119,11 @@ fn default_drawing_keys_follow_clip_studio_and_cycle_tools() {
     assert_eq!(window.canvas.tool(), Tool::Blend);
     window.key(NONE, Key::Comma);
     assert_eq!(window.canvas.tool(), Tool::Pen);
+    window.panels.layout.tool_order.swap(1, 2);
+    window.key(NONE, Key::Period);
+    assert_eq!(window.canvas.tool(), Tool::Eraser);
+    window.key(NONE, Key::Comma);
+    assert_eq!(window.canvas.tool(), Tool::Pen);
 }
 
 #[test]
@@ -1231,4 +1236,22 @@ fn non_stepping_shortcuts_do_not_repeat_while_undo_and_brush_size_do() {
     window.frame(vec![fill(true, true)]);
     assert_eq!(window.canvas.session().revision(), rev_after_one);
     window.frame(vec![fill(false, false)]);
+}
+
+#[test]
+fn tool_order_menu_moves_and_resets_without_a_pointer() {
+    let mut window = Window::new();
+    let original = window.panels.layout.tool_order;
+    for (command, index) in [
+        ("tool-order-up", 1),
+        ("tool-order-down", 2),
+        ("tool-order-up", 1),
+        ("tool-order-reset", 2),
+    ] {
+        window.tab_to_label(tr("tool-eraser"));
+        window.key(Modifiers::SHIFT, Key::F10);
+        window.click_named(tr(command));
+        assert_eq!(window.panels.layout.tool_order[index], original[2]);
+    }
+    assert_eq!(window.panels.layout.tool_order, original);
 }

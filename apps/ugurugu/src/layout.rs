@@ -5,7 +5,25 @@
 //! others, or floating over the canvas, as 2.2.13's dock widgets; and how it
 //! is kept in the settings file.
 
+use crate::shortcuts::Action;
 use serde_json::{Map, Value, json};
+use ugu_session::Tool;
+
+pub type ToolRail = [(Tool, Action, &'static str); 12];
+pub const TOOL_RAIL: ToolRail = [
+    (Tool::Pen, Action::Brush, "tool-brush"),
+    (Tool::Blend, Action::Blend, "tool-blend-rail"),
+    (Tool::Eraser, Action::Eraser, "tool-eraser"),
+    (Tool::Select, Action::Select, "tool-select"),
+    (Tool::Wand, Action::Wand, "tool-wand"),
+    (Tool::Fill, Action::Fill, "tool-fill"),
+    (Tool::Gradient, Action::Gradient, "tool-gradient-rail"),
+    (Tool::Text, Action::Text, "tool-text-rail"),
+    (Tool::Shape, Action::Shape, "tool-shape-rail"),
+    (Tool::Symmetry, Action::SymmetryRuler, "tool-symmetry-rail"),
+    (Tool::Move, Action::MoveLayer, "tool-move-rail"),
+    (Tool::Eyedropper, Action::Eyedropper, "tool-eyedropper-rail"),
+];
 
 /// The saturation and value field inside the colour panel's hue ring, as
 /// 2.2.13's colour wheel offered them.
@@ -159,6 +177,7 @@ pub struct Layout {
     pub animation_tools: bool,
     pub onion: crate::canvas::OnionSettings,
     pub color_field: ColorField,
+    pub tool_order: ToolRail,
     /// Transient `Tab` panel hide toggle (not persisted to settings).
     pub panels_hidden: bool,
 }
@@ -198,6 +217,7 @@ impl Default for Layout {
             animation_tools: false,
             onion: crate::canvas::OnionSettings::DEFAULT,
             color_field: ColorField::default(),
+            tool_order: TOOL_RAIL,
             panels_hidden: false,
         }
     }
@@ -435,6 +455,7 @@ impl Layout {
                 "opacity": self.onion.opacity,
             },
             "colorField": self.color_field.key(),
+            "toolOrder": self.tool_order.map(|(_,action,_)| action.id()),
         })
     }
 }
@@ -543,7 +564,18 @@ fn read(value: &Value) -> Option<Layout> {
         .iter()
         .map(|key| Panel::from_key(key.as_str()?))
         .collect::<Option<Vec<_>>>()?;
+    let mut tool_order = TOOL_RAIL;
+    if let Some(order) = object.get("toolOrder").and_then(Value::as_array) {
+        // Each tool occurs once, even for duplicate IDs or settings from an older release.
+        tool_order.sort_by_key(|(_, action, _)| {
+            order
+                .iter()
+                .position(|id| id == action.id())
+                .unwrap_or(order.len())
+        });
+    }
     let mut layout = Layout {
+        tool_order,
         left,
         right,
         floating,
@@ -636,6 +668,29 @@ mod tests {
     }
 
     #[test]
+    fn tool_order_keeps_known_tools_once_and_appends_missing_tools() {
+        let mut json = Layout::default().to_json();
+        json["toolOrder"] = json!([
+            Action::Eraser.id(),
+            "unknown",
+            Action::Eraser.id(),
+            Action::Brush.id()
+        ]);
+        let saved = Layout::parse(&json).to_json();
+        let order = saved["toolOrder"].as_array().expect("saved tool order");
+        assert_eq!(order[0], Action::Eraser.id());
+        assert_eq!(order[1], Action::Brush.id());
+        assert_eq!(order[2], Action::Blend.id());
+        assert_eq!(
+            order
+                .iter()
+                .filter(|id| **id == Action::Eraser.id())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn a_layout_comes_back_from_the_settings_as_it_was() {
         let mut layout = Layout::default();
         layout.move_to(Panel::Wobble, Place::With(Panel::ToolSettings));
@@ -652,6 +707,7 @@ mod tests {
         layout.animation_bar = false;
         layout.animation_tools = true;
         layout.color_field = ColorField::Triangle;
+        layout.tool_order.rotate_left(3);
         let text = layout.to_json().to_string();
         let read = Layout::parse(&serde_json::from_str(&text).unwrap());
         assert_eq!(read, layout);

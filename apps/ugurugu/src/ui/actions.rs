@@ -949,7 +949,7 @@ pub fn run(
             };
         }
         A::PreviousTool | A::NextTool => {
-            let tools: Vec<_> = super::TOOL_RAIL.iter().map(|&(tool, ..)| tool).collect();
+            let tools = panels.layout.tool_order.map(|(tool, ..)| tool);
             if let Some(i) = tools.iter().position(|&t| t == canvas.tool()) {
                 let step = if action == A::NextTool {
                     1

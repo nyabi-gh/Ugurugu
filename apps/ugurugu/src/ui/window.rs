@@ -141,11 +141,11 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                     .id_salt("tool rail scroll")
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
-                        super::rail(
+                        super::rail::show(
                             ui,
                             canvas,
                             &panels.keys,
-                            panels.layout.animation_tools,
+                            &mut panels.layout.tool_order,
                             panels.native_menu,
                         )
                     });

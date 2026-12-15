@@ -109,6 +109,10 @@ window-next-tab | Next tab | 다음 탭 | 次のタブ | 下一个标签页
 window-previous-tab | Previous tab | 이전 탭 | 前のタブ | 上一个标签页
 window-animation-bar | Show &animation bar | 애니메이션 바 표시(&A) | アニメーションバーを表示(&A) | 显示动画栏(&A)
 window-reset-layout | Reset panel layout | 패널 배치 초기화 | パネル配置をリセット | 重置面板布局
+tool-order-tip | Drag to reorder. Right-click for more options. | 드래그해서 순서를 바꾸거나 우클릭으로 메뉴를 여세요. | ドラッグで並べ替え、右クリックでメニューを開きます。 | 拖动以调整顺序，右键单击打开菜单。
+tool-order-up | Move tool up | 도구 위로 이동 | ツールを上へ移動 | 上移工具
+tool-order-down | Move tool down | 도구 아래로 이동 | ツールを下へ移動 | 下移工具
+tool-order-reset | Reset tool order | 도구 순서 초기화 | ツールの順序をリセット | 重置工具顺序
 tool-brush | Brush | 브러시 | ブラシ | 画笔
 tool-eraser | Eraser | 지우개 | 消しゴム | 橡皮擦
 tool-select | &Area select | 영역 선택(&A) | 範囲選択(&A) | 选区(&A)

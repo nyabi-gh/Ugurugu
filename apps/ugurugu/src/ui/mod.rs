@@ -22,6 +22,7 @@ mod layers;
 mod motion;
 mod navigator;
 mod picker;
+mod rail;
 mod resize;
 mod restyle;
 mod settings;
@@ -466,46 +467,6 @@ fn undo_and_redo(ui: &mut egui::Ui, canvas: &mut Canvas, glyph: f32) {
     let redo = actions::button_glyph(Action::Redo);
     if widgets::icon_button(ui, redo, glyph, tr("edit-redo"), can_redo).clicked() {
         report_bool("redo", canvas.edit(Session::redo));
-    }
-}
-
-const TOOL_RAIL: &[(Tool, Action, &str)] = &[
-    (Tool::Pen, Action::Brush, "tool-brush"),
-    (Tool::Blend, Action::Blend, "tool-blend-rail"),
-    (Tool::Eraser, Action::Eraser, "tool-eraser"),
-    (Tool::Select, Action::Select, "tool-select"),
-    (Tool::Wand, Action::Wand, "tool-wand"),
-    (Tool::Fill, Action::Fill, "tool-fill"),
-    (Tool::Gradient, Action::Gradient, "tool-gradient-rail"),
-    (Tool::Text, Action::Text, "tool-text-rail"),
-    (Tool::Shape, Action::Shape, "tool-shape-rail"),
-    (Tool::Symmetry, Action::SymmetryRuler, "tool-symmetry-rail"),
-    (Tool::Move, Action::MoveLayer, "tool-move-rail"),
-    (Tool::Eyedropper, Action::Eyedropper, "tool-eyedropper-rail"),
-];
-
-/// The tool rail; with no menu bar in the window, undo and redo sit at its foot.
-pub fn rail(
-    ui: &mut egui::Ui,
-    canvas: &mut Canvas,
-    keys: &Keymap,
-    _animation_tools: bool,
-    undo_buttons: bool,
-) {
-    ui.spacing_mut().item_spacing.y = 2.0;
-    let tool = canvas.tool();
-    for &(each, action, key) in TOOL_RAIL {
-        let shortcut = keys.text(action);
-        let glyph = actions::button_glyph(action);
-        if widgets::tool_button(ui, glyph, tr(key), &shortcut, tool == each).clicked() {
-            canvas.choose_tool(each);
-        }
-    }
-    if undo_buttons {
-        const GLYPH: f32 = 20.0;
-        let height = 2.0 * (GLYPH + 8.0) + ui.spacing().item_spacing.y;
-        ui.add_space((ui.available_height() - height).max(0.0));
-        ui.vertical_centered(|ui| undo_and_redo(ui, canvas, GLYPH));
     }
 }
 

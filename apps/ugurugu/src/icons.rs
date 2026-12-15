@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
-//! The interface glyphs of 2.2.13 (`Icons.cpp`): lines on a 24-unit grid,
-//! each nudged by its own seeded wobble so they look drawn by hand. Only the
-//! glyphs 3.0 uses so far are here; each keeps its 2.2.13 number, which
-//! seeds its wobble.
+//! Glyphs on a 24-unit grid. The tool rail and layer controls use clean
+//! edges. Hand-drawn glyphs retain the 2.2.13 numbers that seed their wobble.
 
 use std::f64::consts::PI;
 
@@ -67,8 +65,7 @@ pub enum Glyph {
     FillSelection = 47,
     /// A locked layer.
     Lock = 48,
-    /// The gradient tool: bars thinning from one side to the other, as a
-    /// dithered gradient.
+    /// A gradient ramp.
     Gradient = 49,
     Crop,
     Expand,
@@ -88,6 +85,10 @@ pub enum Glyph {
     GroupAdd,
     LayerMask,
     LayerTrash,
+    LayerClip,
+    Reference,
+    LayerColor,
+    Outline,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -328,26 +329,29 @@ fn shapes(glyph: Glyph) -> Shapes {
             }
         }
         Glyph::Brush => {
-            lines.push(vec![[18.6, 3.6], [11.4, 10.8]]);
-            shapes.fills.push(vec![
-                [11.4, 10.8],
-                [13.0, 12.8],
-                [10.6, 16.4],
-                [6.6, 18.8],
-                [4.8, 17.2],
-                [7.6, 13.4],
-            ]);
+            let mut handle = vec![[9., 12.], [18., 3.]];
+            handle.extend(quad([18., 3.], [23., 1.], [21., 6.], 8));
+            handle.extend([[12., 15.], [9., 12.]]);
+            lines.push(handle);
+            let mut tuft = quad([2., 21.], [4.5, 20.], [5., 16.], 8);
+            tuft.extend(quad([5., 16.], [7., 11.], [11., 16.], 8));
+            tuft.extend(quad([11., 16.], [11., 22.], [2., 21.], 10));
+            lines.push(tuft);
+            lines.push(vec![[12., 9.], [15., 12.]]);
         }
         Glyph::Eraser => {
             lines.push(vec![
-                [14.6, 4.4],
-                [19.8, 9.6],
-                [11.6, 17.6],
-                [6.4, 12.4],
-                [14.6, 4.4],
+                [3., 15.],
+                [14., 4.],
+                [21., 11.],
+                [12., 20.],
+                [8., 20.],
+                [3., 15.],
             ]);
-            lines.push(vec![[9.2, 9.7], [14.4, 14.9]]);
-            lines.push(vec![[5.2, 20.4], [15.4, 20.4]]);
+            shapes
+                .fills
+                .push(vec![[9., 9.], [14., 4.], [21., 11.], [16., 16.]]);
+            lines.push(vec![[12., 20.], [22., 20.]]);
         }
         Glyph::Undo => {
             lines.push(quad([19.0, 15.6], [17.4, 5.6], [6.4, 9.6], 22));
@@ -424,52 +428,52 @@ fn shapes(glyph: Glyph) -> Shapes {
                 .push([[22., 19.], [15.5, 5.], [15.5, 19.]].map(orient).to_vec());
         }
         Glyph::Lasso => {
-            lines.push(
-                (0..=26)
-                    .map(|step| {
-                        let angle = std::f64::consts::TAU * f64::from(step) / 26.0;
-                        [12.0 + 7.2 * angle.cos(), 9.8 + 5.4 * angle.sin()]
-                    })
-                    .collect(),
-            );
-            lines.push(quad([13.6, 15.0], [10.0, 17.4], [6.4, 19.6], 10));
-            lines.push(vec![[6.4, 19.6], [9.2, 20.8]]);
+            let mut loop_path = quad([6., 14.], [-1., 8.], [8., 4.], 12);
+            loop_path.extend(quad([8., 4.], [18., 1.], [21., 9.], 12));
+            loop_path.extend(quad([21., 9.], [22., 16.], [10., 16.], 12));
+            lines.push(loop_path);
+            lines.push(circle([8., 15.], 2.3, 16));
+            lines.push(quad([8., 17.], [7., 22.], [15., 20.], 12));
         }
         Glyph::Wand => {
-            lines.push(vec![[15.8, 8.2], [6.6, 17.4]]);
-            lines.push(vec![[18.4, 2.8], [18.4, 5.4]]);
-            lines.push(vec![[18.4, 7.4], [18.4, 10.0]]);
-            lines.push(vec![[15.0, 6.4], [17.4, 6.4]]);
-            lines.push(vec![[19.4, 6.4], [21.8, 6.4]]);
-            shapes.fills.push(circle([20.6, 11.6], 1.0, 10));
+            lines.push(vec![[3., 18.], [13., 8.], [16., 11.], [6., 21.], [3., 18.]]);
+            shapes
+                .fills
+                .push(vec![[3., 18.], [10., 11.], [13., 14.], [6., 21.]]);
+            for (x, y, r) in [(18., 5., 3.), (7., 6., 2.), (19., 16., 2.)] {
+                lines.push(vec![[x - r, y], [x + r, y]]);
+                lines.push(vec![[x, y - r], [x, y + r]]);
+            }
         }
         Glyph::Bucket => {
-            lines.push(quad([7.2, 9.6], [12.0, 3.6], [16.8, 9.6], 12));
-            lines.push(vec![[5.8, 9.6], [18.2, 9.6]]);
-            lines.push(vec![[6.8, 9.6], [8.4, 19.2], [15.6, 19.2], [17.2, 9.6]]);
-            shapes.fills.push(circle([20.2, 14.4], 1.4, 12));
+            lines.push(vec![
+                [2., 12.],
+                [10., 4.],
+                [18., 12.],
+                [10., 20.],
+                [2., 12.],
+            ]);
+            lines.push(vec![[5., 2.], [11., 8.]]);
+            shapes.fills.push(vec![[2., 12.], [18., 12.], [10., 20.]]);
+            let mut drip = quad([20., 14.], [25., 21.], [20., 21.], 10);
+            drip.extend(quad([20., 21.], [15., 21.], [20., 14.], 10));
+            shapes.fills.push(drip);
         }
         Glyph::Text => {
-            lines.push(vec![[5.2, 5.6], [18.8, 5.6]]);
-            lines.push(vec![[5.2, 5.6], [5.2, 8.2]]);
-            lines.push(vec![[18.8, 5.6], [18.8, 8.2]]);
-            lines.push(vec![[12.0, 5.6], [12.0, 19.2]]);
-            lines.push(vec![[9.2, 19.2], [14.8, 19.2]]);
+            lines.push(vec![[4., 9.], [4., 4.], [20., 4.], [20., 9.]]);
+            lines.push(vec![[8., 20.], [16., 20.]]);
+            shapes
+                .fills
+                .push(vec![[10.7, 4.], [13.3, 4.], [13.3, 20.], [10.7, 20.]]);
         }
         Glyph::Eyedropper => {
-            // A pipette along the brush's axis: bulb, collar, and a barrel
-            // tapering to the tip that samples.
-            let mut outline = vec![
-                [4.6, 19.4],
-                [5.7, 15.7],
-                [10.0, 11.4],
-                [9.0, 10.4],
-                [15.4, 4.0],
-            ];
-            outline.extend(quad([15.4, 4.0], [20.3, 3.7], [20.0, 8.6], 10));
-            outline.extend([[13.6, 15.0], [12.7, 14.0], [8.3, 18.3], [4.6, 19.4]]);
-            lines.push(outline);
-            lines.push(vec![[8.4, 11.9], [12.1, 15.6]]);
+            lines.push(vec![[11., 9.], [4., 16.], [3., 21.], [8., 20.], [15., 13.]]);
+            lines.push(vec![[9., 7.], [17., 15.]]);
+            let mut bulb = vec![[11., 9.], [16., 4.]];
+            bulb.extend(quad([16., 4.], [21., 0.], [21., 6.], 10));
+            bulb.extend([[20., 8.], [15., 13.]]);
+            shapes.fills.push(bulb);
+            lines.push(vec![[6., 15.], [10., 17.]]);
         }
         Glyph::Wobble => {
             // The shape the wobble preview animates, caught mid-wobble.
@@ -598,16 +602,12 @@ fn shapes(glyph: Glyph) -> Shapes {
             shapes.fills.push(diamond([7.8, 12.0], 4.2));
         }
         Glyph::MoveLayer => {
-            // Arrows out four ways.
-            lines.push(vec![[4.0, 12.0], [20.0, 12.0]]);
-            lines.push(vec![[12.0, 4.0], [12.0, 20.0]]);
-            for (tip, travel) in [
-                ([20.0, 12.0], 0.0),
-                ([12.0, 4.0], 90.0),
-                ([4.0, 12.0], 180.0),
-                ([12.0, 20.0], 270.0),
-            ] {
-                arrow_head(&mut shapes, tip, travel, 3.6);
+            for axis in [false, true] {
+                let point = |x, y| if axis { [y, x] } else { [x, y] };
+                lines.push(vec![point(2., 12.), point(22., 12.)]);
+                for (tip, base) in [(2., 6.), (22., 18.)] {
+                    lines.push(vec![point(base, 8.), point(tip, 12.), point(base, 16.)]);
+                }
             }
         }
         Glyph::OnionSkin => {
@@ -651,12 +651,11 @@ fn shapes(glyph: Glyph) -> Shapes {
             lines.push(vec![[13.8, 17.2], [21.4, 17.2]]);
         }
         Glyph::Symmetry => {
-            // A broken upright line with a wedge mirrored either side.
-            for [top, bottom] in [[2.6, 7.0], [9.6, 14.4], [17.0, 21.4]] {
-                lines.push(vec![[12.0, top], [12.0, bottom]]);
+            for y in [2., 10., 18.] {
+                lines.push(vec![[12., y], [12., y + 4.]]);
             }
-            lines.push(vec![[8.6, 6.4], [3.6, 12.0], [8.6, 17.6]]);
-            lines.push(vec![[15.4, 6.4], [20.4, 12.0], [15.4, 17.6]]);
+            lines.push(vec![[2., 18.], [8., 6.], [8., 18.], [2., 18.]]);
+            shapes.fills.push(vec![[22., 18.], [16., 6.], [16., 18.]]);
         }
         Glyph::TurnLeft => turned_page(&mut shapes, true),
         Glyph::TurnRight => turned_page(&mut shapes, false),
@@ -680,6 +679,29 @@ fn shapes(glyph: Glyph) -> Shapes {
                 lines.push(vec![[4.4, y], [19.6, y]]);
                 shapes.fills.push(circle([knob, y], 2.2, 12));
             }
+        }
+        Glyph::LayerClip => {
+            lines.push(vec![[3., 15.], [3., 20.], [21., 20.], [21., 15.]]);
+            lines.push(vec![[17., 4.], [17., 9.], [9., 9.], [9., 15.]]);
+            lines.push(vec![[5., 11.], [9., 15.], [13., 11.]]);
+        }
+        Glyph::Reference => {
+            shapes.fills.push(vec![[7., 7.], [12., 2.], [17., 7.]]);
+            lines.push(vec![[9., 7.], [9., 12.], [15., 12.], [15., 7.]]);
+            lines.push(vec![[9., 12.], [7., 21.], [17., 21.], [15., 12.]]);
+            lines.push(vec![[5., 21.], [19., 21.]]);
+            for [x, y] in [[6., 2.], [18., 22.]] {
+                lines.push(vec![[x, 9.], [y, 7.]]);
+                lines.push(vec![[x, 10.], [y, 12.]]);
+            }
+        }
+        Glyph::LayerColor => {
+            lines.push(vec![[15., 7.], [15., 3.], [3., 3.], [3., 15.], [7., 15.]]);
+            shapes.fills.push(square(15., 15., 6.));
+        }
+        Glyph::Outline => {
+            lines.push(circle([12., 12.], 9., 32));
+            lines.push(circle([12., 12.], 5., 24));
         }
         Glyph::AlphaLock => {
             // 2x2 transparency checkerboard in the top-left, paired with a
@@ -717,57 +739,20 @@ fn shapes(glyph: Glyph) -> Shapes {
             shapes.fills.push(circle([12.0, 15.4], 1.3, 12));
         }
         Glyph::Gradient => {
-            lines.push(vec![
-                [4.0, 5.0],
-                [20.0, 5.0],
-                [20.0, 19.0],
-                [4.0, 19.0],
-                [4.0, 5.0],
-            ]);
-            for [left, right] in [[4.0, 8.6], [9.8, 12.4], [13.6, 15.4], [16.6, 17.6]] {
-                shapes
-                    .fills
-                    .push(vec![[left, 5.0], [right, 5.0], [right, 19.0], [left, 19.0]]);
-            }
+            lines.push(vec![[2., 5.], [22., 5.], [22., 19.], [2., 19.], [2., 5.]]);
         }
         Glyph::Shape => {
-            // A square, and a circle over its corner.
-            lines.push(vec![
-                [4.0, 10.0],
-                [14.0, 10.0],
-                [14.0, 20.0],
-                [4.0, 20.0],
-                [4.0, 10.0],
-            ]);
-            lines.push(
-                (0..=28)
-                    .map(|step| {
-                        let angle = std::f64::consts::TAU * f64::from(step) / 28.0;
-                        [14.5 + 5.5 * angle.cos(), 9.5 + 5.5 * angle.sin()]
-                    })
-                    .collect(),
-            );
+            lines.push(vec![[8., 9.], [3., 9.], [3., 21.], [15., 21.], [15., 16.]]);
+            lines.push(circle([15., 9.], 6., 32));
         }
         Glyph::Blend => {
-            // A water drop (CSP Blend / Smudge icon): pointed top, rounded belly.
-            let mut drop = quad([12.0, 3.0], [19.0, 11.5], [18.2, 15.6], 10);
-            drop.extend(
-                quad([18.2, 15.6], [17.2, 21.0], [12.0, 21.0], 8)
-                    .into_iter()
-                    .skip(1),
-            );
-            drop.extend(
-                quad([12.0, 21.0], [6.8, 21.0], [5.8, 15.6], 8)
-                    .into_iter()
-                    .skip(1),
-            );
-            drop.extend(
-                quad([5.8, 15.6], [5.0, 11.5], [12.0, 3.0], 10)
-                    .into_iter()
-                    .skip(1),
-            );
+            let mut drop = quad([12., 2.], [5., 10.], [5., 14.], 14);
+            drop.extend(quad([5., 14.], [5., 21.], [12., 21.], 12));
+            drop.extend(quad([12., 21.], [19., 21.], [19., 14.], 12));
+            drop.extend(quad([19., 14.], [19., 10.], [12., 2.], 14));
             lines.push(drop);
-            lines.push(quad([9.5, 16.5], [10.0, 18.2], [12.0, 18.4], 6));
+            lines.push(quad([5., 14.], [8., 11.], [12., 14.], 10));
+            lines.push(quad([12., 14.], [16., 17.], [19., 14.], 10));
         }
     }
     shapes
@@ -851,10 +836,33 @@ pub fn paint_on(
     };
     let seed = (glyph as u64).wrapping_mul(0x51ED_2701).wrapping_add(7);
     let shapes = shapes(glyph);
+    if glyph == Glyph::Gradient {
+        let mut ramp = egui::Mesh::default();
+        for (x, ink) in [(2., color), (22., Color32::TRANSPARENT)] {
+            for y in [5., 19.] {
+                ramp.colored_vertex(rect.min + egui::vec2(x, y) * scale, ink);
+            }
+        }
+        ramp.add_triangle(0, 1, 2);
+        ramp.add_triangle(1, 2, 3);
+        painter.add(Shape::mesh(ramp));
+    }
     // Marquee dashes and transform handles have to stay aligned even at toolbar size.
     if matches!(
         glyph,
-        Glyph::Deselect
+        Glyph::Brush
+            | Glyph::Blend
+            | Glyph::Eraser
+            | Glyph::Lasso
+            | Glyph::Wand
+            | Glyph::Bucket
+            | Glyph::Gradient
+            | Glyph::Text
+            | Glyph::Shape
+            | Glyph::Symmetry
+            | Glyph::MoveLayer
+            | Glyph::Eyedropper
+            | Glyph::Deselect
             | Glyph::InvertSelection
             | Glyph::Crop
             | Glyph::Expand
@@ -875,6 +883,12 @@ pub fn paint_on(
             | Glyph::GroupAdd
             | Glyph::MergeDown
             | Glyph::LayerMask
+            | Glyph::LayerClip
+            | Glyph::Reference
+            | Glyph::LayerColor
+            | Glyph::Outline
+            | Glyph::Lock
+            | Glyph::AlphaLock
             | Glyph::LayerTrash
     ) {
         for line in shapes.lines {

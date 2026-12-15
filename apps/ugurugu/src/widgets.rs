@@ -26,7 +26,7 @@ pub fn tool_button(
     shortcut: &str,
     checked: bool,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click_and_drag());
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, checked, name));
     let (fill, ink) = if checked {
@@ -54,7 +54,11 @@ pub fn tool_button(
         ink,
         0.0,
     );
-    response.on_hover_text(with_key(name, shortcut))
+    response.on_hover_text(format!(
+        "{}\n{}",
+        with_key(name, shortcut),
+        crate::i18n::tr("tool-order-tip")
+    ))
 }
 
 /// The ring keyboard focus draws 2 points outside a control whose corners

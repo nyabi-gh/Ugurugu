@@ -4,9 +4,13 @@
 
 ## 3.10.0 정식판
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)
 
 **3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [이전 버전 안내](#이전-버전)
+
+## 사용 설명서
+
+[개발판 변경 사항](../release-notes/3.10.1.en.md) · [패널 옮기기](manual/ko/README.md#패널-옮기기) · [도구 순서와 아이콘](manual/ko/README.md#도구-순서-바꾸기) · [레이어 속성 아이콘](manual/ko/README.md#레이어-속성-아이콘)
 
 | 찾는 내용 | 바로 가기 |
 | --- | --- |
