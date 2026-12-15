@@ -39,6 +39,18 @@ On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `
 
 Press **F1** to search for features and keyboard shortcuts.
 
+[3.10.0 manual (Korean)](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [Documentation index (Korean)](docs/README.md)
+
+If Ugurugu finds unsaved work at startup, choose **Recover**, review the project and save it.
+
+## Upgrading to 3.10.0
+
+- **Keep a separate copy if you still edit in 3.9.2.** Files that use layer masks or Free Transform won’t open in 3.9.2.
+- With the default shortcuts, press **P** for Pen, **B** for Brush and **J** for Blend. While drawing, **Ctrl+drag** moves artwork and **Ctrl+Shift+click** picks a layer. Use ⌘ on Mac.
+- Exchange layers with other apps via PSD. A PSD captures the current frame, so save your animation as a `.ugurugu` project.
+
+[Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)
+
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
 
 ## Credits and license

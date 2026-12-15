@@ -13,7 +13,7 @@ patches to older versions.
 
 | Version | Supported |
 | --- | --- |
-| Latest 3.x release | Yes |
+| [Latest 3.x release](https://github.com/nyabi-gh/Ugurugu/releases/latest) | Yes |
 | 2.x and older 3.x | No — please update first |
 
 Check **Help → Check for updates…** to confirm you are on the latest version
@@ -56,8 +56,8 @@ not something you need permission for.
 
 - Memory corruption, code execution or access to files outside the document
   when opening a `.ugurugu` project, importing a 2.x `.ugu` project or
-  loading a `.ugurugu-tools` preset or image. In development builds, this
-  includes [PSD import](crates/ugu-io/src/psd.rs) and images opened in
+  loading a `.ugurugu-tools` preset or image. This includes
+  [PSD import](crates/ugu-io/src/psd.rs) and images opened in
   [Sub View](apps/ugurugu/src/ui/subview.rs).
 - Anything that lets a crafted file or a network position influence what the
   built-in updater installs.

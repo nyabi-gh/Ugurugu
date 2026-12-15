@@ -218,11 +218,18 @@ try {
 }
 ```
 
+After publication, check that the [latest release](https://github.com/nyabi-gh/Ugurugu/releases/latest)
+is the intended tag and that the three installer links in each README match its assets.
+On the [updates release](https://github.com/nyabi-gh/Ugurugu/releases/tag/updates),
+check that each platform’s `releases.*.json` lists the new version and points
+to an uploaded package. Record the commit, CI runs and publication checks in
+[the release log](docs/rust/evidence-log.md).
+
 Keep the tag in place if release verification fails. A `v3.*` tag cannot
 be moved. Fix the dependency on a branch and release the next version
 after CI passes on all platforms. Verify publication and all three download
 artifacts on the release page. See the [3.9.1 failure and follow-up](docs/rust/evidence-log.md#391-출시-확인)
-and the [3.9.2 release record](docs/rust/evidence-log.md#392-출시-확인).
+and the [3.10.0 release record](docs/rust/evidence-log.md#3100-출시-확인).
 
 ## Ugurugu 3 (macOS)
 

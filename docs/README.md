@@ -4,9 +4,9 @@
 
 ## 3.10.0 정식판
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [개발판 검증 기록](rust/evidence-log.md#392-이후-개발판-검증)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [사용 설명서](manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)
 
-**3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [3.9.2 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)
+**3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [이전 버전 안내](#이전-버전)
 
 | 찾는 내용 | 바로 가기 |
 | --- | --- |
@@ -25,7 +25,7 @@
 | [설계 결정](rust/decisions.md) | 동작을 정한 이유와 2.2.13에서 바뀐 점. 코드 주석의 옛 ID는 출처 칸에서 찾는다. |
 | [편집 연산과 파일 형식](rust/adr-operations-and-format.md) | [레이어 마스크](rust/adr-operations-and-format.md#레이어-마스크), [병합과 결합](rust/adr-operations-and-format.md#3-병합과-결합), [필수 기능과 버전 호환성](rust/adr-operations-and-format.md#8-키프레임애니메이션-폴더와-필수-기능) |
 | [2.x 파일 가져오기](rust/ugu-import.md) | `.ugu` 스키마 13 변환, 거절 조건, 시험 파일 |
-| [측정 근거](rust/evidence.md) | [레이어·마스크·PSD·서브 뷰·입력·접근성 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14) · [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
+| [측정 근거](rust/evidence.md) | [대칭 블렌드 미리보기](rust/evidence.md#166-대칭-블렌드-미리보기-2026-12-15) · [레이어·마스크·PSD·서브 뷰·입력·접근성 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14) · [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
 | [지난 검증 기록](rust/evidence-log.md) | 출시, 시제품, PR, Windows Sandbox 확인 기록 · [레이어와 파일 교환 회귀 시험 실행](../BUILDING.md#layer-editing-and-file-exchange) |
 | [남은 일](rust/backlog.md) | 알려진 한계, 미룬 결정, 플랫폼별 미검증 항목과 개선 후보 |
 
@@ -33,7 +33,10 @@
 
 ## 이전 버전
 
-3.0.0(2026-10-13)부터 Windows판을, 3.6.3(2026-11-17)부터 macOS(Apple Silicon)와 Linux(x64)판도 함께 냈다. 지난 사용자 안내 검토는 [3.8.4 검토 기록](manual-review.md)에 남아 있다.
+- 3.9.2 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.9.2.en.md) · [출시 확인](rust/evidence-log.md#392-출시-확인)
+- 3.8.4 · [사용자 안내 검토 기록](manual-review.md)
+
+3.0.0(2026-10-13)부터 Windows판을, 3.6.3(2026-11-17)부터 macOS(Apple Silicon)와 Linux(x64)판도 함께 냈다.
 
 2.2.13(C++)과 웹판은 유지보수가 끝났다. 2026-10-13에 저장소에서 지운 2.x 코드는 `v2.2.13` 태그에서 볼 수 있다. 문서의 C++ 경로는 따로 적지 않으면 그 태그 기준이다. `.ugu` 시험 자료 생성기(`tools/FixtureGenerator.cpp`)는 `051a15e^`에 있다.
 

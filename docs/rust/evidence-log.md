@@ -2,6 +2,19 @@
 
 지난 출시, 뒤에 바뀐 시제품·중간 상태, PR·Windows Sandbox 확인 기록을 [evidence.md](evidence.md)에서 나눴다. 원래 `## N.` 절 번호는 그대로다. 여기서 말하는 공통 환경과 측정 방법은 evidence.md에 있다. 전체 문서의 길잡이는 [문서 안내](../README.md)다.
 
+## 3.10.0 출시 확인
+
+2026-12-15 [PR #299](https://github.com/nyabi-gh/Ugurugu/pull/299)의 커밋 `5f28e92b`에 [태그 v3.10.0](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)을 붙였다. [변경 사항](../../release-notes/3.10.0.en.md) · [출시 당시 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md)
+
+| 단계 | 확인 결과 |
+| --- | --- |
+| 로컬 macOS | [창을 열지 않는 검사](../../BUILDING.md#local-checks-without-opening-a-native-window)에서 작업자 8개와 `UGU_REQUIRE_ADAPTER=1`로 디버그·릴리스 각각 1,274개 통과, 16개 제외. 새 Cargo 홈에서 `cargo deny --locked check advisories` 통과 |
+| [PR 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49432990690)와 [main 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/49433971118) | 각각 11개 작업 통과. Windows·macOS·Linux 테스트와 패키지 검사 포함 |
+| [배포](https://github.com/nyabi-gh/Ugurugu/actions/runs/49434997885) | macOS Developer ID 서명과 공증, 세 플랫폼 패키지 실행 검사와 GitHub 게시 성공 |
+| 게시 후 확인 | GitHub 최신 정식판에 Windows x64 설치 파일, macOS arm64 DMG, Linux x64 AppImage가 올라왔다. [자동 업데이트](https://github.com/nyabi-gh/Ugurugu/releases/tag/updates)의 세 플랫폼별 목록에서 3.10.0 항목과 해당 패키지 파일을 확인했다. |
+
+실제 펜·터치 입력은 이번 출시 검사에 포함하지 않았다. [장치별 확인 범위](backlog.md#2-열린-gate)와 [대칭 블렌드 미리보기 측정](evidence.md#166-대칭-블렌드-미리보기-2026-12-15)은 따로 기록했다.
+
 ## 3.9.2 출시 확인
 
 [PR #289](https://github.com/nyabi-gh/Ugurugu/pull/289)의 `578ceca2`에 태그 `v3.9.2`가 있다. 2026-12-13 [출시 작업](https://github.com/nyabi-gh/Ugurugu/actions/runs/49105284005)에서 소스 확인, 세 플랫폼 빌드, GitHub 게시가 모두 성공했다. [정식 릴리스](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.9.2)에서 Windows x64 설치 파일, macOS arm64 DMG, Linux x64 AppImage를 확인했다. [이 버전의 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)와 [변경 사항](../../release-notes/3.9.2.en.md)은 태그 시점 기준이다.

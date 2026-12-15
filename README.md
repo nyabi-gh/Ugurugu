@@ -39,6 +39,18 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 **F1**을 누르면 도움말에서 기능과 단축키를 검색할 수 있습니다.
 
+[움직이는 꽃 따라 그리기](docs/manual/ko/README.md#움직이는-꽃) · [3.10.0 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [문서 모음](docs/README.md)
+
+시작할 때 저장하지 않은 작업이 발견되면 **복구**를 선택하고 내용을 확인한 뒤 저장하세요.
+
+## 3.10.0으로 업데이트했다면
+
+- **3.9.2에서도 편집할 원본은 따로 보관하세요.** [레이어 마스크](docs/manual/ko/README.md#레이어-마스크)나 [자유 변형](docs/manual/ko/README.md#일부만-골라-변형하기)을 사용한 파일은 3.9.2에서 열리지 않습니다.
+- 기본 단축키는 **P** 펜, **B** 브러시, **J** 색 혼합입니다. 그리기 도구에서 **Ctrl+드래그**로 그림을 옮기고 **Ctrl+Shift+클릭**으로 [레이어를 선택](docs/manual/ko/README.md#레이어를-고르는-방법)합니다. Mac에서는 Ctrl 대신 ⌘를 쓰세요.
+- 다른 앱과 레이어를 주고받으려면 [PSD로 내보내세요](docs/manual/ko/README.md#psd로-주고받기). PSD에는 현재 프레임이 담기므로 애니메이션은 `.ugurugu`로 저장하세요.
+
+[전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)
+
 [문제 신고](https://github.com/nyabi-gh/Ugurugu/issues) · [보안 문제 제보](SECURITY.md)
 
 ## 크레딧과 라이선스
