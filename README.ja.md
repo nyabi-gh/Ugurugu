@@ -17,10 +17,18 @@
 <p align="center"><a href="README.md">KR</a> · <a href="README.en.md">EN</a> · <b>JP</b></p>
 
 <p align="center">
+  <strong><a href="docs/manual/ko/README.md">使い方ガイド（韓国語）</a></strong> ·
+  <a href="docs/manual/ko/shortcuts.md">ショートカット（韓国語）</a> ·
+  <a href="#ダウンロード">ダウンロード</a>
+</p>
+
+<p align="center">
   <img src="docs/images/nyabi.gif" width="640" alt="ゆらぎを使った手描きアニメーションの例">
 </p>
 
 ## ダウンロード
+
+**[3.10.0 ユーザーマニュアル（韓国語）](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md)**
 
 | プラットフォーム | 動作環境 | 3.10.0 のファイル |
 | --- | --- | --- |
@@ -39,7 +47,7 @@ macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォ�
 
 **F1** でヘルプを開くと、機能やショートカットを検索できます。
 
-[3.10.0 の使い方（韓国語）](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [ドキュメント一覧（韓国語）](docs/README.md)
+[ドキュメント一覧（韓国語）](docs/README.md)
 
 起動時に未保存の作業が見つかったら、**復元** を選び、内容を確認して保存してください。
 
@@ -50,6 +58,16 @@ macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォ�
 - PSD でほかのアプリとレイヤーをやり取りできます。PSD に書き出されるのは現在のフレームだけなので、アニメーションは `.ugurugu` 形式で保存してください。
 
 [変更点の一覧（英語）](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)
+
+## 開発版のワークスペース
+
+以下の変更は、このブランチからビルドした開発版で使えます。上記の 3.10.0 の配布版には含まれていません。
+
+- 左のツールバーでアイコンをドラッグすると、よく使うツールを隣同士に並べられます。再起動後も順序は維持されます。
+- パネルの余白をドラッグすると、タブのグループ全体が移動します。タブを単独で移動するには、タブの名前をドラッグします。
+- 不透明度の下に [レイヤーの設定アイコン](docs/manual/tool-icons.png) が 6 個並びます。市松模様の付いた鍵で透明ピクセルをロックできます。
+
+[開発版の変更点（英語）](release-notes/3.10.1.en.md)
 
 [不具合の報告](https://github.com/nyabi-gh/Ugurugu/issues) · [セキュリティの問題を非公開で報告](SECURITY.md)
 

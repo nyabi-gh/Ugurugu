@@ -115,6 +115,20 @@ following tests. They include a layout test rendered in memory.
 cargo test -p ugurugu --locked --bin ugurugu -- ui::help:: ui::keyboard::help_opens shortcuts:: i18n::
 ```
 
+#### Tool order, panel dragging and layer controls
+
+Run this focused suite from the repository root. It uses in-memory egui
+frames and the accessibility tree, so it does not open a native window.
+
+```sh
+cargo test -p ugurugu --locked --bin ugurugu -- ui::rail:: ui::dock:: layout::tests:: tool_order_menu default_drawing_keys layer_properties_share layer_buttons_stay
+```
+
+The tests cover saved tool order, pointer and keyboard reordering, tool
+cycling, panel and tab drags, resizing, and undoing layer property changes.
+See the [verification record](docs/rust/evidence-log.md#3100-이후-작업-공간-검증)
+for the tested revision and remaining visual checks.
+
 #### Layer editing and file exchange
 
 Run these [regression tests](docs/rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14)

@@ -17,10 +17,18 @@
 <p align="center"><a href="README.md">KR</a> · <b>EN</b> · <a href="README.ja.md">JP</a></p>
 
 <p align="center">
+  <strong><a href="docs/manual/ko/README.md">User manual (Korean)</a></strong> ·
+  <a href="docs/manual/ko/shortcuts.md">Shortcuts (Korean)</a> ·
+  <a href="#download">Download</a>
+</p>
+
+<p align="center">
   <img src="docs/images/nyabi.gif" width="640" alt="A hand-drawn animation using the Wobble effect">
 </p>
 
 ## Download
+
+**[3.10.0 user manual (Korean)](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md)**
 
 | Platform | Requirements | Download for 3.10.0 |
 | --- | --- | --- |
@@ -39,7 +47,7 @@ On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `
 
 Press **F1** to search for features and keyboard shortcuts.
 
-[3.10.0 manual (Korean)](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [Documentation index (Korean)](docs/README.md)
+[Documentation index (Korean)](docs/README.md)
 
 If Ugurugu finds unsaved work at startup, choose **Recover**, review the project and save it.
 
@@ -50,6 +58,16 @@ If Ugurugu finds unsaved work at startup, choose **Recover**, review the project
 - Exchange layers with other apps via PSD. A PSD captures the current frame, so save your animation as a `.ugurugu` project.
 
 [Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)
+
+## Workspace changes in development
+
+These changes are available in source builds from this branch. The 3.10.0 downloads above use the previous layout.
+
+- Drag icons on the left toolbar to put your favorite tools together. The order persists across restarts.
+- Drag empty space in a panel to move its whole tab group. Drag a tab by its name to move it alone.
+- Six [layer controls](docs/manual/tool-icons.png) sit below Opacity. The padlock with a checkerboard locks transparent pixels.
+
+[Development release notes](release-notes/3.10.1.en.md)
 
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
 

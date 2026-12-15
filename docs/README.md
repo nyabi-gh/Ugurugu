@@ -4,11 +4,13 @@
 
 ## 3.10.0 정식판
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [클립 스튜디오 페인트 방식 단축키 대조](manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [정식판 단축키 대조](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)
 
 **3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [이전 버전 안내](#이전-버전)
 
-## 사용 설명서
+## 개발판 사용 설명서
+
+[사용 설명서](manual/ko/README.md) · [단축키 대조](manual/ko/shortcuts.md) · [작업 공간 검증 기록](rust/evidence-log.md#3100-이후-작업-공간-검증)
 
 [개발판 변경 사항](../release-notes/3.10.1.en.md) · [패널 옮기기](manual/ko/README.md#패널-옮기기) · [도구 순서와 아이콘](manual/ko/README.md#도구-순서-바꾸기) · [레이어 속성 아이콘](manual/ko/README.md#레이어-속성-아이콘)
 
@@ -30,7 +32,7 @@
 | [편집 연산과 파일 형식](rust/adr-operations-and-format.md) | [레이어 마스크](rust/adr-operations-and-format.md#레이어-마스크), [병합과 결합](rust/adr-operations-and-format.md#3-병합과-결합), [필수 기능과 버전 호환성](rust/adr-operations-and-format.md#8-키프레임애니메이션-폴더와-필수-기능) |
 | [2.x 파일 가져오기](rust/ugu-import.md) | `.ugu` 스키마 13 변환, 거절 조건, 시험 파일 |
 | [측정 근거](rust/evidence.md) | [대칭 블렌드 미리보기](rust/evidence.md#166-대칭-블렌드-미리보기-2026-12-15) · [레이어·마스크·PSD·서브 뷰·입력·접근성 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14) · [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
-| [지난 검증 기록](rust/evidence-log.md) | 출시, 시제품, PR, Windows Sandbox 확인 기록 · [레이어와 파일 교환 회귀 시험 실행](../BUILDING.md#layer-editing-and-file-exchange) |
+| [지난 검증 기록](rust/evidence-log.md) | [도구 순서·패널 이동·레이어 속성 회귀 시험 실행](../BUILDING.md#tool-order-panel-dragging-and-layer-controls) · [레이어와 파일 교환 회귀 시험 실행](../BUILDING.md#layer-editing-and-file-exchange) |
 | [남은 일](rust/backlog.md) | 알려진 한계, 미룬 결정, 플랫폼별 미검증 항목과 개선 후보 |
 
 결정과 근거, 열린 일은 위 표의 해당 문서 한 곳에 기록하고 다른 곳에서는 연결한다. 일을 닫으면 `backlog.md`의 행과 다른 문서의 해당 ID도 함께 지운다. [문서 검사](../tools/check_docs.py)가 상대 링크, 제목으로 가는 링크, 근거 절 번호와 남은 일 ID를 확인한다.

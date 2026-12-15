@@ -17,10 +17,18 @@
 <p align="center"><b>KR</b> · <a href="README.en.md">EN</a> · <a href="README.ja.md">JP</a></p>
 
 <p align="center">
+  <strong><a href="docs/manual/ko/README.md">사용 설명서</a></strong> ·
+  <a href="docs/manual/ko/shortcuts.md">단축키</a> ·
+  <a href="#다운로드">다운로드</a>
+</p>
+
+<p align="center">
   <img src="docs/images/nyabi.gif" width="640" alt="우글거림 효과로 움직이는 손그림 예시">
 </p>
 
 ## 다운로드
+
+**[3.10.0 정식판 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md)**
 
 | 플랫폼 | 지원 환경 | 3.10.0 설치 파일 |
 | --- | --- | --- |
@@ -39,7 +47,7 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 **F1**을 누르면 도움말에서 기능과 단축키를 검색할 수 있습니다.
 
-[움직이는 꽃 따라 그리기](docs/manual/ko/README.md#움직이는-꽃) · [3.10.0 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [문서 모음](docs/README.md)
+[움직이는 꽃 따라 그리기](docs/manual/ko/README.md#움직이는-꽃) · [문서 모음](docs/README.md)
 
 시작할 때 저장하지 않은 작업이 발견되면 **복구**를 선택하고 내용을 확인한 뒤 저장하세요.
 
@@ -50,6 +58,16 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 - 다른 앱과 레이어를 주고받으려면 [PSD로 내보내세요](docs/manual/ko/README.md#psd로-주고받기). PSD에는 현재 프레임이 담기므로 애니메이션은 `.ugurugu`로 저장하세요.
 
 [전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)
+
+## 개발판에서 달라진 작업 공간
+
+위의 3.10.0 설치 파일에는 다음 변경이 포함되지 않습니다.
+
+- [왼쪽 도구 막대](docs/manual/ko/README.md#도구-순서-바꾸기)에서 아이콘을 끌어 자주 쓰는 도구를 나란히 놓으세요. 다시 시작해도 순서가 유지됩니다.
+- [패널의 빈 곳](docs/manual/ko/README.md#패널-옮기기)을 끌면 탭 묶음이 함께 이동합니다. 탭 하나만 옮기려면 탭 이름을 잡으세요.
+- 불투명도 아래에 [레이어 속성 아이콘](docs/manual/ko/README.md#레이어-속성-아이콘) 여섯 개가 모였습니다. 체크무늬 자물쇠는 투명 픽셀 잠금입니다.
+
+[개발판 변경 사항(영어)](release-notes/3.10.1.en.md)
 
 [문제 신고](https://github.com/nyabi-gh/Ugurugu/issues) · [보안 문제 제보](SECURITY.md)
 

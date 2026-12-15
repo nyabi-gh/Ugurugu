@@ -2,6 +2,19 @@
 
 지난 출시, 뒤에 바뀐 시제품·중간 상태, PR·Windows Sandbox 확인 기록을 [evidence.md](evidence.md)에서 나눴다. 원래 `## N.` 절 번호는 그대로다. 여기서 말하는 공통 환경과 측정 방법은 evidence.md에 있다. 전체 문서의 길잡이는 [문서 안내](../README.md)다.
 
+## 3.10.0 이후 작업 공간 검증
+
+2026-12-15 macOS에서 [개발판 커밋 `35457183`](https://github.com/nyabi-gh/Ugurugu/commit/3545718355c9b45699f546fd9f2e874dc3bfa11a)의 [작업 공간 회귀 시험](../../BUILDING.md#tool-order-panel-dragging-and-layer-controls) 27개를 실행해 모두 통과했다. 작업자 8개를 사용하고 설정·복구·로그 경로를 임시 폴더로 분리했다.
+
+| 대상 | 확인한 동작 |
+| --- | --- |
+| [도구 막대](../../apps/ugurugu/src/ui/rail.rs)와 [배치 설정](../../apps/ugurugu/src/layout.rs) | 도구를 옮겨도 선택은 유지되고, 새 위치를 클릭하면 그 도구가 선택된다. 설정 저장과 다시 읽기, 중복·미등록 ID 처리도 확인했다. |
+| [키보드](../../apps/ugurugu/src/ui/keyboard.rs) | Shift+F10 메뉴에서 위아래 이동과 초기화가 가능하고, 이전·다음 도구가 바꾼 순서를 따른다. |
+| [패널](../../apps/ugurugu/src/ui/dock.rs) | 제목과 여백에서 묶음을 옮기고 탭 하나를 분리했다. 닫기 버튼과 레이어 행에서 시작한 드래그, 움직이지 않고 누른 상태에서는 패널이 분리되지 않았다. |
+| [레이어 속성](../../apps/ugurugu/src/ui/layers.rs) | 폭 132pt에서 속성 여섯 개가 한 줄에 들어갔다. 각 속성의 실행 취소, 잠긴 레이어의 투명 픽셀 잠금 제한, 컬러·외곽선 세부 설정 표시를 검사했다. |
+
+메모리에서 그린 화면의 입력 처리와 접근성 트리를 검사했다. 실제 창에서 아이콘의 가독성과 펜·터치 조작은 확인하지 않았다.
+
 ## 3.10.0 출시 확인
 
 2026-12-15 [PR #299](https://github.com/nyabi-gh/Ugurugu/pull/299)의 커밋 `5f28e92b`에 [태그 v3.10.0](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.0)을 붙였다. [변경 사항](../../release-notes/3.10.0.en.md) · [출시 당시 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md)

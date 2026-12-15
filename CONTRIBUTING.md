@@ -67,6 +67,9 @@ are at the `v2.2.13` tag.
   when workflows change. Keep the Korean, English and Japanese READMEs in
   sync. Identify features that require a development build and link people
   using a release to the manual at its tag.
+- When changing the toolbar or layer controls, compare the [icon guide](docs/manual/tool-icons.png)
+  with the [glyphs](apps/ugurugu/src/icons.rs) and check the [keyboard and drag tests](BUILDING.md#tool-order-panel-dragging-and-layer-controls).
+  Keep the icon order in the guide aligned with the [default layout](apps/ugurugu/src/layout.rs).
 - Use the [documentation index](docs/README.md) to find the design record,
   file format, test evidence and open issues. Document format changes need
   the field name and compatibility rule. When closing a backlog item, remove
