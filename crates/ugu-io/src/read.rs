@@ -252,7 +252,7 @@ pub fn read_with<R: Read + Seek>(
 /// no end is found, for the ZIP reader to refuse. The ZIP reader passes over
 /// an end it cannot use and reads one before it, so a false end after the
 /// real one must not lower the count.
-fn declared_entries<R: Read + Seek>(
+pub(crate) fn declared_entries<R: Read + Seek>(
     input: &mut R,
     file_bytes: u64,
 ) -> std::io::Result<Option<u64>> {

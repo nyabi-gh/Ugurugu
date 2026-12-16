@@ -8,7 +8,7 @@
 //! that operations refer to is written; the rest is kept in memory for undo.
 
 use std::collections::BTreeSet;
-use std::io::{Seek, Write};
+use std::io::{self, Seek, Write};
 
 use ugu_core::document::{Document, FilterLayer, Layer, LayerId, LayerKind};
 use ugu_core::filter::{Dither, Effect, Quantize, ToneShape};
@@ -23,12 +23,14 @@ use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use crate::format::*;
+use crate::read::limits;
 
 #[derive(Debug)]
 pub enum WriteError {
     Io(std::io::Error),
     Zip(zip::result::ZipError),
     Json(serde_json::Error),
+    TooLarge(String),
 }
 
 impl std::fmt::Display for WriteError {
@@ -37,6 +39,7 @@ impl std::fmt::Display for WriteError {
             Self::Io(error) => write!(f, "cannot write the file: {error}"),
             Self::Zip(error) => write!(f, "cannot write the file: {error}"),
             Self::Json(error) => write!(f, "cannot encode the document: {error}"),
+            Self::TooLarge(what) => write!(f, "the document is too large: {what}"),
         }
     }
 }
@@ -278,6 +281,52 @@ fn keys(keys: &Keys) -> Option<KeysDto> {
     })
 }
 
+/// Stop serialization at the reader's limit rather than allocating the
+/// whole JSON only to reject it.
+struct LimitedJson {
+    bytes: Vec<u8>,
+    limit: u64,
+}
+
+impl Write for LimitedJson {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() as u64 > self.limit - self.bytes.len() as u64 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_bytes(
+    name: &str,
+    value: &impl serde::Serialize,
+    limit: u64,
+) -> Result<Vec<u8>, WriteError> {
+    let mut out = LimitedJson {
+        bytes: Vec::new(),
+        limit,
+    };
+    serde_json::to_writer(&mut out, value).map_err(|error| {
+        if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+            WriteError::TooLarge(name.to_owned())
+        } else {
+            WriteError::Json(error)
+        }
+    })?;
+    Ok(out.bytes)
+}
+
+fn add_bytes(total: u64, bytes: u64, limit: u64, name: &str) -> Result<u64, WriteError> {
+    total
+        .checked_add(bytes)
+        .filter(|&sum| sum <= limit)
+        .ok_or_else(|| WriteError::TooLarge(name.to_owned()))
+}
+
 /// Writes `document` to `out` and returns `out`. `document_id` names the
 /// document across saves, for recovery.
 pub fn write<W: Write + Seek>(
@@ -298,6 +347,21 @@ pub fn write_with<W: Write + Seek>(
     let mut used = Used::default();
     used.layers(&document.layers);
     used.tips(&document.store);
+    for (count, limit, what) in [
+        (used.strokes.len(), limits::STROKES, "strokes"),
+        (used.masks.len(), limits::MASKS, "masks"),
+        (used.assets.len(), limits::IMAGES, "images"),
+        (4 + used.assets.len(), limits::ENTRIES, "entries"),
+    ] {
+        if count > limit {
+            return Err(WriteError::TooLarge(format!("{count} {what}")));
+        }
+    }
+    // Shared seed lists are copied into the DTO once per fill. Even a
+    // one-digit seed needs two bytes with its separator or closing bracket.
+    if used.seeds > limits::DOCUMENT_BYTES / 2 {
+        return Err(WriteError::TooLarge(DOCUMENT.to_owned()));
+    }
 
     let manifest = Manifest {
         format: FORMAT.to_owned(),
@@ -377,14 +441,39 @@ pub fn write_with<W: Write + Seek>(
         active_layer: active_layer.map(|id| id.0),
     };
 
+    let manifest = json_bytes(MANIFEST, &manifest, limits::MANIFEST_BYTES)?;
+    let json = json_bytes(DOCUMENT, &dto, limits::DOCUMENT_BYTES)?;
+    drop(dto);
+    // Count the binary headers and records before allocating either entry.
+    let strokes = used.strokes.iter().try_fold(12, |bytes, id| {
+        let points = document.store.strokes[id].points.len() as u64;
+        add_bytes(bytes, 8 + 12 * points, limits::STROKES_BYTES, STROKES)
+    })?;
+    let masks = used.masks.iter().try_fold(12, |bytes, id| {
+        let bits = document.store.masks[id].bits.len() as u64;
+        add_bytes(bytes, 20 + bits, limits::MASKS_BYTES, MASKS)
+    })?;
+    let mut total = 0;
+    for bytes in [manifest.len() as u64, json.len() as u64, strokes, masks] {
+        total = add_bytes(total, bytes, limits::TOTAL_BYTES, "uncompressed entries")?;
+    }
+    for id in &used.assets {
+        let bytes = document.store.assets[id].png.len() as u64;
+        if bytes > ugu_core::store::limits::BYTES {
+            return Err(WriteError::TooLarge(image_entry(&hex(&id.0))));
+        }
+        total = add_bytes(total, bytes, limits::TOTAL_BYTES, "uncompressed entries")?;
+    }
+
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     // PNG is already compressed.
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let mut zip = ZipWriter::new(out);
     zip.start_file(MANIFEST, deflated)?;
-    zip.write_all(&serde_json::to_vec(&manifest).map_err(WriteError::Json)?)?;
+    zip.write_all(&manifest)?;
     zip.start_file(DOCUMENT, deflated)?;
-    zip.write_all(&serde_json::to_vec(&dto).map_err(WriteError::Json)?)?;
+    zip.write_all(&json)?;
+    drop(json);
     zip.start_file(STROKES, deflated)?;
     zip.write_all(&strokes_bytes(
         used.strokes
@@ -448,6 +537,7 @@ pub fn masks_bytes<'a>(masks: impl ExactSizeIterator<Item = (MaskId, &'a Mask)>)
 struct Used {
     alpha_lock: bool,
     moving_fill: bool,
+    seeds: u64,
     blend_stroke: bool,
     free_transform: bool,
     orient_canvas: bool,
@@ -501,6 +591,9 @@ impl Used {
                     ..
                 } => {
                     self.moving_fill |= follow.is_some();
+                    if let Some(ugu_core::ops::FillMotion::Sources { seeds, .. }) = follow {
+                        self.seeds += seeds.len() as u64;
+                    }
                     self.masks.insert(*coverage);
                     self.masks.extend(clip);
                 }

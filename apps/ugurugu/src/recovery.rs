@@ -375,12 +375,24 @@ fn begin_with(root: &Path, session: &Path, starting: Duration) -> io::Result<(Fi
             }
         }
         for place in places {
+            // The old window may have stopped between the two renames.
+            let mut unfinished = false;
+            for slot in 0..2 {
+                if let Err(error) =
+                    finish_slot(&document_path(&place, slot), &meta_path(&place, slot))
+                {
+                    tracing::warn!(%error, slot, folder = %place.display(), "cannot finish a recovery write");
+                    unfinished = true;
+                }
+            }
             match generations(&place).into_iter().next() {
                 Some((_, meta)) => found.push(Found {
                     folder: place,
                     window: window.clone(),
                     meta,
                 }),
+                // Never clear a folder whose previous pair could not be restored.
+                None if unfinished => {}
                 None if (0..2).any(|slot| document_path(&place, slot).exists()) => {
                     let unread = Found {
                         folder: place,
@@ -412,23 +424,80 @@ fn begin_with(root: &Path, session: &Path, starting: Duration) -> io::Result<(Fi
 pub fn write(folder: &Path, document: &Document, id: [u8; 16], meta: &Meta) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     let slot = meta.sequence % 2;
-    remove(&meta_path(folder, slot)).map_err(|error| error.to_string())?;
-    let replace = &ugu_platform::file::replace_file;
-    ugu_io::save::save(document, id, &document_path(folder, slot), replace)
-        .map_err(|error| error.to_string())?;
-    let text = meta.to_json().to_string();
-    ugu_io::save::replace_with(&meta_path(folder, slot), replace, |mut file, _| {
-        file.write_all(text.as_bytes())?;
-        Ok(())
-    })
-    .map_err(|error| error.to_string())
+    let description = meta_path(folder, slot);
+    // Both replace callbacks run only after their temporary has been
+    // finished and synced. Leave the slot untouched until then.
+    let stage_meta = |new_doc: &Path, doc: &Path| {
+        let replace = &ugu_platform::file::replace_file;
+        ugu_io::save::replace_with(
+            &description,
+            &|new_meta, meta| publish(new_doc, doc, new_meta, meta, replace),
+            |mut file, _| {
+                file.write_all(meta.to_json().to_string().as_bytes())?;
+                Ok(())
+            },
+        )
+        .map_err(io::Error::other)
+    };
+    ugu_io::save::save(document, id, &document_path(folder, slot), &stage_meta)
+        .map_err(|error| error.to_string())
+}
+
+/// The description is the commit marker. Move it out first and publish
+/// it last, so it never describes the wrong document.
+fn publish(
+    new_doc: &Path,
+    doc: &Path,
+    new_meta: &Path,
+    meta: &Path,
+    replace: ugu_io::save::Replace<'_>,
+) -> io::Result<()> {
+    finish_slot(doc, meta)?;
+    let result = (|| {
+        if doc.is_dir() || meta.is_dir() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        if doc.try_exists()? {
+            if meta.try_exists()? {
+                replace(meta, &meta.with_added_extension("prev"))?;
+            }
+            replace(doc, &doc.with_added_extension("prev"))?;
+        } else {
+            remove(meta)?;
+        }
+        replace(new_doc, doc)?;
+        replace(new_meta, meta)
+    })();
+    finish_slot(doc, meta)?;
+    result
+}
+
+/// Complete a publication or roll it back, also after an interrupted
+/// rollback. A rename can have succeeded even if syncing the folder failed.
+fn finish_slot(doc: &Path, meta: &Path) -> io::Result<()> {
+    let old_doc = doc.with_added_extension("prev");
+    let old_meta = meta.with_added_extension("prev");
+    if meta.try_exists()? {
+        remove(&old_meta)?;
+        remove(&old_doc)?;
+    } else {
+        if old_doc.try_exists()? {
+            ugu_platform::file::replace_file(&old_doc, doc)?;
+        }
+        if old_meta.try_exists()? {
+            ugu_platform::file::replace_file(&old_meta, meta)?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes the generations, keeping the folder and its lock.
 pub fn forget(folder: &Path) -> io::Result<()> {
     for slot in 0..2 {
-        remove(&meta_path(folder, slot))?;
-        remove(&document_path(folder, slot))?;
+        for path in [meta_path(folder, slot), document_path(folder, slot)] {
+            remove(&path.with_added_extension("prev"))?;
+            remove(&path)?;
+        }
     }
     Ok(())
 }
@@ -649,6 +718,124 @@ pub(crate) mod tests {
         // Set aside, it is not offered again.
         let (_own, found) = begin(&root.0, &root.0.join("third")).unwrap();
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn oversized_writes_preserve_both_generations_and_their_order() {
+        use ugu_core::document::LayerKind;
+        use ugu_core::ops::{FillMotion, MaskId, Op};
+        use ugu_core::store::Mask;
+
+        let root = Root::new("oversized");
+        let session = root.0.join("crashed");
+        let (lock, _) = begin(&root.0, &session).unwrap();
+        write(&session, &document(11), [1; 16], &meta(1)).unwrap();
+        write(&session, &document(12), [2; 16], &meta(2)).unwrap();
+        let snapshot = || {
+            [0, 1].map(|slot| {
+                (
+                    std::fs::read(document_path(&session, slot)).unwrap(),
+                    std::fs::read(meta_path(&session, slot)).unwrap(),
+                )
+            })
+        };
+        let before = snapshot();
+
+        // Valid shared source lists expand to more than 64 MiB in JSON.
+        let mut large = document(13);
+        large.store.masks.insert(
+            MaskId(1),
+            Mask {
+                bounds: [0, 0, 8, 8],
+                bits: vec![0xff; 8].into(),
+            },
+        );
+        let LayerKind::Paint(paint) = &mut large.layers[0].kind else {
+            unreachable!()
+        };
+        paint.ops = vec![
+            Op::Fill {
+                coverage: MaskId(1),
+                color: large.background,
+                antialias: false,
+                clip: None,
+                behind: false,
+                pattern: None,
+                follow: Some(FillMotion::Sources {
+                    marked: false,
+                    seeds: vec![u64::MAX; 20_000].into(),
+                }),
+            };
+            160
+        ];
+        large.validate().unwrap();
+        for sequence in [3, 4] {
+            assert!(write(&session, &large, [3; 16], &meta(sequence)).is_err());
+            assert_eq!(snapshot(), before);
+        }
+
+        drop(lock);
+        let (_own, found) = begin(&root.0, &root.0.join("next")).unwrap();
+        let (opened, id, latest) = read(&found[0]).unwrap();
+        assert_eq!((opened.canvas[0], id, latest.sequence), (12, [2; 16], 2));
+    }
+
+    #[test]
+    fn a_failed_replacement_restores_the_previous_pair() {
+        let root = Root::new("rollback");
+        let doc = document_path(&root.0, 1);
+        let description = meta_path(&root.0, 1);
+        write(&root.0, &document(11), [1; 16], &meta(1)).unwrap();
+        let before = std::fs::read(&doc).unwrap();
+        let text = std::fs::read(&description).unwrap();
+        for fail in [
+            &description.with_added_extension("prev"),
+            &doc.with_added_extension("prev"),
+            &doc,
+            &description,
+        ] {
+            let new_doc = root.0.join("new-doc");
+            let new_meta = root.0.join("new-meta");
+            std::fs::write(&new_doc, b"replacement").unwrap();
+            std::fs::write(&new_meta, b"description").unwrap();
+            let replace = |from: &Path, to: &Path| {
+                if from != description {
+                    assert!(!description.exists());
+                }
+                if to == fail {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                ugu_platform::file::replace_file(from, to)
+            };
+            assert!(publish(&new_doc, &doc, &new_meta, &description, &replace).is_err());
+            assert_eq!(std::fs::read(&doc).unwrap(), before);
+            assert_eq!(std::fs::read(&description).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn restart_rolls_back_a_document_replaced_before_its_description() {
+        let root = Root::new("interrupted");
+        let session = root.0.join("crashed");
+        let (lock, _) = begin(&root.0, &session).unwrap();
+        write(&session, &document(11), [1; 16], &meta(1)).unwrap();
+        let doc = document_path(&session, 1);
+        let description = meta_path(&session, 1);
+        for path in [&description, &doc] {
+            std::fs::rename(path, path.with_added_extension("prev")).unwrap();
+        }
+        ugu_io::save::save(
+            &document(13),
+            [3; 16],
+            &doc,
+            &ugu_platform::file::replace_file,
+        )
+        .unwrap();
+        drop(lock);
+
+        let (_own, found) = begin(&root.0, &root.0.join("next")).unwrap();
+        let (opened, id, latest) = read(&found[0]).unwrap();
+        assert_eq!((opened.canvas[0], id, latest.sequence), (11, [1; 16], 1));
     }
 
     #[test]

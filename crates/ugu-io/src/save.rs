@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use ugu_core::document::{Document, LayerId};
 
+use crate::read::{declared_entries, limits};
 use crate::write::{WriteError, write_with};
 
 /// Puts a finished temporary file in place of the target.
@@ -80,19 +81,30 @@ fn save_through<W: Write + Seek>(
     wrap: impl FnOnce(File) -> io::Result<W>,
 ) -> Result<(), SaveError> {
     replace_with(target, replace, |file, temporary| {
-        let out = write_with(
+        let mut out = write_with(
             document,
             document_id,
             active_layer,
             BufWriter::new(wrap(file)?),
         )
         .map_err(SaveError::Write)?;
-        out.into_inner()
-            .map_err(|error| SaveError::Write(WriteError::Io(error.into_error())))?;
-        let entries = zip::ZipArchive::new(File::open(temporary)?)
+        out.flush()?;
+        drop(out);
+        let mut input = File::open(temporary)?;
+        let file_bytes = input.metadata()?.len();
+        if file_bytes > limits::FILE_BYTES {
+            return Err(SaveError::Check(format!("{file_bytes} bytes")));
+        }
+        if let Some(entries) = declared_entries(&mut input, file_bytes)?
+            && entries > limits::ENTRIES as u64
+        {
+            return Err(SaveError::Check(format!("{entries} entries")));
+        }
+        input.rewind()?;
+        let entries = zip::ZipArchive::new(input)
             .map_err(|error| SaveError::Check(error.to_string()))?
             .len();
-        if entries < 2 {
+        if !(2..=limits::ENTRIES).contains(&entries) {
             return Err(SaveError::Check(format!("{entries} entries")));
         }
         Ok(())
@@ -296,6 +308,110 @@ mod tests {
         assert_eq!(id, [1; 16]);
         assert_eq!(document.layers, sample().layers);
         assert_eq!(folder.names(), ["doc.ugurugu"]);
+    }
+
+    #[test]
+    fn document_bytes_including_the_active_layer_are_limited_before_replacement() {
+        use crate::format::DOCUMENT;
+        use crate::read::read_with;
+        use ugu_core::document::LayerKind;
+        use ugu_core::ops::{FillMotion, Op};
+
+        let folder = Folder::new("document-limit");
+        let target = folder.0.join("doc.ugurugu");
+        let mut document = sample();
+        let active = Some(document.layers[0].id);
+        let fill = |count: usize| Op::Fill {
+            coverage: ugu_core::ops::MaskId(0),
+            color: document.background,
+            antialias: false,
+            clip: None,
+            behind: false,
+            pattern: None,
+            follow: Some(FillMotion::Sources {
+                marked: false,
+                seeds: (u64::MAX - count as u64..u64::MAX).collect(),
+            }),
+        };
+        let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+            unreachable!()
+        };
+        const FILLS: usize = 160;
+        paint.ops = vec![fill(1); FILLS];
+        let small = write_with(&document, [1; 16], active, io::Cursor::new(Vec::new())).unwrap();
+        let size = zip::ZipArchive::new(small)
+            .unwrap()
+            .by_name(DOCUMENT)
+            .unwrap()
+            .size();
+        // Each additional seed costs a comma and 20 digits. Use the layer
+        // name for the last few bytes, keeping the document valid.
+        let left = (limits::DOCUMENT_BYTES - size) as usize;
+        let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
+            unreachable!()
+        };
+        let extra = left / 21;
+        paint.ops = vec![fill(1 + extra / FILLS); FILLS];
+        paint.ops[..extra % FILLS].fill(fill(2 + extra / FILLS));
+        document.layers[0].name.push_str(&"x".repeat(left % 21));
+        document.validate().unwrap();
+
+        save_with(&document, [1; 16], active, &target, &rename).unwrap();
+        let saved = std::fs::read(&target).unwrap();
+        let mut zip = zip::ZipArchive::new(io::Cursor::new(&saved)).unwrap();
+        assert_eq!(
+            zip.by_name(DOCUMENT).unwrap().size(),
+            limits::DOCUMENT_BYTES
+        );
+        let (opened, id, layer) = read_with(io::Cursor::new(&saved)).unwrap();
+        assert_eq!((id, layer), ([1; 16], active));
+        assert_eq!(opened.layers, document.layers);
+
+        document.layers[0].name.push('x');
+        document.validate().unwrap();
+        let result = save_with(&document, [2; 16], active, &target, &rename);
+        assert!(
+            matches!(result, Err(SaveError::Write(WriteError::TooLarge(ref name))) if name == DOCUMENT),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), saved);
+        assert_eq!(folder.names(), ["doc.ugurugu"]);
+    }
+
+    #[test]
+    fn a_temporary_over_the_file_or_directory_limit_is_not_published() {
+        let folder = Folder::new("archive-limits");
+        let target = folder.0.join("doc.ugurugu");
+        std::fs::write(&target, b"old").unwrap();
+        let bytes = limits::FILE_BYTES + 1;
+        let entries = limits::ENTRIES + 1;
+        for (long_file, reason) in [
+            (true, format!("{bytes} bytes")),
+            (false, format!("{entries} entries")),
+        ] {
+            let result = save_through(&sample(), [1; 16], None, &target, &rename, |mut file| {
+                // Leave a tail beyond the ZIP that the writer will produce.
+                if long_file {
+                    file.set_len(bytes)?;
+                } else {
+                    let mut end = [0; 22];
+                    end[..4].copy_from_slice(b"PK\x05\x06");
+                    end[10..12].copy_from_slice(&(entries as u16).to_le_bytes());
+                    file.seek(io::SeekFrom::Start(16 * 1024))?;
+                    file.write_all(&end)?;
+                    // ZipWriter rewrites its real directory at the end.
+                    file.set_len(32 * 1024)?;
+                    file.rewind()?;
+                }
+                Ok(file)
+            });
+            assert!(
+                matches!(result, Err(SaveError::Check(ref why)) if why == &reason),
+                "expected {reason}, got {result:?}"
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), b"old");
+            assert_eq!(folder.names(), ["doc.ugurugu"]);
+        }
     }
 
     #[test]
