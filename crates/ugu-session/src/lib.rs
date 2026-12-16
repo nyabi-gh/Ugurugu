@@ -39,7 +39,9 @@ use ugu_core::store::{self, Asset, Brush, BrushEngine, Point, Stroke};
 use crate::animating::OnCel;
 pub use crate::animating::Posing;
 pub use crate::filling::{FillError, FillSettings, Reads};
-pub use crate::gradienting::{GRADIENT_PRESETS, GradientPreset, GradientSettings, SavedGradient};
+pub use crate::gradienting::{
+    GRADIENT_PRESETS, GradientBackdrop, GradientPreset, GradientSettings, SavedGradient,
+};
 pub use crate::placing::{Placed, TextDrawing, TextSettings, TextStyle};
 pub use crate::selecting::{Lasso, ShapeKind};
 pub use crate::shaping::{Drag, Shape, ShapeFill, ShapePaint, ShapeSettings, outline};
@@ -61,6 +63,7 @@ pub enum Named {
     Group,
     AnimationFolder,
     Cel,
+    GradientLayer,
     GradientMap,
     Screentone,
     HueSaturation,
@@ -82,6 +85,7 @@ pub fn english(named: Named, number: u32) -> String {
         Named::Group => "Group",
         Named::AnimationFolder => "Animation",
         Named::Cel => "Cel",
+        Named::GradientLayer => "Gradient",
         Named::GradientMap => "Gradient map",
         Named::Screentone => "Screentone",
         Named::HueSaturation => "Hue/Saturation",
@@ -1132,7 +1136,11 @@ impl Session {
         if self.cancel_transform() || self.cancel_text() {
             return Ok(true);
         }
+        let focus = self.history.undo_layer();
         let undone = self.history.undo()?;
+        if let Some(layer) = focus {
+            self.set_single_layer(layer);
+        }
         self.keep_layer_valid();
         // The stroke it lifted from may be gone.
         self.stroke_end = None;
@@ -1148,7 +1156,11 @@ impl Session {
         if self.cancel_transform() || self.cancel_text() {
             return Ok(true);
         }
+        let focus = self.history.redo_layer();
         let redone = self.history.redo()?;
+        if let Some(layer) = focus {
+            self.set_single_layer(layer);
+        }
         self.keep_layer_valid();
         self.stroke_end = None;
         Ok(redone)

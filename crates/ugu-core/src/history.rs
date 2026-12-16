@@ -168,6 +168,7 @@ fn each(layer: &Layer, visit: &mut impl FnMut(LayerId)) {
 }
 
 struct Entry {
+    focus: Option<(LayerId, LayerId)>,
     id: StepId,
     /// What it holds apart from the document, from `held`.
     bytes: usize,
@@ -250,6 +251,7 @@ impl History {
             bytes: 0,
             label: label.to_owned(),
             changes: Vec::new(),
+            focus: None,
             selection: Some(previous),
             before: self.state,
             after: self.state,
@@ -311,6 +313,13 @@ impl History {
         self.saved = Some(state);
     }
 
+    pub fn undo_layer(&self) -> Option<LayerId> {
+        self.undo.back()?.focus.map(|(before, _)| before)
+    }
+    pub fn redo_layer(&self) -> Option<LayerId> {
+        self.redo.last()?.focus.map(|(_, after)| after)
+    }
+
     pub fn undo_label(&self) -> Option<&str> {
         self.undo.back().map(|entry| entry.label.as_str())
     }
@@ -340,13 +349,19 @@ impl History {
             document: &mut self.document,
             selection: &mut self.selection,
             previous: None,
+            focus: None,
             undo: Vec::new(),
         };
         if let Err(error) = steps(&mut group) {
             group.roll_back();
             return Err(error);
         }
-        let Group { undo, previous, .. } = group;
+        let Group {
+            undo,
+            previous,
+            focus,
+            ..
+        } = group;
         if undo.is_empty() && previous.is_none() {
             return Ok(Outcome::NoChange);
         }
@@ -365,6 +380,7 @@ impl History {
             bytes: 0,
             label: label.to_owned(),
             changes: changes.clone(),
+            focus,
             selection: previous,
             before,
             after: self.state,
@@ -389,6 +405,10 @@ impl History {
             bytes: 0,
             label: newer.label,
             changes,
+            focus: match (older.focus, newer.focus) {
+                (Some((before, _)), Some((_, after))) => Some((before, after)),
+                (old, new) => old.or(new),
+            },
             selection: older.selection.or(newer.selection),
             before: older.before,
             after: newer.after,
@@ -522,6 +542,7 @@ fn operations(layer: &Layer) -> usize {
 
 /// Edits being grouped into one undo step.
 pub struct Group<'a> {
+    focus: Option<(LayerId, LayerId)>,
     document: &'a mut Document,
     selection: &'a mut Option<Arc<Selection>>,
     /// The selection before the group changed it.
@@ -531,6 +552,11 @@ pub struct Group<'a> {
 }
 
 impl Group<'_> {
+    /// Restore the active layer when undoing or redoing a layer-creating edit.
+    pub fn focus_layer(&mut self, before: LayerId, after: LayerId) {
+        self.focus = Some((before, after));
+    }
+
     pub fn document(&self) -> &Document {
         self.document
     }

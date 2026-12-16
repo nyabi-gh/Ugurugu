@@ -807,7 +807,12 @@ fn dithers() -> [(Dither, &'static str); 9] {
 
 /// The gradient tool's settings: its shape, the gradient, its bands and
 /// how they are dithered, error diffusion included.
-pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings, saved: &mut Vec<SavedGradient>) {
+pub fn tool_settings(
+    ui: &mut Ui,
+    settings: &mut GradientSettings,
+    saved: &mut Vec<SavedGradient>,
+    editing: bool,
+) {
     widgets::panel_heading(ui, tr("gradient-shape"));
     widgets::segmented(
         ui,
@@ -843,6 +848,9 @@ pub fn tool_settings(ui: &mut Ui, settings: &mut GradientSettings, saved: &mut V
             &spreads,
         );
     });
+    if editing {
+        return;
+    }
     ui.add_space(theme::space::S);
     ui.label(
         egui::RichText::new(tr("gradient-hint"))

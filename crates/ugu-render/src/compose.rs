@@ -245,6 +245,62 @@ struct EditedOutline {
 }
 
 impl Split {
+    /// Reuse the current frame when the only change is one blank paint
+    /// layer. A reduced split may already have combined its neighbours.
+    pub fn with_blank_layer(
+        &self,
+        document: &Document,
+        plan: &RenderPlan,
+        layer: LayerId,
+    ) -> Option<Self> {
+        if self.redraw || self.on_mask || self.has_outline() {
+            return None;
+        }
+        let old = self.layers.as_ref()?;
+        let order = plan.source_order();
+        let at = order
+            .iter()
+            .position(|&kind| kind == SourceKind::Layer(layer))?;
+        if order.len() != old.len() + 1 || old[..at] != order[..at] || old[at..] != order[at + 1..]
+        {
+            return None;
+        }
+        let moved = plan.steps.iter().find_map(|step| match step {
+            crate::plan::Step::Paint(id, composite) if *id == layer => composite.moved,
+            _ => None,
+        });
+        let mut placements = self.placements.clone();
+        if let Some(m) = moved {
+            placements.insert(layer, m);
+        }
+        let mut sources = self.sources.clone();
+        sources.insert(
+            at,
+            Held::Tiles(Arc::new(TiledSurface::new(
+                document.canvas,
+                crate::document::TILE_EDGE,
+            ))),
+        );
+        Some(Self {
+            alpha_locked: false,
+            on_mask: false,
+            layer,
+            frame: self.frame,
+            puts: composite::program(plan),
+            background: Some(plan.background(document)),
+            painted: (0..sources.len()).map(|_| OnceLock::new()).collect(),
+            sources,
+            edited: Some(at),
+            layers: Some(order),
+            moved,
+            reached: None,
+            redraw: false,
+            outline: None,
+            coverage: HashMap::new(),
+            placements,
+        })
+    }
+
     pub fn editing_mask(&self) -> bool {
         self.on_mask
     }

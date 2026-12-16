@@ -45,6 +45,7 @@ pub mod brush_tip;
 mod clipboard;
 mod cursor;
 mod gradient;
+pub use gradient::GradientTarget;
 mod merge;
 mod onion;
 mod picking;
@@ -214,6 +215,7 @@ enum Interaction {
         from: [f64; 2],
         to: [f64; 2],
         moved: bool,
+        destination: gradient::Destination,
         preview: Option<Box<ugu_render::compose::GradientPreview>>,
     },
     /// Two fingers, last `apart` physical pixels apart about `middle`, at
@@ -389,6 +391,8 @@ pub struct Canvas {
     cache_done: Arc<dyn Fn(Rendered) + Send + Sync>,
     /// The window's tools, for whichever document it shows.
     tools: Tools,
+    pub gradient_target: GradientTarget,
+    gradient_loaded: Option<(u64, LayerId, ugu_core::gradient::GradientFill)>,
     typesetter: text::Typesetter,
     /// Display pixels not yet uploaded.
     upload: Option<PixelRect>,
@@ -511,6 +515,8 @@ impl Canvas {
             position: 0,
             cache_done,
             tools: Tools::default(),
+            gradient_target: GradientTarget::Below,
+            gradient_loaded: None,
             typesetter: text::Typesetter::default(),
             upload: Some([0, 0, u32::from(width), u32::from(height)]),
             uploaded: None,
@@ -1790,10 +1796,14 @@ impl Canvas {
                     gradient @ Interaction::Gradient { .. } => {
                         self.interaction = gradient;
                         self.drag_gradient(sample.position);
-                        if let Interaction::Gradient { from, to, .. } =
-                            std::mem::replace(&mut self.interaction, Interaction::Idle)
+                        if let Interaction::Gradient {
+                            from,
+                            to,
+                            destination,
+                            ..
+                        } = std::mem::replace(&mut self.interaction, Interaction::Idle)
                         {
-                            self.end_gradient(from, to);
+                            self.end_gradient(from, to, destination);
                         }
                     }
                     view @ Interaction::Turning { .. } => {
@@ -1857,7 +1867,7 @@ impl Canvas {
             Interaction::Selecting => {
                 self.tab.session.cancel_selection();
             }
-            Interaction::Gradient { .. } => self.cancel_gradient(),
+            Interaction::Gradient { destination, .. } => self.cancel_gradient(destination),
             Interaction::Transforming {
                 base, base_corners, ..
             } => {
@@ -3363,9 +3373,16 @@ pub(crate) fn is_point_limit(error: &EditError) -> bool {
 fn shown_while(interaction: &Interaction, split: &Split, rect: PixelRect, out: &mut Pixmap) {
     match interaction {
         Interaction::Gradient {
+            destination,
             preview: Some(preview),
             ..
-        } => ugu_render::compose::composite_gradient(split, preview, rect, out),
+        } => {
+            let target = match destination {
+                gradient::Destination::Below { split, .. } => split.as_ref(),
+                _ => split,
+            };
+            ugu_render::compose::composite_gradient(target, preview, rect, out)
+        }
         _ => composite(split, &drawn(interaction), rect, out),
     }
 }
@@ -3868,7 +3885,7 @@ mod tests {
 
     #[test]
     fn drawing_or_filling_pauses_playback_on_the_frame_shown_and_plays_on() {
-        for tool in [Tool::Pen, Tool::Fill, Tool::Wand] {
+        for tool in [Tool::Pen, Tool::Fill, Tool::Wand, Tool::Gradient] {
             let (to_test, renders) = std::sync::mpsc::channel();
             let mut canvas = super::Canvas::new(Document::new([320, 200]), move |rendered| {
                 let _ = to_test.send(rendered);
@@ -5158,6 +5175,235 @@ mod tests {
     }
 
     #[test]
+    fn gradient_preview_survives_onion_refresh_and_cancel() {
+        let (mut canvas, rx) = animated_canvas();
+        canvas.edit(Session::make_animation_folder).unwrap();
+        canvas.set_tool(Tool::Gradient).unwrap();
+        settle(&mut canvas, &rx);
+        let before = full_render(&canvas);
+        canvas.set_onion_skin(true);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(5., 5.),
+        ));
+        canvas.apply(CanvasInput::Extend(press(100., 50.)));
+        canvas.take_upload();
+        let preview = canvas.display().clone();
+        assert!(preview.data_as_u8_slice() != before.data_as_u8_slice());
+        loop {
+            let rendered = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("onion render");
+            let onion = matches!(rendered, Rendered::Onion { .. });
+            canvas.adopt(rendered);
+            if onion {
+                break;
+            }
+        }
+        canvas.set_onion_skin(false);
+        canvas.take_upload();
+        assert!(canvas.display().data_as_u8_slice() == preview.data_as_u8_slice());
+        canvas.escape();
+        assert!(canvas.display().data_as_u8_slice() == before.data_as_u8_slice());
+    }
+
+    #[test]
+    fn gradient_during_resize_uses_the_new_canvas_extent() {
+        let (mut canvas, _rx) = animated_canvas();
+        canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.edit(|s| s.crop_canvas([0, 0], [144, 96])).unwrap();
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(5., 5.),
+        ));
+        canvas.apply(CanvasInput::Extend(press(100., 50.)));
+        canvas.take_upload();
+        assert_eq!(
+            [canvas.display().width(), canvas.display().height()],
+            [144, 96]
+        );
+        canvas.escape();
+        assert!(canvas.display().data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
+    }
+
+    #[test]
+    fn gradient_after_playback_shows_before_the_next_worker_render() {
+        let (mut canvas, _rx) = animated_canvas();
+        canvas.set_tool(Tool::Gradient).unwrap();
+        let before = full_render(&canvas);
+        canvas.toggle_playback();
+        canvas.toggle_playback();
+        let end = press(100., 50.);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(5., 5.),
+        ));
+        canvas.apply(CanvasInput::Extend(end));
+        canvas.take_upload();
+        assert!(canvas.display().data_as_u8_slice() != before.data_as_u8_slice());
+        canvas.sync();
+        canvas.apply(CanvasInput::End(end));
+        canvas.take_upload();
+        assert!(canvas.display().data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
+        assert!(canvas.tab.requested.is_none());
+    }
+
+    #[test]
+    fn gradient_draft_survives_frame_and_name_changes_but_tracks_undo() {
+        let (mut canvas, _rx) = animated_canvas();
+        canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.gradient_target = GradientTarget::Editable;
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(5., 5.),
+        ));
+        canvas.apply(CanvasInput::End(press(100., 50.)));
+        assert!(canvas.load_gradient_layer());
+        let original = canvas.tools.gradient.clone();
+        let sunset = ugu_session::GRADIENT_PRESETS[4].gradient();
+        canvas.tools.gradient.gradient = sunset.clone();
+        canvas.edit(|s| s.set_frame(1)).unwrap();
+        assert!(canvas.load_gradient_layer());
+        assert_eq!(canvas.tools.gradient.gradient, sunset);
+        let id = canvas.session().current_layer();
+        canvas
+            .edit(|s| s.update_layer(id, "Rename", |l| l.name = "Sky".into()))
+            .unwrap();
+        canvas.apply_gradient_settings();
+        assert_eq!(
+            canvas.session().editable_gradient().unwrap().0.gradient,
+            sunset
+        );
+        canvas.edit(Session::undo).unwrap();
+        assert!(canvas.load_gradient_layer());
+        assert_eq!(canvas.tools.gradient, original);
+        canvas.edit(Session::redo).unwrap();
+        assert!(canvas.load_gradient_layer());
+        assert_eq!(canvas.tools.gradient.gradient, sunset);
+    }
+
+    #[test]
+    fn default_gradient_preserves_ink_during_drag_and_after_undo_redo() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut canvas = Canvas::new(Document::new([64, 64]), move |rendered| {
+            let _ = tx.send(rendered);
+        });
+        canvas.set_area([0, 0, 64, 64]);
+        canvas.edit(|session| colored_rect(session, [8., 8.], [32., 32.], [255, 0, 0, 255]));
+        canvas.set_tool(Tool::Gradient).unwrap();
+        settle(&mut canvas, &rx);
+        let ink = canvas.session().current_layer();
+        let before = full_render(&canvas);
+        let at = |point| {
+            let [x, y] = canvas.to_client(point);
+            press(x, y)
+        };
+        let start = at([0., 0.]);
+        let end = at([60., 60.]);
+        for streamed in [false, true] {
+            force_split(&mut canvas, streamed);
+            canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, start));
+            canvas.apply(CanvasInput::Extend(end));
+            canvas.take_upload();
+            canvas.escape();
+            canvas.take_upload();
+            assert_eq!(canvas.session().document().layers.len(), 1);
+            assert!(before.data_as_u8_slice() == canvas.display().data_as_u8_slice());
+        }
+        force_split(&mut canvas, false);
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, start));
+        canvas.apply(CanvasInput::Extend(end));
+        canvas.take_upload();
+        let preview = canvas.display().clone();
+        let pixel = (16 * 64 + 16) * 4;
+        assert_eq!(
+            &preview.data_as_u8_slice()[pixel..pixel + 4],
+            &[255, 0, 0, 255]
+        );
+        assert!(preview.data_as_u8_slice() != before.data_as_u8_slice());
+        canvas.apply(CanvasInput::End(end));
+        assert_eq!(canvas.session().document().layers[1].id, ink);
+        assert!(preview.data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
+        canvas.edit(Session::undo).unwrap();
+        assert!(before.data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
+        canvas.edit(Session::redo).unwrap();
+        assert!(preview.data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
+    }
+
+    #[test]
+    fn editable_gradient_reopens_with_its_clip_and_replaces_instead_of_stacking() {
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        canvas.set_area([0, 0, 64, 64]);
+        canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.gradient_target = GradientTarget::Editable;
+        canvas.edit(|s| {
+            s.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [10., 10.],
+                Combine::Replace,
+            );
+            s.end_selection(&Tools::default(), [40., 40.]).unwrap();
+        });
+        let drag = |canvas: &mut Canvas, a, b| {
+            let at = |p| {
+                let [x, y] = canvas.to_client(p);
+                press(x, y)
+            };
+            let (start, end) = (at(a), at(b));
+            canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, start));
+            canvas.apply(CanvasInput::Extend(end));
+            canvas.take_upload();
+            let shown = canvas.display().clone();
+            canvas.apply(CanvasInput::End(end));
+            canvas.take_upload();
+            assert!(shown.data_as_u8_slice() == full_render(canvas).data_as_u8_slice());
+        };
+        canvas.tools_mut().gradient.gradient = ugu_session::GRADIENT_PRESETS[4].gradient();
+        drag(&mut canvas, [1., 1.], [50., 1.]);
+        let id = canvas.session().current_layer();
+        let original = canvas.session().editable_gradient().unwrap().0.clone();
+        let bytes = ugu_io::write::write(
+            canvas.session().document(),
+            [7; 16],
+            std::io::Cursor::new(Vec::new()),
+        )
+        .unwrap();
+        let (doc, _) = ugu_io::read::read(bytes).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut canvas = Canvas::new(doc, move |r| {
+            let _ = tx.send(r);
+        });
+        canvas.set_area([0, 0, 64, 64]);
+        canvas.edit(|s| s.select_layer(id)).unwrap();
+        canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.gradient_target = GradientTarget::Editable;
+        assert!(canvas.load_gradient_layer());
+        assert_eq!(canvas.tools().gradient.gradient, original.gradient);
+        let clip = canvas.session().editable_gradient().unwrap().1;
+        assert!(clip.is_some());
+        canvas.tools_mut().gradient.gradient = ugu_session::GRADIENT_PRESETS[1].gradient();
+        canvas.apply_gradient_settings();
+        let recolored = canvas.session().editable_gradient().unwrap().0.clone();
+        assert_ne!(recolored.gradient, original.gradient);
+        assert_eq!((recolored.from, recolored.to), (original.from, original.to));
+        settle(&mut canvas, &rx);
+        drag(&mut canvas, [1., 1.], [1., 50.]);
+        let (rotated, mask) = canvas.session().editable_gradient().unwrap();
+        assert_eq!(mask, clip);
+        assert_eq!(rotated.gradient, recolored.gradient);
+        assert_ne!(rotated.to, recolored.to);
+        assert_eq!(canvas.session().document().layers.len(), 2);
+        canvas.edit(Session::undo).unwrap();
+        assert_eq!(canvas.session().editable_gradient().unwrap().0, &recolored);
+        canvas.edit(Session::undo).unwrap();
+        assert_eq!(canvas.session().editable_gradient().unwrap().0, &original);
+    }
+
+    #[test]
     fn a_dragged_gradient_shows_as_it_goes_and_ends_as_the_export_draws_it() {
         let (to_test, renders) = std::sync::mpsc::channel();
         let mut canvas = super::Canvas::new(Document::new([120, 90]), move |rendered| {
@@ -5167,6 +5413,7 @@ mod tests {
         settle(&mut canvas, &renders);
         let blank = canvas.display().clone();
         canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.gradient_target = GradientTarget::Current;
         canvas.tools_mut().gradient.spread = ugu_core::gradient::Spread::FloydSteinberg;
         canvas.tools_mut().gradient.quantize = ugu_core::filter::Quantize::Overall(4);
         let at = |canvas: &super::Canvas, x: f64, y: f64| {

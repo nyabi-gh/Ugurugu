@@ -7,10 +7,12 @@
 use std::sync::Arc;
 
 use ugu_core::command;
-use ugu_core::edit::Outcome;
+use ugu_core::document::{Document, LayerId, LayerKind};
+use ugu_core::edit::{Change, Outcome};
 use ugu_core::filter::{Dither, Effect, Gradient, Quantize, Stop, UNIT};
 use ugu_core::gradient::{GradientFill, SUBPIXEL, Shape, Spread};
 use ugu_core::ops::Rgba8;
+use ugu_core::ops::{Affine, MaskId, Op};
 use ugu_core::selection::Selection;
 
 use crate::{FillError, Session, Tools, selecting};
@@ -136,6 +138,64 @@ fn subpixels(position: [f64; 2]) -> [i32; 2] {
     position.map(|value| (value * f64::from(SUBPIXEL)).round() as i32)
 }
 
+pub struct GradientBackdrop {
+    pub layer: LayerId,
+    inverse: Option<Affine>,
+    clip: Option<Arc<Selection>>,
+    dedicated: bool,
+}
+
+impl GradientBackdrop {
+    pub fn clip(&self) -> Option<&ugu_core::store::Mask> {
+        self.clip.as_ref().map(|area| area.mask())
+    }
+    pub fn fill(
+        &self,
+        settings: &GradientSettings,
+        from: [f64; 2],
+        to: [f64; 2],
+    ) -> Option<GradientFill> {
+        let [from, to] = [from, to].map(|p| self.inverse.map_or(p, |m| m.apply(p)));
+        settings.between(from, to, false)
+    }
+}
+
+impl GradientSettings {
+    pub fn from_fill(fill: &GradientFill) -> Self {
+        Self {
+            gradient: fill.gradient.clone(),
+            shape: fill.shape,
+            quantize: fill.quantize,
+            spread: fill.spread,
+        }
+    }
+
+    fn between(&self, from: [f64; 2], to: [f64; 2], mask: bool) -> Option<GradientFill> {
+        if !from.iter().chain(&to).all(|v| v.is_finite()) {
+            return None;
+        }
+        let [from, to] = [from, to].map(subpixels);
+        let mut gradient = self.gradient.clone();
+        if mask {
+            // Replace mask coverage with each stop's brightness times its alpha.
+            for stop in &mut gradient.stops {
+                let [r, g, b, a] = stop.color.0.map(u32::from);
+                let alpha = ((299 * r + 587 * g + 114 * b) * a + 127_500) / 255_000;
+                stop.color = Rgba8([255, 255, 255, alpha as u8]);
+            }
+        }
+        let fill = GradientFill {
+            gradient,
+            shape: self.shape,
+            from,
+            to,
+            quantize: self.quantize,
+            spread: self.spread,
+        };
+        fill.is_valid().then_some(fill)
+    }
+}
+
 impl Session {
     /// The gradient dragged from `from` to `to` (document pixels) as the
     /// current layer would take it, in its own pixels; `None` when the ends
@@ -151,29 +211,140 @@ impl Session {
         } else {
             [from, to].map(|end| self.to_layer(end))
         };
-        if !from.iter().chain(&to).all(|v| v.is_finite()) {
+        tools.gradient.between(from, to, self.editing_mask())
+    }
+
+    /// A dedicated gradient is represented by a single operation. This also
+    /// makes gradients saved in earlier releases editable without migration.
+    pub fn editable_gradient(&self) -> Option<(&GradientFill, Option<MaskId>)> {
+        self.gradient_op().map(|(_, fill, clip)| (fill, clip))
+    }
+
+    fn gradient_op(&self) -> Option<(usize, &GradientFill, Option<MaskId>)> {
+        if self.editing_mask() {
             return None;
         }
-        let settings = &tools.gradient;
-        let [from, to] = [from, to].map(subpixels);
-        let mut gradient = settings.gradient.clone();
-        if self.editing_mask() {
-            // Replace mask coverage with each stop's brightness times its alpha.
-            for stop in &mut gradient.stops {
-                let [r, g, b, a] = stop.color.0.map(u32::from);
-                let alpha = ((299 * r + 587 * g + 114 * b) * a + 127_500) / 255_000;
-                stop.color = Rgba8([255, 255, 255, alpha as u8]);
-            }
-        }
-        let fill = GradientFill {
-            gradient,
-            shape: settings.shape,
-            from,
-            to,
-            quantize: settings.quantize,
-            spread: settings.spread,
+        let LayerKind::Paint(paint) = &self.document().layer(self.layer)?.kind else {
+            return None;
         };
-        fill.is_valid().then_some(fill)
+        let mut content = paint
+            .ops
+            .iter()
+            .enumerate()
+            .filter(|(_, op)| !matches!(op, Op::AlphaLock(_)));
+        let (index, Op::Gradient { fill, clip }) = content.next()? else {
+            return None;
+        };
+        content.next().is_none().then_some((index, fill, *clip))
+    }
+
+    pub fn replace_gradient(&mut self, fill: GradientFill) -> Result<Outcome, FillError> {
+        self.settle()?;
+        self.can_change_alpha()?;
+        let (index, old, clip) = self.gradient_op().ok_or(FillError::NoLayer)?;
+        if old == &fill {
+            return Ok(Outcome::NoChange);
+        }
+        let layer = self.layer;
+        Ok(self.history_mut()?.edit("Gradient", |_| {
+            vec![
+                Change::RemoveOp { layer, index },
+                Change::InsertOp {
+                    layer,
+                    index,
+                    op: Op::Gradient {
+                        fill: Box::new(fill),
+                        clip,
+                    },
+                },
+            ]
+        })?)
+    }
+
+    fn gradient_layer(&self, dedicated: bool) -> Result<(LayerId, Vec<Change>), FillError> {
+        if self.editing_mask() {
+            return Err(FillError::MaskTarget);
+        }
+        if !self.can_paint_here() {
+            self.can_fill()?;
+        }
+        let doc = self.document();
+        let anchor = self.outside_animation_folders();
+        let (parent, mut index) = doc.position(anchor).ok_or(FillError::NoLayer)?;
+        let layers = command::siblings(doc, parent).ok_or(FillError::NoLayer)?;
+        // Keep a clipping chain together, including filters between its members.
+        if layers[index].clip_to_below() {
+            index = layers[..index]
+                .iter()
+                .rposition(|l| !l.clip_to_below() && !matches!(l.kind, LayerKind::Filter(_)))
+                .ok_or(FillError::NoLayer)?;
+        }
+        let kind = if dedicated {
+            crate::Named::GradientLayer
+        } else {
+            crate::Named::Layer
+        };
+        let name = self.name_of(kind, command::next_layer_id(doc).0);
+        Ok(command::add_paint_layer(doc, parent, index, name))
+    }
+
+    /// A blank sibling for the preview split. The live history stays untouched
+    /// until release, including on cancellation and zero-length drags.
+    pub fn gradient_backdrop(
+        &mut self,
+        dedicated: bool,
+    ) -> Result<(Document, GradientBackdrop), FillError> {
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
+        let (id, changes) = self.gradient_layer(dedicated)?;
+        let mut doc = self.document().clone();
+        ugu_core::edit::commit(&mut doc, changes)?;
+        let inverse = doc.transform(id, self.cycle()).and_then(|m| m.inverse());
+        let clip = match (self.clip(), inverse) {
+            (Some(area), Some(m)) => Some(Arc::new(
+                area.transformed(m).ok_or(FillError::OutsideSelection)?,
+            )),
+            (area, _) => area,
+        };
+        Ok((
+            doc,
+            GradientBackdrop {
+                layer: id,
+                inverse,
+                clip,
+                dedicated,
+            },
+        ))
+    }
+
+    pub fn lay_gradient_below(
+        &mut self,
+        settings: &GradientSettings,
+        from: [f64; 2],
+        to: [f64; 2],
+        backdrop: &GradientBackdrop,
+    ) -> Result<Outcome, FillError> {
+        self.settle()?;
+        let Some(fill) = backdrop.fill(settings, from, to) else {
+            return Ok(Outcome::NoChange);
+        };
+        let (id, changes) = self.gradient_layer(backdrop.dedicated)?;
+        let clip = &backdrop.clip;
+        let previous = self.layer;
+        let outcome = self.history_mut()?.group("Gradient", |group| {
+            group.apply(|_| changes)?;
+            group.focus_layer(previous, id);
+            let clip = clip
+                .as_ref()
+                .map(|area| selecting::stored_mask(group, area))
+                .transpose()?;
+            group.apply(|doc| command::gradient(doc, id, fill, clip))
+        })?;
+        if matches!(outcome, Outcome::Committed(_)) {
+            self.set_single_layer(id);
+        }
+        Ok(outcome)
     }
 
     /// The selection a gradient is cut to, in the current layer's own

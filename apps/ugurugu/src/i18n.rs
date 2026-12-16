@@ -205,6 +205,7 @@ fn name_message(kind: Named) -> &'static str {
         Named::Group => "group-name",
         Named::AnimationFolder => "animation-folder-name",
         Named::Cel => "cel-name",
+        Named::GradientLayer => "gradient-layer-name",
         Named::GradientMap => "gradient-map-name",
         Named::Screentone => "screentone-name",
         Named::HueSaturation => "hue-saturation-name",
@@ -285,6 +286,7 @@ mod tests {
                 Named::Group,
                 Named::AnimationFolder,
                 Named::Cel,
+                Named::GradientLayer,
                 Named::GradientMap,
                 Named::Screentone,
             ] {

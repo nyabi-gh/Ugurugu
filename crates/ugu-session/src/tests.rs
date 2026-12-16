@@ -4807,6 +4807,101 @@ fn a_gradient_is_cut_to_the_selection_and_follows_a_moved_layer() {
 }
 
 #[test]
+fn gradient_remains_editable_after_unlocking_transparent_pixels() {
+    let mut s = session();
+    s.set_alpha_lock(true).unwrap();
+    s.set_alpha_lock(false).unwrap();
+    let tools = Tools::default();
+    s.lay_gradient(&tools, [0., 0.], [40., 20.]).unwrap();
+    let mut changed = s.editable_gradient().unwrap().0.clone();
+    changed.gradient = GRADIENT_PRESETS[4].gradient();
+    s.set_alpha_lock(true).unwrap();
+    assert_eq!(
+        s.replace_gradient(changed.clone()),
+        Err(FillError::LockedLayer)
+    );
+    s.set_alpha_lock(false).unwrap();
+    s.replace_gradient(changed.clone()).unwrap();
+    assert_eq!(s.editable_gradient().unwrap().0, &changed);
+    s.undo().unwrap();
+    assert_ne!(s.editable_gradient().unwrap().0, &changed);
+}
+
+#[test]
+fn gradient_undo_redo_restores_the_layers_involved() {
+    let mut s = session();
+    let ink = s.current_layer();
+    s.add_layer().unwrap();
+    s.select_layer(ink).unwrap();
+    let (_, backdrop) = s.gradient_backdrop(true).unwrap();
+    s.lay_gradient_below(&Tools::default().gradient, [0., 0.], [40., 20.], &backdrop)
+        .unwrap();
+    s.undo().unwrap();
+    assert_eq!(s.current_layer(), ink);
+    s.redo().unwrap();
+    assert_eq!(s.current_layer(), backdrop.layer);
+}
+
+#[test]
+fn gradient_below_uses_its_groups_coordinates_and_leaves_clipped_layers_together() {
+    let mut s = session();
+    let base = s.current_layer();
+    s.add_group().unwrap();
+    let group = s.document().layers[0].id;
+    s.set_pose(group, moved_by(5.), [0., 0.]).unwrap();
+    s.add_layer().unwrap();
+    let ink = s.current_layer();
+    s.set_pose(ink, moved_by(10.), [0., 0.]).unwrap();
+    s.update_layer(ink, "Clip", |layer| {
+        if let LayerKind::Paint(paint) = &mut layer.kind {
+            paint.clip_to_below = true;
+        }
+    })
+    .unwrap();
+    let tools = Tools::default();
+    s.begin_selection(ShapeKind::Rectangle, [20., 10.], Combine::Replace);
+    s.end_selection(&tools, [60., 40.]).unwrap();
+    let (_, backdrop) = s.gradient_backdrop(false).unwrap();
+    assert_eq!(backdrop.clip().unwrap().bounds[0], 15);
+    s.lay_gradient_below(&tools.gradient, [10., 10.], [60., 40.], &backdrop)
+        .unwrap();
+    assert_eq!(s.document().position(base), Some((Some(group), 1)));
+    assert_eq!(s.document().position(ink), Some((Some(group), 2)));
+    let (fill, clip) = s.editable_gradient().unwrap();
+    assert_eq!(fill.from, [5 * 256, 10 * 256]);
+    assert_eq!(
+        s.document().store.masks.get(&clip.unwrap()),
+        backdrop.clip()
+    );
+}
+
+#[test]
+fn gradient_below_a_cel_is_a_background_and_never_replaces_mixed_art() {
+    let mut s = session();
+    s.make_animation_folder().unwrap();
+    let folder = s.folder().unwrap();
+    let cel = s.exposed(folder).unwrap();
+    s.select_layer(cel).unwrap();
+    let tools = Tools::default();
+    let (_, backdrop) = s.gradient_backdrop(true).unwrap();
+    s.lay_gradient_below(&tools.gradient, [0., 0.], [60., 40.], &backdrop)
+        .unwrap();
+    assert_eq!(s.document().position(s.current_layer()), Some((None, 0)));
+    assert_eq!(s.document().position(folder), Some((None, 1)));
+    assert_eq!(s.exposed(folder), Some(cel));
+    let fill = s.editable_gradient().unwrap().0.clone();
+    draw(&mut s, &tools, 10., 30.);
+    assert!(s.editable_gradient().is_none());
+    assert_eq!(s.replace_gradient(fill), Err(FillError::NoLayer));
+    let id = s.current_layer();
+    lock(&mut s, id, true);
+    assert!(matches!(
+        s.gradient_backdrop(false),
+        Err(FillError::LockedLayer)
+    ));
+}
+
+#[test]
 fn a_gradient_needs_a_paint_layer_it_can_change() {
     use ugu_core::filter::Effect;
     let mut session = session();

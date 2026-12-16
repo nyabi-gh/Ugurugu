@@ -20,7 +20,7 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 | `Blend { stroke, clip, mode, strength, stretch }` | 지금까지의 레이어 화소를 읽어 색을 섞거나(`Mix`) 흐리거나(`Blur`) 문지른다(`Smear`) | 없음(2026-12-14) |
 | `Fill { coverage, color, antialias, clip, behind, pattern, follow }` | 저장한 마스크를 기준으로 칠한다. `follow`가 있으면 재생할 때 경계를 옮긴다. 프레임마다 영역을 다시 탐색하지 않는다 | 2.2.13의 `fillCoverage`(새 채우기는 이미 이 방식). 구형 procedural fill은 옮기지 않는다 |
 | `PlaceImage { asset, transform, sampling }` | 자산을 변환해 지금까지의 결과 위에 그린다 | `Image` |
-| `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
+| `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 전용 레이어도 페인트 레이어에 이 연산을 저장한다. 재편집은 같은 위치의 연산을 바꾸고 기존 `clip`을 유지한다. 별도 파일 형식이나 레이어 종류를 추가하지 않는다. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
 | `TransformSelection { mask, transform, sampling, keep_source }` | 선택된 화소에 아핀 변환을 적용한다. `keep_source`가 참이면 원래 위치에도 남긴다 | `PixelSelection`(clearSource·drawDestination) |
 | `FreeTransform { mask, corners, sampling, keep_source }` | 선택의 경계 사각형을 네 점에 맞춰 투시 변형한다. 선택 내부의 빈 곳도 유지한다 | 없음(2026-12-14) |
 | `ClearSelection { mask }` | 이 프레임의 지금까지 결과에서 마스크 부분을 지운다 | `PixelSelection`(drawDestination=false) |

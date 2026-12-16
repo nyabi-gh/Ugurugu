@@ -130,6 +130,16 @@ tool-wand | Auto se&lect | 자동 선택(&W) | 自動選択(&L) | 自动选择(&
 tool-fill | Paint &bucket | 페인트 통(&G) | 塗りつぶし(&B) | 油漆桶(&B)
 tool-gradient | Gra&dient | 그라데이션(&D) | グラデーション(&D) | 渐变(&D)
 tool-gradient-rail | Gradient | 그라데이션 | グラデーション | 渐变
+gradient-layer-name | Gradient %1 | 그라데이션 %1 | グラデーション %1 | 渐变 %1 | args=number
+gradient-destination | Apply to | 적용 위치 | 作成先 | 应用位置
+gradient-below | New layer below | 아래에 새 레이어 | 下に新規レイヤー | 在下方新建图层
+gradient-current | Current layer | 현재 레이어 | 現在のレイヤー | 当前图层
+gradient-editable | Gradient layer | 그라데이션 전용 레이어 | グラデーションレイヤー | 渐变图层
+gradient-below-tip | Adds a layer beneath your drawing so the lines stay visible. | 선이 가려지지 않도록 그림 아래에 새 레이어를 만듭니다. | 線を隠さないように絵の下に新しいレイヤーを作ります。 | 在绘画下方新建图层，保留线条。
+gradient-current-tip | Paints over the current layer. Opaque colors cover your lines. | 현재 레이어 위에 칠합니다. 불투명한 색은 선을 가립니다. | 現在のレイヤーに描きます。不透明な色は線を隠します。 | 直接绘制在当前图层上。不透明的颜色会遮住线条。
+gradient-editable-tip | Drag to create a gradient layer below. Select a layer containing only one gradient to edit it here. | 드래그하면 아래에 전용 레이어를 만듭니다. 그라데이션 하나만 있는 레이어를 선택하면 여기서 다시 편집할 수 있습니다. | ドラッグして下に専用レイヤーを作ります。グラデーションが1つだけのレイヤーを選ぶと再編集できます。 | 拖动可在下方创建渐变图层。选择仅包含一个渐变的图层即可重新编辑。
+gradient-replace-tip | Apply settings to keep the endpoints, or drag to change direction. The original area stays the same. | 설정을 적용하면 양 끝점은 유지됩니다. 방향을 바꾸려면 다시 드래그하세요. 처음 칠한 영역은 그대로 유지됩니다. | 設定を適用すると両端の位置が保たれます。方向を変えるには再度ドラッグします。元の範囲は変わりません。 | 应用设置会保留端点。重新拖动可更改方向。原始区域保持不变。
+gradient-apply | Apply settings | 설정 적용 | 設定を適用 | 应用设置
 gradient-shape | Shape | 모양 | 形 | 形状
 gradient-linear | Linear | 선형 | 線形 | 线性
 gradient-radial | Radial | 방사형 | 円形 | 径向
@@ -775,7 +785,7 @@ help-move | Moving and keyframes | 이동과 키프레임 | 移動とキーフ�
 help-move-still | With Animation tools off, drag with Move layer to move the selection or the current paint layer without creating keys. Use the arrow keys for 1 px steps or Shift+arrow for 10 px. | 애니메이션 도구를 끄면 키를 만들지 않고 그림을 옮깁니다. 방향키는 1px, Shift+방향키는 10px씩 이동합니다. | アニメーションツールがオフのときはレイヤー移動で選択範囲か現在の描画レイヤーの絵をドラッグしてもキーは作られません。矢印キーで1px、Shift+矢印キーで10pxずつ動かせます。 | 关闭动画工具后，用移动图层工具拖动选区或当前绘画图层的内容不会创建关键帧。按方向键移动 1 像素，按 Shift+方向键移动 10 像素。
 help-move-box | With Animation tools on, enable Auto-select layer to pick a painted layer by clicking its artwork. Drag inside the box to move, a handle to scale or outside to rotate. Unlock the layer and its parent groups first. | 레이어 자동 선택을 켜고 그림을 클릭하세요. 상자 안을 끌면 이동, 손잡이는 크기 조절, 바깥은 회전입니다. | アニメーションツールがオンのときは「レイヤー自動選択」を有効にし、絵をクリックして選びます。枠の内側をドラッグすると移動、ハンドルで拡大・縮小、枠の外側で回転します。先にレイヤーと親グループのロックを解除してください。 | 启用动画工具后，开启自动选择图层并点击画面即可选中图层。在框内拖动可移动，拖动控制点可缩放，在框外拖动可旋转。请先解锁图层和上级组。
 help-effects | Gradients and filters | 그라데이션과 필터 | グラデーションとフィルター | 渐变和滤镜
-help-filter | Drag the Gradient tool to paint across the canvas or inside a selection. Add a gradient map above a drawing to recolor it by lightness, or a screentone for dots. Filters affect layers below in the same group. | 그라데이션은 직접 칠하고, 그라데이션 맵은 아래 그림의 밝기에 따라 색을 바꿉니다. 스크린톤은 망점을 만듭니다. | グラデーションをドラッグするとキャンバス全体や選択範囲内に描画します。絵の上にグラデーションマップを加えると明度で色が変わり、スクリーントーンなら網点を付けられます。同じグループの下のレイヤーに作用します。 | 拖动渐变工具可在整个画布或选区内直接绘制。在图画上方添加渐变映射可按亮度重新着色，添加网屏滤镜图层可生成网点。滤镜作用于同组下方图层。
+help-filter | Gradient adds a layer below by default. Choose Gradient layer to edit a single gradient, or Current layer to paint over existing colors. Add a gradient map above a drawing to recolor it by lightness, or a screentone for dots. Filters affect layers below in the same group. | 그라데이션은 기본적으로 아래에 새 레이어를 만듭니다. 그라데이션 하나만 있는 레이어를 다시 편집하려면 적용 위치에서 그라데이션 전용 레이어를 고르세요. 현재 레이어를 고르면 기존 그림 위에 칠합니다. 그라데이션 맵은 아래 그림의 밝기에 따라 색을 바꿉니다. 스크린톤은 망점을 만듭니다. | グラデーションは通常、下に新規レイヤーを作ります。単独のグラデーションの再編集にはグラデーションレイヤーを、上書きには現在のレイヤーを選びます。絵の上にグラデーションマップを加えると明度で色が変わり、スクリーントーンなら網点を付けられます。同じグループの下のレイヤーに作用します。 | 渐变默认在下方新建图层。选择渐变图层可重新编辑单个渐变，选择当前图层可覆盖现有内容。在图画上方添加渐变映射可按亮度重新着色，添加网屏滤镜图层可生成网点。滤镜作用于同组下方图层。
 help-filter-mask | In the Layers panel choose ⋯ → Add filter layer to adjust color, brightness or blur. Add a mask to limit the effect to part of the drawing. Hide the filter to compare with the original. | 레이어 패널의 ⋯ → 필터 레이어 추가에서 효과를 고르세요. 마스크로 적용 범위를 정합니다. | レイヤーパネルの ⋯ → フィルターレイヤーを追加で色や明るさを補正したり、ガウスぼかしをかけたりできます。マスクで効果の範囲を絞り、フィルターを非表示にして元の絵と比べます。 | 在图层面板选择 ⋯ → 添加滤镜图层，可调整颜色和亮度或应用高斯模糊。添加蒙版可限制效果范围。隐藏滤镜可与原图对比。
 help-media | Text and images | 문자와 이미지 | 文字と画像 | 文字和图像
 help-insert | Insert image adds only the first frame of a GIF or WebP. Large images may be scaled down to fit the canvas. | 이미지 삽입은 GIF·WebP의 첫 프레임만 가져옵니다. 큰 이미지는 캔버스에 맞춰 줄어들 수 있습니다. | 画像の挿入では GIF・WebP の最初のフレームだけを読み込みます。大きな画像はキャンバスに合わせて縮小されることがあります。 | 插入图像仅导入 GIF 或 WebP 的第一帧。大图可能会缩小以适应画布。

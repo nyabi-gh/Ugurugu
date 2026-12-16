@@ -2,13 +2,30 @@
 // Copyright (C) 2026 Nyabi (nyabi-gh)
 
 //! The gradient tool on the canvas: a drag from one end to the other shows
-//! the gradient on the current layer as it will be laid, and letting go
+//! the gradient at its destination in the stack, and letting go
 //! lays it.
 
 use ugu_core::edit::Outcome;
 use ugu_render::compose::GradientPreview;
 
-use super::{Canvas, Interaction};
+use super::{Canvas, Interaction, Purpose, RenderPlan, Split};
+use ugu_session::{FillError, GradientBackdrop, GradientSettings};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GradientTarget {
+    Below,
+    Current,
+    Editable,
+}
+
+pub(super) enum Destination {
+    Current,
+    Replace,
+    Below {
+        split: Box<Split>,
+        backdrop: Box<GradientBackdrop>,
+    },
+}
 
 /// The angle a drag with Shift held keeps to a whole number of.
 const SNAP_DEGREES: f64 = 15.0;
@@ -26,16 +43,105 @@ pub fn snapped(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
 }
 
 impl Canvas {
+    pub fn load_gradient_layer(&mut self) -> bool {
+        if self.gradient_target == GradientTarget::Editable
+            && let Some((fill, _)) = self.session().editable_gradient()
+        {
+            let document = self.tab.generation;
+            let layer = self.session().current_layer();
+            if !self
+                .gradient_loaded
+                .as_ref()
+                .is_some_and(|(doc, id, old)| *doc == document && *id == layer && old == fill)
+            {
+                let settings = GradientSettings::from_fill(fill);
+                self.gradient_loaded = Some((document, layer, fill.clone()));
+                self.tools.gradient = settings;
+            }
+            return true;
+        }
+        self.gradient_loaded = None;
+        false
+    }
+
+    pub fn apply_gradient_settings(&mut self) {
+        if !self.load_gradient_layer() {
+            return;
+        }
+        let (old, _) = self.session().editable_gradient().unwrap();
+        let settings = &self.tools.gradient;
+        let fill = ugu_core::gradient::GradientFill {
+            from: old.from,
+            to: old.to,
+            gradient: settings.gradient.clone(),
+            shape: settings.shape,
+            quantize: settings.quantize,
+            spread: settings.spread,
+        };
+        match self.edit(|s| s.replace_gradient(fill)) {
+            Ok(_) => {
+                self.load_gradient_layer();
+            }
+            Err(error) => self.fill_notice(&error),
+        }
+    }
+
+    fn gradient_destination(&mut self) -> Result<Destination, FillError> {
+        let replace = self.load_gradient_layer();
+        if self.session().editing_mask()
+            || self.gradient_target == GradientTarget::Current
+            || replace
+        {
+            if replace {
+                self.session().can_change_alpha()?;
+            }
+            self.tab.session.begin_gradient()?;
+            return Ok(if replace {
+                Destination::Replace
+            } else {
+                Destination::Current
+            });
+        }
+        let dedicated = self.gradient_target == GradientTarget::Editable;
+        let (doc, backdrop) = self.tab.session.gradient_backdrop(dedicated)?;
+        let id = backdrop.layer;
+        let plan = RenderPlan::new(&doc, Purpose::Display, self.session().frame()).without_wobble();
+        let cached = self
+            .tab
+            .split
+            .as_ref()
+            .filter(|(key, _)| *key == self.key())
+            .and_then(|(_, split)| split.with_blank_layer(&doc, &plan, id));
+        let split = cached
+            .or_else(|| {
+                let mut renderer =
+                    ugu_render::document::DocumentRenderer::new(crate::cache::worker_threads());
+                renderer.set_surface_budget(crate::budget::Budget::now(0).surfaces);
+                let [width, height] = doc.canvas.map(|v| v as u16);
+                let mut display = vello_cpu::Pixmap::new(width, height);
+                let split = renderer.split_plan(&doc, id, plan, None, &mut display)?;
+                self.tab.display = display;
+                Some(split)
+            })
+            .ok_or(FillError::NoLayer)?;
+        Ok(Destination::Below {
+            split: Box::new(split),
+            backdrop: Box::new(backdrop),
+        })
+    }
+
     pub(super) fn begin_gradient(&mut self, position: [f64; 2]) {
         self.notice = None;
         self.pause_playback();
-        if let Err(error) = self.tab.session.begin_gradient() {
-            return self.fill_notice(&error);
-        }
+        let destination = match self.gradient_destination() {
+            Ok(d) => d,
+            Err(error) => return self.fill_notice(&error),
+        };
         let at = self.to_document(position);
         self.interaction = Interaction::Gradient {
             from: at,
             to: at,
+            destination,
             moved: false,
             preview: None,
         };
@@ -63,24 +169,33 @@ impl Canvas {
 
     /// The gradient between `from` and `to` on the edited layer, ready to
     /// show and lay; `None` when there is none to show.
-    fn gradient_preview(&self, from: [f64; 2], to: [f64; 2]) -> Option<GradientPreview> {
+    fn gradient_preview(
+        &self,
+        destination: &Destination,
+        from: [f64; 2],
+        to: [f64; 2],
+    ) -> Option<GradientPreview> {
         let session = &self.tab.session;
         let fill = session.gradient_between(&self.tools, from, to)?;
-        let clip = session.gradient_clip().ok()?;
+        let selection;
+        let clip = if matches!(destination, Destination::Replace) {
+            session
+                .editable_gradient()?
+                .1
+                .and_then(|id| session.document().store.masks.get(&id))
+        } else {
+            selection = session.gradient_clip().ok()?;
+            selection.as_deref().map(|s| s.mask())
+        };
         let (key, split) = self.tab.split.as_ref()?;
-        if key.on_mask != session.editing_mask() {
+        if *key != self.key() {
             return None;
         }
         let size = split.edited_size()?;
         let threads = usize::from(crate::cache::worker_threads().min(8));
         Some(
-            GradientPreview::new(
-                &fill,
-                clip.as_deref().map(|selection| selection.mask()),
-                size,
-                threads,
-            )
-            .replacing(session.editing_mask()),
+            GradientPreview::new(&fill, clip, size, threads)
+                .replacing(session.editing_mask() || matches!(destination, Destination::Replace)),
         )
     }
 
@@ -95,13 +210,24 @@ impl Canvas {
         let Interaction::Gradient {
             from,
             to,
+            ref destination,
             moved: true,
             ..
         } = self.interaction
         else {
             return;
         };
-        let made = self.gradient_preview(from, to).map(Box::new);
+        if let Destination::Below { split, backdrop } = destination {
+            let made = self.below_preview(backdrop, from, to);
+            self.tab.show_backdrop(split, made.as_ref());
+            self.upload_all();
+            if let Interaction::Gradient { moved, preview, .. } = &mut self.interaction {
+                *preview = made.map(Box::new);
+                *moved = false;
+            }
+            return;
+        }
+        let made = self.gradient_preview(destination, from, to).map(Box::new);
         if let Interaction::Gradient { moved, preview, .. } = &mut self.interaction {
             *moved = false;
             *preview = made;
@@ -110,12 +236,63 @@ impl Canvas {
         self.recomposite(rect);
     }
 
+    fn below_preview(
+        &self,
+        backdrop: &GradientBackdrop,
+        from: [f64; 2],
+        to: [f64; 2],
+    ) -> Option<GradientPreview> {
+        let fill = backdrop.fill(&self.tools.gradient, from, to)?;
+        Some(GradientPreview::new(
+            &fill,
+            backdrop.clip(),
+            self.session().document().canvas,
+            usize::from(crate::cache::worker_threads().min(8)),
+        ))
+    }
+
     /// Lays the gradient dragged from `from` to `to`, stamped on the split
     /// when it was of the state before.
-    pub(super) fn end_gradient(&mut self, from: [f64; 2], to: [f64; 2]) {
+    pub(super) fn end_gradient(&mut self, from: [f64; 2], to: [f64; 2], destination: Destination) {
+        if let Destination::Below {
+            mut split,
+            backdrop,
+        } = destination
+        {
+            let preview = self.below_preview(&backdrop, from, to);
+            match self
+                .tab
+                .session
+                .lay_gradient_below(&self.tools.gradient, from, to, &backdrop)
+            {
+                Ok(Outcome::Committed(_)) => {
+                    if let Some(preview) = preview {
+                        split.stamp_gradient(&preview);
+                        self.tab.show_backdrop(&split, None);
+                        self.tab.requested = None;
+                        self.tab.split = Some((self.key(), *split));
+                    }
+                }
+                result => {
+                    self.tab.show_backdrop(&split, None);
+                    if let Err(error) = result {
+                        self.fill_notice(&error);
+                    }
+                }
+            }
+            self.upload_all();
+            return;
+        }
         let before = self.key();
-        let preview = self.gradient_preview(from, to);
-        let result = self.tab.session.lay_gradient(&self.tools, from, to);
+        let preview = self.gradient_preview(&destination, from, to);
+        let result = if matches!(destination, Destination::Replace) {
+            match self.session().gradient_between(&self.tools, from, to) {
+                Some(fill) => self.tab.session.replace_gradient(fill),
+                None => Ok(Outcome::NoChange),
+            }
+        } else {
+            self.tab.session.lay_gradient(&self.tools, from, to)
+        };
         let rect = self.edited_rect();
         match result {
             Ok(Outcome::Committed(_)) => {}
@@ -124,6 +301,9 @@ impl Canvas {
                 self.fill_notice(&error);
                 return self.recomposite(rect);
             }
+        }
+        if matches!(destination, Destination::Replace) {
+            self.load_gradient_layer();
         }
         let after = self.key();
         let stamped = match (self.tab.split.as_mut(), preview) {
@@ -140,10 +320,29 @@ impl Canvas {
     }
 
     /// Takes the dragged gradient off the canvas.
-    pub(super) fn cancel_gradient(&mut self) {
+    pub(super) fn cancel_gradient(&mut self, destination: Destination) {
+        if let Destination::Below { split, .. } = destination {
+            self.tab.show_backdrop(&split, None);
+            self.upload_all();
+            return;
+        }
         self.tab.session.cancel_gradient();
         let rect = self.edited_rect();
         self.recomposite(rect);
+    }
+}
+
+impl super::Tab {
+    fn show_backdrop(&mut self, split: &Split, preview: Option<&GradientPreview>) {
+        self.held = None;
+        let [w, h] = self.session.document().canvas;
+        let rect = [0, 0, w, h];
+        if let Some(preview) = preview {
+            ugu_render::compose::composite_gradient(split, preview, rect, &mut self.display);
+        } else {
+            ugu_render::compose::composite(split, &[], rect, &mut self.display);
+        }
+        self.onion.cover(&mut self.display, rect);
     }
 }
 

@@ -63,9 +63,12 @@ Choose **Help → Check for updates…** and check the installed version in **Se
 - GIF and animated WebP include the motion. PNG and JPEG keep the still drawing.
 - **Keep a separate copy for 3.10.3 or earlier.** Older versions cannot open projects saved with image wobble.
 
-**Development builds** group **Strokes**, **Images**, and **Both** under **What moves**. Hover over a button to see what will wobble.
-
 [Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
+
+## In development
+
+- **Shift+G** draws a gradient on a new layer below your artwork by default. To change the colors or direction later, select a layer containing a single gradient and choose **Apply to → Gradient layer**.
+- Under **What moves**, choose **Strokes**, **Images**, or **Both**. Hover over a button to see what will wobble.
 
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
 

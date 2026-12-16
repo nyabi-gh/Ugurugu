@@ -1186,11 +1186,58 @@ fn fill_settings(ui: &mut egui::Ui, canvas: &mut Canvas, bucket: bool) {
 }
 
 fn gradient_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
+    use crate::canvas::GradientTarget::{Below, Current, Editable};
+    if !canvas.session().editing_mask() {
+        let label = tr("gradient-destination");
+        widgets::panel_heading(ui, label);
+        let title = |target| {
+            tr(match target {
+                Below => "gradient-below",
+                Current => "gradient-current",
+                Editable => "gradient-editable",
+            })
+        };
+        egui::ComboBox::from_id_salt("gradient-destination")
+            .width(ui.available_width())
+            .selected_text(title(canvas.gradient_target))
+            .show_ui(ui, |ui| {
+                for target in [Below, Current, Editable] {
+                    widgets::choice(ui, &mut canvas.gradient_target, target, title(target));
+                }
+            })
+            .response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label));
+    }
+    let editing = canvas.load_gradient_layer();
+    if !canvas.session().editing_mask() {
+        let hint = match canvas.gradient_target {
+            Below => "gradient-below-tip",
+            Current => "gradient-current-tip",
+            Editable if editing => "gradient-replace-tip",
+            Editable => "gradient-editable-tip",
+        };
+        ui.label(
+            egui::RichText::new(tr(hint))
+                .size(theme::SMALL)
+                .color(theme::muted()),
+        );
+    }
     let mut settings = canvas.tools().gradient.clone();
     let mut saved = canvas.tools().gradients.clone();
-    filter::tool_settings(ui, &mut settings, &mut saved);
+    filter::tool_settings(ui, &mut settings, &mut saved, editing);
     if settings != canvas.tools().gradient {
         canvas.tools_mut().gradient = settings;
+    }
+    if editing
+        && widgets::button(
+            ui,
+            tr("gradient-apply"),
+            widgets::Emphasis::Primary,
+            canvas.session().can_change_alpha().is_ok(),
+        )
+        .clicked()
+    {
+        canvas.apply_gradient_settings();
     }
     if saved != canvas.tools().gradients {
         canvas.tools_mut().gradients = saved;

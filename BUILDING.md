@@ -148,6 +148,16 @@ The PSD tests read back both the layers and the composite image. Testing
 with another editor and listening to a screen reader are separate manual
 checks.
 
+#### Gradient layers
+
+Run the [gradient regression tests](docs/rust/evidence.md#167-그라데이션-레이어-2026-12-16)
+to compare drag previews with full renders and check editing after reopening,
+undo, playback and onion skin updates.
+
+```sh
+cargo test --locked -p ugurugu -p ugu-session -p ugu-render --lib --bins -- gradient drawing_or_filling_pauses
+```
+
 #### Local checks without opening a native window
 
 On macOS, the full workspace suite includes
