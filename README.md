@@ -28,15 +28,15 @@
 
 ## 다운로드
 
-**[3.10.3 정식판 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.3/docs/manual/ko/README.md)**
+**[3.11.0 정식판 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md)**
 
-| 플랫폼 | 지원 환경 | 3.10.3 설치 파일 |
+| 플랫폼 | 지원 환경 | 3.11.0 설치 파일 |
 | --- | --- | --- |
-| Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-Windows-x64-Setup.exe) |
-| macOS | macOS 14 이상, Apple Silicon | [macOS 디스크 이미지](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-macOS-arm64.dmg) |
-| Linux | x86_64, glibc 2.35 이상, X11 또는 Wayland, Vulkan 드라이버 | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-Linux-x64.AppImage) |
+| Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Windows-x64-Setup.exe) |
+| macOS | macOS 14 이상, Apple Silicon | [macOS 디스크 이미지](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-macOS-arm64.dmg) |
+| Linux | x86_64, glibc 2.35 이상, X11 또는 Wayland, Vulkan 드라이버 | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Linux-x64.AppImage) |
 
-macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 옮기세요. Linux에서는 다운로드한 폴더에서 `chmod +x Ugurugu-3.10.3-Linux-x64.AppImage`를 실행한 뒤 파일을 여세요.
+macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 옮기세요. Linux에서는 다운로드한 폴더에서 `chmod +x Ugurugu-3.11.0-Linux-x64.AppImage`를 실행한 뒤 파일을 여세요.
 
 ## 처음 시작하기
 
@@ -51,20 +51,21 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 시작할 때 저장하지 않은 작업이 발견되면 **복구**를 선택하고 내용을 확인한 뒤 저장하세요.
 
-## 3.10.3로 업데이트하기
+## 3.11.0으로 업데이트하기
 
-기존 사용자는 **도움말 → 업데이트 확인…**을 선택하세요. 설치 버전은 [설정 → 정보](docs/manual/ko/README.md#설정과-도움말)에서 확인할 수 있습니다. 3.10.0에서 저장한 프로젝트는 그대로 열 수 있습니다.
+기존 사용자는 **도움말 → 업데이트 확인…**을 선택하세요. 설치 버전은 [설정 → 정보](docs/manual/ko/README.md#설정과-도움말)에서 확인할 수 있습니다. 3.10.3에서 저장한 프로젝트는 그대로 열 수 있습니다.
 
 - **3.9.2에서도 편집할 원본은 따로 보관하세요.** [레이어 마스크](docs/manual/ko/README.md#레이어-마스크)나 [자유 변형](docs/manual/ko/README.md#일부만-골라-변형하기)을 사용한 파일은 3.9.2에서 열리지 않습니다.
 - 기본 단축키는 **P** 펜, **B** 브러시, **J** 색 혼합입니다. 그리기 도구에서 **Ctrl+드래그**로 그림을 옮기고 **Ctrl+Shift+클릭**으로 [레이어를 선택](docs/manual/ko/README.md#레이어를-고르는-방법)합니다. Mac에서는 Ctrl 대신 ⌘를 쓰세요.
 - 다른 앱과 레이어를 주고받으려면 [PSD로 내보내세요](docs/manual/ko/README.md#psd로-주고받기). PSD에는 현재 프레임이 담기므로 애니메이션은 `.ugurugu`로 저장하세요.
 
-## 3.10.3에서 달라진 점
+## 3.11.0에서 달라진 점
 
-- 레이어 목록 아래 첫 줄에는 추가·병합·삭제 같은 명령이, 둘째 줄에는 클리핑·참조·잠금 같은 속성이 있습니다. 참조 레이어는 기존 등대 아이콘을 유지합니다.
-- 레이어를 여러 장 선택해도 잠금 버튼은 같은 자리에 있습니다. 일부만 잠겨 있을 때 패널이나 메뉴에서 잠금을 누르면 모두 잠기고, 다시 누르면 모두 풀립니다.
+- 정적 그림을 삽입하거나 붙여넣고 **우글거림 → 활성 레이어 → 이미지**를 고른 뒤 재생하세요. 손그림, 말랑말랑, 꿈틀꿈틀, 부들부들, 물결 중에서 고를 수 있습니다. **전체**를 선택하면 획과 이미지가 함께 움직입니다.
+- GIF와 애니메이션 WebP에는 움직임이 담깁니다. PNG와 JPEG에는 우글거림이 적용되지 않습니다.
+- **3.10.3 이하에서도 편집하려면 원본을 따로 보관하세요.** 이미지 우글거림을 저장한 프로젝트는 이전 버전에서 열 수 없습니다.
 
-[버튼 배치 보기](docs/manual/layer-bar.png) · [전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.3)
+[정적 이미지 움직이기](docs/manual/ko/README.md#정적-이미지-움직이기) · [전체 변경 사항(영어)](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
 
 [문제 신고](https://github.com/nyabi-gh/Ugurugu/issues) · [보안 문제 제보](SECURITY.md)
 

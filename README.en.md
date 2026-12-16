@@ -28,15 +28,15 @@
 
 ## Download
 
-**[3.10.3 user manual (Korean)](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.3/docs/manual/ko/README.md)**
+**[3.11.0 user manual (Korean)](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md)**
 
-| Platform | Requirements | Download for 3.10.3 |
+| Platform | Requirements | Download for 3.11.0 |
 | --- | --- | --- |
-| Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-Windows-x64-Setup.exe) |
-| macOS | macOS 14 or later, Apple Silicon | [macOS disk image](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-macOS-arm64.dmg) |
-| Linux | x86_64, glibc 2.35 or later, X11 or Wayland, a Vulkan driver | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-Linux-x64.AppImage) |
+| Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Windows-x64-Setup.exe) |
+| macOS | macOS 14 or later, Apple Silicon | [macOS disk image](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-macOS-arm64.dmg) |
+| Linux | x86_64, glibc 2.35 or later, X11 or Wayland, a Vulkan driver | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Linux-x64.AppImage) |
 
-On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `chmod +x Ugurugu-3.10.3-Linux-x64.AppImage` in the download folder, then open the file.
+On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `chmod +x Ugurugu-3.11.0-Linux-x64.AppImage` in the download folder, then open the file.
 
 ## Getting started
 
@@ -51,20 +51,21 @@ Press **F1** to search for features and keyboard shortcuts.
 
 If Ugurugu finds unsaved work at startup, choose **Recover**, review the project and save it.
 
-## Upgrading to 3.10.3
+## Upgrading to 3.11.0
 
-Choose **Help → Check for updates…** and check the installed version in **Settings → About**. Projects saved in 3.10.0 open directly in 3.10.3.
+Choose **Help → Check for updates…** and check the installed version in **Settings → About**. Projects saved in 3.10.3 open directly in 3.11.0.
 
 - **Keep a separate copy if you still edit in 3.9.2.** Files that use layer masks or Free Transform won’t open in 3.9.2.
 - With the default shortcuts, press **P** for Pen, **B** for Brush and **J** for Blend. While drawing, **Ctrl+drag** moves artwork and **Ctrl+Shift+click** picks a layer. Use ⌘ on Mac.
 - Exchange layers with other apps via PSD. A PSD captures the current frame, so save your animation as a `.ugurugu` project.
 
-## What’s new in 3.10.3
+## What’s new in 3.11.0
 
-- Below the layer list, the first row holds commands such as Add, Merge and Delete. The second row holds properties such as clipping, reference and lock. Reference layers keep the lighthouse icon.
-- The lock stays in place when you select multiple layers. If only some are locked, use Lock in the panel or menu to lock them all. Use it again to unlock them all.
+- Insert or paste a still image, choose **Wobble → Active layer → Images** and press Play. Choose Hand-drawn, Jelly, Squirm, Tremble or Wave. Select **Both** to move strokes and images together.
+- GIF and animated WebP include the motion. PNG and JPEG keep the still drawing.
+- **Keep a separate copy for 3.10.3 or earlier.** Older versions cannot open projects saved with image wobble.
 
-[View the button layout](docs/manual/layer-bar.png) · [Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.3)
+[Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
 
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
 

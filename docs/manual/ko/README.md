@@ -1,8 +1,8 @@
 # Ugurugu 3 사용 설명서
 
-[설치](../../../README.md#다운로드) · [3.10.3 정식판 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.3/docs/manual/ko/README.md) · [단축키](#단축키) · [문제 해결](#문제-해결) · [3.9.2 정식판 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)
+[설치](../../../README.md#다운로드) · [3.11.0 정식판 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [단축키](#단축키) · [문제 해결](#문제-해결) · [3.9.2 정식판 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.9.2/docs/manual/ko/README.md)
 
-이 설명서는 [3.10.3](../../../release-notes/3.10.3.en.md) 기준입니다.
+이 설명서는 [3.11.0](../../../release-notes/3.11.0.en.md) 기준입니다.
 
 **3.9.2에서 업데이트했다면** 먼저 [원본 보관 방법](#저장과-복구)을 확인하세요. 기본 설정에서 P는 펜, B는 브러시입니다. 그림을 옮길 때는 Ctrl+드래그, [레이어를 고를 때](#레이어를-고르는-방법)는 Ctrl+Shift+클릭을 사용하세요. Mac에서는 Ctrl 대신 ⌘를 씁니다.
 

@@ -28,15 +28,15 @@
 
 ## ダウンロード
 
-**[3.10.3 ユーザーマニュアル（韓国語）](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.3/docs/manual/ko/README.md)**
+**[3.11.0 ユーザーマニュアル（韓国語）](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md)**
 
-| プラットフォーム | 動作環境 | 3.10.3 のファイル |
+| プラットフォーム | 動作環境 | 3.11.0 のファイル |
 | --- | --- | --- |
-| Windows | Windows 10 以降、x64 | [Windows インストーラー](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-Windows-x64-Setup.exe) |
-| macOS | macOS 14 以降、Apple Silicon | [macOS ディスクイメージ](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-macOS-arm64.dmg) |
-| Linux | x86_64、glibc 2.35 以降、X11 または Wayland、Vulkan ドライバー | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.10.3/Ugurugu-3.10.3-Linux-x64.AppImage) |
+| Windows | Windows 10 以降、x64 | [Windows インストーラー](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Windows-x64-Setup.exe) |
+| macOS | macOS 14 以降、Apple Silicon | [macOS ディスクイメージ](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-macOS-arm64.dmg) |
+| Linux | x86_64、glibc 2.35 以降、X11 または Wayland、Vulkan ドライバー | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Linux-x64.AppImage) |
 
-macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォルダーに移します。Linux ではダウンロード先で `chmod +x Ugurugu-3.10.3-Linux-x64.AppImage` を実行してからファイルを開きます。
+macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォルダーに移します。Linux ではダウンロード先で `chmod +x Ugurugu-3.11.0-Linux-x64.AppImage` を実行してからファイルを開きます。
 
 ## はじめに
 
@@ -51,20 +51,21 @@ macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォ�
 
 起動時に未保存の作業が見つかったら、**復元** を選び、内容を確認して保存してください。
 
-## 3.10.3 へのアップデート
+## 3.11.0 へのアップデート
 
-**ヘルプ → アップデートを確認…** を選びます。インストール済みのバージョンは **設定 → 情報** で確認できます。3.10.0 で保存したプロジェクトはそのまま開けます。
+**ヘルプ → アップデートを確認…** を選びます。インストール済みのバージョンは **設定 → 情報** で確認できます。3.10.3 で保存したプロジェクトはそのまま開けます。
 
 - **3.9.2 でも編集する場合は、元のファイルを別名で保存してください。** レイヤーマスクや自由変形を使ったファイルは 3.9.2 では開けません。
 - 初期設定では **P** でペン、**B** でブラシ、**J** で色混ぜを選べます。描画ツールの使用中は **Ctrl+ドラッグ** で絵を移動し、**Ctrl+Shift+クリック** でレイヤーを選択します。Mac では Ctrl の代わりに ⌘ を使います。
 - PSD でほかのアプリとレイヤーをやり取りできます。PSD に書き出されるのは現在のフレームだけなので、アニメーションは `.ugurugu` 形式で保存してください。
 
-## 3.10.3 の変更点
+## 3.11.0 の変更点
 
-- レイヤー一覧の下には、上段に追加・結合・削除などの操作、下段にクリッピング・参照・ロックなどの設定が並びます。参照レイヤーのアイコンは従来どおり灯台です。
-- 複数のレイヤーを選択してもロックボタンの位置は変わりません。一部だけがロックされているときは、パネルまたはメニューでロックを選ぶとすべてがロックされ、もう一度選ぶとすべて解除されます。
+- 静止画を挿入または貼り付け、**ゆらぎ → 編集中のレイヤー → 画像** を選んで再生します。手描き、ぷるぷる、くねくね、ぶるぶる、波の5種類から選べます。**両方** を選ぶと線と画像が一緒に動きます。
+- GIF とアニメーション WebP には動きが入ります。PNG と JPEG はゆらぎのない静止画になります。
+- **3.10.3 以前でも編集する場合は、元のファイルを別に保存してください。** 画像のゆらぎを保存したプロジェクトは以前のバージョンでは開けません。
 
-[ボタンの配置を見る](docs/manual/layer-bar.png) · [変更点の一覧（英語）](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.10.3)
+[変更点の一覧（英語）](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
 
 [不具合の報告](https://github.com/nyabi-gh/Ugurugu/issues) · [セキュリティの問題を非公開で報告](SECURITY.md)
 
