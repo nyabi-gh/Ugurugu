@@ -399,27 +399,61 @@ fn count(layers: &[Layer], total: &mut usize, operations: &mut usize) {
     }
 }
 
+/// Only a file created exclusively by this run may be replaced and removed.
+struct BenchCopy(std::path::PathBuf);
+
+impl Drop for BenchCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn bench_copy(path: &Path) -> std::io::Result<BenchCopy> {
+    use std::fs::{File, OpenOptions};
+    use std::io::{ErrorKind, copy};
+
+    let mut source = File::open(path)?;
+    let pid = std::process::id();
+    let mut n = 0_u64;
+    let (temporary, mut output) = loop {
+        let candidate = path.with_file_name(format!(".ugu-doc-{pid}-{n}.tmp"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (BenchCopy(candidate), file),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => n += 1,
+            Err(error) => return Err(error),
+        }
+    };
+    copy(&mut source, &mut output)?;
+    // Both handles close here, before the first timed save replaces the copy.
+    Ok(temporary)
+}
+
 /// Times opening (read and validate), encoding into memory, and saving
 /// (write, flush, check and replace), in turn, then prints p50 and max.
 fn bench(path: &Path, rounds: usize) -> Result<(), String> {
-    let copy = path.with_extension("bench.ugurugu");
-    std::fs::copy(path, &copy).map_err(|error| error.to_string())?;
+    if rounds == 0 {
+        return Err("bench rounds must be greater than zero".to_owned());
+    }
+    let copy = bench_copy(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut opens = Vec::new();
     let mut encodes = Vec::new();
     let mut saves = Vec::new();
     for _ in 0..rounds {
         let started = Instant::now();
-        let document = open(&copy)?;
+        let document = open(&copy.0)?;
         opens.push(started.elapsed().as_secs_f64() * 1000.0);
         let started = Instant::now();
         ugu_io::write::write(&document, [0; 16], std::io::Cursor::new(Vec::new()))
             .map_err(|error| error.to_string())?;
         encodes.push(started.elapsed().as_secs_f64() * 1000.0);
         let started = Instant::now();
-        save(&document, &copy)?;
+        save(&document, &copy.0)?;
         saves.push(started.elapsed().as_secs_f64() * 1000.0);
     }
-    let _ = std::fs::remove_file(&copy);
     let summary = |name: &str, times: &mut Vec<f64>| {
         times.sort_by(f64::total_cmp);
         println!(
@@ -2833,4 +2867,105 @@ fn write_png(path: &Path, [width, height]: [u32; 2], rgba: &[u8]) -> Result<(), 
     writer
         .write_image_data(rgba)
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod bench_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ugu-doc-{name}-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn drawing(&self) -> PathBuf {
+            let path = self.0.join("drawing.ugurugu");
+            save(&Document::new([16, 16]), &path).unwrap();
+            path
+        }
+
+        fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+            fs::read_dir(&self.0)
+                .unwrap()
+                .map(|entry| {
+                    let path = entry.unwrap().path();
+                    let bytes = fs::read(&path).unwrap();
+                    (path, bytes)
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn bench_preserves_the_drawing_and_its_bench_neighbour() {
+        let folder = Folder::new("neighbour");
+        let path = folder.drawing();
+        fs::write(folder.0.join("drawing.bench.ugurugu"), b"another drawing").unwrap();
+        let before = folder.files();
+        bench(&path, 2).unwrap();
+        assert_eq!(folder.files(), before);
+    }
+
+    #[test]
+    fn zero_rounds_are_rejected_before_opening_the_source() {
+        let folder = Folder::new("zero");
+        let path = folder.drawing();
+        let before = folder.files();
+        let error = bench(&path, 0).unwrap_err();
+        assert!(error.contains("rounds"));
+        assert_eq!(bench(&folder.0.join("missing.ugurugu"), 0), Err(error));
+        assert_eq!(folder.files(), before);
+    }
+
+    #[test]
+    fn bench_skips_a_taken_temporary_name() {
+        let folder = Folder::new("collision");
+        let path = folder.drawing();
+        let pid = std::process::id();
+        fs::write(folder.0.join(format!(".ugu-doc-{pid}-0.tmp")), b"occupied").unwrap();
+        let before = folder.files();
+        let copy = bench_copy(&path).unwrap();
+        assert_eq!(copy.0, folder.0.join(format!(".ugu-doc-{pid}-1.tmp")));
+        assert_eq!(fs::read(&copy.0).unwrap(), before[&path]);
+        drop(copy);
+        bench(&path, 1).unwrap();
+        assert_eq!(folder.files(), before);
+    }
+
+    #[test]
+    fn bench_copy_is_removed_on_unwind() {
+        let folder = Folder::new("unwind");
+        let path = folder.drawing();
+        let before = folder.files();
+        let copy = bench_copy(&path).unwrap();
+        let result = std::panic::catch_unwind(move || {
+            let _copy = copy;
+            panic!("interrupted benchmark");
+        });
+        assert!(result.is_err());
+        assert_eq!(folder.files(), before);
+    }
+
+    #[test]
+    fn bench_removes_its_copy_when_reading_fails() {
+        let folder = Folder::new("corrupt");
+        let path = folder.0.join("drawing.ugurugu");
+        fs::write(&path, b"not a document").unwrap();
+        let before = folder.files();
+        assert!(bench(&path, 1).is_err());
+        assert_eq!(folder.files(), before);
+    }
 }
