@@ -2,9 +2,9 @@
 
 [한국어](../README.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [빌드와 검사](../BUILDING.md#checks) · [기여 방법](../CONTRIBUTING.md) · [보안 제보](../SECURITY.md)
 
-## 3.11.0 정식판
+## 3.11.0
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0) · [출시 당시 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [정식판 단축키 대조](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.11.0.en.md) · [출시 확인](rust/evidence-log.md#3110-출시-확인)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0) · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.11.0.en.md) · [출시 확인](rust/evidence-log.md#3110-출시-확인)
 
 **3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [이전 버전 안내](#이전-버전)
 

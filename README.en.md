@@ -49,26 +49,11 @@ Press **F1** to search for features and keyboard shortcuts.
 
 If Ugurugu finds unsaved work at startup, choose **Recover**, review the project and save it.
 
-## Upgrading to 3.11.0
+## Updates
 
-Choose **Help → Check for updates…** and check the installed version in **Settings → About**. Projects saved in 3.10.3 open directly in 3.11.0.
+**Help → Check for updates…** · [3.11.0 release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
 
-- **Keep a separate copy if you still edit in 3.9.2.** Files that use layer masks or Free Transform won’t open in 3.9.2.
-- With the default shortcuts, press **P** for Pen, **B** for Brush and **J** for Blend. While drawing, **Ctrl+drag** moves artwork and **Ctrl+Shift+click** picks a layer. Use ⌘ on Mac.
-- Exchange layers with other apps via PSD. A PSD captures the current frame, so save your animation as a `.ugurugu` project.
-
-## What’s new in 3.11.0
-
-- Insert or paste a still image, choose **Wobble → Active layer → Images** and press Play. Choose Hand-drawn, Jelly, Squirm, Tremble or Wave. Select **Both** to move strokes and images together.
-- GIF and animated WebP include the motion. PNG and JPEG keep the still drawing.
-- **Keep a separate copy for 3.10.3 or earlier.** Older versions cannot open projects saved with image wobble.
-
-[Full release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
-
-## In development
-
-- **Shift+G** draws a gradient on a new layer below your artwork by default. To change the colors or direction later, select a layer containing a single gradient and choose **Apply to → Gradient layer**.
-- Under **What moves**, choose **Strokes**, **Images**, or **Both**. Hover over a button to see what will wobble.
+Keep a copy for older versions. Image wobble requires 3.11.0 or later. Projects with layer masks or Free Transform won’t open in 3.9.2.
 
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
 
