@@ -1,7 +1,8 @@
-### Checklist
+## Outcome
 
-- [ ] Ran the `BUILDING.md` checks.
-- [ ] Added SPDX headers to new source and script files.
-- [ ] If UI text changed, updated `strings.txt` and regenerated `.ftl` with `tools/strings_to_ftl.py`.
-- [ ] If the change is user visible, updated `release-notes/<version>.en.md`.
-- [ ] If decisions, evidence, or backlog items changed, updated `docs/rust/`.
+<!-- What can the user do now? For a fix, describe the failure and its cause. -->
+
+## Verification
+
+<!-- Give the reproduction or command, expected behavior and observed result.
+Include relevant BUILDING.md checks and any untested platforms or risks. -->
