@@ -28,8 +28,6 @@
 
 ## 다운로드
 
-**[3.11.0 정식판 사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md)**
-
 | 플랫폼 | 지원 환경 | 3.11.0 설치 파일 |
 | --- | --- | --- |
 | Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Windows-x64-Setup.exe) |

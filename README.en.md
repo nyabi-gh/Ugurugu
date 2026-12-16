@@ -28,8 +28,6 @@
 
 ## Download
 
-**[3.11.0 user manual (Korean)](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md)**
-
 | Platform | Requirements | Download for 3.11.0 |
 | --- | --- | --- |
 | Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Windows-x64-Setup.exe) |
