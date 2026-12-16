@@ -203,6 +203,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 | `"layer-color"` | 그룹 안을 포함해 페인트 레이어에 `layer_color`가 있을 때. 검정과 흰색에 대응하는 RGB 배열 두 개를 순서대로 저장한다(채널당 0~255) | 3.9.1 이하는 이 효과를 지원하지 않아 열기를 거부한다 |
 | `"layer-outline"` | 페인트 레이어 하나라도 `outline`이 있을 때(그룹 안 포함). 필드는 `{ width: 1~250, color: "#rrggbbaa" }` | 외곽선을 빼고 그린다 |
 | `"layer-lock"` | 레이어 하나라도 `locked: true`일 때(그룹 안 포함) | 3.7.1 이하는 모르는 필드라 손상된 파일로 본다 |
+| `"image-wobble"` | 문서·페인트 레이어·병합 구간의 `wobble.image`가 있을 때. `style`은 `hand`, `jelly`, `squirm`, `tremble`, `wave` 중 하나이고 `include_strokes`와 `pin_edges`는 불리언이다. 필드가 없으면 기존 획만 움직인다 | 3.10.3 이하에서는 이 설정을 읽을 수 없다 |
 | `"image-tip"` | 저장되는 획 하나라도 `tip`이 `image`일 때 | 3.7.1 이하는 모르는 값이라 손상된 파일로 본다 |
 | `"filter-layer"` | 레이어 하나라도 `filter`일 때(그룹 안 포함) | 3.7 이하는 모르는 필드라 손상된 파일로 본다 |
 | `"gradient-op"` | `gradient` 연산이 하나라도 있을 때(그룹·병합 section 안 포함) | 3.7 이하는 모르는 연산이라 손상된 파일로 본다 |

@@ -233,6 +233,7 @@ enum Step<'a> {
     /// Draws `image` placed by `transform`, in document pixels.
     Image {
         image: Arc<Pixmap>,
+        wobble: Option<Wobble>,
         transform: Affine,
         quality: ImageQuality,
     },
@@ -571,7 +572,7 @@ impl DocumentRenderer {
                 masks: &self.masks,
             },
             &synthetic,
-            mask.reveal_all,
+            Some(mask.reveal_all),
             &mut surface,
         );
         surface
@@ -1078,14 +1079,14 @@ impl Raster {
         paint: &PaintLayer,
         surface: &mut TiledSurface,
     ) -> Timings {
-        self.draw_layer_with_init(at, paint, false, surface)
+        self.draw_layer_with_init(at, paint, None, surface)
     }
 
     fn draw_layer_with_init(
         &mut self,
         at: &Frame<'_>,
         paint: &PaintLayer,
-        fill_white: bool,
+        mask_base: Option<bool>,
         surface: &mut TiledSurface,
     ) -> Timings {
         let Frame {
@@ -1094,8 +1095,13 @@ impl Raster {
             masks,
             ..
         } = *at;
-        let mut steps = layer_steps(document, paint, masks, at.frame, at.detail);
-        if fill_white {
+        let default_wobble = if mask_base.is_some() {
+            document.wobble.for_mask()
+        } else {
+            document.wobble
+        };
+        let mut steps = layer_steps(document, paint, masks, at.frame, at.detail, default_wobble);
+        if mask_base == Some(true) {
             steps.insert(0, Step::FillWhite(paint.initial_size));
         }
         let mut bounds = Vec::new();
@@ -1148,6 +1154,9 @@ impl Raster {
             .chain([last])
             .collect();
         let crops = crops(steps);
+        // A scene holds its images through rasterization. Reuse repeated placements
+        // without retaining completed runs or sharing across frames.
+        let mut warped = HashMap::<_, std::sync::Weak<Pixmap>>::new();
         let mut timings = Timings::default();
         // Sections that move selections are drawn first, each on its own.
         let mut sections = Vec::new();
@@ -1426,11 +1435,41 @@ impl Raster {
                     }
                     Step::Image {
                         image,
+                        wobble,
                         transform,
                         quality,
                     } => {
                         self.context.set_transform(here * *transform);
-                        self.put_image(image, *quality);
+                        if let (Some(wobble), Some(frame)) = (wobble, frame) {
+                            let motion = wobble.motion;
+                            let key = (
+                                Arc::as_ptr(image),
+                                wobble.image,
+                                wobble.amount.to_bits(),
+                                motion.style,
+                                motion.poses,
+                                motion.classic_poses,
+                                motion.detail,
+                            );
+                            let moved = warped
+                                .get(&key)
+                                .and_then(std::sync::Weak::upgrade)
+                                .unwrap_or_else(|| {
+                                    let pixels = Arc::new(crate::image_wobble::warp(
+                                        image,
+                                        *wobble,
+                                        frame,
+                                        at.document.frames,
+                                        at.document.pixel,
+                                        self.threads,
+                                    ));
+                                    warped.insert(key, Arc::downgrade(&pixels));
+                                    pixels
+                                });
+                            self.put_image(&moved, *quality);
+                        } else {
+                            self.put_image(image, *quality);
+                        }
                         self.context.set_transform(here);
                     }
                     Step::Move {
@@ -1858,6 +1897,7 @@ fn layer_steps<'a>(
     masks: &DrawCache,
     frame: Option<u32>,
     detail: u32,
+    default_wobble: Wobble,
 ) -> Vec<Step<'a>> {
     let mut steps = Vec::new();
     let mut size = paint.initial_size;
@@ -1871,8 +1911,9 @@ fn layer_steps<'a>(
             frame,
             detail,
             paint,
-            wobble: paint.wobble.unwrap_or(document.wobble),
+            wobble: paint.wobble.unwrap_or(default_wobble),
         }),
+        default_wobble,
         &mut size,
         &mut steps,
     );
@@ -2518,6 +2559,7 @@ fn collect<'a>(
     document: &'a Document,
     masks: &DrawCache,
     ink: Option<crate::follow::Ink<'_>>,
+    default_wobble: Wobble,
     size: &mut [u32; 2],
     steps: &mut Vec<Step<'a>>,
 ) {
@@ -2615,6 +2657,9 @@ fn collect<'a>(
                 if let Some(image) = image {
                     steps.push(Step::Image {
                         image,
+                        wobble: ink
+                            .map(|ink| ink.wobble)
+                            .filter(|w| w.image.is_some() && w.amount > 0.),
                         transform: affine(*transform),
                         quality: quality(*sampling, *transform),
                     });
@@ -2681,19 +2726,35 @@ fn collect<'a>(
             }
             Op::Isolated(section) => {
                 let ink = ink.map(|ink| crate::follow::Ink {
-                    wobble: section.wobble.unwrap_or(document.wobble),
+                    wobble: section.wobble.unwrap_or(default_wobble),
                     ..ink
                 });
                 if draws_in_runs(&section.ops) {
                     let mut inner = Vec::new();
-                    collect(&section.ops, document, masks, ink, size, &mut inner);
+                    collect(
+                        &section.ops,
+                        document,
+                        masks,
+                        ink,
+                        default_wobble,
+                        size,
+                        &mut inner,
+                    );
                     steps.push(Step::Section {
                         steps: inner,
                         opacity: section.opacity,
                     });
                 } else {
                     steps.push(Step::Push(section.opacity));
-                    collect(&section.ops, document, masks, ink, size, steps);
+                    collect(
+                        &section.ops,
+                        document,
+                        masks,
+                        ink,
+                        default_wobble,
+                        size,
+                        steps,
+                    );
                     steps.push(Step::Pop);
                 }
             }
@@ -3010,6 +3071,7 @@ mod tests {
             };
             let moving = PaintLayer {
                 wobble: Some(Wobble {
+                    image: None,
                     amount: 4.0,
                     motion,
                 }),
@@ -3038,6 +3100,7 @@ mod tests {
             };
             let unbroken = PaintLayer {
                 wobble: Some(Wobble {
+                    image: None,
                     amount: 4.0,
                     motion: whole,
                 }),
@@ -5136,6 +5199,114 @@ mod tests {
             }
             // The strokes moved between the frames, and so did what was cut.
             assert!(max_difference(&frames[0], &frames[1]) > 0);
+        }
+    }
+
+    #[test]
+    fn image_wobble_does_not_distort_an_imported_layer_mask() {
+        let mut doc = document();
+        let asset = add_image(&mut doc, [96, 48], |x, y| {
+            if (x + y) % 7 < 3 { BLUE } else { [0; 4] }
+        });
+        let mut mask = ugu_core::document::LayerMask::reveal_all(doc.canvas);
+        mask.reveal_all = false;
+        mask.ops.push(Op::PlaceImage {
+            asset,
+            transform: ops::Affine::IDENTITY,
+            sampling: Sampling::Nearest,
+        });
+        doc.layers[0].mask = Some(mask.clone());
+        doc.wobble.image = Some(Default::default());
+        let plan = RenderPlan::new(&doc, Purpose::Display, 0);
+        assert!(!plan.has_motion());
+        let mut renderer = DocumentRenderer::new(1);
+        let a = renderer.draw_mask_alone(&doc, None, 1, &mask);
+        let b = renderer.draw_mask_alone(&doc, Some(3), 1, &mask);
+        for y in 0..48 {
+            assert_eq!(
+                a.row(y, 0, 96).collect::<Vec<_>>(),
+                b.row(y, 0, 96).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn image_wobble_reuses_only_matching_placements_across_merged_sections() {
+        let mut doc = document();
+        let asset = add_image(&mut doc, [32, 48], |x, y| {
+            if (x + y) % 7 < 3 { BLUE } else { [0; 4] }
+        });
+        doc.wobble.image = Some(Default::default());
+        let place = |x| Op::PlaceImage {
+            asset,
+            transform: ops::Affine::translation(x, 0.),
+            sampling: Sampling::Smooth,
+        };
+        let mut wave = doc.wobble;
+        wave.image.as_mut().unwrap().style = ops::ImageStyle::Wave;
+        let merged = with_ops(
+            &doc,
+            vec![
+                place(0.),
+                place(32.),
+                Op::Isolated(Box::new(Section {
+                    ops: vec![place(64.)],
+                    opacity: 1.,
+                    wobble: Some(wave),
+                })),
+            ],
+        );
+        let mut separate = with_ops(&doc, vec![place(0.)]);
+        separate.wobble = wave;
+        for frame in [0, 3] {
+            let out = render(&merged, frame, 8);
+            let expected = render(&separate, frame, 1);
+            for y in 0..48 {
+                for x in 0..32 {
+                    assert_eq!(at(&out, x, y), at(&out, x + 32, y));
+                    assert_eq!(at(&out, x + 64, y), at(&expected, x, y));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn image_wobble_moves_only_the_requested_content() {
+        use ugu_core::ops::{ImageMotion, ImageStyle::*};
+        let mut doc = document();
+        doc.frames = 12;
+        doc.wobble = Wobble::classic(3.);
+        let stroke = line(&mut doc, 8., 88., 40., BLUE, true);
+        let asset = add_image(&mut doc, [60, 30], |x, y| {
+            if (x + y) % 7 < 3 { BLUE } else { [0; 4] }
+        });
+        let placed = Op::PlaceImage {
+            asset,
+            transform: ugu_core::ops::Affine::translation(10., 0.),
+            sampling: ugu_core::ops::Sampling::Smooth,
+        };
+        let mut doc = with_ops(&doc, vec![placed, paint(stroke)]);
+        let pixels = |p: &Pixmap| p.data_as_u8_slice().to_vec();
+        let split = 96 * 32 * 4;
+        let original = pixels(&render(&doc, 0, 1));
+        assert_eq!(original[..split], pixels(&render(&doc, 3, 1))[..split]);
+        for style in [Hand, Jelly, Squirm, Tremble, Wave] {
+            doc.wobble.image = Some(ImageMotion {
+                style,
+                ..Default::default()
+            });
+            let a = pixels(&render(&doc, 0, 1));
+            let b = pixels(&render(&doc, 3, 8));
+            assert!(a[..split] != b[..split], "{style:?}");
+            assert!(a[split..] == b[split..]);
+            assert!(a == pixels(&render(&doc, 12, 8)));
+            let mut out = Pixmap::new(96, 48);
+            let mut renderer = DocumentRenderer::new(2);
+            let plan = RenderPlan::new(&doc, Purpose::Display, 3);
+            renderer.render_plan(&doc, &plan.clone().without_wobble(), 3, None, &mut out);
+            assert!(pixels(&out)[..split] == original[..split]);
+            doc.wobble.image.as_mut().unwrap().include_strokes = true;
+            assert!(pixels(&render(&doc, 0, 1))[split..] == original[split..]);
         }
     }
 

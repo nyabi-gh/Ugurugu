@@ -26,7 +26,7 @@ fn sample_nearest(
     src(ix as usize, iy as usize)
 }
 
-fn sample_bilinear(
+pub(crate) fn sample_bilinear(
     src: impl Fn(usize, usize) -> Pixel,
     sw: usize,
     sh: usize,

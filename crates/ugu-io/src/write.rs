@@ -61,8 +61,12 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
     let long = document.frames > ugu_core::document::limits::FRAMES_BEFORE_3_3;
     [
         (
-            document.wobble.motion.classic_poses.is_some() || classic_poses(&document.layers),
+            has_wobble(document, |w| w.motion.classic_poses.is_some()),
             CLASSIC_POSES_FEATURE,
+        ),
+        (
+            has_wobble(document, |w| w.image.is_some()),
+            IMAGE_WOBBLE_FEATURE,
         ),
         (used.alpha_lock, ALPHA_LOCK_FEATURE),
         (used.moving_fill, MOVING_FILL_FEATURE),
@@ -121,18 +125,26 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
     .collect()
 }
 
-fn classic_poses(layers: &[ugu_core::document::Layer]) -> bool {
-    fn custom(wobble: Wobble) -> bool {
-        wobble.motion.classic_poses.is_some()
+fn has_wobble(document: &Document, custom: fn(Wobble) -> bool) -> bool {
+    fn nested(ops: &[Op], custom: fn(Wobble) -> bool) -> bool {
+        ops.iter().any(|op| matches!(op, Op::Isolated(section) if section.wobble.is_some_and(custom) || nested(&section.ops, custom)))
     }
-    fn nested(ops: &[Op]) -> bool {
-        ops.iter().any(|op| matches!(op, Op::Isolated(section) if section.wobble.is_some_and(custom) || nested(&section.ops)))
+    fn layers(items: &[Layer], custom: fn(Wobble) -> bool) -> bool {
+        items.iter().any(|layer| {
+            layer
+                .mask
+                .as_ref()
+                .is_some_and(|mask| nested(&mask.ops, custom))
+                || match &layer.kind {
+                    LayerKind::Paint(paint) => {
+                        paint.wobble.is_some_and(custom) || nested(&paint.ops, custom)
+                    }
+                    LayerKind::Group(group) => layers(&group.children, custom),
+                    LayerKind::Filter(_) => false,
+                }
+        })
     }
-    layers.iter().any(|layer| match &layer.kind {
-        LayerKind::Paint(paint) => paint.wobble.is_some_and(custom) || nested(&paint.ops),
-        LayerKind::Group(group) => classic_poses(&group.children),
-        LayerKind::Filter(_) => false,
-    })
+    custom(document.wobble) || layers(&document.layers, custom)
 }
 
 /// Whether a layer in `layers`, inside groups too, is locked.
@@ -514,6 +526,7 @@ impl Used {
 fn wobble(wobble: Wobble) -> WobbleDto {
     let motion = wobble.motion;
     WobbleDto {
+        image: wobble.image.map(Into::into),
         amount: wobble.amount,
         style: match motion.style {
             MotionStyle::Classic => MotionStyleDto::Classic,

@@ -588,6 +588,7 @@ fn parse_masks(bytes: &[u8], expected: usize) -> Option<BTreeMap<u32, Mask>> {
 
 fn wobble(dto: &WobbleDto) -> Wobble {
     Wobble {
+        image: dto.image.map(Into::into),
         amount: dto.amount,
         motion: Motion {
             style: match dto.style {

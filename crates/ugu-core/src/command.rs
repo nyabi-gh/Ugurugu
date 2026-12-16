@@ -757,7 +757,8 @@ pub fn merge_into_image_layer(
             opacity: 1.0,
             blend: Blend::Normal,
             clip_to_below: false,
-            wobble: None,
+            // A flattened still must not start moving as soon as it is placed.
+            wobble: document.wobble.image.map(|_| ops::Wobble::classic(0.0)),
             initial_size: document.canvas,
             keys: Keys::default(),
         }),

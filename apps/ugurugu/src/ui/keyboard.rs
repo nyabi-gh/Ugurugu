@@ -552,6 +552,81 @@ fn a_menu_item_pressed_by_a_screen_reader_closes_the_menu() {
 }
 
 #[test]
+fn image_wobble_options_are_local_to_the_layer() {
+    use ugu_core::document::LayerKind;
+    let mut window = Window::new();
+    window.panels.wobble_layer = true;
+    window.frame(Vec::new());
+    let first = window.canvas.session().current_layer();
+    window.click_named(tr("target-images"));
+    window.click_named(tr("image-pin"));
+    window.click_named(tr("target-strokes"));
+    window.canvas.edit(ugu_session::Session::add_layer).unwrap();
+    window.frame(Vec::new());
+    window.click_named(tr("target-images"));
+    let pinned = |window: &Window| {
+        let session = window.canvas.session();
+        let LayerKind::Paint(paint) = &session
+            .document()
+            .layer(session.current_layer())
+            .unwrap()
+            .kind
+        else {
+            unreachable!()
+        };
+        paint.wobble.unwrap().image.unwrap().pin_edges
+    };
+    assert!(pinned(&window));
+    window.canvas.edit(|s| s.select_layer(first)).unwrap();
+    window.frame(Vec::new());
+    window.click_named(tr("target-images"));
+    assert!(!pinned(&window));
+}
+
+#[test]
+fn image_wobble_controls_keep_strength_and_keyboard_labels() {
+    let mut window = Window::new();
+    let d = window.canvas.session().document();
+    let (frames, fps) = (d.frames, d.frames_per_second);
+    window
+        .canvas
+        .edit(|s| s.set_animation(frames, fps, ugu_core::ops::Wobble::classic(1.25)))
+        .unwrap();
+    window.frame(Vec::new());
+    window.click_named(tr("target-images"));
+    let w = window.canvas.session().document().wobble;
+    assert!(w.image.is_some());
+    assert_eq!(w.amount, 1.25);
+    window.click_named(tr("image-pin"));
+    assert!(
+        !window
+            .canvas
+            .session()
+            .document()
+            .wobble
+            .image
+            .unwrap()
+            .pin_edges
+    );
+    window.click_named(tr("target-strokes"));
+    assert!(window.canvas.session().document().wobble.image.is_none());
+    window.click_named(tr("target-images"));
+    assert!(
+        !window
+            .canvas
+            .session()
+            .document()
+            .wobble
+            .image
+            .unwrap()
+            .pin_edges
+    );
+    window.tab_to_label(tr("image-motion"));
+    window.key(NONE, Key::Space);
+    assert!(window.popup());
+}
+
+#[test]
 fn a_list_chosen_from_the_keyboard_closes_and_keeps_the_focus() {
     let mut window = Window::new();
     let before = window.canvas.session().document().wobble.motion.style;

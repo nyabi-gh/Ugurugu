@@ -133,6 +133,7 @@ pub(crate) fn sample() -> Document {
             }],
             opacity: 0.5,
             wobble: Some(Wobble {
+                image: None,
                 amount: 2.0,
                 motion: Motion {
                     style: MotionStyle::Stepped,
@@ -266,6 +267,44 @@ fn classic_speed_is_optional_and_round_trips() {
     doc.wobble.motion.classic_poses = Some(3);
     let bytes = written(&doc);
     assert!(manifest_of(&bytes).ends_with(r#""required":["classic-poses"]}"#));
+    assert_eq!(read_bytes(bytes).unwrap().0, doc);
+}
+
+#[test]
+fn image_wobble_in_a_mask_section_is_declared() {
+    let mut doc = sample_as_saved();
+    let mut mask = ugu_core::document::LayerMask::reveal_all(doc.canvas);
+    let mut w = Wobble::classic(1.);
+    w.image = Some(Default::default());
+    mask.ops.push(Op::Isolated(Box::new(Section {
+        ops: vec![],
+        opacity: 1.,
+        wobble: Some(w),
+    })));
+    doc.layers[0].mask = Some(mask);
+    doc.validate().unwrap();
+    let bytes = written(&doc);
+    assert!(manifest_of(&bytes).contains("image-wobble"));
+    assert_eq!(read_bytes(bytes).unwrap().0, doc);
+}
+
+#[test]
+fn a_merged_layer_keeps_image_wobble() {
+    let mut doc = sample_as_saved();
+    let LayerKind::Paint(base) = &mut doc.layers[0].kind else {
+        unreachable!()
+    };
+    let section = base
+        .ops
+        .iter_mut()
+        .find_map(|op| match op {
+            Op::Isolated(section) => Some(section),
+            _ => None,
+        })
+        .unwrap();
+    section.wobble.as_mut().unwrap().image = Some(Default::default());
+    let bytes = written(&doc);
+    assert!(manifest_of(&bytes).contains("image-wobble"));
     assert_eq!(read_bytes(bytes).unwrap().0, doc);
 }
 

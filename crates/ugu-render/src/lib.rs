@@ -13,6 +13,7 @@ mod follow;
 pub mod free_warp;
 pub mod gpu;
 pub mod image;
+mod image_wobble;
 pub mod live;
 pub mod mask;
 pub mod moving;

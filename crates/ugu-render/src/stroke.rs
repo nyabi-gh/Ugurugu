@@ -228,9 +228,16 @@ pub fn pressure_scale(dynamics: f32, pressure: f64) -> f64 {
 impl Pen {
     /// The pen of `stroke` moved by `wobble` in a loop of `frames`.
     pub fn new(stroke: &Stroke, wobble: Wobble, frames: u32) -> Self {
+        let mut brush = stroke.brush;
+        let wobble = if wobble.strokes() {
+            wobble
+        } else {
+            brush.animated_jitter = false;
+            Wobble::classic(0.0)
+        };
         Self {
             width: stroke.width,
-            brush: stroke.brush,
+            brush,
             seed: stroke.seed,
             wobble: f64::from(wobble.amount) * f64::from(stroke.brush.wobble_scale),
             motion: Mover::new(wobble.motion, frames),

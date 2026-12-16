@@ -72,6 +72,7 @@ pub fn write(tools: &Tools, wobble: Wobble) -> Vec<u8> {
         "version": VERSION,
         "tools": tools,
         "motion": {
+            "image": wobble.image.map(ugu_io::format::ImageMotionDto::from),
             "amount": wobble.amount,
             "style": style,
             "poses": motion.poses,
@@ -148,6 +149,12 @@ fn read_wobble(object: &Map<String, Value>, mut wobble: Wobble) -> Wobble {
     let whole = |key: &str, range: std::ops::RangeInclusive<u32>| {
         number(key, *range.start() as f32..=*range.end() as f32).map(|number| number.round() as u32)
     };
+    if let Some(value) = object.get("image") {
+        match serde_json::from_value::<Option<ugu_io::format::ImageMotionDto>>(value.clone()) {
+            Ok(image) => wobble.image = image.map(Into::into),
+            Err(error) => tracing::warn!(%error, "invalid image motion"),
+        }
+    }
     let motion = &mut wobble.motion;
     if let Some(amount) = number("amount", limits::WOBBLE_AMOUNT) {
         wobble.amount = amount;
@@ -157,7 +164,13 @@ fn read_wobble(object: &Map<String, Value>, mut wobble: Wobble) -> Wobble {
             .iter()
             .find(|(_, name)| style.as_str() == Some(*name))
         {
-            Some((found, _)) => motion.style = *found,
+            Some((found, _)) => {
+                motion.style = *found;
+                // Presets written before image motion describe stroke motion.
+                if !object.contains_key("image") {
+                    wobble.image = None;
+                }
+            }
             None => tracing::warn!(%style, "unknown motion style in the preset"),
         }
     }
@@ -226,6 +239,11 @@ mod tests {
 
     fn wobble() -> Wobble {
         Wobble {
+            image: Some(ugu_core::ops::ImageMotion {
+                style: ugu_core::ops::ImageStyle::Wave,
+                include_strokes: true,
+                pin_edges: false,
+            }),
             amount: 4.5,
             motion: Motion {
                 style: MotionStyle::Smooth,
@@ -248,6 +266,18 @@ mod tests {
         assert_eq!(
             read(&bytes, Tools::default(), Wobble::classic(1.0)),
             Ok((tools, wobble))
+        );
+    }
+
+    #[test]
+    fn image_wobble_is_reset_by_legacy_motion_but_kept_by_partial_edits() {
+        let mut preset: Value = serde_json::from_slice(&write(&tools(), wobble())).unwrap();
+        let motion = preset["motion"].as_object_mut().unwrap();
+        motion.remove("image");
+        assert!(read_wobble(motion, wobble()).image.is_none());
+        assert_eq!(
+            read_wobble(json!({"amount":2}).as_object().unwrap(), wobble()).image,
+            wobble().image
         );
     }
 

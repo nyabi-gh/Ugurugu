@@ -40,7 +40,7 @@ use ugu_core::document::{LayerKind, limits};
 use ugu_core::edit::EditError;
 use ugu_core::motion::frame_in_cycle;
 
-use ugu_core::ops::{Affine, MotionStyle, Sampling, Wobble};
+use ugu_core::ops::{Affine, ImageMotion, MotionStyle, Sampling, Wobble};
 use ugu_core::selection::{Combine, Selection};
 use ugu_session::{FillSettings, Lasso, Reads, Session, ShapeKind, Tool};
 
@@ -76,10 +76,13 @@ pub struct Panels {
     /// Frames and frames per second being edited.
     animation: Option<(f32, f32)>,
     /// Wobble being edited, from a drag or typing.
-    wobble: Option<Wobble>,
+    wobble: Option<(Option<ugu_core::document::LayerId>, Wobble)>,
     /// Whether the wobble panel edits the current layer instead of the
     /// whole drawing.
     wobble_layer: bool,
+    /// Remember image options while temporarily switching to strokes.
+    previous_image:
+        std::collections::HashMap<Option<ugu_core::document::LayerId>, (u64, ImageMotion)>,
     /// The document point under the pointer, for the status bar.
     pub pointer: Option<[f64; 2]>,
     /// The canvas or image size dialog, while open.
@@ -133,6 +136,7 @@ impl Panels {
         self.border = None;
         self.animation = None;
         self.wobble = None;
+        self.previous_image.clear();
     }
 
     pub fn with_native_menu(native_menu: bool) -> Self {
@@ -2176,6 +2180,60 @@ fn ants(ui: &mut egui::Ui, canvas: &Canvas, path: &[[f64; 2]], offset: f32) {
     ));
 }
 
+fn image_controls(ui: &mut egui::Ui, edited: &mut Wobble, previous: Option<ImageMotion>) -> bool {
+    use ugu_core::ops::ImageStyle;
+    let before = edited.image;
+    let mut target = before.map(|image| image.include_strokes);
+    if widgets::segmented(
+        ui,
+        &mut target,
+        &[
+            (None, tr("target-strokes")),
+            (Some(false), tr("target-images")),
+            (Some(true), tr("target-both")),
+        ],
+        3,
+    )
+    .changed()
+    {
+        edited.image = target.map(|include_strokes| ImageMotion {
+            include_strokes,
+            ..before.or(previous).unwrap_or_default()
+        });
+    }
+    if let Some(image) = &mut edited.image {
+        let name = |style| match style {
+            ImageStyle::Hand => tr("image-hand"),
+            ImageStyle::Jelly => tr("image-jelly"),
+            ImageStyle::Squirm => tr("image-squirm"),
+            ImageStyle::Tremble => tr("image-tremble"),
+            ImageStyle::Wave => tr("image-wave"),
+        };
+        widgets::form_row(ui, tr("image-motion"), |ui| {
+            egui::ComboBox::from_id_salt("image-motion")
+                .width(ui.available_width())
+                .selected_text(name(image.style))
+                .show_ui(ui, |ui| {
+                    for style in [
+                        ImageStyle::Hand,
+                        ImageStyle::Jelly,
+                        ImageStyle::Squirm,
+                        ImageStyle::Tremble,
+                        ImageStyle::Wave,
+                    ] {
+                        widgets::choice(ui, &mut image.style, style, name(style));
+                    }
+                })
+                .response
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, tr("image-motion"))
+                })
+        });
+        widgets::checkbox(ui, &mut image.pin_edges, tr("image-pin"));
+    }
+    before != edited.image
+}
+
 pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
     let document = canvas.session().document();
     let current = canvas.session().current_layer();
@@ -2204,7 +2262,15 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         .widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, tr("wobble-scope"))
         });
-    let on_layer = panels.wobble_layer && layer_wobble.is_some();
+    let on_layer = panels.wobble_layer;
+    let target = on_layer.then_some(current);
+    if panels.wobble.is_some_and(|(owner, _)| owner != target) {
+        panels.wobble = None;
+    }
+    if on_layer && layer_wobble.is_none() {
+        ui.label(tr("wobble-select-paint"));
+        return;
+    }
     let shown = match layer_wobble {
         Some(Some(own)) if on_layer => own,
         _ => drawing,
@@ -2229,10 +2295,21 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
             canvas.report(result);
         }
     }
-    widgets::panel_heading(ui, tr("wobble"));
-    let mut edited = panels.wobble.unwrap_or(shown);
+    let mut edited = panels.wobble.map_or(shown, |(_, w)| w);
+    // A deleted layer's ID may be reused. Restore only an unchanged layer.
+    let revision =
+        |canvas: &Canvas| target.map_or(0, |id| canvas.session().layer_revisions().of(id));
+    let previous = panels
+        .previous_image
+        .get(&target)
+        .copied()
+        .filter(|(saved, _)| *saved == revision(canvas))
+        .map(|(_, image)| image);
+    let image_changed = image_controls(ui, &mut edited, previous);
+    let strokes = edited.strokes();
+    let has_image = edited.image.is_some();
     // A drag commits when it stops, anything else at once.
-    let mut ended = false;
+    let mut ended = image_changed;
     let mut track = |response: egui::Response| {
         ended |= response.drag_stopped() || (response.changed() && !response.dragged());
         response.changed()
@@ -2253,9 +2330,25 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
             .show(ui, &mut amount, min..=max)
         })
         .inner;
-    let mut changed = track(response);
-    edited.amount = (amount * 10.0).round() / 10.0;
+    let mut changed = image_changed;
+    if track(response) {
+        changed = true;
+        edited.amount = (amount * 10.0).round() / 10.0;
+    }
 
+    let (style_label, poses_label, poses_tip) = if has_image {
+        (
+            tr("wobble-timing"),
+            tr("wobble-poses"),
+            tr("wobble-poses-tip"),
+        )
+    } else {
+        (
+            tr("motion-style"),
+            tr("motion-poses"),
+            tr("motion-poses-tip"),
+        )
+    };
     let motion = &mut edited.motion;
     let style_name = |style: MotionStyle| match style {
         MotionStyle::Classic => tr("motion-classic"),
@@ -2263,7 +2356,7 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         MotionStyle::Stepped => tr("motion-stepped"),
     };
     let before = motion.style;
-    widgets::form_row(ui, tr("motion-style"), |ui| {
+    widgets::form_row(ui, style_label, |ui| {
         egui::ComboBox::from_id_salt("motion-style")
             .width(ui.available_width())
             .selected_text(style_name(motion.style))
@@ -2278,7 +2371,7 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
             })
             .response
             .widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, tr("motion-style"))
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, style_label)
             });
     });
     let restyled = motion.style != before;
@@ -2289,19 +2382,18 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         (motion.poses, frames.min(*limits::MOTION_POSES.end()))
     };
     let mut poses = count.min(maximum) as f32;
-    let response =
-        widgets::form_row_with_tip(ui, tr("motion-poses"), tr("motion-poses-tip"), |ui| {
-            widgets::number(
-                ui,
-                &mut poses,
-                1.0..=maximum as f32,
-                "",
-                0,
-                64.0,
-                tr("motion-poses"),
-            )
-        });
-    if track(response.on_hover_text(tr("motion-poses-tip"))) {
+    let response = widgets::form_row_with_tip(ui, poses_label, poses_tip, |ui| {
+        widgets::number(
+            ui,
+            &mut poses,
+            1.0..=maximum as f32,
+            "",
+            0,
+            64.0,
+            poses_label,
+        )
+    });
+    if track(response.on_hover_text(poses_tip)) {
         changed = true;
         let count = poses.round() as u32;
         if classic {
@@ -2310,7 +2402,7 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
             motion.poses = count;
         }
     }
-    if !classic {
+    if !classic || has_image {
         let range = limits::MOTION_DETAIL;
         let mut detail = motion.detail as f32;
         let response =
@@ -2322,6 +2414,8 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
             changed = true;
             motion.detail = detail.round() as u32;
         }
+    }
+    if !classic && strokes {
         changed |= track(
             percent_row(ui, tr("motion-linked"), &mut motion.linked)
                 .on_hover_text(tr("motion-linked-tip")),
@@ -2331,14 +2425,16 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
                 .on_hover_text(tr("motion-randomness-tip")),
         );
     }
-    if track(widgets::checkbox(
-        ui,
-        &mut motion.broken,
-        tr("motion-broken"),
-    )) {
+    if strokes
+        && track(widgets::checkbox(
+            ui,
+            &mut motion.broken,
+            tr("motion-broken"),
+        ))
+    {
         changed = true;
     }
-    if motion.broken {
+    if strokes && motion.broken {
         changed |= track(percent_row(
             ui,
             tr("motion-break-amount"),
@@ -2368,10 +2464,10 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         ended = true;
     }
     if changed {
-        panels.wobble = Some(edited);
+        panels.wobble = Some((target, edited));
     }
     if ended
-        && let Some(value) = panels.wobble.take()
+        && let Some((_, value)) = panels.wobble.take()
         && value != shown
     {
         let result = if on_layer {
@@ -2385,6 +2481,14 @@ pub fn wobble(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
         } else {
             canvas.edit(|session| session.set_animation(frames, fps, value))
         };
+        if result.is_ok()
+            && value.image.is_none()
+            && let Some(image) = shown.image
+        {
+            panels
+                .previous_image
+                .insert(target, (revision(canvas), image));
+        }
         canvas.report(result);
     }
 }

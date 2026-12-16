@@ -900,6 +900,21 @@ mod tests {
     }
 
     #[test]
+    fn image_wobble_does_not_animate_a_flattened_still() {
+        for copy in [false, true] {
+            let mut doc = layers(false);
+            doc.wobble.image = Some(Default::default());
+            let mut canvas = Canvas::new(doc.clone(), |_| {});
+            canvas.merge_visible(copy);
+            let merged = canvas.session().document();
+            assert_eq!(merged.layers.len(), if copy { 3 } else { 1 });
+            assert!(!RenderPlan::new(merged, Purpose::Export, 0).has_motion());
+            canvas.edit(Session::undo).unwrap();
+            assert_eq!(canvas.session().document(), &doc);
+        }
+    }
+
+    #[test]
     fn flattening_motion_waits_for_the_user_to_choose() {
         let mut canvas = Canvas::new(layers(false), |_| {});
         canvas.edit(|s| s.toggle_key(LayerId(1), [0.0; 2])).unwrap();

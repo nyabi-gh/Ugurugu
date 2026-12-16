@@ -484,6 +484,7 @@ impl<'a> Importer<'a> {
         let background = Rgba8(color(&root.canvas.background)?);
         let animation = &root.animation;
         let wobble = Wobble {
+            image: None,
             amount: animation.wobble as f32,
             motion: motion(&animation.motion)?,
         };
@@ -614,6 +615,7 @@ impl<'a> Importer<'a> {
         let wobble = match (dto.wobble, &dto.motion) {
             (None, None) => None,
             (Some(amount), Some(settings)) => Some(Wobble {
+                image: None,
                 amount: amount as f32,
                 motion: motion(settings)?,
             }),

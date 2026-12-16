@@ -1885,6 +1885,7 @@ mod tests {
                     command::update_layer(document, layer, |layer| match &mut layer.kind {
                         LayerKind::Paint(paint) => {
                             paint.wobble = Some(Wobble {
+                                image: None,
                                 amount: 3.0,
                                 motion,
                             });

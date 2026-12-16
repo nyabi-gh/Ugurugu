@@ -145,7 +145,12 @@ const TOPICS: &[Topic] = &[
     ),
     topic(
         "help-wobble",
-        &["help-flower", "help-style", "wobble-follow-tip"],
+        &[
+            "help-flower",
+            "help-image-wobble",
+            "help-style",
+            "wobble-follow-tip",
+        ],
         &[A::WobbleDock, A::Animate],
     ),
     topic(

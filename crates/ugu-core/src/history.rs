@@ -105,6 +105,7 @@ impl LayerRevisions {
                     let after = document.settings();
                     // Motions place their poses within the frames.
                     if before.wobble != after.wobble
+                        || before.pixel != after.pixel
                         || before.canvas != after.canvas
                         || before.frames != after.frames
                     {
@@ -954,6 +955,14 @@ mod tests {
             .unwrap();
         let wobbled = revisions(&history);
         assert!(wobbled.0 > framed.0 && wobbled.1 > framed.1);
+
+        let mut settings = history.document().settings();
+        settings.pixel = !settings.pixel;
+        history
+            .edit("Pixel sampling", |_| vec![Change::SetSettings(settings)])
+            .unwrap();
+        let pixel = revisions(&history);
+        assert!(pixel.0 > wobbled.0 && pixel.1 > wobbled.1);
 
         // Another document's layer 1 never shares a revision.
         let other = History::new(Document::new([64, 64]), false);

@@ -874,7 +874,13 @@ fn group_ui(
                 .max_height(inner)
                 .min_scrolled_height(inner)
                 .auto_shrink([false, false])
-                .show(ui, |ui| body(ui, front, canvas, panels, None));
+                .show(ui, |ui| {
+                    // Keep controls stationary as the scroll bar animates in and out.
+                    if matches!(front, Panel::ToolSettings | Panel::Wobble) {
+                        ui.set_max_width(width - ui.spacing().scroll.allocated_width());
+                    }
+                    body(ui, front, canvas, panels, None)
+                });
             remember(
                 ui,
                 &mut panels.docks.naturals,

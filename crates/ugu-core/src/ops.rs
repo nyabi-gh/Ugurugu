@@ -349,7 +349,7 @@ impl Rgba8 {
 }
 
 /// How strokes move from frame to frame; `crate::motion` evaluates it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MotionStyle {
     /// Every frame is its own pose.
     Classic,
@@ -399,32 +399,82 @@ impl Motion {
     };
 }
 
-/// How much and how a layer's or section's strokes move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageStyle {
+    Hand,
+    Jelly,
+    Squirm,
+    Tremble,
+    Wave,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageMotion {
+    pub style: ImageStyle,
+    pub include_strokes: bool,
+    pub pin_edges: bool,
+}
+
+impl Default for ImageMotion {
+    fn default() -> Self {
+        Self {
+            style: ImageStyle::Hand,
+            include_strokes: false,
+            pin_edges: true,
+        }
+    }
+}
+
+/// None for image motion preserves the original strokes-only behaviour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wobble {
+    pub image: Option<ImageMotion>,
     pub amount: f32,
     pub motion: Motion,
 }
 
 impl Wobble {
+    /// Imported mask pixels define coverage and do not inherit image displacement.
+    pub fn for_mask(self) -> Self {
+        if self.strokes() {
+            Self {
+                image: None,
+                ..self
+            }
+        } else {
+            // Keep strokes disabled, including spray jitter.
+            Self {
+                amount: 0.0,
+                ..self
+            }
+        }
+    }
+
+    pub fn strokes(self) -> bool {
+        self.image.is_none_or(|image| image.include_strokes)
+    }
+
     pub const fn classic(amount: f32) -> Self {
         Self {
             amount,
+            image: None,
             motion: Motion::DEFAULT,
         }
     }
 }
 
-/// Whether any stroke in `ops` moves with the frame.
+/// Whether any operation in `ops` moves with the frame.
 pub fn moves(ops: &[Op], store: &crate::store::Store, document: Wobble, wobble: Wobble) -> bool {
     ops.iter().any(|op| match op {
         Op::Paint { stroke, .. } | Op::Erase { stroke, .. } | Op::Blend { stroke, .. } => {
-            store.strokes.get(stroke).is_some_and(|stroke| {
-                wobble.motion.broken
-                    || (wobble.amount > 0.0 && stroke.brush.wobble_scale > 0.0)
-                    || stroke.brush.scatters_each_frame()
-            })
+            wobble.strokes()
+                && store.strokes.get(stroke).is_some_and(|stroke| {
+                    wobble.motion.broken
+                        || (wobble.amount > 0.0 && stroke.brush.wobble_scale > 0.0)
+                        || stroke.brush.scatters_each_frame()
+                })
         }
+        Op::PlaceImage { .. } => wobble.image.is_some() && wobble.amount > 0.0,
         Op::Fill {
             follow:
                 Some(

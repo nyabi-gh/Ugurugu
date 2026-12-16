@@ -428,6 +428,20 @@ mod tests {
     }
 
     #[test]
+    fn image_wobble_never_falls_back_to_global_controls_for_a_group() {
+        let mut shown = Shown::new();
+        shown.panels.wobble_layer = true;
+        shown.canvas.edit(ugu_session::Session::add_group).unwrap();
+        let group = shown.canvas.session().document().layers[0].id;
+        shown.canvas.edit(|s| s.select_layer(group)).unwrap();
+        let output = shown.frames([1600., 900.]);
+        assert!(bounds(&output, crate::i18n::tr("target-images")).is_none());
+        shown.panels.wobble_layer = false;
+        let output = shown.frames([1600., 900.]);
+        assert!(bounds(&output, crate::i18n::tr("target-images")).is_some());
+    }
+
+    #[test]
     fn the_wobble_panel_shows_only_the_rows_its_motion_uses() {
         use crate::i18n::tr;
         use ugu_core::ops::MotionStyle;
@@ -462,6 +476,24 @@ mod tests {
                 bounds(&output, tr(key)).is_some(),
                 "{key} with a smooth broken line"
             );
+        }
+
+        wobble.image = Some(Default::default());
+        shown
+            .canvas
+            .edit(|session| session.set_animation(frames, rate, wobble))
+            .unwrap();
+        let output = shown.frames([1600., 900.]);
+        for key in [
+            "image-pin",
+            "wobble-poses",
+            "motion-detail",
+            "target-images",
+        ] {
+            assert!(bounds(&output, tr(key)).is_some(), "{key}");
+        }
+        for key in ["motion-linked", "motion-randomness", "motion-broken"] {
+            assert!(bounds(&output, tr(key)).is_none(), "{key}");
         }
     }
 

@@ -433,7 +433,8 @@ impl RenderPlan {
                     || m.inverted)
         });
         if let Some(mask) = active_mask {
-            let mask_moves = moves(&mask.ops, &document.store, document.wobble, document.wobble);
+            let wobble = document.wobble.for_mask();
+            let mask_moves = moves(&mask.ops, &document.store, wobble, wobble);
             self.masks.push((layer.id, mask_moves));
         }
         match &layer.kind {

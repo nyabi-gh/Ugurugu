@@ -24,6 +24,7 @@ pub const FILL_BEHIND_FEATURE: &str = "fill-behind";
 pub const BRUSH_FADE_FEATURE: &str = "brush-fade";
 /// A line around a layer, which 3.5 would leave out.
 pub const LAYER_OUTLINE_FEATURE: &str = "layer-outline";
+pub const IMAGE_WOBBLE_FEATURE: &str = "image-wobble";
 pub const LAYER_COLOR_FEATURE: &str = "layer-color";
 /// A locked layer, which 3.7.1 would take for a damaged file.
 pub const LAYER_LOCK_FEATURE: &str = "layer-lock";
@@ -48,7 +49,7 @@ pub const FREE_TRANSFORM_FEATURE: &str = "free-transform";
 pub const BRUSH_TAPER_FEATURE: &str = "brush-taper";
 pub const ORIENT_CANVAS_FEATURE: &str = "orient-canvas";
 pub const LAYER_MASK_FEATURE: &str = "layer-mask";
-pub const FEATURES: [&str; 23] = [
+pub const FEATURES: [&str; 24] = [
     ALPHA_LOCK_FEATURE,
     MOVING_FILL_FEATURE,
     CLASSIC_POSES_FEATURE,
@@ -61,6 +62,7 @@ pub const FEATURES: [&str; 23] = [
     LAYER_OUTLINE_FEATURE,
     LAYER_COLOR_FEATURE,
     LAYER_LOCK_FEATURE,
+    IMAGE_WOBBLE_FEATURE,
     IMAGE_TIP_FEATURE,
     FILTER_LAYER_FEATURE,
     GRADIENT_OP_FEATURE,
@@ -125,9 +127,63 @@ pub struct DocumentDto {
     pub active_layer: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageMotionDto {
+    style: ImageStyleDto,
+    include_strokes: bool,
+    pin_edges: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ImageStyleDto {
+    Hand,
+    Jelly,
+    Squirm,
+    Tremble,
+    Wave,
+}
+
+impl From<ugu_core::ops::ImageMotion> for ImageMotionDto {
+    fn from(value: ugu_core::ops::ImageMotion) -> Self {
+        use ugu_core::ops::ImageStyle;
+        Self {
+            style: match value.style {
+                ImageStyle::Hand => ImageStyleDto::Hand,
+                ImageStyle::Jelly => ImageStyleDto::Jelly,
+                ImageStyle::Squirm => ImageStyleDto::Squirm,
+                ImageStyle::Tremble => ImageStyleDto::Tremble,
+                ImageStyle::Wave => ImageStyleDto::Wave,
+            },
+            include_strokes: value.include_strokes,
+            pin_edges: value.pin_edges,
+        }
+    }
+}
+
+impl From<ImageMotionDto> for ugu_core::ops::ImageMotion {
+    fn from(value: ImageMotionDto) -> Self {
+        use ugu_core::ops::ImageStyle;
+        Self {
+            style: match value.style {
+                ImageStyleDto::Hand => ImageStyle::Hand,
+                ImageStyleDto::Jelly => ImageStyle::Jelly,
+                ImageStyleDto::Squirm => ImageStyle::Squirm,
+                ImageStyleDto::Tremble => ImageStyle::Tremble,
+                ImageStyleDto::Wave => ImageStyle::Wave,
+            },
+            include_strokes: value.include_strokes,
+            pin_edges: value.pin_edges,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WobbleDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageMotionDto>,
     pub amount: f32,
     pub style: MotionStyleDto,
     pub poses: u32,

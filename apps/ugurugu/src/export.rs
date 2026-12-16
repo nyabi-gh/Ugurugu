@@ -930,6 +930,42 @@ mod tests {
         for stroke in document.store.strokes.values_mut() {
             stroke.brush = ugu_core::brush::find("ink-pen").unwrap().brush;
         }
+        check_animated_frames(document, &folder, &worker);
+    }
+
+    #[test]
+    fn placed_image_moves_in_animations_but_exports_unchanged_as_png() {
+        let folder = folder("animated-image");
+        let worker = CacheWorker::start(|_| {}).unwrap();
+        let size = [64, 48];
+        let rgba: Vec<u8> = (0..size[0] * size[1])
+            .flat_map(|i| {
+                if (i % 64 + i / 64) % 11 < 5 {
+                    [40, 80, 120, 255]
+                } else {
+                    [255; 4]
+                }
+            })
+            .collect();
+        let (id, asset) = ugu_io::import::from_rgba(size, rgba.clone(), size).unwrap();
+        let mut session = ugu_session::Session::new(Document::new(size), false);
+        session.place_image(id, asset).unwrap();
+        let mut document = session.document().clone();
+        document.frames = 2;
+        document.wobble.image = Some(Default::default());
+        let bytes =
+            ugu_io::write::write(&document, [7; 16], std::io::Cursor::new(Vec::new())).unwrap();
+        let (document, _) = ugu_io::read::read(bytes).unwrap();
+        let path = folder.join("still.png");
+        assert_eq!(
+            export(Arc::new(document.clone()), &path, false),
+            Outcome::Done
+        );
+        assert_eq!(image::open(path).unwrap().to_rgba8().into_raw(), rgba);
+        check_animated_frames(document, &folder, &worker);
+    }
+
+    fn check_animated_frames(document: Document, folder: &Path, worker: &CacheWorker) {
         let document = Arc::new(document);
         for (format, name) in [(Animation::Gif, "ink.gif"), (Animation::WebP, "ink.webp")] {
             let path = folder.join(name);
