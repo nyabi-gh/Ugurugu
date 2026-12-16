@@ -248,7 +248,7 @@ Keep the tag in place if release verification fails. A `v3.*` tag cannot
 be moved. Fix the dependency on a branch and release the next version
 after CI passes on all platforms. Verify publication and all three download
 artifacts on the release page. See the [3.9.1 failure and follow-up](docs/rust/evidence-log.md#391-출시-확인)
-and the [3.10.3 release record](docs/rust/evidence-log.md#3103-출시-확인).
+and the [3.11.0 release record](docs/rust/evidence-log.md#3110-출시-확인).
 
 ## Ugurugu 3 (macOS)
 
