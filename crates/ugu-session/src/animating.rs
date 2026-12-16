@@ -59,11 +59,8 @@ impl Session {
     /// `selection`, in document pixels, as the current layer's own pixels
     /// it covers on this frame; `None` when it covers none of them.
     pub(crate) fn in_layer(&self, selection: &Arc<Selection>) -> Option<Arc<Selection>> {
-        match self
-            .layer_transform()
-            .and_then(|transform| transform.inverse())
-        {
-            Some(inverse) => selection.transformed(inverse).map(Arc::new),
+        match self.layer_transform() {
+            Some(moved) => selection.transformed(moved.inverse()?).map(Arc::new),
             None => Some(selection.clone()),
         }
     }
@@ -378,7 +375,7 @@ impl Session {
         document.layer(parent)?.cels().is_some().then_some(parent)
     }
 
-    /// The layer to insert beside so a new filter or tone layer does not land
+    /// The layer to insert beside so an ordinary layer does not land
     /// as an unexposed cel directly inside an animation folder. Climbs through
     /// nested animation folders while staying inside regular multi-layer cel
     /// groups.

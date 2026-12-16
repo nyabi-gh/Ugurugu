@@ -9,7 +9,8 @@ use ugu_core::edit::EditError;
 use ugu_core::ops::{Affine, Sampling};
 use ugu_render::moving::{Glance, Moving};
 use ugu_render::raster::PixelRect;
-use ugu_session::{Ended, FillError, Session};
+use ugu_render::transform::Moved;
+use ugu_session::{Bake, Ended, FillError, PixelMove, PixelTransform, Session};
 
 use crate::i18n::tr;
 
@@ -42,8 +43,21 @@ enum Shown {
 type AffineShown = (Affine, Sampling, bool);
 
 /// The preview of a pending transform and what it shows.
-pub(super) struct Preview {
+pub(super) enum Preview {
+    Pixels(Box<PixelPreview>),
+    Placement {
+        original: Box<Option<Moved>>,
+        shown: Option<Moved>,
+        ops: usize,
+    },
+}
+
+pub(super) struct PixelPreview {
     moving: Moving,
+    original_moved: Option<Moved>,
+    bake: Option<Bake>,
+    sampling: Sampling,
+    ops: usize,
     shown: Option<Shown>,
     /// While a large selection is dragged: the transform where it is seen,
     /// as small as it is seen, and what it shows; the layer follows when the
@@ -52,8 +66,58 @@ pub(super) struct Preview {
 }
 
 impl Preview {
+    fn matches_commit(&self, session: &Session) -> bool {
+        use ugu_core::ops::Op;
+        let doc = session.document();
+        let ops = super::layer_ops(doc, session.current_layer());
+        let moved = session
+            .layer_transform()
+            .and_then(|m| Moved::new(m, session.pixel_mode()));
+        let preview = match self {
+            Self::Placement {
+                shown, ops: before, ..
+            } => return moved == *shown && ops.len() == *before,
+            Self::Pixels(preview) => preview,
+        };
+        let pin = preview.bake.and_then(|bake| bake.pin);
+        if preview.glance.is_some() || ops.len() != preview.ops + 1 + usize::from(pin.is_some()) {
+            return false;
+        }
+        if let Some(bake) = preview.bake {
+            if moved != bake.outer.and_then(|m| Moved::new(m, session.pixel_mode())) {
+                return false;
+            }
+            if let Some(own) = pin
+                && !matches!(ops[preview.ops],
+                Op::TransformSelection { transform, sampling, keep_source: false, .. }
+                    if transform == own && preview.sampling == sampling)
+            {
+                return false;
+            }
+        }
+        let (mask, shown) = match ops.last() {
+            Some(Op::TransformSelection {
+                mask,
+                transform,
+                sampling,
+                keep_source,
+            }) => (mask, Shown::Affine(*transform, *sampling, *keep_source)),
+            Some(Op::FreeTransform {
+                mask,
+                corners,
+                sampling,
+                keep_source,
+            }) => (mask, Shown::Free(*corners, *sampling, *keep_source)),
+            _ => return false,
+        };
+        preview.shown == Some(shown) && doc.store.masks.get(mask) == Some(preview.moving.mask())
+    }
+
     pub(super) fn glance(&self) -> Option<&Glance> {
-        self.glance.as_ref().map(|(glance, _)| glance)
+        match self {
+            Self::Pixels(p) => p.glance.as_ref().map(|(glance, _)| glance),
+            Self::Placement { .. } => None,
+        }
     }
 }
 
@@ -475,6 +539,13 @@ impl Canvas {
 
     /// Whether no transform is left pending.
     pub fn apply_transform(&mut self) -> bool {
+        // Enter commits the current drag, whereas cancelling restores its base.
+        if matches!(
+            self.interaction,
+            Interaction::Transforming { .. } | Interaction::StillMoving { .. }
+        ) {
+            self.interaction = Interaction::Idle;
+        }
         if let Err(error) = self.edit(|session| session.apply_transform()) {
             self.notice = Some(super::failed_because(
                 crate::i18n::tr("transform-failed"),
@@ -566,60 +637,34 @@ impl Canvas {
             Some(Ended::Applied { revision }) => {
                 let after = self.key();
                 let preview = self.tab.preview.take();
-                let matches_commit = preview.as_ref().is_none_or(|preview| {
-                    let ops = super::layer_ops(self.tab.session.document(), before.layer);
-                    match ops.last() {
-                        Some(ugu_core::ops::Op::TransformSelection {
-                            transform,
-                            sampling,
-                            keep_source,
-                            ..
-                        }) => {
-                            preview.glance.is_none()
-                                && preview.shown
-                                    == Some(Shown::Affine(*transform, *sampling, *keep_source))
-                        }
-                        Some(ugu_core::ops::Op::FreeTransform {
-                            corners,
-                            sampling,
-                            keep_source,
-                            ..
-                        }) => {
-                            preview.glance.is_none()
-                                && preview.shown
-                                    == Some(Shown::Free(*corners, *sampling, *keep_source))
-                        }
-                        _ => false,
-                    }
-                });
-                let moving = preview.map(|preview| preview.moving);
+                let matches_commit = preview
+                    .as_ref()
+                    .is_none_or(|p| p.matches_commit(&self.tab.session));
                 let placing = self.tab.text_preview.take().map(|preview| preview.placing);
                 if let Some((key, split)) = &mut self.tab.split
-                    && (moving.is_some() || placing.is_some())
+                    && (preview.is_some() || placing.is_some())
                 {
-                    if let Some(moving) = moving {
-                        split.end_move(moving, true);
-                    }
-                    if let Some(placing) = placing {
-                        split.end_place(placing, true);
-                    }
-                    let unchanged = matches_commit
+                    if matches_commit
                         && *key == before
                         && after.version.revision == revision
                         && after.layer == key.layer
-                        && after.frame == key.frame;
-                    if unchanged {
+                        && after.frame == key.frame
+                    {
+                        if let Some(placing) = placing {
+                            split.end_place(placing, true);
+                        }
+                        if let Some(Preview::Pixels(preview)) = preview {
+                            split.end_move(preview.moving, true);
+                        }
                         *key = after;
+                    } else {
+                        self.tab.split = None;
+                        self.tab.outline_changed = None;
                     }
                 }
             }
             Some(Ended::Dropped) => {
-                if let (Some(preview), Some((_, split))) =
-                    (self.tab.preview.take(), &mut self.tab.split)
-                {
-                    let rect = split.end_move(preview.moving, false);
-                    self.recomposite(rect);
-                }
+                self.restore_preview();
                 if let (Some(preview), Some((_, split))) =
                     (self.tab.text_preview.take(), &mut self.tab.split)
                 {
@@ -669,81 +714,141 @@ impl Canvas {
     /// the state it applies to is here.
     pub(super) fn refresh_preview(&mut self) {
         let key = self.key();
-        let view = self.glance_view();
         let Some(pending) = self.tab.session.pending() else {
             self.tab.preview = None;
             return;
         };
-        let Some((shown, split)) = self.tab.split.as_mut() else {
+        let Some((shown, split)) = &self.tab.split else {
             self.tab.preview = None;
             return;
         };
         if *shown != key || split.layer != pending.layer {
             return;
         }
-        let layer_moved = self.tab.session.layer_transform();
-        let threads = crate::cache::worker_threads().min(8);
-        if pending.is_free() {
-            let Some((selection, corners)) = pending.free_mask_corners(layer_moved) else {
-                return;
-            };
-            let mut restored = None;
-            if self
-                .tab
-                .preview
-                .as_ref()
-                .is_some_and(|preview| preview.moving.mask() != selection.mask())
-                && let Some(old) = self.tab.preview.take()
-            {
-                restored = split.end_move(old.moving, false);
-            }
-            if self.tab.preview.is_none() {
-                let Some(moving) = split.begin_move(selection.mask(), threads) else {
-                    return;
-                };
-                self.tab.preview = Some(Preview {
-                    moving,
-                    shown: None,
-                    glance: None,
-                });
-            }
-            let preview = self.tab.preview.as_mut().expect("made above");
-            preview.glance = None;
-            let sampling = self.tab.session.sampling(self.tools.transform_sampling);
-            let wanted = Shown::Free(corners, sampling, pending.keep_source);
-            if preview.shown == Some(wanted) {
-                if restored.is_some() {
-                    self.recomposite(restored);
-                }
-                return;
-            }
-            let rect =
-                split.show_free_move(&mut preview.moving, corners, sampling, pending.keep_source);
-            preview.shown = Some(wanted);
-            self.recomposite(union(restored, rect));
+        if pending.is_identity() {
+            self.restore_preview();
             return;
         }
-        // On a layer moved on this frame, in its own pixels.
-        let Some((selection, transform)) = pending.in_layer(layer_moved) else {
+        if let Some((_, screen)) = self.tab.session.pending_key_move() {
+            let shown = screen.and_then(|m| Moved::new(m, self.tab.session.pixel_mode()));
+            if matches!(&self.tab.preview, Some(Preview::Placement { shown: old, .. }) if *old == shown)
+            {
+                return;
+            }
+            if matches!(self.tab.preview, Some(Preview::Pixels(_))) {
+                self.restore_preview();
+            }
+            let Some((_, split)) = &mut self.tab.split else {
+                return;
+            };
+            let original = match self.tab.preview.take() {
+                Some(Preview::Placement { original, .. }) => original,
+                _ => Box::new(split.moved),
+            };
+            if split.set_edited_moved(shown) {
+                let ops = super::layer_ops(self.tab.session.document(), key.layer).len();
+                self.tab.preview = Some(Preview::Placement {
+                    original,
+                    shown,
+                    ops,
+                });
+                self.recomposite_placement();
+            }
+            return;
+        }
+        let Some(pixels) = self.tab.session.pending_pixel_move() else {
+            self.restore_preview();
             return;
         };
-        let view = view.filter(|_| split.moved.is_none() && !split.has_outline());
+        let sampling = self.tab.session.sampling(self.tools.transform_sampling);
+        let keep = pending.keep_source;
+        let reuse = matches!(&self.tab.preview, Some(Preview::Pixels(p))
+            if p.moving.mask() == pixels.selection.mask() && p.bake == pixels.bake
+                && (p.bake.and_then(|b| b.pin).is_none() || p.sampling == sampling));
+        if !reuse {
+            self.restore_preview();
+        }
+        self.refresh_pixel_preview(pixels, sampling, keep);
+    }
+
+    /// Undo any pre-bake as well as the last drag before switching modes.
+    fn restore_preview(&mut self) {
+        let (Some(preview), Some((_, split))) = (self.tab.preview.take(), &mut self.tab.split)
+        else {
+            return;
+        };
+        match preview {
+            Preview::Placement { original, .. } => {
+                split.set_edited_moved(*original);
+            }
+            Preview::Pixels(preview) => {
+                let rect = split.end_move(preview.moving, false);
+                if preview.bake.is_none() {
+                    self.recomposite(rect);
+                    return;
+                }
+                split.set_edited_moved(preview.original_moved);
+                if let Some(rect) = rect
+                    && split.has_outline()
+                {
+                    split.refresh_outline(&[], None, rect);
+                }
+            }
+        }
+        self.recomposite_placement();
+    }
+
+    // A placement changes both the old and new footprint. Neither is a
+    // dirty rectangle in layer pixels, so composite directly in screen space.
+    fn recomposite_placement(&mut self) {
+        let [w, h] = self.tab.session.document().canvas;
+        self.recomposite_screen([0, 0, w, h]);
+    }
+
+    fn refresh_pixel_preview(&mut self, pixels: PixelMove, sampling: Sampling, keep: bool) {
+        let view = self.glance_view();
+        let Some((_, split)) = self.tab.split.as_mut() else {
+            return;
+        };
+        let threads = crate::cache::worker_threads().min(8);
         if self.tab.preview.is_none() {
-            let Some(moving) = split.begin_move(selection.mask(), threads) else {
-                return;
+            let original_moved = split.moved;
+            let mask = pixels.selection.mask();
+            let moving = match pixels.bake.and_then(|bake| bake.pin) {
+                Some(own) => split.begin_baked_move(own, sampling, mask, threads),
+                None => split.begin_move(mask, threads),
             };
-            self.tab.preview = Some(Preview {
+            let Some(moving) = moving else { return };
+            if let Some(bake) = pixels.bake {
+                let moved = bake
+                    .outer
+                    .and_then(|m| Moved::new(m, self.tab.session.pixel_mode()));
+                if !split.set_edited_moved(moved) {
+                    split.end_move(moving, false);
+                    return;
+                }
+            }
+            self.tab.preview = Some(Preview::Pixels(Box::new(PixelPreview {
                 moving,
+                original_moved,
+                ops: super::layer_ops(self.tab.session.document(), split.layer).len(),
+                bake: pixels.bake,
+                sampling,
                 shown: None,
                 glance: None,
-            });
+            })));
         }
-        let preview = self.tab.preview.as_mut().expect("made above");
-        let sampling = self.tab.session.sampling(self.tools.transform_sampling);
-        let affine_wanted = (transform, sampling, pending.keep_source);
-        if let Some(view) = view {
+        let Some(Preview::Pixels(preview)) = &mut self.tab.preview else {
+            unreachable!()
+        };
+        let view =
+            view.filter(|_| pixels.bake.is_none() && split.moved.is_none() && !split.has_outline());
+        if let PixelTransform::Affine(transform) = pixels.transform
+            && let Some(view) = view
+        {
+            let affine_wanted = (transform, sampling, keep);
             let started = std::time::Instant::now();
-            if preview.glance().map(Glance::view) != Some(view) {
+            if preview.glance.as_ref().map(|(g, _)| g.view()) != Some(view) {
                 preview.glance = split
                     .glance(&preview.moving, view.0, view.1, threads)
                     .map(|glance| (glance, None));
@@ -768,20 +873,29 @@ impl Canvas {
             }
         }
         preview.glance = None;
-        let wanted = Shown::Affine(affine_wanted.0, affine_wanted.1, affine_wanted.2);
+        let wanted = match pixels.transform {
+            PixelTransform::Affine(m) => Shown::Affine(m, sampling, keep),
+            PixelTransform::Free(c) => Shown::Free(c, sampling, keep),
+        };
         if preview.shown == Some(wanted) {
             return;
         }
         let started = std::time::Instant::now();
-        let rect = split.show_move(
-            &mut preview.moving,
-            affine_wanted.0,
-            affine_wanted.1,
-            affine_wanted.2,
-        );
+        let rect = match pixels.transform {
+            PixelTransform::Affine(m) => split.show_move(&mut preview.moving, m, sampling, keep),
+            PixelTransform::Free(c) => split.show_free_move(&mut preview.moving, c, sampling, keep),
+        };
         preview.shown = Some(wanted);
         let layer = started.elapsed();
-        self.recomposite(rect);
+        if pixels.bake.is_some() {
+            if split.has_outline() {
+                let [w, h] = self.tab.session.document().canvas;
+                split.refresh_outline(&[], None, [0, 0, w, h]);
+            }
+            self.recomposite_placement();
+        } else {
+            self.recomposite(rect);
+        }
         tracing::debug!(
             ms = started.elapsed().as_secs_f64() * 1000.0,
             layer_ms = layer.as_secs_f64() * 1000.0,

@@ -175,6 +175,8 @@ struct Entry {
     label: String,
     /// Applied to go back to `before` (undo) or forward to `after` (redo).
     changes: Vec<Change>,
+    /// Tokens to restore, in the same direction as the changes.
+    instances: Vec<(LayerId, Option<u64>)>,
     /// The selection to restore with them; `None` when the step leaves the
     /// selection alone.
     selection: Option<Option<Arc<Selection>>>,
@@ -198,13 +200,21 @@ pub struct History {
     saved: Option<StateId>,
     revision: u64,
     layers: LayerRevisions,
+    layer_instances: HashMap<LayerId, u64>,
 }
 
 impl History {
     /// Starts from `document` as saved; `saved: false` starts it as changed.
     pub fn new(document: Document, saved: bool) -> Self {
         let state = StateId(0);
+        let mut layer_instances = HashMap::new();
+        for layer in &document.layers {
+            each(layer, &mut |id| {
+                layer_instances.insert(id, next_revision());
+            });
+        }
         Self {
+            layer_instances,
             document,
             selection: None,
             undo: VecDeque::new(),
@@ -219,6 +229,36 @@ impl History {
             revision: 0,
             layers: LayerRevisions::default(),
         }
+    }
+
+    /// A layer keeps its identity when moved, but not when its id is reused.
+    pub fn layer_instance(&self, id: LayerId) -> Option<u64> {
+        self.layer_instances.get(&id).copied()
+    }
+
+    // Compare the two ends of a step, not its individual removes/inserts.
+    fn note_instances(&mut self, changes: &[Change]) -> Vec<(LayerId, Option<u64>)> {
+        let mut delta = Vec::new();
+        if !changes.iter().any(|change| {
+            matches!(
+                change,
+                Change::InsertLayer { .. } | Change::RemoveLayer(_) | Change::ReplaceLayer(_)
+            )
+        }) {
+            return delta;
+        }
+        let mut old = std::mem::take(&mut self.layer_instances);
+        for layer in &self.document.layers {
+            each(layer, &mut |id| {
+                let token = old.remove(&id).unwrap_or_else(|| {
+                    delta.push((id, None));
+                    next_revision()
+                });
+                self.layer_instances.insert(id, token);
+            });
+        }
+        delta.extend(old.into_iter().map(|(id, token)| (id, Some(token))));
+        delta
     }
 
     pub fn layer_revisions(&self) -> &LayerRevisions {
@@ -251,6 +291,7 @@ impl History {
             bytes: 0,
             label: label.to_owned(),
             changes: Vec::new(),
+            instances: Vec::new(),
             focus: None,
             selection: Some(previous),
             before: self.state,
@@ -367,6 +408,7 @@ impl History {
         }
         let changes: Vec<Change> = undo.into_iter().rev().flatten().collect();
         let before = self.state;
+        let instances = self.note_instances(&changes);
         if !changes.is_empty() {
             self.layers.note(&self.document, &changes);
             self.state = StateId(self.next_state);
@@ -380,6 +422,7 @@ impl History {
             bytes: 0,
             label: label.to_owned(),
             changes: changes.clone(),
+            instances,
             focus,
             selection: previous,
             before,
@@ -399,12 +442,15 @@ impl History {
         self.undo_bytes -= newer.bytes + older.bytes;
         let mut changes = newer.changes;
         changes.extend(older.changes);
+        let mut instances = newer.instances;
+        instances.extend(older.instances);
         let id = self.take_step();
         self.push_undo(Entry {
             id,
             bytes: 0,
             label: newer.label,
             changes,
+            instances,
             focus: match (older.focus, newer.focus) {
                 (Some((before, _)), Some((_, after))) => Some((before, after)),
                 (old, new) => old.or(new),
@@ -493,6 +539,14 @@ impl History {
         }
         self.state = if backwards { entry.before } else { entry.after };
         entry.changes = reverse;
+        for (id, token) in &mut entry.instances {
+            *token = match *token {
+                Some(value) => self.layer_instances.insert(*id, value),
+                None => self.layer_instances.remove(id),
+            };
+        }
+        // Joined steps may touch the same id twice.
+        entry.instances.reverse();
         if let Some(selection) = entry.selection.as_mut() {
             std::mem::swap(selection, &mut self.selection);
         }
@@ -507,6 +561,7 @@ fn held(entry: &Entry) -> usize {
         _ => 0,
     };
     selection
+        + std::mem::size_of_val(entry.instances.as_slice())
         + entry
             .changes
             .iter()
@@ -821,6 +876,35 @@ mod tests {
         assert_eq!(history.document(), &before);
         assert_eq!(history.undo_label(), None);
         assert_eq!(history.revision(), 0);
+    }
+
+    #[test]
+    fn layer_instances_follow_moves_and_reverse_reuse_even_in_joined_steps() {
+        use crate::command;
+        let mut h = History::new(Document::new([32; 2]), false);
+        let child = LayerId(1);
+        let first = h.layer_instance(child).unwrap();
+        let (group, wrap) = command::wrap_in_group(h.document(), child, "First".into()).unwrap();
+        h.edit("Group", |_| wrap).unwrap();
+        let original = h.layer_instance(group).unwrap();
+        let unwrap = command::ungroup(h.document(), group).unwrap();
+        h.edit("Ungroup", |_| unwrap).unwrap();
+        assert_eq!(h.layer_instance(group), None);
+        assert_eq!(h.layer_instance(child), Some(first));
+        h.undo().unwrap();
+        assert_eq!(h.layer_instance(group), Some(original));
+        h.redo().unwrap();
+        let (new, wrap) = command::wrap_in_group(h.document(), child, "Second".into()).unwrap();
+        h.edit("Regroup", |_| wrap).unwrap();
+        assert_eq!(new, group);
+        let replacement = h.layer_instance(group).unwrap();
+        assert_ne!(replacement, original);
+        assert!(h.join());
+        h.undo().unwrap();
+        assert_eq!(h.layer_instance(group), Some(original));
+        h.redo().unwrap();
+        assert_eq!(h.layer_instance(group), Some(replacement));
+        assert_eq!(h.layer_instance(child), Some(first));
     }
 
     #[test]

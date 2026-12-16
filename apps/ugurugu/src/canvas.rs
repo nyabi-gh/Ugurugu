@@ -242,6 +242,7 @@ struct Tab {
     /// Placed text shown on the split's layer.
     text_preview: Option<text::TextPreview>,
     requested: Option<Key>,
+    failed_split: Option<Key>,
     /// The edited image; empty from playback until the next split.
     display: Pixmap,
     /// The frame playback stopped on and how much smaller it is, shown
@@ -297,6 +298,7 @@ impl Tab {
             preview: None,
             text_preview: None,
             requested: None,
+            failed_split: None,
             display: Pixmap::new(width, height),
             held: None,
             resume_playback: false,
@@ -331,6 +333,7 @@ impl Tab {
         self.preview = None;
         self.text_preview = None;
         self.requested = None;
+        self.failed_split = None;
         self.display = Pixmap::new(width, height);
         self.held = None;
         self.resume_playback = false;
@@ -904,6 +907,9 @@ impl Canvas {
         self.notice = None;
         self.spare_coverage.clear();
         self.tab.requested = None;
+        self.tab.failed_split = None;
+        self.tab.onion.asked = None;
+        self.tab.onion.failed = None;
         self.tab.thumbnails_asked = false;
         self.upload_all();
         if let Some(area) = self.area {
@@ -1133,7 +1139,10 @@ impl Canvas {
         self.end_area_clicks();
         self.finish_layer_pick();
         let key = self.key();
-        if self.tab.playback.is_some() {
+        if self.tab.failed_split != Some(key) {
+            self.tab.failed_split = None;
+        }
+        if self.tab.playback.is_some() || self.tab.failed_split.is_some() {
             return;
         }
         // A split stamped where a full render now draws its layer from
@@ -1167,10 +1176,13 @@ impl Canvas {
                 split,
                 display,
             } => {
+                if self.tab.requested == Some(key) {
+                    self.tab.requested = None;
+                }
                 if key != self.key() || self.tab.playback.is_some() {
                     return;
                 }
-                self.tab.requested = None;
+                self.tab.failed_split = None;
                 self.tab.held = None;
                 self.tab.display = display;
                 let [width, height] = self.tab.session.document().canvas;
@@ -1207,6 +1219,14 @@ impl Canvas {
                     _ => {}
                 }
             }
+            Rendered::SplitFailed(key) => {
+                if self.tab.requested == Some(key) {
+                    self.tab.requested = None;
+                    if key == self.key() {
+                        self.tab.failed_split = Some(key);
+                    }
+                }
+            }
             Rendered::Frame {
                 version,
                 frame,
@@ -1220,12 +1240,16 @@ impl Canvas {
                     playback.frames.insert(frame, pixels);
                 }
             }
-            Rendered::Onion { key, pixels } => {
-                if key.version.document == self.tab.generation {
-                    self.adopt_onion(key, pixels);
+            Rendered::Onion { key, pixels } => self.adopt_onion(key, Some(pixels)),
+            Rendered::OnionFailed(key) => self.adopt_onion(key, None),
+            Rendered::Reference {
+                document,
+                number,
+                pixels,
+            } => {
+                if document != self.tab.generation {
+                    return;
                 }
-            }
-            Rendered::Reference { number, pixels } => {
                 let key = self.key();
                 let Some(click) = self
                     .tab
@@ -1463,6 +1487,13 @@ impl Canvas {
         let Some(rect) = split.shown(rect, canvas) else {
             return;
         };
+        self.recomposite_screen(rect);
+    }
+
+    fn recomposite_screen(&mut self, rect: PixelRect) {
+        let Some((_, split)) = &self.tab.split else {
+            return;
+        };
         shown_while(&self.interaction, split, rect, &mut self.tab.display);
         self.tab.onion.cover(&mut self.tab.display, rect);
         self.upload = union(self.upload, Some(rect));
@@ -1491,9 +1522,7 @@ impl Canvas {
         let Some(rect) = split.shown(changed, canvas) else {
             return;
         };
-        shown_while(&self.interaction, split, rect, &mut self.tab.display);
-        self.tab.onion.cover(&mut self.tab.display, rect);
-        self.upload = union(self.upload, Some(rect));
+        self.recomposite_screen(rect);
     }
 
     fn finish_layer_pick(&mut self) {
@@ -2361,7 +2390,7 @@ impl Canvas {
         let snapshot = self.snapshot();
         self.tab
             .cache
-            .request_reference(number, snapshot, plan, frame);
+            .request_reference(self.tab.generation, number, snapshot, plan, frame);
         None
     }
 
@@ -4098,6 +4127,165 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_cannot_answer_click_one_in_another_tab_or_replacement_document() {
+        for replace in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let doc = Document::new([16, 16]);
+            let mut canvas = Canvas::new(doc.clone(), move |r| tx.send(r).unwrap());
+            canvas.set_tool(Tool::Wand).unwrap();
+            canvas.tools.fill.reads = Reads::Current;
+            canvas.click_area([4., 4.]);
+            let old = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(matches!(old, Rendered::Reference { number: 1, .. }));
+            if replace {
+                canvas.replace(doc, true);
+            } else {
+                assert!(canvas.open_tab(doc, true).unwrap());
+            }
+            canvas.click_area([4., 4.]);
+            assert_eq!(canvas.tab.area_clicks[0].number, 1);
+            canvas.adopt(old);
+            assert_eq!(canvas.tab.area_clicks.len(), 1);
+            assert!(canvas.tab.reference.is_none());
+            assert!(canvas.session().selection().is_none());
+            canvas.adopt(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+            assert!(canvas.tab.area_clicks.is_empty());
+            assert!(canvas.session().selection().is_some());
+        }
+    }
+
+    #[test]
+    fn a_wand_click_interrupts_but_does_not_lose_the_requested_split() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut canvas = Canvas::new(Document::new([16, 16]), move |r| {
+            let _ = tx.send(r);
+        });
+        canvas.set_tool(Tool::Wand).unwrap();
+        canvas.tools.fill.reads = Reads::Current;
+        let (started, resume) = canvas.tab.cache.pause_split();
+        canvas.sync();
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let key = canvas.key();
+        canvas.click_area([4., 4.]);
+        resume.send(()).unwrap();
+        // Do not sync again: the worker must resume the split by itself.
+        while canvas.tab.requested.is_some() {
+            let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if matches!(result, Rendered::Split { .. }) {
+                assert!(canvas.session().selection().is_some());
+            }
+            canvas.adopt(result);
+        }
+        assert_eq!(canvas.key(), key);
+        assert_eq!(canvas.tab.split.unwrap().0, key);
+    }
+
+    #[test]
+    fn an_interrupted_split_never_replaces_the_newer_request() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut canvas = Canvas::new(Document::new([16, 16]), move |r| {
+            let _ = tx.send(r);
+        });
+        let (started, resume) = canvas.tab.cache.pause_split();
+        canvas.sync();
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        canvas.edit(|s| s.set_frame(1)).unwrap();
+        canvas.sync();
+        let wanted = canvas.key();
+        assert_eq!(canvas.tab.requested, Some(wanted));
+        resume.send(()).unwrap();
+        loop {
+            let rendered = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if let Rendered::Split { key, .. } = &rendered {
+                assert_eq!(*key, wanted);
+                canvas.adopt(rendered);
+                break;
+            }
+        }
+        assert_eq!(canvas.tab.requested, None);
+    }
+
+    #[test]
+    fn failed_split_and_onion_wait_for_a_key_change_or_tab_reentry() {
+        let doc = Document::new([16, 16]);
+        let mut canvas = Canvas::new(doc.clone(), |_| {});
+        canvas.edit(Session::make_animation_folder).unwrap();
+        canvas.set_onion_skin(true);
+        canvas.sync();
+        for change_key in [true, false] {
+            let split = canvas.tab.requested.unwrap();
+            let onion = canvas.tab.onion.asked.unwrap();
+            canvas.adopt(Rendered::SplitFailed(split));
+            canvas.adopt(Rendered::OnionFailed(onion));
+            for _ in 0..2 {
+                canvas.sync();
+                assert_eq!(canvas.tab.requested, None);
+                assert_eq!(canvas.tab.onion.asked, None);
+                assert_eq!(canvas.tab.failed_split, Some(split));
+                assert_eq!(canvas.tab.onion.failed, Some(onion));
+            }
+            if change_key {
+                canvas.edit(|s| s.set_frame(1)).unwrap();
+            } else {
+                assert!(canvas.open_tab(doc.clone(), true).unwrap());
+                assert!(canvas.show_tab(0));
+            }
+            canvas.sync();
+            assert_eq!(canvas.tab.failed_split, None);
+            assert_eq!(canvas.tab.onion.failed, None);
+            assert_eq!(canvas.tab.requested, Some(canvas.key()));
+            assert!(canvas.tab.onion.asked.is_some());
+        }
+
+        // Results delivered while the tab is hidden are discarded.
+        let asked = canvas.tab.onion.asked;
+        assert!(canvas.show_tab(1));
+        assert!(canvas.show_tab(0));
+        assert_eq!(canvas.tab.onion.asked, None);
+        canvas.sync();
+        assert_eq!(canvas.tab.onion.asked, asked);
+    }
+
+    #[test]
+    fn stale_split_and_onion_results_clear_only_the_matching_request() {
+        for newer in [false, true] {
+            for failed in [false, true] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let mut canvas = Canvas::new(Document::new([16, 16]), move |r| {
+                    let _ = tx.send(r);
+                });
+                canvas.edit(Session::make_animation_folder).unwrap();
+                canvas.set_onion_skin(true);
+                canvas.sync();
+                let mut results = Vec::new();
+                while results.len() < 2 {
+                    let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    results.push(match result {
+                        Rendered::Split { key, .. } if failed => Rendered::SplitFailed(key),
+                        Rendered::Onion { key, .. } if failed => Rendered::OnionFailed(key),
+                        Rendered::Split { .. } | Rendered::Onion { .. } => result,
+                        _ => continue,
+                    });
+                }
+                canvas.edit(|s| s.set_frame(1)).unwrap();
+                if newer {
+                    canvas.sync();
+                }
+                let split = canvas.tab.requested;
+                let onion = canvas.tab.onion.asked;
+                for result in results {
+                    canvas.adopt(result);
+                }
+                assert_eq!(canvas.tab.requested, if newer { split } else { None });
+                assert_eq!(canvas.tab.onion.asked, if newer { onion } else { None });
+                assert!(canvas.tab.split.is_none());
+                assert_eq!(canvas.tab.failed_split, None);
+                assert_eq!(canvas.tab.onion.failed, None);
+            }
+        }
+    }
+
+    #[test]
     fn a_click_during_playback_reads_before_the_frames_waiting() {
         let (to_test, renders) = std::sync::mpsc::channel();
         let mut canvas = super::Canvas::new(Document::new([640, 400]), move |rendered| {
@@ -4610,6 +4798,7 @@ mod tests {
         canvas.edit(|s| s.select_all()).unwrap();
         settle(&mut canvas, &renders);
         canvas.begin_transform();
+        canvas.edit(|s| s.set_transform(ugu_core::ops::Affine::translation(10., 0.)));
         assert!(canvas.tab.preview.is_some());
         canvas
             .edit(|s| {
@@ -4704,13 +4893,14 @@ mod tests {
         let before = canvas.display().clone();
 
         canvas.begin_transform();
-        assert!(canvas.tab.preview.is_some());
+        assert!(canvas.tab.preview.is_none());
         assert_eq!(canvas.grip_at([120.0, 90.0]), Some(Grip::Move));
         assert_eq!(canvas.grip_at([180.0, 130.0]), Some(Grip::Scale([1, 1])));
         assert_eq!(canvas.grip_at([300.0, 10.0]), Some(Grip::Rotate));
         canvas.begin_transform_drag([120.0, 90.0]);
         canvas.drag_transform([150.5, 97.25]);
         canvas.sync();
+        assert!(canvas.tab.preview.is_some());
         canvas.interaction = Interaction::Idle;
         canvas.begin_transform_drag([300.0, 10.0]);
         canvas.drag_transform([310.0, 40.0]);
@@ -4957,6 +5147,1870 @@ mod tests {
             &mut pixels,
         );
         pixels
+    }
+
+    #[test]
+    fn extracting_or_pasting_a_keyed_cel_keeps_its_pixels_after_escape_and_reopen() {
+        use ugu_core::keys::Pose;
+        for nested in [false, true] {
+            for action in ["cut", "copy", "paste"] {
+                let mut doc = Document::new([128, 128]);
+                doc.background = ugu_core::ops::Rgba8([0; 4]);
+                doc.pixel = true;
+                let (tx, rx) = std::sync::mpsc::channel();
+                let mut c = Canvas::new(doc, move |r| {
+                    let _ = tx.send(r);
+                });
+                let cel = c.session().current_layer();
+                let pivot = [64., 64.];
+                let (folder, parent) = c.edit(|s| {
+                    colored_rect(s, [52., 52.], [60., 58.], [220, 30, 10, 255]);
+                    s.make_animation_folder().unwrap();
+                    let inner = s.folder().unwrap();
+                    s.set_pose(
+                        inner,
+                        Pose {
+                            rotation: 90.,
+                            scale: 2.,
+                            offset: [4., 6.],
+                            ..Pose::REST
+                        },
+                        pivot,
+                    )
+                    .unwrap();
+                    let mut folder = inner;
+                    let mut parent = None;
+                    if nested {
+                        s.set_pose(
+                            cel,
+                            Pose {
+                                rotation: 90.,
+                                offset: [3., 4.],
+                                ..Pose::REST
+                            },
+                            pivot,
+                        )
+                        .unwrap();
+                        s.select_layer(inner).unwrap();
+                        s.make_animation_folder().unwrap();
+                        folder = s.document().position(inner).unwrap().0.unwrap();
+                        s.set_pose(
+                            folder,
+                            Pose {
+                                flip: true,
+                                offset: [2., 0.],
+                                ..Pose::REST
+                            },
+                            pivot,
+                        )
+                        .unwrap();
+                        s.select_layer(folder).unwrap();
+                        s.add_group().unwrap();
+                        parent = s.document().position(folder).unwrap().0;
+                        s.set_pose(
+                            parent.unwrap(),
+                            Pose {
+                                rotation: -90.,
+                                offset: [1., 2.],
+                                ..Pose::REST
+                            },
+                            pivot,
+                        )
+                        .unwrap();
+                        s.select_layer(cel).unwrap();
+                    }
+                    let shown = s.layer_transform().unwrap();
+                    s.begin_selection(
+                        ugu_session::ShapeKind::Rectangle,
+                        shown.apply([50., 50.]),
+                        Combine::Replace,
+                    );
+                    s.end_selection(&Tools::default(), shown.apply([62., 60.]))
+                        .unwrap();
+                    (folder, parent)
+                });
+                let selection = c.session().selection().cloned().unwrap();
+                let before = c.session().document().clone();
+                let full = full_render(&c);
+                assert!(full.data_as_u8_slice().iter().any(|&v| v != 0));
+                if action == "paste" {
+                    let (clip, _) = c.copy().unwrap();
+                    c.paste(&clip);
+                } else {
+                    c.edit(|s| s.extract_selection(action == "cut")).unwrap();
+                }
+                let id = c.session().current_layer();
+                let doc = c.session().document();
+                assert_eq!(doc.position(folder), Some((parent, 0)));
+                assert_eq!(doc.position(id), Some((parent, 1)));
+                assert_eq!(c.session().selection(), Some(&selection));
+                assert!(c.session().pending().is_some());
+                settle(&mut c, &rx);
+                assert!(c.display().data_as_u8_slice() == full.data_as_u8_slice());
+                c.escape();
+                assert!(c.session().pending().is_none());
+                let placed = c.session().document().clone();
+                let original = layer_render(&placed, cel, 0);
+                assert_eq!(
+                    original.data_as_u8_slice().iter().all(|&v| v == 0),
+                    action == "cut"
+                );
+                let check = |doc: &Document| {
+                    let mut out = Pixmap::new(128, 128);
+                    for purpose in [Purpose::Display, Purpose::Export] {
+                        ugu_render::document::DocumentRenderer::new(0)
+                            .render(doc, 0, purpose, &mut out);
+                        assert!(
+                            out.data_as_u8_slice() == full.data_as_u8_slice(),
+                            "{action} nested={nested} {purpose:?}"
+                        );
+                    }
+                };
+                check(&placed);
+                // The pasted layer itself must carry the ink, not just the old cel.
+                let mut alone = placed.clone();
+                let hide =
+                    ugu_core::command::update_layer(&alone, folder, |l| l.visible = false).unwrap();
+                ugu_core::edit::commit(&mut alone, hide).unwrap();
+                check(&alone);
+                c.edit(Session::undo).unwrap();
+                assert_eq!(c.session().current_layer(), cel);
+                assert_eq!(c.session().selection(), Some(&selection));
+                assert_eq!(c.session().document(), &before);
+                check(c.session().document());
+                c.edit(Session::redo).unwrap();
+                assert_eq!(c.session().current_layer(), id);
+                assert_eq!(c.session().selection(), Some(&selection));
+                assert_eq!(c.session().document(), &placed);
+                check(c.session().document());
+                let bytes =
+                    ugu_io::write::write(&placed, [3; 16], std::io::Cursor::new(Vec::new()))
+                        .unwrap();
+                let (reopened, _) = ugu_io::read::read(bytes).unwrap();
+                check(&reopened);
+            }
+        }
+    }
+
+    mod cel_paste {
+        use super::*;
+        use ugu_core::keys::Pose;
+        use ugu_core::ops::{Affine, Rgba8};
+        use ugu_render::document::DocumentRenderer;
+
+        fn document(edge: u32) -> Document {
+            let mut doc = Document::new([edge; 2]);
+            doc.pixel = true;
+            doc.background = Rgba8([0; 4]);
+            doc
+        }
+
+        fn render(doc: &Document, frame: i64, purpose: Purpose) -> Pixmap {
+            let [w, h] = doc.canvas.map(|v| v as u16);
+            let mut out = Pixmap::new(w, h);
+            DocumentRenderer::new(0).render(doc, frame, purpose, &mut out);
+            out
+        }
+
+        fn reopen(doc: &Document) -> Document {
+            let bytes =
+                ugu_io::write::write(doc, [3; 16], std::io::Cursor::new(Vec::new())).unwrap();
+            ugu_io::read::read(bytes).unwrap().0
+        }
+
+        fn check(doc: &Document, frame: i64, expected: &Pixmap) {
+            for purpose in [Purpose::Display, Purpose::Export] {
+                let actual = render(doc, frame, purpose);
+                assert!(
+                    actual.data_as_u8_slice() == expected.data_as_u8_slice(),
+                    "frame {frame} {purpose:?}"
+                );
+            }
+        }
+
+        fn count(image: &Pixmap) -> usize {
+            image
+                .data_as_u8_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] != 0)
+                .count()
+        }
+
+        fn on_canvas(
+            doc: Document,
+            edit: impl FnOnce(&mut Session),
+        ) -> (Canvas, std::sync::mpsc::Receiver<Rendered>) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut c = Canvas::new(doc, move |r| {
+                let _ = tx.send(r);
+            });
+            c.edit(edit);
+            settle(&mut c, &rx);
+            (c, rx)
+        }
+
+        fn move_eight(c: &mut Canvas) {
+            c.begin_transform_drag([64.; 2]);
+            c.drag_transform([72., 64.]);
+            c.sync();
+            c.interaction = Interaction::Idle;
+            assert_eq!(
+                c.session().pending().unwrap().transform,
+                Affine::translation(8., 0.)
+            );
+        }
+
+        fn cut_line(x: f64) -> (Canvas, std::sync::mpsc::Receiver<Rendered>) {
+            on_canvas(document(128), |s| {
+                colored_rect(s, [x, 56.], [x + 1., 72.], [255, 0, 0, 255]);
+                let id = s.current_layer();
+                s.add_group().unwrap();
+                let parent = s.document().position(id).unwrap().0.unwrap();
+                for (layer, scale) in [(parent, 2.), (id, 0.5)] {
+                    s.set_pose(
+                        layer,
+                        Pose {
+                            scale,
+                            ..Pose::REST
+                        },
+                        [64.; 2],
+                    )
+                    .unwrap();
+                }
+                s.select_all().unwrap();
+                s.extract_selection(true).unwrap();
+            })
+        }
+
+        fn moved_line(x: f64, duplicate: bool, warp: bool) {
+            let (mut c, rx) = cut_line(x);
+            let original = c.display().clone();
+            assert_eq!(count(&original), 16);
+            move_eight(&mut c);
+            let moved = c.display().clone();
+            assert_eq!(count(&moved), 16);
+            if duplicate {
+                c.set_duplicate(true);
+            } else {
+                c.begin_free_transform();
+                if warp {
+                    assert!(c.edit(|s| s.set_free_corner(0, [8.25, 0.])));
+                }
+            }
+            let shown = c.display().clone();
+            assert_eq!(count(&shown), if duplicate { 32 } else { 16 });
+            for y in 56..72 {
+                assert_eq!(shown.sample(x as u16 + 8, y).a, 255);
+                assert_eq!(shown.sample(x as u16, y).a, if duplicate { 255 } else { 0 });
+            }
+            check(&c.session().settled_document().unwrap().unwrap(), 0, &shown);
+            assert!(c.apply_transform());
+            assert!(shown.data_as_u8_slice() == c.display().data_as_u8_slice());
+            check(c.session().document(), 0, &shown);
+            check(&reopen(c.session().document()), 0, &shown);
+            c.edit(Session::undo).unwrap();
+            settle(&mut c, &rx);
+            check(c.session().document(), 0, &original);
+            c.edit(Session::redo).unwrap();
+            settle(&mut c, &rx);
+            check(c.session().document(), 0, &shown);
+        }
+
+        #[test]
+        fn free_move_preserves_even_column_inside_a_zoomed_group() {
+            moved_line(60., false, false);
+        }
+
+        #[test]
+        fn free_move_preserves_odd_column_inside_a_zoomed_group() {
+            moved_line(61., false, false);
+        }
+
+        #[test]
+        fn duplicate_preserves_both_columns_inside_a_zoomed_group() {
+            moved_line(60., true, false);
+        }
+
+        #[test]
+        fn perspective_move_does_not_downsample_before_group_zoom() {
+            moved_line(60., false, true);
+        }
+
+        fn check_loop(doc: &Document, expected: &Document) {
+            for f in 0..30 {
+                check(doc, f, &render(expected, f, Purpose::Display));
+            }
+        }
+
+        fn paste_into_zoomed_group(
+            left: f64,
+            right: f64,
+            pose: Pose,
+            pixel: bool,
+            sample: [u16; 2],
+            alpha: u8,
+        ) {
+            let mut source = document(128);
+            source.pixel = pixel;
+            let mut src = Session::new(source, false);
+            colored_rect(&mut src, [left, 30.], [right, 40.], [255, 0, 0, 255]);
+            src.make_animation_folder().unwrap();
+            src.set_pose(src.folder().unwrap(), pose, [0.; 2]).unwrap();
+            src.select_all().unwrap();
+            let clip = src.copy().unwrap();
+            let mut target = document(64);
+            target.pixel = pixel;
+            let (mut c, rx) = on_canvas(target, |s| {
+                let layer = s.current_layer();
+                s.add_group().unwrap();
+                let parent = s.document().position(layer).unwrap().0.unwrap();
+                s.set_pose(
+                    parent,
+                    Pose {
+                        scale: 2.,
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+                s.paste(&clip).unwrap();
+            });
+            assert_eq!(c.display().sample(sample[0], sample[1]).a, alpha);
+            assert!(
+                !layer_ops(c.session().document(), c.session().current_layer())
+                    .iter()
+                    .any(|op| matches!(op, Op::TransformSelection { .. }))
+            );
+            if pose.scale == 0.5 {
+                assert_eq!(count(c.display()), if left == 91. { 5 } else { 25 });
+            }
+            assert!(c.session().selection().unwrap().covers_canvas());
+            check(c.session().document(), 0, c.display());
+            check_smaller_loop(&src, c.session());
+            let settled = c.session().settled_document().unwrap().unwrap();
+            assert!(c.apply_transform());
+            assert_eq!(c.session().document(), &settled);
+            check_loop(c.session().document(), &settled);
+            c.edit(Session::undo).unwrap();
+            settle(&mut c, &rx);
+            assert_eq!(count(c.display()), 0);
+            c.edit(Session::redo).unwrap();
+            settle(&mut c, &rx);
+            check_loop(c.session().document(), &settled);
+        }
+
+        #[test]
+        fn smaller_paste_samples_a_thin_line_only_once_before_group_zoom() {
+            paste_into_zoomed_group(
+                91.,
+                92.,
+                Pose {
+                    scale: 0.5,
+                    ..Pose::REST
+                },
+                true,
+                [45, 15],
+                255,
+            );
+        }
+
+        #[test]
+        fn smaller_paste_samples_a_rectangle_only_once_before_group_zoom() {
+            paste_into_zoomed_group(
+                90.,
+                100.,
+                Pose {
+                    scale: 0.5,
+                    ..Pose::REST
+                },
+                true,
+                [45, 15],
+                255,
+            );
+        }
+
+        #[test]
+        fn quarter_size_paste_keeps_nearest_sample_edges() {
+            paste_into_zoomed_group(
+                90.,
+                100.,
+                Pose {
+                    scale: 0.25,
+                    ..Pose::REST
+                },
+                true,
+                [22, 7],
+                255,
+            );
+        }
+
+        #[test]
+        fn fractional_paste_keeps_nearest_sample_edges() {
+            paste_into_zoomed_group(
+                90.,
+                100.,
+                Pose {
+                    scale: 0.45,
+                    offset: [0.7, 0.],
+                    ..Pose::REST
+                },
+                true,
+                [41, 13],
+                255,
+            );
+        }
+
+        #[test]
+        fn fractional_paste_keeps_smooth_sample_edges() {
+            paste_into_zoomed_group(
+                90.,
+                100.,
+                Pose {
+                    scale: 0.45,
+                    offset: [0.7, 0.],
+                    ..Pose::REST
+                },
+                false,
+                [41, 13],
+                128,
+            );
+        }
+
+        #[test]
+        fn smaller_paste_refuses_lossy_baking_of_widely_spaced_ink() {
+            let mut src = Session::new(document(128), false);
+            for x in [0., 124.] {
+                colored_rect(&mut src, [x, x], [x + 4., x + 4.], [255, 0, 0, 255]);
+            }
+            src.make_animation_folder().unwrap();
+            src.set_pose(
+                src.folder().unwrap(),
+                Pose {
+                    scale: 0.5,
+                    ..Pose::REST
+                },
+                [0.; 2],
+            )
+            .unwrap();
+            src.select_all().unwrap();
+            refused_on_small_canvas(&mut src);
+        }
+
+        fn duplicate_ink(
+            pixel: bool,
+            setup: impl FnOnce(&mut Session),
+            verify: impl Fn(&Pixmap),
+        ) -> Document {
+            let mut doc = document(128);
+            doc.pixel = pixel;
+            let (mut c, rx) = on_canvas(doc, |s| {
+                setup(s);
+                s.select_all().unwrap();
+                s.extract_selection(true).unwrap();
+            });
+            let original = c.display().clone();
+            assert!(c.edit(|s| s.set_transform(Affine::translation(8., 0.))));
+            c.set_duplicate(true);
+            let preview = c.display().clone();
+            verify(&preview);
+            assert!(c.session().pending_pixel_move().unwrap().bake.is_none());
+            assert_eq!(count(&preview), 2 * count(&original));
+            let settled = c.session().settled_document().unwrap().unwrap();
+            check(&settled, 0, &preview);
+            assert!(c.apply_transform());
+            check(c.session().document(), 0, &preview);
+            let saved = reopen(c.session().document());
+            check(&saved, 0, &preview);
+            c.edit(Session::undo).unwrap();
+            settle(&mut c, &rx);
+            check(c.session().document(), 0, &original);
+            c.edit(Session::redo).unwrap();
+            settle(&mut c, &rx);
+            check(c.session().document(), 0, &preview);
+            check_loop(&saved, &settled);
+            check_loop(c.session().document(), &settled);
+            saved
+        }
+
+        #[test]
+        fn unsafe_duplicate_pins_are_refused_without_touching_the_original() {
+            for (parent_scale, offset) in [(0.5, 0.), (1., 0.7)] {
+                let (mut c, _rx) = on_canvas(document(128), |s| {
+                    colored_rect(s, [120., 56.], [124., 72.], [255, 0, 0, 255]);
+                    let id = s.current_layer();
+                    s.add_group().unwrap();
+                    let parent = s.document().position(id).unwrap().0.unwrap();
+                    s.set_pose(
+                        parent,
+                        Pose {
+                            scale: parent_scale,
+                            ..Pose::REST
+                        },
+                        [0.; 2],
+                    )
+                    .unwrap();
+                    s.set_pose(
+                        id,
+                        Pose {
+                            scale: 0.5,
+                            offset: [offset, 0.],
+                            ..Pose::REST
+                        },
+                        [0.; 2],
+                    )
+                    .unwrap();
+                    s.select_all().unwrap();
+                    s.extract_selection(true).unwrap();
+                });
+                let before = c.session().document().clone();
+                let selection = c.session().selection().cloned();
+                let steps = c.session().undo_labels().len();
+                let original = c.display().clone();
+                c.edit(|s| s.set_transform(Affine::translation(8., 0.)));
+                c.set_duplicate(true);
+                assert!(c.session().settled_document().is_err());
+                assert!(!c.apply_transform());
+                assert_eq!(c.session().document(), &before);
+                assert_eq!(c.session().selection(), selection.as_ref());
+                assert_eq!(c.session().undo_labels().len(), steps);
+                c.escape();
+                assert!(c.display().data_as_u8_slice() == original.data_as_u8_slice());
+            }
+        }
+
+        #[test]
+        fn duplicate_inside_two_shrinking_layers_samples_once() {
+            duplicate_ink(
+                true,
+                |s| {
+                    colored_rect(s, [90., 30.], [91., 40.], [255, 0, 0, 255]);
+                    let id = s.current_layer();
+                    s.add_group().unwrap();
+                    let parent = s.document().position(id).unwrap().0.unwrap();
+                    for layer in [id, parent] {
+                        s.set_pose(
+                            layer,
+                            Pose {
+                                scale: 0.5,
+                                ..Pose::REST
+                            },
+                            [0.; 2],
+                        )
+                        .unwrap();
+                    }
+                },
+                |shown| {
+                    assert_eq!(count(shown), 6);
+                    for y in 7..10 {
+                        for x in [22, 30] {
+                            assert_eq!(shown.sample(x, y).a, 255);
+                        }
+                    }
+                },
+            );
+        }
+
+        #[test]
+        fn duplicate_keeps_lines_that_the_parent_will_magnify() {
+            let saved = duplicate_ink(
+                true,
+                |s| {
+                    for x in [60., 75.] {
+                        colored_rect(s, [x, 56.], [x + 1., 72.], [255, 0, 0, 255]);
+                    }
+                    let id = s.current_layer();
+                    s.add_group().unwrap();
+                    let parent = s.document().position(id).unwrap().0.unwrap();
+                    s.set_pose(
+                        id,
+                        Pose {
+                            scale: 0.5,
+                            ..Pose::REST
+                        },
+                        [64.; 2],
+                    )
+                    .unwrap();
+                    for (f, scale) in [(0, 1.), (8, 2.)] {
+                        s.set_frame(f).unwrap();
+                        s.set_pose(
+                            parent,
+                            Pose {
+                                scale,
+                                ..Pose::REST
+                            },
+                            [64.; 2],
+                        )
+                        .unwrap();
+                    }
+                    s.set_frame(0).unwrap();
+                },
+                |shown| {
+                    for x in [69, 77] {
+                        assert_eq!(shown.sample(x, 60).a, 255);
+                    }
+                },
+            );
+            let eight = render(&saved, 8, Purpose::Display);
+            for x in [60, 75, 76, 91] {
+                assert_eq!(eight.sample(x, 56).a, 255, "column {x}");
+            }
+            assert_eq!(count(&eight), 64);
+        }
+
+        #[test]
+        fn duplicate_preserves_subpixel_alpha_on_both_copies() {
+            duplicate_ink(
+                false,
+                |s| {
+                    colored_rect(s, [90., 30.], [100., 40.], [255, 0, 0, 255]);
+                    s.make_animation_folder().unwrap();
+                    s.set_pose(
+                        s.folder().unwrap(),
+                        Pose {
+                            scale: 0.5,
+                            offset: [0.7, 0.],
+                            ..Pose::REST
+                        },
+                        [0.; 2],
+                    )
+                    .unwrap();
+                },
+                |shown| {
+                    for x in [45, 53] {
+                        assert_eq!(shown.sample(x, 15).a, 26);
+                    }
+                },
+            );
+        }
+
+        fn moving_pair(s: &mut Session, start: f64, shift: f64) {
+            for x in [100., 120.] {
+                colored_rect(s, [x, 56.], [x + 4., 72.], [255, 0, 0, 255]);
+            }
+            let id = s.current_layer();
+            s.make_animation_folder().unwrap();
+            for (f, x) in [(0, start), (8, -48.)] {
+                s.set_frame(f).unwrap();
+                s.set_pose(
+                    id,
+                    Pose {
+                        offset: [x + shift, 0.],
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+            }
+            s.set_frame(0).unwrap();
+        }
+
+        fn drag_pair(start: f64) -> (Canvas, std::sync::mpsc::Receiver<Rendered>) {
+            let (mut c, rx) = on_canvas(document(128), |s| {
+                moving_pair(s, start, 0.);
+                s.select_all().unwrap();
+                s.extract_selection(true).unwrap();
+            });
+            move_eight(&mut c);
+            (c, rx)
+        }
+
+        fn check_pair(start: f64, free: bool) {
+            let (mut c, _rx) = drag_pair(start);
+            if free {
+                c.begin_free_transform();
+            }
+            let mut expected = Session::new(document(128), false);
+            moving_pair(&mut expected, start, 8.);
+            check(expected.document(), 0, c.display());
+            let settled = c.session().settled_document().unwrap().unwrap();
+            assert!(c.apply_transform());
+            let doc = c.session().document();
+            let eight = render(doc, 8, Purpose::Display);
+            assert_eq!(count(&eight), 128);
+            assert_eq!(eight.sample(80, 60).a, 255);
+            check_loop(&settled, expected.document());
+            check_loop(doc, expected.document());
+            check_loop(&reopen(doc), expected.document());
+        }
+
+        #[test]
+        fn identity_first_key_does_not_clip_later_frames_of_a_paste() {
+            check_pair(0., false);
+        }
+
+        #[test]
+        fn affine_free_move_does_not_clip_later_frames_of_a_paste() {
+            check_pair(4., true);
+        }
+
+        #[test]
+        fn duplicate_rejects_clipping_that_is_only_visible_on_later_frames() {
+            let (mut c, _rx) = drag_pair(4.);
+            let before = c.session().document().clone();
+            let state = c.session().state();
+            let selection = c.session().selection().cloned();
+            let steps = c.session().undo_labels().len();
+            c.set_duplicate(true);
+            assert!(c.session().settled_document().is_err());
+            assert!(!c.apply_transform());
+            assert!(c.session().pending().is_some());
+            assert_eq!(c.session().document(), &before);
+            assert_eq!(c.session().selection(), selection.as_ref());
+            assert_eq!(c.session().state(), state);
+            assert_eq!(c.session().undo_labels().len(), steps);
+        }
+
+        fn check_identity(c: &mut Canvas, before: &Pixmap) {
+            assert!(before.data_as_u8_slice() == c.display().data_as_u8_slice());
+            check(&c.session().settled_document().unwrap().unwrap(), 0, before);
+            let state = c.session().state();
+            assert!(c.apply_transform());
+            assert_eq!(c.session().state(), state);
+            check(c.session().document(), 0, before);
+        }
+
+        #[test]
+        fn identity_free_transform_keeps_a_thin_column() {
+            let (mut c, _rx) = cut_line(60.);
+            let original = c.display().clone();
+            c.begin_free_transform();
+            assert_eq!(count(c.display()), 16);
+            let base = c.session().pending().unwrap().base_corners();
+            let translated = base.map(|[x, y]| [x + 8., y]);
+            assert!(c.edit(|s| s.set_free_corners(translated)));
+            assert_eq!(c.display().sample(68, 60).a, 255);
+            assert!(c.edit(|s| s.set_free_corners(base)));
+            check_identity(&mut c, &original);
+        }
+
+        #[test]
+        fn identity_duplicate_keeps_subpixel_alpha() {
+            let mut doc = document(128);
+            doc.pixel = false;
+            let (mut c, _rx) = on_canvas(doc, |s| {
+                colored_rect(s, [90., 30.], [100., 40.], [255, 0, 0, 255]);
+                s.make_animation_folder().unwrap();
+                s.set_pose(
+                    s.folder().unwrap(),
+                    Pose {
+                        scale: 0.5,
+                        offset: [0.7, 0.],
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+                s.select_all().unwrap();
+                s.extract_selection(true).unwrap();
+            });
+            let original = c.display().clone();
+            assert_eq!(original.sample(45, 15).a, 26);
+            c.set_duplicate(true);
+            assert_eq!(c.display().sample(45, 15).a, 26);
+            assert!(c.edit(|s| s.set_transform(Affine::translation(8., 0.))));
+            assert!(c.tab.preview.is_some());
+            assert!(c.edit(|s| s.set_transform(Affine::IDENTITY)));
+            check_identity(&mut c, &original);
+        }
+
+        fn cut_fading_cel(at: i64, color: [u8; 4], cropped: bool) {
+            let mut src = Session::new(document(128), false);
+            if cropped {
+                src.crop_canvas([0, 0], [129, 128]).unwrap();
+            }
+            colored_rect(&mut src, [90., 30.], [100., 40.], color);
+            let id = src.current_layer();
+            src.make_animation_folder().unwrap();
+            src.update_layer(src.folder().unwrap(), "Fade", |l| {
+                let LayerKind::Group(group) = &mut l.kind else {
+                    unreachable!()
+                };
+                group.opacity = 0.5;
+            })
+            .unwrap();
+            for (f, opacity) in if cropped {
+                [(0, 0.6), (8, 0.6)]
+            } else {
+                [(0, 0.5), (8, 1.)]
+            } {
+                src.set_frame(f).unwrap();
+                src.set_pose(
+                    id,
+                    Pose {
+                        opacity,
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+            }
+            let before = src.document();
+            let (mut c, rx) = on_canvas(before.clone(), |s| {
+                s.set_frame(at).unwrap();
+                s.select_all().unwrap();
+                s.extract_selection(true).unwrap();
+            });
+            let settled = c.session().settled_document().unwrap().unwrap();
+            let points: &[(i64, u8)] = if cropped {
+                &[(0, 30), (16, 30)]
+            } else if color[0] == 127 || color[3] == 127 {
+                &[(9, 62), (16, 52)]
+            } else {
+                &[(16, 105), (17, 102), (26, 76), (27, 73)]
+            };
+            for &(frame, red) in points {
+                for doc in [before, &settled] {
+                    let p = render(doc, frame, Purpose::Display).sample(90, 30);
+                    assert_eq!(p.r, red, "frame {frame}");
+                    if color[3] < 255 {
+                        assert_eq!(p.a, red);
+                    }
+                }
+            }
+            check(before, at, c.display());
+            check_loop(&settled, before);
+            assert!(c.apply_transform());
+            check_loop(c.session().document(), before);
+            check_loop(&reopen(c.session().document()), before);
+            c.edit(Session::undo).unwrap();
+            settle(&mut c, &rx);
+            check_loop(c.session().document(), before);
+            c.edit(Session::redo).unwrap();
+            settle(&mut c, &rx);
+            check_loop(c.session().document(), before);
+        }
+
+        #[test]
+        fn cut_keeps_group_and_key_quantization_at_frame_zero() {
+            cut_fading_cel(0, [255, 0, 0, 255], false);
+        }
+
+        #[test]
+        fn cut_keeps_group_and_key_quantization_between_keys() {
+            cut_fading_cel(16, [255, 0, 0, 255], false);
+        }
+
+        #[test]
+        fn group_fades_after_translucent_cel_alpha() {
+            cut_fading_cel(0, [255, 0, 0, 127], false);
+        }
+
+        #[test]
+        fn group_fades_after_dark_cel_channels() {
+            cut_fading_cel(0, [127, 0, 0, 255], false);
+        }
+
+        #[test]
+        fn group_fades_after_cropped_cel_alpha() {
+            cut_fading_cel(0, [255, 0, 0, 100], true);
+        }
+
+        fn near_edge() -> (Canvas, std::sync::mpsc::Receiver<Rendered>) {
+            edge_with(true, |_| {})
+        }
+
+        fn edge_with(
+            pixel: bool,
+            setup: impl FnOnce(&mut Session),
+        ) -> (Canvas, std::sync::mpsc::Receiver<Rendered>) {
+            let mut doc = document(128);
+            doc.pixel = pixel;
+            on_canvas(doc, |s| {
+                colored_rect(s, [120., 56.], [124., 72.], [255, 0, 0, 255]);
+                setup(s);
+                s.make_animation_folder().unwrap();
+                s.set_pose(
+                    s.folder().unwrap(),
+                    Pose {
+                        scale: 0.5,
+                        ..Pose::REST
+                    },
+                    [64.; 2],
+                )
+                .unwrap();
+                s.select_all().unwrap();
+                s.extract_selection(true).unwrap();
+            })
+        }
+
+        fn drag_right(c: &mut Canvas) {
+            c.begin_transform_drag([64., 64.]);
+            c.drag_transform([72., 64.]);
+            c.sync();
+            assert_eq!(c.display().sample(100, 60).a, 255);
+        }
+
+        #[test]
+        fn enter_during_drag_commits_the_preview_but_escape_restores_the_base() {
+            let (mut c, _rx) = near_edge();
+            drag_right(&mut c);
+            c.escape();
+            assert_eq!(c.display().sample(92, 60).a, 255);
+            drag_right(&mut c);
+            let expected = c.display().clone();
+            assert!(c.apply_transform());
+            assert_eq!(c.display().sample(100, 60).a, 255);
+            assert_eq!(c.display().sample(92, 60).a, 0);
+            check(c.session().document(), 0, &expected);
+            check(&reopen(c.session().document()), 0, &expected);
+        }
+
+        fn switch_at_edge(mode: &str, pixels: usize) {
+            for cancel in [true, false] {
+                let (mut c, rx) = near_edge();
+                let original = c.display().clone();
+                drag_right(&mut c);
+                c.interaction = Interaction::Idle;
+                match mode {
+                    "free" => c.begin_free_transform(),
+                    "stretch" => assert!(c.edit(|s| {
+                        s.set_transform(
+                            Affine::translation(8., 0.)
+                                .then(Affine::scaling_about([1., 1.25], [64.; 2])),
+                        )
+                    })),
+                    _ => {
+                        c.set_duplicate(true);
+                        assert_eq!(count(c.display()), 32);
+                        if mode == "toggle" {
+                            c.set_duplicate(false);
+                        }
+                        if mode == "free copy" {
+                            c.begin_free_transform();
+                        }
+                    }
+                }
+                let preview = c.display().clone();
+                assert_eq!(count(&preview), pixels, "{mode}");
+                assert_eq!(preview.sample(100, 60).a, 255);
+                check(
+                    &c.session().settled_document().unwrap().unwrap(),
+                    0,
+                    &preview,
+                );
+                if cancel {
+                    c.escape();
+                    assert!(original.data_as_u8_slice() == c.display().data_as_u8_slice());
+                } else {
+                    assert!(c.apply_transform());
+                    assert!(preview.data_as_u8_slice() == c.display().data_as_u8_slice());
+                    check(c.session().document(), 0, &preview);
+                    check(&reopen(c.session().document()), 0, &preview);
+                    c.edit(Session::undo).unwrap();
+                    settle(&mut c, &rx);
+                    assert!(original.data_as_u8_slice() == c.display().data_as_u8_slice());
+                }
+            }
+        }
+
+        #[test]
+        fn free_drag_outside_the_local_canvas() {
+            switch_at_edge("free", 16);
+        }
+
+        #[test]
+        fn stretch_drag_outside_the_local_canvas() {
+            switch_at_edge("stretch", 20);
+        }
+
+        #[test]
+        fn duplicate_drag_outside_the_local_canvas() {
+            switch_at_edge("copy", 32);
+            switch_at_edge("free copy", 32);
+            switch_at_edge("toggle", 16);
+        }
+
+        #[test]
+        fn still_move_enter_keeps_the_current_preview() {
+            let (mut c, _rx) = near_edge();
+            c.begin_still_move_drag([64., 64.]);
+            c.drag_still_move([72., 64.]);
+            c.sync();
+            let expected = c.display().clone();
+            assert_eq!(expected.sample(100, 60).a, 255);
+            assert!(c.apply_pending());
+            assert!(matches!(c.interaction, Interaction::Idle));
+            check(c.session().document(), 0, &expected);
+        }
+
+        #[test]
+        fn duplicate_resamples_on_sampling_change_and_refuses_a_lossy_pin() {
+            use ugu_core::ops::Sampling;
+            let (mut c, _rx) = edge_with(false, |s| {
+                s.set_pose(
+                    s.current_layer(),
+                    Pose {
+                        offset: [0.7, 0.],
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+            });
+            let original = c.display().clone();
+            c.edit(|s| s.set_transform(Affine::translation(8., 0.)));
+            c.set_duplicate(true);
+            c.begin_free_transform();
+            assert!(c.session().settled_document().is_err());
+            assert!(!c.apply_transform());
+            // Moving inward instead does not clip or require a pin.
+            let base = c.session().pending().unwrap().base_corners();
+            assert!(c.edit(|s| s.set_free_corners(base.map(|[x, y]| [x - 7.3, y]))));
+            let mut first = None;
+            for sampling in [Sampling::Nearest, Sampling::Smooth, Sampling::Nearest] {
+                c.set_transform_sampling(sampling);
+                let shown = c.display();
+                check(&c.session().settled_document().unwrap().unwrap(), 0, shown);
+                if let Some(ref bytes) = first {
+                    assert_eq!(
+                        bytes == shown.data_as_u8_slice(),
+                        sampling == Sampling::Nearest
+                    );
+                } else {
+                    first = Some(shown.data_as_u8_slice().to_vec());
+                }
+            }
+            c.escape();
+            assert!(original.data_as_u8_slice() == c.display().data_as_u8_slice());
+        }
+
+        #[test]
+        fn animated_geometry_refuses_a_clipped_pixel_move_without_losing_the_pending_edit() {
+            for free in [true, false] {
+                let (mut c, _rx) = edge_with(true, |s| {
+                    let id = s.current_layer();
+                    s.set_pose(id, Pose::REST, [0.; 2]).unwrap();
+                    s.set_frame(8).unwrap();
+                    s.set_pose(
+                        id,
+                        Pose {
+                            offset: [-8., 0.],
+                            ..Pose::REST
+                        },
+                        [0.; 2],
+                    )
+                    .unwrap();
+                    s.set_frame(0).unwrap();
+                });
+                let original = c.display().clone();
+                let before = c.session().document().clone();
+                let state = c.session().state();
+                let steps = c.session().undo_labels().len();
+                let selection = c.session().selection().cloned();
+                drag_right(&mut c);
+                c.interaction = Interaction::Idle;
+                if free {
+                    c.begin_free_transform();
+                    assert!(c.edit(|s| s.set_free_corner(0, [40.25, 32.])));
+                } else {
+                    c.set_duplicate(true);
+                }
+                assert!(c.session().settled_document().is_err());
+                assert!(!c.apply_transform());
+                assert_eq!(c.session().state(), state);
+                assert_eq!(c.session().undo_labels().len(), steps);
+                assert_eq!(c.session().document(), &before);
+                assert_eq!(c.session().selection(), selection.as_ref());
+                assert!(c.session().pending().is_some());
+                c.escape();
+                assert!(original.data_as_u8_slice() == c.display().data_as_u8_slice());
+            }
+        }
+
+        #[test]
+        fn parent_space_free_move_retains_opacity_keys_over_the_loop() {
+            let (mut c, _rx) = edge_with(true, |s| {
+                let id = s.current_layer();
+                for (frame, opacity) in [(0, 1.), (8, 0.5)] {
+                    s.set_frame(frame).unwrap();
+                    s.set_pose(
+                        id,
+                        Pose {
+                            opacity,
+                            ..Pose::REST
+                        },
+                        [0.; 2],
+                    )
+                    .unwrap();
+                }
+                s.set_ease(id, 0, ugu_core::keys::Ease::Smooth).unwrap();
+                s.set_frame(0).unwrap();
+            });
+            drag_right(&mut c);
+            c.interaction = Interaction::Idle;
+            let expected = c.session().settled_document().unwrap().unwrap();
+            c.begin_free_transform();
+            assert!(c.apply_transform());
+            let doc = c.session().document();
+            let saved = reopen(doc);
+            for f in 0..30 {
+                let frame = render(&expected, f, Purpose::Display);
+                check(doc, f, &frame);
+                check(&saved, f, &frame);
+            }
+        }
+
+        fn small_source() -> Session {
+            let mut s = Session::new(document(128), false);
+            colored_rect(&mut s, [90., 30.], [100., 40.], [255, 0, 0, 255]);
+            s
+        }
+
+        fn refused_on_small_canvas(src: &mut Session) {
+            let mut dst = Session::new(document(64), false);
+            dst.select_all().unwrap();
+            let before = dst.document().clone();
+            let selection = dst.selection().cloned();
+            let state = dst.state();
+            let steps = dst.undo_labels().len();
+            assert!(dst.paste(&src.copy().unwrap()).is_err());
+            assert_eq!(dst.document(), &before);
+            assert_eq!(dst.selection(), selection.as_ref());
+            assert_eq!(dst.state(), state);
+            assert_eq!(dst.undo_labels().len(), steps);
+            assert!(dst.pending().is_none());
+        }
+
+        #[test]
+        fn a_smaller_canvas_checks_own_keys_and_equal_parent_placements() {
+            for same in [false, true] {
+                let mut src = small_source();
+                let mut dst = Session::new(document(64), false);
+                let half = Pose {
+                    scale: 0.5,
+                    ..Pose::REST
+                };
+                let id = if same {
+                    src.make_animation_folder().unwrap();
+                    let layer = dst.current_layer();
+                    dst.add_group().unwrap();
+                    let parent = dst.document().position(layer).unwrap().0.unwrap();
+                    dst.set_pose(parent, half, [0.; 2]).unwrap();
+                    src.folder().unwrap()
+                } else {
+                    src.current_layer()
+                };
+                src.set_pose(id, half, [0.; 2]).unwrap();
+                src.select_all().unwrap();
+                dst.paste(&src.copy().unwrap()).unwrap();
+                let placed = render(dst.document(), 0, Purpose::Display);
+                assert_eq!(count(&placed), 25, "same parent: {same}");
+                assert_eq!(placed.sample(45, 15).a, 255);
+                assert!(dst.selection().unwrap().covers_canvas());
+                check(&reopen(dst.document()), 0, &placed);
+            }
+        }
+
+        #[test]
+        fn a_smaller_canvas_rejects_an_offscreen_untransformed_selection() {
+            let mut src = small_source();
+            src.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [90., 30.],
+                Combine::Replace,
+            );
+            src.end_selection(&Tools::default(), [100., 40.]).unwrap();
+            refused_on_small_canvas(&mut src);
+        }
+
+        fn check_smaller_loop(src: &Session, dst: &Session) {
+            let reopened = reopen(dst.document());
+            for frame in 0..30 {
+                let full = render(src.document(), frame, Purpose::Display);
+                let expected = render(dst.document(), frame, Purpose::Display);
+                for (a, b) in full
+                    .data_as_u8_slice()
+                    .chunks(128 * 4)
+                    .zip(expected.data_as_u8_slice().chunks(64 * 4))
+                {
+                    assert!(&a[..b.len()] == b, "frame {frame}");
+                }
+                check(&reopened, frame, &expected);
+            }
+        }
+
+        #[test]
+        fn sliding_the_crop_keeps_the_opacity_curve() {
+            let mut src = small_source();
+            let layer = src.current_layer();
+            src.make_animation_folder().unwrap();
+            src.set_pose(
+                src.folder().unwrap(),
+                Pose {
+                    scale: 0.5,
+                    ..Pose::REST
+                },
+                [0.; 2],
+            )
+            .unwrap();
+            for (frame, opacity) in [(0, 0.5), (8, 1.)] {
+                src.set_frame(frame).unwrap();
+                src.set_pose(
+                    layer,
+                    Pose {
+                        opacity,
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+            }
+            src.set_ease(layer, 0, ugu_core::keys::Ease::Smooth)
+                .unwrap();
+            src.set_frame(0).unwrap();
+            src.select_all().unwrap();
+            let mut dst = Session::new(document(64), false);
+            dst.paste(&src.copy().unwrap()).unwrap();
+            let keys = dst.document().layer(dst.current_layer()).unwrap().keys();
+            let original = src.document().layer(layer).unwrap().keys();
+            assert_eq!(keys.keys.len(), original.keys.len());
+            for (a, b) in keys.keys.iter().zip(&original.keys) {
+                assert_eq!(
+                    (a.frame, a.ease, a.pose.opacity),
+                    (b.frame, b.ease, b.pose.opacity)
+                );
+            }
+            assert!(
+                !layer_ops(dst.document(), dst.current_layer())
+                    .iter()
+                    .any(|op| matches!(op, Op::TransformSelection { .. }))
+            );
+            assert_eq!(
+                render(dst.document(), 0, Purpose::Display).sample(45, 15).a,
+                128
+            );
+            assert_eq!(
+                render(dst.document(), 8, Purpose::Display).sample(45, 15).a,
+                255
+            );
+            check_smaller_loop(&src, &dst);
+        }
+
+        #[test]
+        fn a_smaller_crop_must_fit_the_entire_motion() {
+            for fits in [false, true] {
+                let mut src = Session::new(document(128), false);
+                let layer = src.current_layer();
+                // At x=76 only the union, not frame 0's crop, reaches x=84.
+                let x = if fits { 76. } else { 90. };
+                for left in [20., x] {
+                    colored_rect(&mut src, [left, 32.], [left + 8., 40.], [255, 0, 0, 255]);
+                }
+                src.make_animation_folder().unwrap();
+                let shifted = |x| Pose {
+                    offset: [x, 0.],
+                    ..Pose::REST
+                };
+                src.set_pose(src.folder().unwrap(), shifted(-8.), [0.; 2])
+                    .unwrap();
+                src.set_pose(layer, Pose::REST, [0.; 2]).unwrap();
+                src.set_frame(8).unwrap();
+                src.set_pose(layer, shifted(-48.), [0.; 2]).unwrap();
+                src.set_frame(0).unwrap();
+                src.begin_selection(
+                    ugu_session::ShapeKind::Rectangle,
+                    [12., 32.],
+                    Combine::Replace,
+                );
+                src.end_selection(&Tools::default(), [x, 40.]).unwrap();
+                if fits {
+                    let mut dst = Session::new(document(64), false);
+                    dst.paste(&src.copy().unwrap()).unwrap();
+                    check_smaller_loop(&src, &dst);
+                } else {
+                    refused_on_small_canvas(&mut src);
+                }
+            }
+        }
+
+        #[test]
+        fn a_reused_group_id_is_not_a_shared_ancestor() {
+            for replace in [false, true] {
+                let mut s = small_source();
+                let id = s.current_layer();
+                s.add_group().unwrap();
+                let parent = s.document().position(id).unwrap().0.unwrap();
+                s.update_layer(parent, "Fade", |layer| {
+                    let ugu_core::document::LayerKind::Group(g) = &mut layer.kind else {
+                        unreachable!()
+                    };
+                    g.opacity = 0.5;
+                })
+                .unwrap();
+                s.select_all().unwrap();
+                let clip = s.copy().unwrap();
+                s.select_layer(parent).unwrap();
+                s.ungroup().unwrap();
+                if !replace {
+                    s.undo().unwrap();
+                }
+                s.select_layer(id).unwrap();
+                s.update_layer(id, "Hide", |l| l.visible = false).unwrap();
+                if replace {
+                    s.add_group().unwrap();
+                    s.undo().unwrap();
+                    s.redo().unwrap();
+                }
+                assert_eq!(s.document().position(id).unwrap().0, Some(parent));
+                s.paste(&clip).unwrap();
+                let shown = render(s.document(), 0, Purpose::Display);
+                assert_eq!(shown.sample(90, 30).a, 128, "replace={replace}");
+                s.cancel_transform();
+                s.undo().unwrap();
+                assert_eq!(count(&render(s.document(), 0, Purpose::Display)), 0);
+                s.redo().unwrap();
+                check(s.document(), 0, &shown);
+                check(&reopen(s.document()), 0, &shown);
+            }
+        }
+
+        #[test]
+        fn dragging_a_paste_preserves_ink_beyond_the_local_canvas() {
+            for cancel in [true, false] {
+                let (mut c, rx) = near_edge();
+                let before = c.display().clone();
+                assert_eq!(count(&before), 16);
+                let mut expected = Session::new(document(128), false);
+                colored_rect(&mut expected, [100., 60.], [102., 68.], [255, 0, 0, 255]);
+                let moved = render(expected.document(), 0, Purpose::Display);
+                c.begin_transform_drag([64., 64.]);
+                c.drag_transform([72., 64.]);
+                c.sync();
+                c.interaction = Interaction::Idle;
+                assert_eq!(count(c.display()), 16);
+                assert!(c.display().data_as_u8_slice() == moved.data_as_u8_slice());
+                check(&c.session().settled_document().unwrap().unwrap(), 0, &moved);
+                if cancel {
+                    c.escape();
+                    assert!(c.display().data_as_u8_slice() == before.data_as_u8_slice());
+                    continue;
+                }
+                assert!(c.apply_transform());
+                assert_eq!(c.tab.split.as_ref().unwrap().0, c.key());
+                assert!(c.display().data_as_u8_slice() == moved.data_as_u8_slice());
+                check(c.session().document(), 0, &moved);
+                check(&reopen(c.session().document()), 0, &moved);
+                c.edit(Session::undo).unwrap();
+                settle(&mut c, &rx);
+                assert!(c.display().data_as_u8_slice() == before.data_as_u8_slice());
+                c.edit(Session::redo).unwrap();
+                settle(&mut c, &rx);
+                assert!(c.display().data_as_u8_slice() == moved.data_as_u8_slice());
+            }
+        }
+
+        #[test]
+        fn placement_switches_back_to_pixel_transforms_without_stale_ink() {
+            for mode in ["stretch", "free", "duplicate"] {
+                let (mut c, _rx) = near_edge();
+                let before = c.display().clone();
+                c.edit(|s| s.set_transform(Affine::translation(-12., 0.)));
+                c.edit(|s| match mode {
+                    "stretch" => {
+                        assert!(s.set_transform(Affine::scaling_about([0.75, 1.], [64.; 2])))
+                    }
+                    "free" => {
+                        s.begin_free_transform().unwrap();
+                        assert!(s.set_free_corner(0, [20.25, 32.]));
+                    }
+                    _ => s.set_keep_source(true),
+                });
+                let settled = c.session().settled_document().unwrap().unwrap();
+                check(&settled, 0, c.display());
+                assert!(matches!(
+                    layer_ops(&settled, c.session().current_layer()).last(),
+                    Some(
+                        ugu_core::ops::Op::TransformSelection { .. }
+                            | ugu_core::ops::Op::FreeTransform { .. }
+                    )
+                ));
+                if mode != "free" {
+                    c.edit(|s| {
+                        s.set_keep_source(false);
+                        s.set_transform(Affine::translation(8., 0.));
+                    });
+                    assert_eq!(count(c.display()), 16);
+                    check(
+                        &c.session().settled_document().unwrap().unwrap(),
+                        0,
+                        c.display(),
+                    );
+                }
+                c.escape();
+                assert!(c.display().data_as_u8_slice() == before.data_as_u8_slice());
+            }
+        }
+
+        #[test]
+        fn a_full_selection_shrunk_onto_a_smaller_canvas_keeps_all_visible_pixels() {
+            let mut src = Session::new(document(128), false);
+            colored_rect(&mut src, [90., 30.], [100., 40.], [255, 0, 0, 255]);
+            src.make_animation_folder().unwrap();
+            src.set_pose(
+                src.folder().unwrap(),
+                Pose {
+                    scale: 0.5,
+                    ..Pose::REST
+                },
+                [0.; 2],
+            )
+            .unwrap();
+            src.select_all().unwrap();
+            let mut clip = (*src.copy().unwrap()).clone();
+            let mut expected = Session::new(document(64), false);
+            colored_rect(&mut expected, [45., 15.], [50., 20.], [255, 0, 0, 255]);
+            let expected = render(expected.document(), 0, Purpose::Display);
+            for shift in [0., 12., -12., 31., -31.] {
+                let mut dst = Session::new(document(64), false);
+                if shift != 0. {
+                    let id = dst.current_layer();
+                    dst.add_group().unwrap();
+                    let parent = dst.document().position(id).unwrap().0.unwrap();
+                    dst.set_pose(
+                        parent,
+                        Pose {
+                            offset: [shift, 0.],
+                            ..Pose::REST
+                        },
+                        [0.; 2],
+                    )
+                    .unwrap();
+                }
+                dst.paste(&clip).unwrap();
+                assert_eq!(count(&render(dst.document(), 0, Purpose::Display)), 25);
+                assert!(dst.selection().unwrap().covers_canvas());
+                let reopened = reopen(dst.document());
+                for f in 0..30 {
+                    check(dst.document(), f, &expected);
+                    check(&reopened, f, &expected);
+                }
+            }
+            let mut dst = Session::new(document(64), false);
+            let before = dst.document().clone();
+            clip.ancestor_transform = Some(Affine::translation(128., 0.));
+            assert!(dst.paste(&clip).is_err());
+            assert_eq!(dst.document(), &before);
+            assert!(dst.undo_labels().is_empty());
+        }
+
+        #[test]
+        fn rotation_across_180_keeps_the_full_loop() {
+            for at in [0, 4] {
+                let mut s = Session::new(document(128), false);
+                let cel = s.current_layer();
+                colored_rect(&mut s, [72., 50.], [81., 69.], [255, 0, 0, 255]);
+                s.make_animation_folder().unwrap();
+                s.set_pose(
+                    s.folder().unwrap(),
+                    Pose {
+                        rotation: 30.,
+                        ..Pose::REST
+                    },
+                    [64.; 2],
+                )
+                .unwrap();
+                for (frame, rotation, opacity) in [(0, 140., 0.5), (8, 160., 0.9)] {
+                    s.set_frame(frame).unwrap();
+                    s.set_pose(
+                        cel,
+                        Pose {
+                            rotation,
+                            opacity,
+                            ..Pose::REST
+                        },
+                        [64.; 2],
+                    )
+                    .unwrap();
+                }
+                s.set_frame(at).unwrap();
+                s.select_all().unwrap();
+                let before = s.document().clone();
+                s.extract_selection(true).unwrap();
+                s.cancel_transform();
+                let id = s.current_layer();
+                let reopened = reopen(s.document());
+                for frame in 0..30 {
+                    let want = before.transform(cel, frame).unwrap();
+                    let pixels = render(&before, frame.into(), Purpose::Display);
+                    for doc in [s.document(), &reopened] {
+                        let actual = doc.transform(id, frame).unwrap();
+                        assert!(
+                            actual
+                                .0
+                                .iter()
+                                .zip(want.0)
+                                .all(|(a, b)| (a - b).abs() < 1e-9),
+                            "frame {frame}"
+                        );
+                        let keys = doc.layer(id).unwrap().keys();
+                        assert_eq!(keys.keys.len(), 2);
+                        assert_eq!(
+                            keys.opacity(frame, 30),
+                            before.layer(cel).unwrap().keys().opacity(frame, 30)
+                        );
+                        check(doc, frame.into(), &pixels);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn only_removed_ancestors_contribute_to_pasted_opacity() {
+            for mode in ["scaled", "opacity", "shared"] {
+                let mut s = Session::new(document(128), false);
+                let cel = s.current_layer();
+                colored_rect(&mut s, [60., 56.], [61., 72.], [255, 0, 0, 255]);
+                s.make_animation_folder().unwrap();
+                let folder = s.folder().unwrap();
+                if mode == "scaled" {
+                    s.set_pose(
+                        cel,
+                        Pose {
+                            scale: 2.,
+                            ..Pose::REST
+                        },
+                        [64.; 2],
+                    )
+                    .unwrap();
+                    s.set_pose(
+                        folder,
+                        Pose {
+                            scale: 0.5,
+                            opacity: 0.5,
+                            ..Pose::REST
+                        },
+                        [64.; 2],
+                    )
+                    .unwrap();
+                } else {
+                    let group = if mode == "shared" {
+                        s.select_layer(folder).unwrap();
+                        s.add_group().unwrap();
+                        s.select_layer(cel).unwrap();
+                        s.document().position(folder).unwrap().0.unwrap()
+                    } else {
+                        folder
+                    };
+                    s.update_layer(group, "Fade", |l| {
+                        let ugu_core::document::LayerKind::Group(g) = &mut l.kind else {
+                            unreachable!()
+                        };
+                        g.opacity = 0.5;
+                    })
+                    .unwrap();
+                }
+                s.select_all().unwrap();
+                let before = render(s.document(), 0, Purpose::Display);
+                assert_eq!(before.sample(60, 56).a, 128);
+                s.extract_selection(true).unwrap();
+                s.cancel_transform();
+                let after = render(s.document(), 0, Purpose::Display);
+                assert_eq!(after.sample(60, 56).a, 128, "{mode}");
+                check(s.document(), 0, &before);
+                check(&reopen(s.document()), 0, &before);
+            }
+        }
+    }
+
+    fn check_cel_cut(
+        c: &mut Canvas,
+        renders: &std::sync::mpsc::Receiver<Rendered>,
+        expected_pixels: Option<usize>,
+    ) {
+        let before = c.session().document().clone();
+        let frame = c.session().frame();
+        let full = full_render(c);
+        let count = |image: &Pixmap| {
+            image
+                .data_as_u8_slice()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] != 0)
+                .count()
+        };
+        assert!(count(&full) > 0);
+        if let Some(n) = expected_pixels {
+            assert_eq!(count(&full), n);
+        }
+        let check = |image: &Pixmap| {
+            assert_eq!(count(image), count(&full));
+            assert!(image.data_as_u8_slice() == full.data_as_u8_slice());
+        };
+        c.edit(|s| s.extract_selection(true)).unwrap();
+        settle(c, renders);
+        check(c.display());
+        c.escape();
+        assert!(c.session().pending().is_none());
+        let placed = c.session().document().clone();
+        let layer = placed.layer(c.session().current_layer()).unwrap();
+        let ugu_core::document::LayerKind::Paint(paint) = &layer.kind else {
+            panic!("pasted paint layer");
+        };
+        assert!(
+            !paint
+                .ops
+                .iter()
+                .any(|op| matches!(op, ugu_core::ops::Op::TransformSelection { .. }))
+        );
+        if expected_pixels.is_some() {
+            assert!(layer.keys().is_empty());
+        } else if frame != 0 {
+            assert_eq!(layer.keys().keys.len(), 2);
+            assert!(layer.keys().key(frame as u32).is_none());
+            assert!((layer.keys().opacity(frame as u32, placed.frames) - 0.7).abs() < 1e-12);
+        }
+        let bytes =
+            ugu_io::write::write(&placed, [3; 16], std::io::Cursor::new(Vec::new())).unwrap();
+        let (reopened, _) = ugu_io::read::read(bytes).unwrap();
+        for doc in [&placed, &reopened] {
+            for purpose in [Purpose::Display, Purpose::Export] {
+                let mut out = Pixmap::new(128, 128);
+                ugu_render::document::DocumentRenderer::new(0)
+                    .render(doc, frame, purpose, &mut out);
+                check(&out);
+            }
+        }
+        c.edit(Session::undo).unwrap();
+        assert_eq!(c.session().document(), &before);
+        check(&full_render(c));
+        c.edit(Session::redo).unwrap();
+        assert_eq!(c.session().document(), &placed);
+        check(&full_render(c));
+    }
+
+    fn cut_one_pixel_line(x: f64) {
+        use ugu_core::keys::Pose;
+        let mut doc = Document::new([128, 128]);
+        doc.pixel = true;
+        doc.background = ugu_core::ops::Rgba8([0; 4]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut c = Canvas::new(doc, move |r| {
+            let _ = tx.send(r);
+        });
+        c.edit(|s| {
+            colored_rect(s, [x, 56.], [x + 1., 72.], [220, 30, 10, 255]);
+            s.make_animation_folder().unwrap();
+            for (id, scale) in [(s.current_layer(), 2.), (s.folder().unwrap(), 0.5)] {
+                s.set_pose(
+                    id,
+                    Pose {
+                        scale,
+                        ..Pose::REST
+                    },
+                    [64.; 2],
+                )
+                .unwrap();
+            }
+            s.select_all().unwrap();
+        });
+        check_cel_cut(&mut c, &rx, Some(16));
+    }
+
+    #[test]
+    fn cutting_a_cel_preserves_an_even_column_under_cancelling_scales() {
+        cut_one_pixel_line(60.);
+    }
+
+    #[test]
+    fn cutting_a_cel_preserves_an_odd_column_under_cancelling_scales() {
+        cut_one_pixel_line(61.);
+    }
+
+    #[test]
+    fn cutting_a_cel_composes_a_reflected_folder_at_and_between_keys() {
+        use ugu_core::keys::Pose;
+        for between in [false, true] {
+            let mut doc = Document::new([128, 128]);
+            doc.pixel = true;
+            doc.background = ugu_core::ops::Rgba8([0; 4]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut c = Canvas::new(doc, move |r| {
+                let _ = tx.send(r);
+            });
+            c.edit(|s| {
+                let cel = s.current_layer();
+                colored_rect(s, [50., 56.], [76., 69.], [220, 30, 10, 255]);
+                s.make_animation_folder().unwrap();
+                s.set_pose(
+                    s.folder().unwrap(),
+                    Pose {
+                        offset: [6., -3.],
+                        rotation: 45.,
+                        scale: 0.7,
+                        flip: true,
+                        ..Pose::REST
+                    },
+                    [64.; 2],
+                )
+                .unwrap();
+                let pose = Pose {
+                    rotation: -150.,
+                    scale: 1.25,
+                    opacity: 0.5,
+                    ..Pose::REST
+                };
+                s.set_pose(cel, pose, [60., 65.]).unwrap();
+                if between {
+                    // The reflected angles straddle the +/-180 degree wrap.
+                    s.set_frame(8).unwrap();
+                    s.set_pose(
+                        cel,
+                        Pose {
+                            rotation: -110.,
+                            opacity: 0.9,
+                            ..pose
+                        },
+                        [60., 65.],
+                    )
+                    .unwrap();
+                    s.set_frame(4).unwrap();
+                }
+                s.select_all().unwrap();
+            });
+            check_cel_cut(&mut c, &rx, None);
+        }
+    }
+
+    #[test]
+    fn cutting_a_rotated_and_scaled_cel_preserves_its_visible_pixels() {
+        for scale in [1., 0.7] {
+            let mut doc = Document::new([128, 128]);
+            doc.pixel = true;
+            doc.background = ugu_core::ops::Rgba8([0; 4]);
+            let mut c = Canvas::new(doc, |_| {});
+            let cel = c.session().current_layer();
+            c.edit(|s| {
+                colored_rect(s, [50., 56.], [76., 69.], [220, 30, 10, 255]);
+                s.make_animation_folder().unwrap();
+                let pose = ugu_core::keys::Pose {
+                    rotation: 45.,
+                    scale,
+                    ..ugu_core::keys::Pose::REST
+                };
+                s.set_pose(s.folder().unwrap(), pose, [64., 64.]).unwrap();
+                s.begin_selection(
+                    ugu_session::ShapeKind::Rectangle,
+                    [44., 44.],
+                    Combine::Replace,
+                );
+                s.end_selection(&Tools::default(), [84., 84.]).unwrap();
+            });
+            let before = full_render(&c);
+            assert!(before.data_as_u8_slice().iter().any(|&v| v != 0));
+            c.edit(|s| s.extract_selection(true)).unwrap();
+            c.escape();
+            let doc = c.session().document();
+            assert!(
+                layer_render(doc, cel, 0)
+                    .data_as_u8_slice()
+                    .iter()
+                    .all(|&v| v == 0)
+            );
+            assert!(
+                full_render(&c).data_as_u8_slice() == before.data_as_u8_slice(),
+                "scale={scale}"
+            );
+            let mut export = Pixmap::new(128, 128);
+            ugu_render::document::DocumentRenderer::new(0).render(
+                doc,
+                0,
+                Purpose::Export,
+                &mut export,
+            );
+            assert!(
+                export.data_as_u8_slice() == before.data_as_u8_slice(),
+                "scale={scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn placing_an_image_beside_a_cel_centres_it_in_the_destination_parent() {
+        let mut c = Canvas::new(Document::new([80, 60]), |_| {});
+        let cel = c.session().current_layer();
+        let parent = c.edit(|s| {
+            s.make_animation_folder().unwrap();
+            let folder = s.folder().unwrap();
+            let shift = |x| ugu_core::keys::Pose {
+                offset: [x, 0.],
+                ..ugu_core::keys::Pose::REST
+            };
+            s.set_pose(folder, shift(-20.), [0.; 2]).unwrap();
+            s.select_layer(folder).unwrap();
+            s.add_group().unwrap();
+            let parent = s.document().position(folder).unwrap().0.unwrap();
+            s.set_pose(parent, shift(10.), [0.; 2]).unwrap();
+            s.select_layer(cel).unwrap();
+            parent
+        });
+        // A plain layer created from the cel is immediately drawable too.
+        c.edit(|s| {
+            s.add_layer().unwrap();
+            colored_rect(s, [16., 16.], [22., 22.], [255, 0, 0, 255]);
+            s.select_layer(cel).unwrap();
+        });
+        assert_eq!(full_render(&c).sample(19, 19).g, 0);
+        let mut png = Vec::new();
+        let size = [8, 4];
+        ugu_io::image::encode_png(&[255, 0, 0, 255].repeat(32), size, &mut png).unwrap();
+        c.place_image(
+            ugu_io::import::asset_id(&png),
+            ugu_core::store::Asset {
+                size,
+                png: png.into(),
+            },
+        );
+        let s = c.session();
+        assert_eq!(
+            s.document().position(s.current_layer()),
+            Some((Some(parent), 1))
+        );
+        assert_eq!(s.selection().unwrap().mask().bounds, [46, 28, 8, 4]);
+        c.escape();
+        let full = full_render(&c);
+        for y in 0..60 {
+            for x in 0..80 {
+                let inside = ((46..54).contains(&x) && (28..32).contains(&y))
+                    || ((16..22).contains(&x) && (16..22).contains(&y));
+                assert_eq!(full.sample(x, y).g, if inside { 0 } else { 255 });
+            }
+        }
+    }
+
+    #[test]
+    fn pasting_a_moved_cel_on_a_smaller_canvas_moves_before_cropping() {
+        let mut c = Canvas::new(Document::new([120, 80]), |_| {});
+        c.edit(|s| {
+            colored_rect(s, [90., 30.], [100., 40.], [255, 0, 0, 255]);
+            s.make_animation_folder().unwrap();
+            let pose = ugu_core::keys::Pose {
+                offset: [-80., 0.],
+                ..ugu_core::keys::Pose::REST
+            };
+            s.set_pose(s.folder().unwrap(), pose, [0.; 2]).unwrap();
+            s.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [10., 30.],
+                Combine::Replace,
+            );
+            s.end_selection(&Tools::default(), [20., 40.]).unwrap();
+        });
+        let (clip, _) = c.copy().unwrap();
+        for size in [[50, 60], [50, 100], [150, 100]] {
+            c.replace(Document::new(size), false);
+            c.paste(&clip);
+            assert_eq!(
+                c.session().selection().unwrap().mask().bounds,
+                [10, 30, 10, 10]
+            );
+            c.escape();
+            let full = full_render(&c);
+            assert_eq!(full.sample(15, 35).g, 0);
+            assert_eq!(full.sample(25, 35).g, 255);
+        }
     }
 
     #[test]
@@ -5332,6 +7386,96 @@ mod tests {
         assert!(before.data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
         canvas.edit(Session::redo).unwrap();
         assert!(preview.data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
+    }
+
+    #[test]
+    fn editable_gradient_below_a_gradient_drawn_with_alpha_locked_matches_export() {
+        fn check_pixels(doc: &Document, expected: &Pixmap) {
+            for purpose in [Purpose::Display, Purpose::Export] {
+                let [w, h] = doc.canvas.map(|v| v as u16);
+                let mut full = Pixmap::new(w, h);
+                ugu_render::document::DocumentRenderer::new(0).render(doc, 0, purpose, &mut full);
+                assert!(
+                    full.data_as_u8_slice() == expected.data_as_u8_slice(),
+                    "{purpose:?}"
+                );
+            }
+        }
+
+        let drag = |canvas: &mut Canvas, from, to| {
+            let at = |p| {
+                let [x, y] = canvas.to_client(p);
+                press(x, y)
+            };
+            let (start, end) = (at(from), at(to));
+            canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, start));
+            canvas.apply(CanvasInput::Extend(end));
+            canvas.take_upload();
+            let preview = canvas.display().clone();
+            canvas.apply(CanvasInput::End(end));
+            canvas.take_upload();
+            assert!(canvas.display().data_as_u8_slice() == preview.data_as_u8_slice());
+            check_pixels(canvas.session().document(), &preview);
+            preview
+        };
+
+        for selected in [false, true] {
+            let (mut canvas, renders) = animated_canvas();
+            canvas.set_tool(Tool::Gradient).unwrap();
+            canvas.gradient_target = GradientTarget::Current;
+            canvas.edit(|s| {
+                s.set_alpha_lock(true).unwrap();
+                if selected {
+                    s.begin_selection(
+                        ugu_session::ShapeKind::Rectangle,
+                        [10., 10.],
+                        Combine::Replace,
+                    );
+                    s.end_selection(&Tools::default(), [80., 60.]).unwrap();
+                }
+            });
+            settle(&mut canvas, &renders);
+            let blank = canvas.display().clone();
+            let locked = drag(&mut canvas, [5., 5.], [100., 5.]);
+            assert!(locked.data_as_u8_slice() == blank.data_as_u8_slice());
+            canvas.edit(|s| s.set_alpha_lock(false)).unwrap();
+            settle(&mut canvas, &renders);
+            let original = canvas.session().document().clone();
+            let selection = canvas.session().selection().cloned();
+            assert_eq!(selection.is_some(), selected);
+            assert_eq!(original.store.masks.len(), usize::from(selected));
+
+            canvas.gradient_target = GradientTarget::Editable;
+            assert!(canvas.session().editable_gradient().is_none());
+            canvas.tools_mut().gradient.gradient = ugu_session::GRADIENT_PRESETS[4].gradient();
+            let preview = drag(&mut canvas, [5., 5.], [5., 80.]);
+            assert!(preview.data_as_u8_slice() != blank.data_as_u8_slice());
+            let s = canvas.session();
+            let doc = s.document();
+            assert_eq!(&doc.layers[1..], original.layers.as_slice());
+            assert_eq!(doc.layers[0].id, s.current_layer());
+            assert_eq!(s.editable_gradient().unwrap().1.is_some(), selected);
+            assert_eq!(s.selection(), selection.as_ref());
+            for (id, mask) in &original.store.masks {
+                assert_eq!(doc.store.masks.get(id), Some(mask));
+            }
+
+            canvas.edit(Session::undo).unwrap();
+            settle(&mut canvas, &renders);
+            assert_eq!(canvas.session().document().layers, original.layers);
+            assert!(canvas.display().data_as_u8_slice() == blank.data_as_u8_slice());
+            check_pixels(canvas.session().document(), &blank);
+            canvas.edit(Session::redo).unwrap();
+            settle(&mut canvas, &renders);
+            assert!(canvas.display().data_as_u8_slice() == preview.data_as_u8_slice());
+            let doc = canvas.session().document();
+            check_pixels(doc, &preview);
+            let bytes =
+                ugu_io::write::write(doc, [7; 16], std::io::Cursor::new(Vec::new())).unwrap();
+            let (reopened, _) = ugu_io::read::read(bytes).unwrap();
+            assert_eq!(reopened.layers, doc.layers);
+            check_pixels(&reopened, &preview);
+        }
     }
 
     #[test]

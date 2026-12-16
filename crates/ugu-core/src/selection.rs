@@ -1003,12 +1003,57 @@ impl Selection {
     /// on the canvas or it flattens.
     pub fn transformed(&self, transform: Affine) -> Option<Self> {
         transform.inverse()?;
+        let mut pixels = Canvas::empty(self.canvas);
+        let [canvas_width, canvas_height] = self.canvas.map(f64::from);
+        self.transformed_quads(transform, |quad| {
+            let low = quad.iter().map(|corner| corner[1]).fold(f64::MAX, f64::min);
+            let high = quad.iter().map(|corner| corner[1]).fold(f64::MIN, f64::max);
+            let first = low.floor().clamp(0.0, canvas_height) as usize;
+            let last = high.ceil().clamp(0.0, canvas_height) as usize;
+            for y in first..last {
+                if let Some([from, to]) = across(&quad, y as f64) {
+                    let clamp = |value: f64| value.clamp(0.0, canvas_width) as usize;
+                    pixels.fill(y, clamp(from.floor()), clamp(to.ceil()));
+                }
+            }
+        });
+        pixels.selection()
+    }
+
+    /// The part of this selection visible on another canvas after placement.
+    pub fn visible_on(&self, canvas: [u32; 2], transform: Affine) -> Option<Self> {
+        let visible = Self::all(canvas)?.before(self.canvas, transform)?;
+        let mut pixels = Canvas::of(self);
+        for (byte, other) in pixels.bits.iter_mut().zip(Canvas::of(&visible).bits) {
+            *byte &= other;
+        }
+        pixels.selection()
+    }
+
+    /// Unclipped pixel edges (left, top, right, bottom) of the moved selection.
+    pub fn transformed_bounds(&self, transform: Affine) -> [f64; 4] {
+        let mut edges = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        self.transformed_quads(transform, |quad| {
+            for [x, y] in quad {
+                edges[0] = edges[0].min(x.floor());
+                edges[1] = edges[1].min(y.floor());
+                edges[2] = edges[2].max(x.ceil());
+                edges[3] = edges[3].max(y.ceil());
+            }
+        });
+        edges
+    }
+
+    fn transformed_quads(&self, transform: Affine, mut visit: impl FnMut([[f64; 2]; 4])) {
         let [left, top, width, height] = self.mask.bounds;
         let row_bytes = Mask::row_bytes(width);
         let bits =
             |row: i32| &self.mask.bits[row as usize * row_bytes..(row as usize + 1) * row_bytes];
-        let mut pixels = Canvas::empty(self.canvas);
-        let [canvas_width, canvas_height] = self.canvas.map(f64::from);
         let mut row = 0;
         while row < height {
             // Rows with the same runs make rectangles, moved as one.
@@ -1031,20 +1076,10 @@ impl Selection {
                 };
                 let quad = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
                     .map(|corner| transform.apply(corner).map(snap));
-                let low = quad.iter().map(|corner| corner[1]).fold(f64::MAX, f64::min);
-                let high = quad.iter().map(|corner| corner[1]).fold(f64::MIN, f64::max);
-                let first = low.floor().clamp(0.0, canvas_height) as usize;
-                let last = high.ceil().clamp(0.0, canvas_height) as usize;
-                for y in first..last {
-                    if let Some([from, to]) = across(&quad, y as f64) {
-                        let clamp = |value: f64| value.clamp(0.0, canvas_width) as usize;
-                        pixels.fill(y, clamp(from.floor()), clamp(to.ceil()));
-                    }
-                }
+                visit(quad);
             }
             row = end;
         }
-        pixels.selection()
     }
 
     /// `shape`'s pixels combined with `current` by `how`; `None` when no

@@ -25,8 +25,16 @@ use crate::raster::{PixelRect, document_level};
 use crate::stream::Held;
 use crate::tile::{Pixel, TiledSurface};
 
+/// The first operation of a duplicate: cancel restores the old tiles,
+/// apply extends the layer's render extent to include this copy too.
+struct Pin {
+    original: Arc<TiledSurface>,
+    reached: Option<[f64; 4]>,
+}
+
 pub struct Moving {
     original: Arc<TiledSurface>,
+    pin: Option<Pin>,
     mask: Mask,
     runs: Runs,
     area: BezPath,
@@ -167,6 +175,7 @@ impl Split {
         let bounds = runs.bounds()?.map(f64::from);
         Some(Moving {
             original: surface.clone(),
+            pin: None,
             mask: mask.clone(),
             area: runs.path(),
             runs,
@@ -180,6 +189,32 @@ impl Split {
             threads,
             resources: Resources::new(),
         })
+    }
+
+    /// Pin the original with the same first operation as commit. The new
+    /// move samples that result, but cancellation restores the unpinned tiles.
+    pub fn begin_baked_move(
+        &mut self,
+        own: ops::Affine,
+        sampling: Sampling,
+        mask: &Mask,
+        threads: u16,
+    ) -> Option<Moving> {
+        let Held::Tiles(surface) = &self.sources[self.edited?] else {
+            return None;
+        };
+        let all = ugu_core::selection::Selection::all(surface.size())?;
+        let mut pin = self.begin_move(all.mask(), threads)?;
+        self.show_move(&mut pin, own, sampling, false);
+        let Some(mut moving) = self.begin_move(mask, threads) else {
+            self.end_move(pin, false);
+            return None;
+        };
+        moving.pin = Some(Pin {
+            original: pin.original,
+            reached: pin.reached_bounds,
+        });
+        Some(moving)
     }
 
     /// Starts showing `moving` within `rect` of the canvas at 1/`shrink` of
@@ -465,6 +500,9 @@ impl Split {
     /// otherwise the layer as it was comes back. Returns the pixels changed.
     pub fn end_move(&mut self, moving: Moving, applied: bool) -> Option<PixelRect> {
         if applied {
+            if let Some(bounds) = moving.pin.and_then(|pin| pin.reached) {
+                self.reaches(bounds);
+            }
             if let Some(bounds) = moving.reached_bounds {
                 self.reaches(bounds);
             }
@@ -472,9 +510,16 @@ impl Split {
             return None;
         }
         let edited = self.edited?;
-        self.sources[edited] = Held::Tiles(moving.original);
+        let changed = if let Some(pin) = moving.pin {
+            let [w, h] = pin.original.size();
+            self.sources[edited] = Held::Tiles(pin.original);
+            Some([0, 0, w, h])
+        } else {
+            self.sources[edited] = Held::Tiles(moving.original);
+            moving.shown
+        };
         self.clear_edited_painted();
-        moving.shown
+        changed
     }
 }
 

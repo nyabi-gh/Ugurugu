@@ -5,6 +5,8 @@
 //! its operations in order to a transparent surface, so each operation acts on
 //! the result of the ones before it and never on later ones.
 
+use crate::store::Store;
+
 /// A stroke's points, brush and seed, stored once and referenced by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StrokeId(pub u32);
@@ -753,10 +755,233 @@ impl PaintLayer {
             .unwrap_or(false)
     }
 
+    /// A conservative union of the ink over the loop, in final canvas
+    /// pixels (left, top, exclusive right and bottom). Erasers never add ink.
+    pub fn content_bounds(&self, store: &Store, default_wobble: Wobble) -> Option<[i32; 4]> {
+        content_bounds(
+            &self.ops,
+            self.initial_size,
+            store,
+            self.wobble.unwrap_or(default_wobble),
+            default_wobble,
+        )
+    }
+
     /// The canvas size after the last operation.
     pub fn final_size(&self) -> [u32; 2] {
         final_size(&self.ops, self.initial_size)
     }
+}
+
+fn intersect([l, t, r, b]: [i32; 4], [x, y, u, v]: [i32; 4]) -> Option<[i32; 4]> {
+    let bounds = [l.max(x), t.max(y), r.min(u), b.min(v)];
+    (bounds[0] < bounds[2] && bounds[1] < bounds[3]).then_some(bounds)
+}
+
+fn corners([l, t, r, b]: [i32; 4]) -> [[f64; 2]; 4] {
+    let [l, t, r, b] = [l, t, r, b].map(f64::from);
+    [[l, t], [r, t], [r, b], [l, b]]
+}
+
+fn enclosing([l, t, r, b]: [f64; 4]) -> [i32; 4] {
+    [
+        l.floor() as i32,
+        t.floor() as i32,
+        r.ceil() as i32,
+        b.ceil() as i32,
+    ]
+}
+
+fn expanded([l, t, r, b]: [i32; 4], by: i32) -> [i32; 4] {
+    [
+        l.saturating_sub(by),
+        t.saturating_sub(by),
+        r.saturating_add(by),
+        b.saturating_add(by),
+    ]
+}
+
+fn stroke_bounds(stroke: &crate::store::Stroke, wobble: Wobble) -> Option<[i32; 4]> {
+    use crate::store::{BrushEngine, TipShape};
+    let brush = &stroke.brush;
+    let width = f64::from(stroke.width);
+    let amount = f64::from(wobble.amount) * f64::from(brush.wobble_scale);
+    let motion = crate::motion::classic::max_displacement(width, amount);
+    // Cover width modulation, square mitres, scattered particles and
+    // pixel brushes as well as the ordinary round footprint.
+    let widest = (width * 1.025).max(1.);
+    let radius = match brush.engine {
+        BrushEngine::Spray => {
+            widest
+                * (f64::from(brush.scatter) * 0.5
+                    + f64::from(brush.particle_size) * (1. + f64::from(brush.size_jitter)))
+        }
+        BrushEngine::Pixel => width.round().max(1.) + 1.5,
+        BrushEngine::Line if brush.tip == TipShape::Square => widest * 2.,
+        _ if brush.tip == TipShape::Round => widest * 0.5,
+        _ => widest,
+    };
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for p in stroke.points.iter() {
+        bounds[0] = bounds[0].min(f64::from(p.x));
+        bounds[1] = bounds[1].min(f64::from(p.y));
+        bounds[2] = bounds[2].max(f64::from(p.x));
+        bounds[3] = bounds[3].max(f64::from(p.y));
+    }
+    (!stroke.points.is_empty())
+        .then(|| expanded(enclosing(bounds), (radius + motion + 2.).ceil() as i32))
+}
+
+fn content_bounds(
+    ops: &[Op],
+    mut size: [u32; 2],
+    store: &Store,
+    wobble: Wobble,
+    default_wobble: Wobble,
+) -> Option<[i32; 4]> {
+    let mask = |id: &MaskId| {
+        let [l, t, w, h] = store.masks.get(id)?.bounds;
+        Some([l, t, l + w, t + h])
+    };
+    let canvas = |[w, h]: [u32; 2]| [0, 0, w as i32, h as i32];
+    let mapped =
+        |rect, transform: Affine| enclosing(quad_bounds(corners(rect).map(|p| transform.apply(p))));
+    // A following fill can track a stroke at the maximum brush wobble
+    // scale. Displacement saturates at a stroke width of 40.
+    let amount = f64::from(wobble.amount) * f64::from(*crate::store::limits::WOBBLE_SCALE.end());
+    let wobble_reach = crate::motion::classic::max_displacement(40., amount).ceil() as i32 + 2;
+    let mut ink: Option<[i32; 4]> = None;
+    for op in ops {
+        let full = canvas(size);
+        let clipped = |rect, clip: &Option<MaskId>| {
+            intersect(rect, clip.as_ref().and_then(mask).unwrap_or(full))
+        };
+        let added = match op {
+            Op::Paint { stroke, clip } | Op::Blend { stroke, clip, .. } => {
+                if ink.is_none() && matches!(op, Op::Blend { .. }) {
+                    continue;
+                }
+                store
+                    .strokes
+                    .get(stroke)
+                    .and_then(|s| stroke_bounds(s, wobble))
+                    .and_then(|rect| clipped(rect, clip))
+            }
+            Op::Fill {
+                coverage,
+                antialias,
+                follow,
+                clip,
+                ..
+            } => {
+                let extra = i32::from(*antialias) + if follow.is_some() { wobble_reach } else { 0 };
+                mask(coverage).and_then(|rect| clipped(expanded(rect, extra), clip))
+            }
+            Op::Gradient { clip, .. } => clipped(full, clip),
+            Op::PlaceImage {
+                asset, transform, ..
+            } => store.assets.get(asset).map(|asset| {
+                let rect = mapped(canvas(asset.size), *transform);
+                if wobble.image.is_some() {
+                    expanded(rect, wobble_reach)
+                } else {
+                    rect
+                }
+            }),
+            // Retain the previous bound too: the mask may have holes, or
+            // the operation may keep a copy in its original position.
+            Op::TransformSelection {
+                mask: id,
+                transform,
+                sampling,
+                ..
+            } => ink.and_then(|rect| {
+                let area = mask(id)?;
+                let source = if *sampling == Sampling::Smooth {
+                    expanded(rect, 1)
+                } else {
+                    rect
+                };
+                Some(mapped(intersect(source, area)?, *transform))
+            }),
+            Op::FreeTransform {
+                mask: id,
+                corners: quad,
+                sampling,
+                ..
+            } => ink.and_then(|rect| {
+                let area = mask(id)?;
+                let source = if *sampling == Sampling::Smooth {
+                    expanded(rect, 1)
+                } else {
+                    rect
+                };
+                let part = intersect(source, area)?;
+                let Some(map) = Homography::from_stored_quad(area.map(f64::from), *quad) else {
+                    return Some(full);
+                };
+                let mut points = corners(part);
+                for p in &mut points {
+                    let Some(q) = map.apply_positive(*p) else {
+                        return Some(full);
+                    };
+                    *p = q;
+                }
+                Some(enclosing(quad_bounds(points)))
+            }),
+            Op::Crop {
+                offset: [x, y],
+                size: next,
+            } => {
+                ink =
+                    ink.map(|rect| mapped(rect, Affine::translation(f64::from(*x), f64::from(*y))));
+                size = *next;
+                None
+            }
+            Op::Resample {
+                size: next,
+                sampling,
+            } => {
+                let scale = [0, 1].map(|i| f64::from(next[i]) / f64::from(size[i]));
+                ink = ink.map(|rect| {
+                    let source = if *sampling == Sampling::Smooth {
+                        expanded(rect, 1)
+                    } else {
+                        rect
+                    };
+                    mapped(source, Affine::scaling_about(scale, [0.; 2]))
+                });
+                size = *next;
+                None
+            }
+            Op::OrientCanvas(o) => {
+                ink = ink.map(|rect| mapped(rect, o.affine(size)));
+                size = o.new_size(size);
+                None
+            }
+            Op::Isolated(section) => content_bounds(
+                &section.ops,
+                size,
+                store,
+                section.wobble.unwrap_or(default_wobble),
+                default_wobble,
+            ),
+            Op::ClearSelection { .. } | Op::Erase { .. } | Op::AlphaLock(_) => continue,
+        };
+        ink = match (ink, added) {
+            (Some([l, t, r, b]), Some([x, y, u, v])) => {
+                Some([l.min(x), t.min(y), r.max(u), b.max(v)])
+            }
+            (a, b) => a.or(b),
+        }
+        .and_then(|rect| intersect(rect, canvas(size)));
+    }
+    ink
 }
 
 fn final_size(ops: &[Op], mut size: [u32; 2]) -> [u32; 2] {
@@ -910,6 +1135,149 @@ pub fn merge_down(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layer_with_ink(ops: Vec<Op>) -> PaintLayer {
+        let mut doc = crate::document::Document::new([128; 2]);
+        let crate::document::LayerKind::Paint(mut paint) = doc.layers.remove(0).kind else {
+            unreachable!()
+        };
+        paint.ops = ops;
+        paint
+    }
+
+    #[test]
+    fn content_bounds_follow_the_ink_not_the_transform_mask() {
+        let mut store = Store::default();
+        for (id, edges) in [(1, [10, 20, 16, 32]), (2, [0, 0, 128, 128])] {
+            let rect = crate::selection::Selection::rect(edges, [128; 2]).unwrap();
+            store.masks.insert(MaskId(id), rect.mask().clone());
+        }
+        let fill = Op::Fill {
+            coverage: MaskId(1),
+            color: Rgba8([255; 4]),
+            clip: None,
+            antialias: false,
+            follow: None,
+            behind: false,
+            pattern: None,
+        };
+        let mut paint = layer_with_ink(vec![fill]);
+        let bounds = |p: &PaintLayer| p.content_bounds(&store, Wobble::classic(0.)).unwrap();
+        assert_eq!(bounds(&paint), [10, 20, 16, 32]);
+        for op in [
+            Op::TransformSelection {
+                mask: MaskId(2),
+                transform: Affine::translation(6., 4.),
+                sampling: Sampling::Nearest,
+                keep_source: true,
+            },
+            Op::FreeTransform {
+                mask: MaskId(2),
+                corners: [[6., 4.], [134., 4.], [134., 132.], [6., 132.]],
+                sampling: Sampling::Nearest,
+                keep_source: false,
+            },
+        ] {
+            paint.ops.push(op);
+            assert_eq!(bounds(&paint), [10, 20, 22, 36]);
+            paint.ops.pop();
+        }
+        paint.ops.push(Op::Crop {
+            offset: [-12, -2],
+            size: [64, 48],
+        });
+        assert_eq!(bounds(&paint), [0, 18, 4, 30]);
+        paint.ops.push(Op::Resample {
+            size: [128, 96],
+            sampling: Sampling::Nearest,
+        });
+        assert_eq!(bounds(&paint), [0, 36, 8, 60]);
+        paint.ops.push(Op::OrientCanvas(Orientation::RotateCw90));
+        assert_eq!(bounds(&paint), [36, 0, 60, 8]);
+        paint.ops.push(Op::Crop {
+            offset: [0, -20],
+            size: [64; 2],
+        });
+        assert_eq!(paint.content_bounds(&store, Wobble::classic(0.)), None);
+    }
+
+    #[test]
+    fn content_bounds_respect_stroke_clips_sections_and_image_motion() {
+        use crate::store::{Asset, Brush, Point, Stroke};
+        let mut store = Store::default();
+        let id = StrokeId(1);
+        store.strokes.insert(
+            id,
+            Stroke {
+                points: vec![Point {
+                    x: 60.,
+                    y: 60.,
+                    pressure: 1.,
+                }]
+                .into(),
+                color: Rgba8([255; 4]),
+                width: 10.,
+                brush: Brush::DEFAULT,
+                seed: 1,
+                pattern: None,
+            },
+        );
+        let mask = MaskId(1);
+        let area = crate::selection::Selection::rect([59, 59, 63, 63], [128; 2]).unwrap();
+        store.masks.insert(mask, area.mask().clone());
+        let mut paint = layer_with_ink(vec![Op::Blend {
+            stroke: id,
+            clip: None,
+            mode: BlendBrushMode::Blur,
+            strength: 1.,
+            stretch: 0.,
+        }]);
+        let still = Wobble::classic(0.);
+        assert_eq!(paint.content_bounds(&store, still), None);
+        paint.ops.push(Op::Isolated(Box::new(Section {
+            ops: vec![Op::Paint {
+                stroke: id,
+                clip: Some(mask),
+            }],
+            opacity: 1.,
+            wobble: None,
+        })));
+        paint.ops.push(Op::Erase {
+            stroke: id,
+            clip: None,
+        });
+        paint.ops.push(Op::ClearSelection { mask });
+        assert_eq!(paint.content_bounds(&store, still), Some([59, 59, 63, 63]));
+        paint.ops.push(Op::Paint {
+            stroke: id,
+            clip: None,
+        });
+        let [l, t, r, b] = paint.content_bounds(&store, still).unwrap();
+        assert!(l <= 55 && t <= 55 && r >= 65 && b >= 65);
+        assert!(paint.content_bounds(&store, Wobble::classic(10.)).unwrap()[0] < l);
+        let asset = AssetId([7; 32]);
+        store.assets.insert(
+            asset,
+            Asset {
+                size: [10, 20],
+                png: vec![].into(),
+            },
+        );
+        paint.ops = vec![Op::PlaceImage {
+            asset,
+            transform: Affine::translation(100., 110.),
+            sampling: Sampling::Nearest,
+        }];
+        assert_eq!(
+            paint.content_bounds(&store, still),
+            Some([100, 110, 110, 128])
+        );
+        paint.wobble = Some(Wobble {
+            image: Some(ImageMotion::default()),
+            ..Wobble::classic(3.)
+        });
+        assert!(paint.content_bounds(&store, still).unwrap()[0] < 100);
+    }
 
     #[test]
     fn homography_rejects_concave_and_self_intersecting_quads_and_keeps_flipped() {

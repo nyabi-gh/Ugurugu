@@ -50,7 +50,7 @@ pub use crate::symmetry::Symmetry;
 pub use crate::tools::{
     BlendSettings, Brushes, ColorHistory, Kept, MyBrush, PickSource, PressureCurve, Tools, is_pixel,
 };
-pub use crate::transforming::{Ended, Pending};
+pub use crate::transforming::{Bake, Ended, Pending, PixelMove, PixelTransform};
 use ugu_core::selection::Selection;
 
 /// Points closer than this to the last kept one are dropped, as in 2.2.13.
@@ -1285,22 +1285,31 @@ impl Session {
         })
     }
 
-    /// Adds an empty layer above the current one and makes it current.
-    pub fn add_layer(&mut self) -> Result<Outcome, EditError> {
-        let (parent, index) = self
-            .document()
-            .position(self.layer)
-            .map_or((None, self.document().layers.len()), |(parent, index)| {
+    /// Cancel a provisional cel before choosing the sibling to insert above.
+    /// Only an explicitly exposed cel belongs directly in an animation folder.
+    fn layer_insertion(&mut self) -> Result<(Option<LayerId>, usize), EditError> {
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
+        let document = self.document();
+        let (parent, index) = document
+            .position(self.outside_animation_folders())
+            .map_or((None, document.layers.len()), |(parent, index)| {
                 (parent, index + 1)
             });
+        if let Some(parent) = parent {
+            self.unlocked(parent)?;
+        }
+        Ok((parent, index))
+    }
+
+    /// Adds an empty layer above the current layer or its animation folder.
+    pub fn add_layer(&mut self) -> Result<Outcome, EditError> {
+        let (parent, index) = self.layer_insertion()?;
         let name = self.name_of(Named::Layer, command::next_layer_id(self.document()).0);
-        let mut added = None;
-        let outcome = self.history_mut()?.edit("Add layer", |document| {
-            let (id, changes) = command::add_paint_layer(document, parent, index, name);
-            added = Some(id);
-            changes
-        })?;
-        if let (Outcome::Committed(_), Some(id)) = (&outcome, added) {
+        let (id, changes) = command::add_paint_layer(self.document(), parent, index, name);
+        let outcome = self.history.edit("Add layer", |_| changes)?;
+        if let Outcome::Committed(_) = outcome {
             self.set_single_layer(id);
         }
         Ok(outcome)
@@ -1310,21 +1319,7 @@ impl Session {
     /// the animation folder when that layer is one of its cels, and makes
     /// it current.
     pub fn add_filter_layer(&mut self, effect: Effect) -> Result<Outcome, EditError> {
-        self.drop_live();
-        self.lasso = None;
-        self.settle()?;
-        // A folder shows one cel a frame, so a filter beside the cels would
-        // change nothing there.
-        let above = self.outside_animation_folders();
-        let document = self.document();
-        let (parent, index) = document
-            .position(above)
-            .map_or((None, document.layers.len()), |(parent, index)| {
-                (parent, index + 1)
-            });
-        if let Some(parent) = parent {
-            self.unlocked(parent)?;
-        }
+        let (parent, index) = self.layer_insertion()?;
         let name = self.first_free_name(match effect {
             Effect::GradientMap { .. } => Named::GradientMap,
             Effect::Screentone(_) => Named::Screentone,

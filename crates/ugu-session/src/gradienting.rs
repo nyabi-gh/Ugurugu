@@ -227,15 +227,20 @@ impl Session {
         let LayerKind::Paint(paint) = &self.document().layer(self.layer)?.kind else {
             return None;
         };
-        let mut content = paint
-            .ops
-            .iter()
-            .enumerate()
-            .filter(|(_, op)| !matches!(op, Op::AlphaLock(_)));
-        let (index, Op::Gradient { fill, clip }) = content.next()? else {
-            return None;
-        };
-        content.next().is_none().then_some((index, fill, *clip))
+        // Replacement previews cover the layer. A gradient drawn with
+        // alpha locked preserves the alpha it found, even after unlocking.
+        let mut alpha_locked = false;
+        let mut gradient = None;
+        for (index, op) in paint.ops.iter().enumerate() {
+            match op {
+                Op::AlphaLock(on) => alpha_locked = *on,
+                Op::Gradient { fill, clip } if !alpha_locked && gradient.is_none() => {
+                    gradient = Some((index, fill.as_ref(), *clip));
+                }
+                _ => return None,
+            }
+        }
+        gradient
     }
 
     pub fn replace_gradient(&mut self, fill: GradientFill) -> Result<Outcome, FillError> {

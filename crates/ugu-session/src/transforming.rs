@@ -10,10 +10,10 @@
 use std::sync::Arc;
 
 use ugu_core::command;
-use ugu_core::document::Document;
-use ugu_core::document::LayerId;
+use ugu_core::document::{Document, DocumentError, LayerId, LayerKind};
 use ugu_core::edit::{EditError, Outcome};
 use ugu_core::history::{Group, History};
+use ugu_core::keys::Keys;
 use ugu_core::ops::{Affine, Homography, Sampling};
 use ugu_core::selection::Selection;
 use ugu_core::store::limits;
@@ -32,10 +32,36 @@ pub struct Pending {
     pub free_corners: Option<[[f64; 2]; 4]>,
     /// Duplicates: the selected part stays where it was too.
     pub keep_source: bool,
+    /// The freshly pasted layer contains only the selection. Move it as a
+    /// whole when possible so its local canvas cannot clip a screen drag.
+    pub(crate) move_keys: bool,
     layer_bounds: Option<[f64; 4]>,
     /// Layer-local source stays fixed as the handles move. An animated layer
     /// can paint beyond the still frame's handle rectangle.
     free_source: Option<Arc<Selection>>,
+}
+
+/// A pixel operation in the coordinates where it will be stored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PixelTransform {
+    Affine(Affine),
+    Free([[f64; 2]; 4]),
+}
+
+/// A freshly pasted layer can shed a constant pose. With duplication,
+/// first put the retained original in the same parent coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bake {
+    pub outer: Option<Affine>,
+    pub pin: Option<Affine>,
+}
+
+pub struct PixelMove {
+    pub selection: Arc<Selection>,
+    pub transform: PixelTransform,
+    pub bake: Option<Bake>,
+    // Preview an unrepresentable move but never commit it or save it.
+    clipped: bool,
 }
 
 /// How a pending transform ended.
@@ -50,6 +76,21 @@ pub enum Ended {
 impl Session {
     pub fn pending(&self) -> Option<&Pending> {
         self.pending.as_ref()
+    }
+
+    /// The keys and on-screen placement a pending paste would commit.
+    pub fn pending_key_move(&self) -> Option<(Keys, Option<Affine>)> {
+        self.pending
+            .as_ref()?
+            .key_move(self.document(), self.cycle())
+            .map(|(keys, screen, _)| (keys, screen))
+    }
+
+    /// Pixel operations for preview when the pending move cannot use keys.
+    pub fn pending_pixel_move(&self) -> Option<PixelMove> {
+        self.pending
+            .as_ref()?
+            .pixel_move(self.document(), self.cycle())
     }
 
     /// Sampling used both when applying and when saving a pending transform.
@@ -170,6 +211,7 @@ impl Session {
             transform: Affine::IDENTITY,
             free_corners: None,
             keep_source: false,
+            move_keys: false,
             layer_bounds,
             free_source,
         };
@@ -201,7 +243,7 @@ impl Session {
     /// Replaces all 4 corners of the pending projective Free Transform;
     /// returns `false` if out of range or degenerate.
     pub fn set_free_corners(&mut self, corners: [[f64; 2]; 4]) -> bool {
-        let moved = self.layer_transform();
+        let cycle = self.cycle();
         let Some(pending) = self.pending.as_mut() else {
             return false;
         };
@@ -218,7 +260,10 @@ impl Session {
         }
         let previous = pending.free_corners;
         pending.free_corners = Some(corners);
-        if pending.free_source.is_some() && pending.free_mask_corners(moved).is_none() {
+        if pending.free_source.is_some()
+            && pending.key_move(self.history.document(), cycle).is_none()
+            && pending.pixel_move(self.history.document(), cycle).is_none()
+        {
             pending.free_corners = previous;
             return false;
         }
@@ -251,13 +296,15 @@ impl Session {
             transform: Affine::translation(dx, dy),
             free_corners: None,
             keep_source: false,
+            move_keys: false,
             layer_bounds,
             free_source: self.selection().and_then(|sel| self.in_layer(sel)),
         };
         let sampling = self.transform_sampling();
         let moved = self.layer_transform();
+        let cycle = self.cycle();
         Ok(self.history.group("Move layer", |group| {
-            transform_into(group, &pending, sampling, moved)
+            transform_into(group, &pending, sampling, moved, cycle)
         })?)
     }
 
@@ -305,8 +352,9 @@ impl Session {
         }
         let sampling = self.transform_sampling();
         let moved = self.layer_transform();
+        let cycle = self.cycle();
         let outcome = match self.history.group("Transform selection", |group| {
-            transform_into(group, &pending, sampling, moved)
+            transform_into(group, &pending, sampling, moved, cycle)
         }) {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -428,7 +476,9 @@ impl Session {
         {
             let sampling = self.transform_sampling();
             let moved = self.layer_transform();
-            scratch.group("", |group| transform_into(group, pending, sampling, moved))?;
+            scratch.group("", |group| {
+                transform_into(group, pending, sampling, moved, self.cycle())
+            })?;
         }
         if let Some(drawing) = self.text_drawing()
             && (!drawing.strokes.is_empty() || drawing.fill.is_some())
@@ -441,6 +491,119 @@ impl Session {
 }
 
 impl Pending {
+    // Free handles still describe an affine move until the opposite edges
+    // stop matching. Recover it from the current corners, not the old drag.
+    fn as_affine(&self) -> Option<Affine> {
+        let Some([tl, tr, br, bl]) = self.free_corners else {
+            return Some(self.transform);
+        };
+        let [x, y, w, h] = self.bounds();
+        let mut matrix = [0.; 6];
+        for i in 0..2 {
+            let top = tr[i] - tl[i];
+            if (top - (br[i] - bl[i])).abs() > 1e-9 {
+                return None;
+            }
+            let a = top / w;
+            let b = (bl[i] - tl[i]) / h;
+            matrix[3 * i..3 * i + 3].copy_from_slice(&[a, b, tl[i] - a * x - b * y]);
+        }
+        Some(Affine(matrix))
+    }
+
+    fn key_move(&self, doc: &Document, cycle: u32) -> Option<(Keys, Option<Affine>, Affine)> {
+        if !self.move_keys || self.keep_source {
+            return None;
+        }
+        let affine = self.as_affine()?;
+        let (parent, _) = doc.position(self.layer)?;
+        let outer = parent.and_then(|id| doc.transform(id, cycle));
+        let to = outer.unwrap_or(Affine::IDENTITY);
+        let relative = to.then(affine).then(to.inverse()?);
+        let keys = doc
+            .layer(self.layer)?
+            .keys()
+            .composed([0; 2], relative, doc.canvas)?;
+        let screen = keys.at(cycle, doc.frames).map(|own| own.then(to)).or(outer);
+        Some((keys, screen, affine))
+    }
+
+    fn pixel_move(&self, doc: &Document, cycle: u32) -> Option<PixelMove> {
+        let moved = doc.transform(self.layer, cycle);
+        let (selection, transform) = if self.is_free() {
+            let (area, corners) = self.free_mask_corners(moved)?;
+            (area, PixelTransform::Free(corners))
+        } else {
+            let (area, transform) = self.in_layer(moved)?;
+            (area, PixelTransform::Affine(transform))
+        };
+        let mut plain = PixelMove {
+            selection,
+            transform,
+            bake: None,
+            clipped: false,
+        };
+        if !self.move_keys {
+            return Some(plain);
+        }
+        let layer = doc.layer(self.layer)?;
+        let LayerKind::Paint(paint) = &layer.kind else {
+            return None;
+        };
+        let Some([l, t, r, b]) = paint.content_bounds(&doc.store, doc.wobble) else {
+            return Some(plain);
+        };
+        let [x, y, w, h] = plain.selection.mask().bounds;
+        let ink = [l.max(x), t.max(y), r.min(x + w), b.min(y + h)];
+        if ink[0] >= ink[2] || ink[1] >= ink[3] || !clips_visible(&plain, ink, doc, self.layer) {
+            return Some(plain);
+        }
+
+        // A pixel operation and a key use different samplers. Only replace
+        // the key when moving local pixels would lose visible ink, and no
+        // parent will transform the baked result on any frame.
+        plain.clipped = true;
+        let Some(own) = paint.keys.at(cycle, doc.frames) else {
+            return Some(plain);
+        };
+        let (parent, _) = doc.position(self.layer)?;
+        if !paint.keys.constant_geometry()
+            || parent.is_some_and(|id| {
+                (0..doc.frames).any(|f| doc.transform(id, f).is_some_and(|m| m != Affine::IDENTITY))
+            })
+        {
+            return Some(plain);
+        }
+        let (selection, from) = if self.keep_source {
+            if !doc.pixel
+                || !ink_corners(ink).into_iter().all(|p| {
+                    own.apply(p)
+                        .into_iter()
+                        .all(|v| (v - v.round()).abs() <= 1e-9)
+                })
+            {
+                return Some(plain);
+            }
+            (self.selection.clone(), Affine::IDENTITY)
+        } else {
+            (plain.selection, own)
+        };
+        let transform = if self.is_free() {
+            PixelTransform::Free(self.map_corners(&selection, from, Affine::IDENTITY)?)
+        } else {
+            PixelTransform::Affine(from.then(self.transform))
+        };
+        Some(PixelMove {
+            selection,
+            transform,
+            bake: Some(Bake {
+                outer: parent.and_then(|id| doc.transform(id, cycle)),
+                pin: self.keep_source.then_some(own),
+            }),
+            clipped: false,
+        })
+    }
+
     pub fn bounds(&self) -> [f64; 4] {
         self.layer_bounds
             .unwrap_or_else(|| self.selection.mask().bounds.map(f64::from))
@@ -486,33 +649,30 @@ impl Pending {
         if moved.is_none() && selection.mask().bounds.map(f64::from) == self.bounds() {
             return Some((selection, corners));
         }
+        let forward = moved.unwrap_or(Affine::IDENTITY);
+        let corners = self.map_corners(&selection, forward, forward.inverse()?)?;
+        Some((selection, corners))
+    }
+
+    fn map_corners(
+        &self,
+        selection: &Selection,
+        from: Affine,
+        back: Affine,
+    ) -> Option<[[f64; 2]; 4]> {
         let [l, t, w, h] = self.bounds();
-        let hom = Homography::from_rect_to_quad([l, t, l + w, t + h], corners)?;
-        let back = match moved {
-            Some(m) => Some((m, m.inverse()?)),
-            None => None,
-        };
+        let hom = Homography::from_rect_to_quad([l, t, l + w, t + h], self.free_corners?)?;
         let [ml, mt, mw, mh] = selection.mask().bounds.map(f64::from);
-        let mask_rect = [[ml, mt], [ml + mw, mt], [ml + mw, mt + mh], [ml, mt + mh]];
+        let mut out = [[ml, mt], [ml + mw, mt], [ml + mw, mt + mh], [ml, mt + mh]];
         let limit = f64::from(limits::COORDINATE);
-        let mut out = [[0.0; 2]; 4];
-        for (slot, pt) in out.iter_mut().zip(mask_rect) {
-            let screen = match back {
-                Some((m, _)) => m.apply(pt),
-                None => pt,
-            };
-            let warped = hom.apply_positive(screen)?;
-            let mapped = match back {
-                Some((_, b)) => b.apply(warped),
-                None => warped,
-            };
-            if !mapped.iter().all(|v| v.is_finite() && v.abs() <= limit) {
+        for point in &mut out {
+            *point = back.apply(hom.apply_positive(from.apply(*point))?);
+            if !point.iter().all(|v| v.is_finite() && v.abs() <= limit) {
                 return None;
             }
-            *slot = mapped;
         }
         selection.mask().inverse_warp(out)?;
-        Some((selection, out))
+        Some(out)
     }
 
     /// The selection and transform in the pixels of a layer that `moved`
@@ -533,6 +693,64 @@ impl Pending {
     }
 }
 
+fn ink_corners([l, t, r, b]: [i32; 4]) -> [[f64; 2]; 4] {
+    let [l, t, r, b] = [l, t, r, b].map(f64::from);
+    [[l, t], [r, t], [r, b], [l, b]]
+}
+
+/// A screen pixel that would sample selected content outside the local
+/// surface is lost *before* placement. Do not mistake ordinary off-screen
+/// clipping for this case. Only the non-key paths on a paste need this check.
+fn clips_visible(pixels: &PixelMove, ink: [i32; 4], doc: &Document, placed: LayerId) -> bool {
+    let area = &pixels.selection;
+    let transform = pixels.transform;
+    let [w, h] = area.canvas();
+    let [l, t, r, b] = ugu_core::ops::quad_bounds(match transform {
+        PixelTransform::Affine(m) => ink_corners(ink).map(|p| m.apply(p)),
+        PixelTransform::Free(corners) => corners,
+    });
+    if l >= 0. && t >= 0. && r <= f64::from(w) && b <= f64::from(h) {
+        return false;
+    }
+    let Some(source) = (match transform {
+        PixelTransform::Affine(m) => m
+            .inverse()
+            .map(|Affine([a, b, c, d, e, f])| Homography([a, b, c, d, e, f, 0., 0., 1.])),
+        PixelTransform::Free(corners) => area.mask().inverse_warp(corners),
+    }) else {
+        return true;
+    };
+    let mut previous = None;
+    for frame in 0..doc.frames {
+        let Some(placement) = doc.transform(placed, frame) else {
+            continue;
+        };
+        if previous == Some(placement) || placement == Affine::IDENTITY {
+            continue;
+        }
+        previous = Some(placement);
+        let Some(local) = placement.inverse() else {
+            return true;
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let p = local.apply([f64::from(x) + 0.5, f64::from(y) + 0.5]);
+                if (0.0..f64::from(w)).contains(&p[0]) && (0.0..f64::from(h)).contains(&p[1]) {
+                    continue;
+                }
+                if let Some([sx, sy]) = source.apply_positive(p)
+                    && (ink[0]..ink[2]).contains(&(sx.floor() as i32))
+                    && (ink[1]..ink[3]).contains(&(sy.floor() as i32))
+                    && area.mask().contains(sx.floor() as i32, sy.floor() as i32)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The steps that put `pending` in the document, on a layer `moved` shows
 /// elsewhere on this frame; the selection follows it on screen.
 fn transform_into(
@@ -540,47 +758,74 @@ fn transform_into(
     pending: &Pending,
     sampling: Sampling,
     moved: Option<Affine>,
+    cycle: u32,
 ) -> Result<(), EditError> {
-    if pending.is_free() {
-        if let Some((selection, corners)) = pending.free_mask_corners(moved) {
-            let mask = selecting::stored_mask(group, &selection)?;
-            group.apply(|document| {
-                command::free_transform_selection(
-                    document,
-                    pending.layer,
-                    mask,
-                    corners,
-                    sampling,
-                    pending.keep_source,
-                )
-            })?;
-            if pending.layer_bounds.is_none() {
-                let projected = selection.projected(corners);
-                group.select(match moved {
-                    Some(map) => projected.and_then(|area| area.transformed(map)),
-                    None => projected,
-                });
-            }
-        } else if pending.layer_bounds.is_none() {
+    if let Some((keys, _, affine)) = pending.key_move(group.document(), cycle) {
+        let changes = command::update_layer(group.document(), pending.layer, |layer| {
+            *layer.keys_mut() = keys
+        })?;
+        group.apply(|_| changes)?;
+        group.select(pending.selection.transformed(affine));
+        return Ok(());
+    }
+    let invalid = || EditError::Document(DocumentError::Transform(pending.layer));
+    let Some(pixels) = pending.pixel_move(group.document(), cycle) else {
+        if pending.move_keys {
+            return Err(invalid());
+        }
+        if pending.layer_bounds.is_none() {
             group.select(None);
         }
         return Ok(());
+    };
+    if pixels.clipped {
+        return Err(invalid());
     }
-    if let Some((selection, transform)) = pending.in_layer(moved) {
-        let mask = selecting::stored_mask(group, &selection)?;
-        group.apply(|document| {
-            command::transform_selection(
-                document,
-                pending.layer,
-                mask,
-                transform,
-                sampling,
-                pending.keep_source,
-            )
+    let placement = pixels.bake.map_or(moved, |bake| bake.outer);
+    if let Some(own) = pixels.bake.and_then(|b| b.pin) {
+        let all = Selection::all(group.document().canvas).ok_or_else(invalid)?;
+        let mask = selecting::stored_mask(group, &all)?;
+        group.apply(|doc| {
+            command::transform_selection(doc, pending.layer, mask, own, sampling, false)
         })?;
     }
+    let mask = selecting::stored_mask(group, &pixels.selection)?;
+    group.apply(|doc| match pixels.transform {
+        PixelTransform::Free(corners) => command::free_transform_selection(
+            doc,
+            pending.layer,
+            mask,
+            corners,
+            sampling,
+            pending.keep_source,
+        ),
+        PixelTransform::Affine(transform) => command::transform_selection(
+            doc,
+            pending.layer,
+            mask,
+            transform,
+            sampling,
+            pending.keep_source,
+        ),
+    })?;
+    if pixels.bake.is_some() {
+        let changes = command::update_layer(group.document(), pending.layer, |layer| {
+            layer.keys_mut().strip_geometry();
+        })?;
+        group.apply(|_| changes)?;
+    }
     if pending.layer_bounds.is_none() {
-        group.select(pending.selection.transformed(pending.transform));
+        let selected = match pixels.transform {
+            PixelTransform::Affine(_) => pending.selection.transformed(pending.transform),
+            PixelTransform::Free(corners) => {
+                let projected = pixels.selection.projected(corners);
+                match placement {
+                    Some(map) => projected.and_then(|area| area.transformed(map)),
+                    None => projected,
+                }
+            }
+        };
+        group.select(selected);
     }
     Ok(())
 }

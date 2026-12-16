@@ -88,6 +88,38 @@ impl Pose {
         )
     }
 
+    /// Express a similarity transform about `pivot`, keeping the key's
+    /// opacity. Reject shear, unequal scales and poses outside the limits.
+    pub fn from_transform(transform: Affine, pivot: [f64; 2], opacity: f64) -> Option<Self> {
+        let (scale, rotation, flip) = similarity(transform)?;
+        Self {
+            scale: bounded_scale(scale)?,
+            rotation,
+            flip,
+            opacity,
+            ..Self::REST
+        }
+        .placed(transform, pivot)
+    }
+
+    /// Match the translation after scaling and turning about this pivot.
+    fn placed(mut self, transform: Affine, pivot: [f64; 2]) -> Option<Self> {
+        let [_, _, tx, _, _, ty] = transform.0;
+        let [_, _, x, _, _, y] = self.transform(pivot).unwrap_or(Affine::IDENTITY).0;
+        let offset = [tx - x, ty - y];
+        if offset.iter().any(|v| v.abs() > limits::OFFSET + 1e-6) {
+            return None;
+        }
+        self.offset = offset.map(|v| {
+            if v.abs() < 1e-9 {
+                0.
+            } else {
+                v.clamp(-limits::OFFSET, limits::OFFSET)
+            }
+        });
+        self.valid().then_some(self)
+    }
+
     fn valid(&self) -> bool {
         self.offset
             .iter()
@@ -96,6 +128,46 @@ impl Pose {
             && self.rotation.abs() <= limits::ROTATION
             && limits::SCALE.contains(&self.scale)
             && (0.0..=1.0).contains(&self.opacity)
+    }
+}
+
+// A change of parent need not itself fit a key. Check limits only on the
+// resulting poses, allowing roundoff from decomposing and composing them.
+fn similarity(transform: Affine) -> Option<(f64, f64, bool)> {
+    let [a, b, _, c, d, _] = transform.0;
+    let scale = a.hypot(c);
+    if !transform.0.iter().all(|v| v.is_finite())
+        || !scale.is_normal()
+        || (scale - b.hypot(d)).abs() > 1e-12 * scale
+        || (a * b + c * d).abs() > 1e-12 * scale * scale
+    {
+        return None;
+    }
+    Some((
+        scale,
+        snap_turn((-b).atan2(d).to_degrees()),
+        a * d - b * c < 0.,
+    ))
+}
+
+fn bounded_scale(scale: f64) -> Option<f64> {
+    let (min, max) = limits::SCALE.into_inner();
+    if !(min * (1. - 1e-11)..=max * (1. + 1e-11)).contains(&scale) {
+        return None;
+    }
+    Some(if (scale - 1.).abs() < 1e-12 {
+        1.
+    } else {
+        scale.clamp(min, max)
+    })
+}
+
+fn snap_turn(degrees: f64) -> f64 {
+    let quarter = (degrees / 90.).round() * 90.;
+    if (degrees - quarter).abs() < 1e-10 {
+        if quarter == 0. { 0. } else { quarter }
+    } else {
+        degrees
     }
 }
 
@@ -133,6 +205,31 @@ pub struct Keys {
 impl Keys {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
+    }
+
+    /// True even when opacity alone changes over the loop.
+    pub fn constant_geometry(&self) -> bool {
+        let geometry = |key: &Key| Pose {
+            opacity: 1.,
+            ..key.pose
+        };
+        self.keys
+            .windows(2)
+            .all(|pair| geometry(&pair[0]) == geometry(&pair[1]))
+    }
+
+    /// The layer's pixels now include its geometry. Keep any opacity curve.
+    pub fn strip_geometry(&mut self) {
+        self.pivot = [0.; 2];
+        for key in &mut self.keys {
+            key.pose = Pose {
+                opacity: key.pose.opacity,
+                ..Pose::REST
+            };
+        }
+        if self.keys.len() == 1 && self.keys[0].pose == Pose::REST {
+            self.keys.clear();
+        }
     }
 
     /// The key on `frame`.
@@ -173,6 +270,75 @@ impl Keys {
             flip: a.flip,
             opacity: mix(a.opacity, b.opacity),
         })
+    }
+
+    /// Move the layer to a different parent, undoing a crop at `origin`
+    /// before its own motion. Keep winding, easing and the loop intact.
+    pub fn composed(&self, origin: [i32; 2], relative: Affine, canvas: [u32; 2]) -> Option<Self> {
+        let [x, y] = origin.map(f64::from);
+        let restore = Affine::translation(x, y);
+        let mut pivot = [self.pivot[0] - x, self.pivot[1] - y];
+        if pivot.iter().any(|v| v.abs() > limits::OFFSET) {
+            return None;
+        }
+        if self.is_empty() {
+            let transform = restore.then(relative);
+            let pose = Pose::from_transform(transform, pivot, 1.).or_else(|| {
+                pivot = canvas.map(|v| f64::from(v) / 2.);
+                Pose::from_transform(transform, pivot, 1.)
+            })?;
+            let mut keys = Self {
+                pivot,
+                keys: Vec::new(),
+            };
+            if pose != Pose::REST {
+                keys.set(Key {
+                    frame: 0,
+                    pose,
+                    ease: Ease::Hold,
+                });
+            }
+            return Some(keys);
+        }
+        let (scale, turn, flip) = similarity(relative)?;
+        // Decomposing every key separately would fold 170 -> 190 into
+        // 170 -> -170. Shift the entire sequence by the same whole turns.
+        let rotation = |key: &Key| {
+            snap_turn(if flip {
+                turn - key.pose.rotation
+            } else {
+                key.pose.rotation + turn
+            })
+        };
+        let (low, high) = self
+            .keys
+            .iter()
+            .map(rotation)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| {
+                (lo.min(r), hi.max(r))
+            });
+        let shift = if low < -limits::ROTATION || high > limits::ROTATION {
+            ((low + high) / 720.).round() * 360.
+        } else {
+            0.
+        };
+        let mut keys = Vec::with_capacity(self.keys.len());
+        for key in &self.keys {
+            let own = key.pose.transform(self.pivot).unwrap_or(Affine::IDENTITY);
+            let pose = Pose {
+                rotation: snap_turn(rotation(key) - shift),
+                scale: bounded_scale(key.pose.scale * scale)?,
+                flip: key.pose.flip ^ flip,
+                opacity: key.pose.opacity,
+                ..Pose::REST
+            }
+            .placed(restore.then(own).then(relative), pivot)?;
+            keys.push(Key { pose, ..*key });
+        }
+        if keys.len() == 1 && keys[0].pose == Pose::REST {
+            keys.clear();
+        }
+        Some(Self { pivot, keys })
     }
 
     /// Conjugate the pose by the canvas orientation. A mirror reverses
@@ -556,6 +722,130 @@ mod tests {
         assert!(!keys.pose(9, 30).unwrap().flip);
         assert!(keys.pose(10, 30).unwrap().flip);
         assert!(keys.pose(29, 30).unwrap().flip);
+    }
+
+    #[test]
+    fn composed_keys_preserve_winding_easing_and_crop_origin_over_the_loop() {
+        for ease in [Ease::Linear, Ease::Smooth, Ease::Hold] {
+            for flip in [false, true] {
+                let mut keys = Keys {
+                    pivot: [51., 62.],
+                    ..Keys::default()
+                };
+                for (frame, rotation) in [(0, 3550.), (8, 3590.)] {
+                    keys.set(Key {
+                        frame,
+                        ease,
+                        pose: Pose {
+                            rotation,
+                            flip: frame == 8,
+                            ..Pose::REST
+                        },
+                    });
+                }
+                let relative = Pose {
+                    rotation: if flip { -30. } else { 30. },
+                    flip,
+                    ..Pose::REST
+                }
+                .transform([64.; 2])
+                .unwrap();
+                let composed = keys.composed([17, 12], relative, [128; 2]).unwrap();
+                assert_eq!(composed.pivot, [34., 50.]);
+                assert_eq!(composed.keys.len(), 2);
+                assert_eq!(
+                    composed.keys[0].pose.rotation,
+                    if flip { 20. } else { -20. }
+                );
+                for frame in 0..30 {
+                    let want = Affine::translation(17., 12.)
+                        .then(keys.at(frame, 30).unwrap())
+                        .then(relative);
+                    let got = composed.at(frame, 30).unwrap();
+                    assert!(
+                        want.0
+                            .into_iter()
+                            .zip(got.0)
+                            .all(|(a, b)| (a - b).abs() < 1e-9)
+                    );
+                }
+            }
+        }
+        let huge = Affine::scaling_about([20.; 2], [2048.; 2]);
+        let placed = Keys::default().composed([0; 2], huge, [4096; 2]).unwrap();
+        assert_eq!(placed.pivot, [2048.; 2]);
+        assert_eq!(placed.at(0, 30), Some(huge));
+    }
+
+    #[test]
+    fn similarity_limits_survive_rounding_but_not_real_overflow() {
+        let pivot = [1234., -2345.];
+        for scale in [0.05, 1., 20.] {
+            for degrees in 0..360 {
+                let pose = Pose {
+                    rotation: f64::from(degrees),
+                    scale,
+                    offset: [32767., -32767.],
+                    ..Pose::REST
+                };
+                let m = pose.transform(pivot).unwrap();
+                let Some(restored) = Pose::from_transform(m, pivot, 1.) else {
+                    panic!("failed at {scale} and {degrees} degrees");
+                };
+                assert!(restored.valid());
+                assert!((restored.scale - scale).abs() < 1e-10);
+                for (a, b) in restored.offset.into_iter().zip(pose.offset) {
+                    assert!((a - b).abs() < 1e-6);
+                }
+            }
+        }
+        for scale in [0.0499, 20.001] {
+            assert!(
+                Pose::from_transform(Affine::scaling_about([scale; 2], pivot), pivot, 1.).is_none()
+            );
+        }
+        assert!(Pose::from_transform(Affine::translation(32768., 0.), pivot, 1.).is_none());
+        assert!(
+            Pose::from_transform(Affine::IDENTITY, pivot, 1.)
+                .unwrap()
+                .rotation
+                .is_sign_positive()
+        );
+    }
+
+    #[test]
+    fn similarity_poses_round_trip_about_a_pivot_and_snap_quarter_turns() {
+        let pivot = [40., 13.];
+        for flip in [false, true] {
+            for rotation in [0., 45., 90., -90., 180., -150.] {
+                let pose = Pose {
+                    offset: [3., -7.],
+                    scale: 0.7,
+                    rotation,
+                    flip,
+                    opacity: 0.4,
+                };
+                let transform = pose.transform(pivot).unwrap();
+                let restored = Pose::from_transform(transform, pivot, pose.opacity).unwrap();
+                assert_eq!(restored.flip, flip);
+                assert_eq!(restored.opacity, pose.opacity);
+                let actual = restored.transform(pivot).unwrap();
+                for (got, want) in actual.0.into_iter().zip(transform.0) {
+                    assert!((got - want).abs() < 1e-10);
+                }
+            }
+        }
+        let near = Affine::rotation_about((90.0_f64 + 1e-12).to_radians(), pivot);
+        assert_eq!(
+            Pose::from_transform(near, pivot, 1.),
+            Some(Pose {
+                rotation: 90.,
+                ..Pose::REST
+            })
+        );
+        assert!(Pose::from_transform(Affine::translation(f64::NAN, 0.), pivot, 1.).is_none());
+        assert!(Pose::from_transform(Affine::scaling_about([1., 2.], pivot), pivot, 1.).is_none());
+        assert!(Pose::from_transform(Affine([1., 0.6, 0., 0., 0.8, 0.]), pivot, 1.).is_none());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ugu_core::document::{Document, Layer, LayerId, LayerKind};
+use ugu_core::document::{Document, Layer, LayerId, LayerKind, LayerMask};
 use ugu_core::history::LayerRevisions;
 use ugu_core::motion::frame_in_cycle;
 use ugu_core::ops::{self, AssetId, MaskId, Op, PaintLayer, Sampling, Wobble};
@@ -524,11 +524,7 @@ impl DocumentRenderer {
 
     /// The mask's own alpha at full resolution before inversion, as drawn
     /// in the editing view and still exports.
-    pub fn mask_alpha(
-        &mut self,
-        document: &Document,
-        mask: &ugu_core::document::LayerMask,
-    ) -> Vec<u8> {
+    pub fn mask_alpha(&mut self, document: &Document, mask: &LayerMask) -> Vec<u8> {
         let surface = self.draw_mask_alone(document, None, 1, mask);
         let [w, h] = document.canvas;
         let mut alpha = vec![0; (w * h) as usize];
@@ -548,7 +544,7 @@ impl DocumentRenderer {
         document: &Document,
         frame: Option<u32>,
         shrink: u32,
-        mask: &ugu_core::document::LayerMask,
+        mask: &LayerMask,
     ) -> TiledSurface {
         let size = scaled_size(document.canvas, shrink);
         let mut surface = TiledSurface::new(size, self.tile_edge);
@@ -671,8 +667,10 @@ impl DocumentRenderer {
             return Some(pixmap);
         }
         let kept = std::mem::take(&mut self.cache);
+        let kept_masks = std::mem::take(&mut self.mask_cache);
         let finished = self.render_plan(document, plan, i64::from(plan.frame), None, &mut pixmap);
         self.cache = kept;
+        self.mask_cache = kept_masks;
         finished.then_some(pixmap)
     }
 
@@ -681,7 +679,13 @@ impl DocumentRenderer {
         self.tile_edge = edge;
     }
 
-    /// Bytes held by the layer surfaces kept for reuse.
+    /// Release the previous frame's surfaces before drawing over budget.
+    pub(crate) fn clear_surfaces(&mut self) {
+        self.cache.clear();
+        self.mask_cache.clear();
+    }
+
+    /// Bytes held by the paint and mask surfaces kept for reuse.
     pub fn surface_bytes(&self) -> usize {
         self.cache
             .values()
@@ -692,7 +696,12 @@ impl DocumentRenderer {
                         .as_ref()
                         .map_or(0, |(_, outlined)| outlined.bytes())
             })
-            .sum()
+            .sum::<usize>()
+            + self
+                .mask_cache
+                .values()
+                .map(|cached| cached.surface.bytes())
+                .sum::<usize>()
     }
 
     /// Layers the last render drew rather than reused.
@@ -783,8 +792,7 @@ impl DocumentRenderer {
         self.masks.next_render();
         let edge = self.tile_edge;
         if self.over_budget(document, plan, shrink) {
-            self.cache.clear();
-            self.mask_cache.clear();
+            self.clear_surfaces();
             self.drawn = plan.layers.len();
             self.timings = Timings::default();
             return self.render_streamed(document, plan, frame, shrink, pixmap);
@@ -2112,6 +2120,24 @@ fn paint_bounds(document: &Document, paint: &ops::PaintLayer) -> Vec<[f64; 4]> {
     bounds
 }
 
+fn mask_bounds(document: &Document, mask: &LayerMask) -> Vec<[f64; 4]> {
+    let mut bounds = Vec::new();
+    let mut size = mask.initial_size;
+    // The initial white fill undergoes the same canvas changes as the ink.
+    if mask.reveal_all {
+        let [w, h] = size.map(f64::from);
+        bounds.push([0.0, 0.0, w, h]);
+    }
+    op_bounds(
+        &mask.ops,
+        document,
+        document.wobble.for_mask(),
+        &mut size,
+        &mut bounds,
+    );
+    bounds
+}
+
 /// Where `ops` may add pixels, from stroke bounds and mask bounds alone,
 /// without reading mask bits; a fill may cover less.
 fn op_bounds(
@@ -2293,12 +2319,22 @@ pub(crate) fn tiles_reached(
     ])
 }
 
-/// Bytes the surfaces of `plan`'s layers take at most when drawn at
+/// Bytes the paint and mask surfaces of `plan` take at most when drawn at
 /// 1/`shrink` on tiles of `edge` pixels, with the cels other frames show,
 /// which are kept for them.
 pub fn surface_estimate(document: &Document, plan: &RenderPlan, shrink: u32, edge: u32) -> usize {
     let empty = TiledSurface::new(scaled_size(document.canvas, shrink), edge);
-    plan.layers
+    let bytes = |bounds: Vec<[f64; 4]>, look: Option<outline::Look>| {
+        let (span, _) = reach(bounds.into_iter(), shrink, &empty);
+        if span[0] >= span[2] {
+            return 0;
+        }
+        let (_, extent) = empty.area(span);
+        let own = usize::from(extent[0]) * usize::from(extent[1]) * 4;
+        own + look.map_or(0, |look| look.bytes_around(extent, empty.size()))
+    };
+    let paint = plan
+        .layers
         .iter()
         .map(|(id, _)| id)
         .chain(&plan.cels)
@@ -2307,17 +2343,19 @@ pub fn surface_estimate(document: &Document, plan: &RenderPlan, shrink: u32, edg
             _ => None,
         })
         .map(|paint| {
-            let bounds = paint_bounds(document, paint);
-            let (span, _) = reach(bounds.into_iter(), shrink, &empty);
-            if span[0] >= span[2] {
-                return 0;
-            }
-            let (_, extent) = empty.area(span);
-            let own = usize::from(extent[0]) * usize::from(extent[1]) * 4;
-            own + outline::Look::of(paint, shrink)
-                .map_or(0, |look| look.bytes_around(extent, empty.size()))
+            bytes(
+                paint_bounds(document, paint),
+                outline::Look::of(paint, shrink),
+            )
         })
-        .sum()
+        .sum::<usize>();
+    let masks = plan
+        .masks
+        .iter()
+        .filter_map(|(id, _)| document.layer(*id)?.mask.as_ref())
+        .map(|mask| bytes(mask_bounds(document, mask), None))
+        .sum::<usize>();
+    paint + masks
 }
 
 /// A mask, or a fill's coverage cut to its clip, ready to draw: its pixels
@@ -7015,9 +7053,160 @@ mod tests {
         }
     }
 
+    // With no paint, all allocated pixels are the mask's.
+    fn check_mask_estimate(doc: &Document, editing: bool, shrink: u32, expected: usize) {
+        let plan = if editing {
+            RenderPlan::editing_mask(doc, LayerId(1), 0)
+        } else {
+            RenderPlan::new(doc, Purpose::Display, 0)
+        };
+        let mut renderer = DocumentRenderer::new(0);
+        renderer.set_tile_edge(16);
+        let [w, h] = scaled_size(doc.canvas, shrink).map(|v| v as u16);
+        let mut display = Pixmap::new(w, h);
+        assert!(renderer.render_scaled(doc, &plan, 0, None, shrink, &mut display));
+        let allocated = renderer.mask_surface(LayerId(1)).map_or(0, |s| s.bytes());
+        assert_eq!(allocated, expected, "{:?} at 1/{shrink}", doc.canvas);
+        assert_eq!(surface_estimate(doc, &plan, shrink, 16), allocated);
+    }
+
+    #[test]
+    fn mask_estimates_follow_the_plan_and_clip_the_last_tile_at_each_scale() {
+        let mut doc = Document::new([85, 57]);
+        doc.layers[0].mask = Some(LayerMask::reveal_all(doc.canvas));
+        check_mask_estimate(&doc, false, 1, 0);
+        check_mask_estimate(&doc, true, 1, 85 * 57 * 4);
+        check_mask_estimate(&doc, true, 2, 43 * 29 * 4);
+        doc.layers[0].mask.as_mut().unwrap().inverted = true;
+        check_mask_estimate(&doc, false, 1, 85 * 57 * 4);
+        doc.layers[0].mask.as_mut().unwrap().enabled = false;
+        check_mask_estimate(&doc, false, 1, 0);
+
+        let mut mask = LayerMask::hide_all(doc.canvas);
+        mask.ops.push(solid(&mut doc, [68, 36, 4, 4], [255; 4]));
+        doc.layers[0].mask = Some(mask);
+        check_mask_estimate(&doc, false, 1, 16 * 16 * 4);
+        // Inversion changes composition, not the stored mask surface.
+        doc.layers[0].mask.as_mut().unwrap().inverted = true;
+        check_mask_estimate(&doc, false, 2, 11 * 13 * 4);
+    }
+
+    #[test]
+    fn mask_estimates_carry_the_initial_white_area_through_canvas_changes() {
+        use ugu_core::{command, edit::commit, ops::Orientation};
+        let mut doc = Document::new([8, 12]);
+        doc.layers[0].mask = Some(LayerMask::reveal_all(doc.canvas));
+        let crop = command::crop_canvas(&doc, [6, 6], [40, 32]);
+        commit(&mut doc, crop).unwrap();
+        check_mask_estimate(&doc, false, 1, 16 * 32 * 4);
+        let resize = command::resample_image(&doc, [80, 64], Sampling::Smooth);
+        commit(&mut doc, resize).unwrap();
+        check_mask_estimate(&doc, false, 1, 32 * 48 * 4);
+        let turn = command::orient_canvas(&doc, Orientation::RotateCw90);
+        commit(&mut doc, turn).unwrap();
+        check_mask_estimate(&doc, false, 1, 48 * 32 * 4);
+        // At half size the antialias margin reaches the second tile row.
+        check_mask_estimate(&doc, false, 2, 32 * 32 * 4);
+    }
+
+    /// Each layer paints within one 16-pixel tile but masks the whole canvas.
+    fn small_ink_with_full_masks() -> Document {
+        let mut doc = document();
+        doc.layers.clear();
+        for i in 0..4 {
+            let x = 4 + i * 16;
+            let fill = solid(&mut doc, [x, 4, 8, 8], RED);
+            let mut layer = tree_layer(i as u32 + 1, vec![fill], |_| {});
+            let mut mask = LayerMask::reveal_all(doc.canvas);
+            mask.ops.push(Op::ClearSelection {
+                mask: add_mask(&mut doc, [x, 4, 4, 8], |_, _| true),
+            });
+            mask.inverted = i % 2 == 1;
+            layer.mask = Some(mask);
+            doc.layers.push(layer);
+        }
+        doc.validate().unwrap();
+        doc
+    }
+
+    #[test]
+    fn full_masks_count_towards_the_surface_budget_and_stream_without_changing_pixels() {
+        let doc = small_ink_with_full_masks();
+        let plan = RenderPlan::new(&doc, Purpose::Display, 0);
+        let mut renderer = DocumentRenderer::new(0);
+        renderer.set_tile_edge(16);
+        let mut full = Pixmap::new(96, 48);
+        renderer.render(&doc, 0, Purpose::Display, &mut full);
+        assert_eq!(at(&full, 5, 5), [0; 4]);
+        assert_eq!(at(&full, 10, 5), RED);
+        assert_eq!(at(&full, 21, 5), RED);
+        let paint = 4 * 16 * 16 * 4;
+        let masks = 4 * 96 * 48 * 4;
+        assert_eq!(renderer.surface_bytes(), paint + masks);
+        assert_eq!(surface_estimate(&doc, &plan, 1, 16), paint + masks);
+        renderer.set_surface_budget(paint + masks);
+        assert!(!renderer.over_budget(&doc, &plan, 1));
+        let mut export = Pixmap::new(96, 48);
+        renderer.render(&doc, 0, Purpose::Export, &mut export);
+        assert!(export.data_as_u8_slice() == full.data_as_u8_slice());
+
+        renderer.set_surface_budget(paint);
+        assert!(renderer.over_budget(&doc, &plan, 1));
+        for purpose in [Purpose::Display, Purpose::Export] {
+            let mut out = Pixmap::new(96, 48);
+            renderer.render(&doc, 0, purpose, &mut out);
+            assert_eq!(renderer.surface_bytes(), 0);
+            assert!(out.data_as_u8_slice() == full.data_as_u8_slice());
+        }
+        let id = LayerId(2);
+        for plan in [plan, RenderPlan::editing_mask(&doc, id, 0)] {
+            let mut out = Pixmap::new(96, 48);
+            let split = renderer.split_plan(&doc, id, plan, None, &mut out).unwrap();
+            assert!(split.layers.is_none());
+            assert!(out.data_as_u8_slice() == full.data_as_u8_slice());
+        }
+    }
+
+    #[test]
+    fn a_reduced_split_releases_cached_paint_and_mask_surfaces() {
+        let doc = small_ink_with_full_masks();
+        let mut renderer = DocumentRenderer::new(0);
+        let mut display = Pixmap::new(96, 48);
+        let split = renderer
+            .split(&doc, LayerId(2), 0, None, &mut display)
+            .unwrap();
+        assert!(split.layers.is_some());
+        drop(split);
+        assert!(!renderer.cache.is_empty() && !renderer.mask_cache.is_empty());
+        let full = display.clone();
+        renderer.set_surface_budget(0);
+        let reduced = renderer
+            .split(&doc, LayerId(2), 0, None, &mut display)
+            .unwrap();
+        assert!(reduced.layers.is_none());
+        assert!(renderer.cache.is_empty() && renderer.mask_cache.is_empty());
+        assert!(display.data_as_u8_slice() == full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn isolated_renders_keep_cached_paint_and_mask_surfaces_even_when_stopped() {
+        let doc = small_ink_with_full_masks();
+        let plan = RenderPlan::alone(&doc, LayerId(2), 0);
+        for stopped in [false, true] {
+            let mut renderer = DocumentRenderer::new(0);
+            renderer.render(&doc, 0, Purpose::Display, &mut Pixmap::new(96, 48));
+            let id = LayerId(1);
+            let paint = renderer.surface(id).unwrap();
+            let mask = renderer.mask_surface(id).unwrap();
+            renderer.set_stop(Arc::new(AtomicBool::new(stopped)));
+            assert_eq!(renderer.render_isolated(&doc, &plan).is_none(), stopped);
+            assert!(Arc::ptr_eq(&paint, &renderer.surface(id).unwrap()));
+            assert!(Arc::ptr_eq(&mask, &renderer.mask_surface(id).unwrap()));
+        }
+    }
+
     #[test]
     fn layer_mask_and_orient_canvas_match_across_cached_and_streamed_renders() {
-        use ugu_core::document::LayerMask;
         use ugu_core::ops::Orientation;
 
         let mut doc = Document::new([32, 24]);

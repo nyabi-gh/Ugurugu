@@ -71,7 +71,8 @@ pub struct Onion {
     /// The frames tinted and put together over transparency, and what
     /// they show.
     pixels: Option<(OnionKey, Arc<Pixmap>)>,
-    asked: Option<OnionKey>,
+    pub(super) asked: Option<OnionKey>,
+    pub(super) failed: Option<OnionKey>,
     /// What the display should show now; `None` for no onion skin.
     wanted: Option<OnionKey>,
 }
@@ -208,7 +209,11 @@ impl Canvas {
         let wanted = self.onion_wanted();
         let before = self.tab.onion.wanted;
         self.tab.onion.wanted = wanted;
+        if before != wanted {
+            self.tab.onion.failed = None;
+        }
         if let Some(key) = wanted
+            && self.tab.onion.failed != Some(key)
             && self.tab.onion.pixels.as_ref().map(|(shown, _)| *shown) != Some(key)
             && self.tab.onion.asked != Some(key)
         {
@@ -231,14 +236,22 @@ impl Canvas {
         }
     }
 
-    /// Takes an onion skin drawn for `key`.
-    pub(super) fn adopt_onion(&mut self, key: OnionKey, pixels: Pixmap) {
-        if self.tab.onion.asked == Some(key) {
+    /// Takes an onion skin drawn for `key`, or a failure for this request.
+    pub(super) fn adopt_onion(&mut self, key: OnionKey, pixels: Option<Pixmap>) {
+        let asked = self.tab.onion.asked == Some(key);
+        if asked {
             self.tab.onion.asked = None;
         }
         if self.onion_wanted() != Some(key) {
             return;
         }
+        let Some(pixels) = pixels else {
+            if asked {
+                self.tab.onion.failed = Some(key);
+            }
+            return;
+        };
+        self.tab.onion.failed = None;
         self.tab.onion.pixels = Some((key, Arc::new(pixels)));
         self.tab.onion.wanted = Some(key);
         self.redisplay();

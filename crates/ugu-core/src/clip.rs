@@ -21,6 +21,11 @@ use crate::store::{Asset, Store};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     pub layer: PaintLayer,
+    /// The source parent's placement on the frame copied. The layer's own
+    /// keys travel with it and are not part of this transform.
+    pub ancestor_transform: Option<Affine>,
+    /// Ancestor instance tokens and combined group/key opacity on the copied frame.
+    pub ancestor_opacities: Vec<(u64, f64)>,
     /// The canvas copied from, which the layer ends on.
     pub canvas: [u32; 2],
     /// What the layer's operations use, by their ids in `layer`.
@@ -72,6 +77,8 @@ pub fn copy(document: &Document, layer: LayerId, selection: Arc<Selection>) -> O
             clip_to_below: false,
             ..paint.clone()
         },
+        ancestor_transform: None,
+        ancestor_opacities: Vec::new(),
         canvas: document.canvas,
         store,
         selection,

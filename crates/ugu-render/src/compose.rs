@@ -301,6 +301,36 @@ impl Split {
         })
     }
 
+    /// Change only the edited paint source's placement, keeping the program,
+    /// dirty rectangles and layer hit testing in the same coordinates.
+    pub fn set_edited_moved(&mut self, moved: Option<Moved>) -> bool {
+        let Some(edited) = self.edited else {
+            return false;
+        };
+        let mut sources = self.puts.iter_mut().filter(|put| {
+            matches!(
+                put,
+                Put::Over(_)
+                    | Put::Backdrop
+                    | Put::Base(_)
+                    | Put::Mask(_)
+                    | Put::MaskedFilter(..)
+                    | Put::EndThrough(Some(_))
+            )
+        });
+        let Some(Put::Over(composite)) = sources.nth(edited) else {
+            return false;
+        };
+        composite.moved = moved;
+        self.moved = moved;
+        if let Some(moved) = moved {
+            self.placements.insert(self.layer, moved);
+        } else {
+            self.placements.remove(&self.layer);
+        }
+        true
+    }
+
     pub fn editing_mask(&self) -> bool {
         self.on_mask
     }
@@ -1093,6 +1123,7 @@ impl DocumentRenderer {
             .collect();
         let moved = placements.get(&layer).copied().filter(|_| !on_mask);
         if self.over_budget(document, &plan, 1) {
+            self.clear_surfaces();
             let program = self.reduced(document, &plan, cycle, target)?;
             let edited_line = if on_mask {
                 None
@@ -2413,6 +2444,48 @@ mod tests {
             damage.add(rect);
         }
         assert_eq!(damage.rects().collect::<Vec<_>>(), [[0, 0, 8, 8]]);
+    }
+
+    #[test]
+    fn a_baked_duplicate_commits_the_reach_of_both_copies_only_on_apply() {
+        use ugu_core::ops::{Affine, Sampling};
+        let mut history = History::new(Document::new([1024, 256]), false);
+        let layer = LayerId(1);
+        let ink = stroke([850., 100.], [900., 100.], [255; 4], 1);
+        history
+            .edit("Draw", |d| command::draw(d, layer, ink, false, None))
+            .unwrap();
+        let (mut split, _) = split(&history, layer, 0);
+        let before = (split.reached, split.redraw);
+        let original = split.edited_tiles().unwrap().to_pixmap();
+        let area = ugu_core::selection::Selection::rect([40, 60, 140, 140], [1024, 256]).unwrap();
+        for apply in [false, true] {
+            let mut moving = split
+                .begin_baked_move(
+                    Affine::translation(-800., 0.),
+                    Sampling::Nearest,
+                    area.mask(),
+                    2,
+                )
+                .unwrap();
+            split.show_move(
+                &mut moving,
+                Affine::translation(800., 0.),
+                Sampling::Nearest,
+                true,
+            );
+            assert_eq!((split.reached, split.redraw), before);
+            split.end_move(moving, apply);
+            if !apply {
+                assert_eq!((split.reached, split.redraw), before);
+                assert!(
+                    split.edited_tiles().unwrap().to_pixmap().data_as_u8_slice()
+                        == original.data_as_u8_slice()
+                );
+            }
+        }
+        assert_eq!(split.drawn().unwrap()[0], 0);
+        assert!(split.redraw);
     }
 
     #[test]

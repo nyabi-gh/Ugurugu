@@ -29,6 +29,11 @@ pub fn next_stroke_id(document: &Document) -> StrokeId {
 }
 
 pub fn next_layer_id(document: &Document) -> LayerId {
+    LayerId(free_layer_ids(document).take())
+}
+
+/// Fresh ids for inserting a whole subtree in one step.
+pub fn free_layer_ids(document: &Document) -> FreeIds<std::vec::IntoIter<u32>> {
     fn ids(layers: &[Layer], out: &mut Vec<u32>) {
         for layer in layers {
             out.push(layer.id.0);
@@ -40,7 +45,7 @@ pub fn next_layer_id(document: &Document) -> LayerId {
     // 0 stays unused, as when ids were one past the largest or 0.
     let mut used = vec![0];
     ids(&document.layers, &mut used);
-    LayerId(FreeIds::new(used.into_iter()).take())
+    FreeIds::new(used.into_iter())
 }
 
 /// Draws (or erases with) `stroke` on top of `layer`'s operations.
@@ -555,17 +560,7 @@ pub fn duplicate_layer(
 ) -> Result<(LayerId, Vec<Change>), EditError> {
     let (parent, index) = document.position(id).ok_or(EditError::NoSuchLayer(id))?;
     let source = document.layer(id).ok_or(EditError::NoSuchLayer(id))?;
-    let mut used = vec![0];
-    fn collect_ids(layers: &[Layer], out: &mut Vec<u32>) {
-        for layer in layers {
-            out.push(layer.id.0);
-            if let LayerKind::Group(group) = &layer.kind {
-                collect_ids(&group.children, out);
-            }
-        }
-    }
-    collect_ids(&document.layers, &mut used);
-    let mut ids = FreeIds::new(used.into_iter());
+    let mut ids = free_layer_ids(document);
     fn clone_tree(layer: &Layer, ids: &mut FreeIds<std::vec::IntoIter<u32>>) -> Layer {
         let copy_id = LayerId(ids.take());
         let kind = match &layer.kind {

@@ -763,6 +763,11 @@ fn nothing_is_pasted_or_placed_into_a_locked_group() {
     };
     lock(&mut session, group, true);
     let before = session.document().clone();
+    let selection = session.selection().cloned();
+    let step = session.history.top_step();
+    assert_eq!(session.add_layer(), Err(EditError::Locked(group)));
+    assert!(session.extract_selection(true).is_err());
+    assert!(session.extract_selection(false).is_err());
     assert_eq!(session.paste(&clip), Err(EditError::Locked(group)));
     let asset = ugu_core::store::Asset {
         size: [40, 20],
@@ -774,6 +779,8 @@ fn nothing_is_pasted_or_placed_into_a_locked_group() {
     );
     assert_eq!(*session.document(), before);
     assert_eq!(session.current_layer(), layer);
+    assert_eq!(session.selection(), selection.as_ref());
+    assert_eq!(session.history.top_step(), step);
     // A layer locked on its own takes one above it.
     lock(&mut session, group, false);
     lock(&mut session, layer, true);
@@ -2784,6 +2791,618 @@ fn flipping_turns_the_selected_part_over_in_place_along_its_own_sides() {
         (x - 15.0).abs() < 1e-9 && (y - 15.0).abs() < 1e-9,
         "{x} {y}"
     );
+}
+
+#[test]
+fn additions_beside_a_cel_stay_visible_and_respect_ordinary_cel_groups() {
+    for grouped in [false, true] {
+        let mut s = session();
+        let cel = s.current_layer();
+        s.make_animation_folder().unwrap();
+        let folder = s.folder().unwrap();
+        let parent = if grouped {
+            s.add_group().unwrap();
+            let parent = s.document().position(cel).unwrap().0.unwrap();
+            s.set_pose(parent, moved_by(10.), [0.; 2]).unwrap();
+            Some(parent)
+        } else {
+            None
+        };
+        s.select_all().unwrap();
+        let clip = s.copy().unwrap();
+        for action in ["add", "image", "paste", "copy", "cut"] {
+            s.select_layer(cel).unwrap();
+            let before = s.document().clone();
+            let selection = s.selection().cloned();
+            match action {
+                "add" => s.add_layer().unwrap(),
+                "image" => s
+                    .place_image(
+                        ugu_core::ops::AssetId([7; 32]),
+                        ugu_core::store::Asset {
+                            size: [40, 20],
+                            png: b"png".as_slice().into(),
+                        },
+                    )
+                    .unwrap(),
+                "paste" => s.paste(&clip).unwrap(),
+                _ => s.extract_selection(action == "cut").unwrap(),
+            };
+            let id = s.current_layer();
+            assert_eq!(s.document().position(id), Some((parent, 1)), "{action}");
+            assert_eq!(s.exposed(folder), Some(parent.unwrap_or(cel)));
+            if action == "image" {
+                let x = if grouped { 90 } else { 80 };
+                assert_eq!(s.selection().unwrap().mask().bounds, [x, 40, 40, 20]);
+            }
+            assert!(
+                !ops(&s, id)
+                    .iter()
+                    .any(|op| matches!(op, Op::TransformSelection { .. }))
+            );
+            assert_eq!(s.cancel_transform(), action != "add");
+            s.undo().unwrap();
+            assert_eq!(s.document(), &before);
+            assert_eq!(s.selection(), selection.as_ref());
+        }
+    }
+}
+
+#[test]
+fn paste_does_not_confuse_equal_group_ids_in_different_sessions() {
+    let mut source = session();
+    let layer = source.current_layer();
+    source.add_group().unwrap();
+    let group = source.document().position(layer).unwrap().0.unwrap();
+    source
+        .update_layer(group, "Fade", |layer| {
+            let LayerKind::Group(group) = &mut layer.kind else {
+                unreachable!()
+            };
+            group.opacity = 0.5;
+        })
+        .unwrap();
+    source
+        .set_pose(
+            group,
+            ugu_core::keys::Pose {
+                opacity: 0.5,
+                ..ugu_core::keys::Pose::REST
+            },
+            [0.; 2],
+        )
+        .unwrap();
+    source.select_all().unwrap();
+    let clip = source.copy().unwrap();
+    let mut other = Session::new(source.document().clone(), false);
+    for (target, opacity) in [(&mut source, 1.), (&mut other, 0.25)] {
+        target.select_layer(layer).unwrap();
+        target.paste(&clip).unwrap();
+        let id = target.current_layer();
+        assert_eq!(target.document().position(id).unwrap().0, Some(group));
+        assert_eq!(target.document().layer(id).unwrap().opacity(), opacity);
+    }
+}
+
+#[test]
+fn a_pasted_pixel_move_checks_the_parent_even_when_it_starts_at_rest() {
+    use ugu_core::keys::Pose;
+    for own in [0., 4.] {
+        let mut s = session();
+        draw(&mut s, &Tools::default(), 180., 196.);
+        let id = s.current_layer();
+        s.add_group().unwrap();
+        let parent = s.document().position(id).unwrap().0.unwrap();
+        if own != 0. {
+            s.set_pose(
+                id,
+                Pose {
+                    offset: [own, 0.],
+                    ..Pose::REST
+                },
+                [0.; 2],
+            )
+            .unwrap();
+        }
+        for (f, x) in [(0, 0.), (8, -48.)] {
+            s.set_frame(f).unwrap();
+            s.set_pose(
+                parent,
+                Pose {
+                    offset: [x, 0.],
+                    ..Pose::REST
+                },
+                [0.; 2],
+            )
+            .unwrap();
+        }
+        s.set_frame(0).unwrap();
+        s.select_all().unwrap();
+        s.extract_selection(true).unwrap();
+        assert!(s.set_transform(Affine::translation(8., 0.)));
+        s.set_keep_source(true);
+        let before = s.document().clone();
+        let step = s.history.top_step();
+        assert!(matches!(
+            s.apply_transform(),
+            Err(EditError::Document(
+                ugu_core::document::DocumentError::Transform(_)
+            ))
+        ));
+        assert_eq!(s.document(), &before);
+        assert_eq!(s.history.top_step(), step);
+        assert!(s.pending().is_some());
+    }
+}
+
+#[test]
+fn a_paste_retains_separate_group_fades_outside_the_canvas_changes() {
+    let mut src = session();
+    draw(&mut src, &Tools::default(), 50., 90.);
+    let id = src.current_layer();
+    for opacity in [0.75, 0.5] {
+        src.add_group().unwrap();
+        let parent = src.document().position(id).unwrap().0.unwrap();
+        src.update_layer(parent, "Fade", |l| {
+            let LayerKind::Group(group) = &mut l.kind else {
+                unreachable!()
+            };
+            group.opacity = opacity;
+        })
+        .unwrap();
+    }
+    src.select_all().unwrap();
+    let clip = src.copy().unwrap();
+    let mut target = Session::new(Document::new([220, 100]), false);
+    target.paste(&clip).unwrap();
+    let id = target.current_layer();
+    let pasted = ops(&target, id);
+    assert!(matches!(pasted.last(), Some(Op::Crop { .. })));
+    assert_eq!(&pasted[..pasted.len() - 1], clip.layer.ops.as_slice());
+    let groups = target.document().ancestors(id).unwrap();
+    assert_eq!(
+        groups.iter().map(|g| g.opacity()).collect::<Vec<_>>(),
+        [0.75, 0.5]
+    );
+    assert!(
+        groups
+            .iter()
+            .all(|g| g.cels().is_none() && g.keys().is_empty())
+    );
+    target.cancel_transform();
+    target.undo().unwrap();
+    assert_eq!(target.document().layers.len(), 1);
+    target.redo().unwrap();
+    assert_eq!(target.current_layer(), id);
+    target.document().check_structure().unwrap();
+}
+
+#[test]
+fn a_paste_only_flattens_fades_if_every_channel_and_frame_quantizes_the_same() {
+    use ugu_core::keys::Pose;
+    use ugu_core::ops::{Outline, Section};
+    let mut src = session();
+    draw(&mut src, &Tools::default(), 50., 90.);
+    let id = src.current_layer();
+    src.add_group().unwrap();
+    let parent = src.document().position(id).unwrap().0.unwrap();
+    src.set_pose(
+        parent,
+        Pose {
+            opacity: 0.5,
+            ..Pose::REST
+        },
+        [0.; 2],
+    )
+    .unwrap();
+    for (f, opacity) in [(0, 0.5), (8, 1.)] {
+        src.set_frame(f).unwrap();
+        src.set_pose(
+            id,
+            Pose {
+                opacity,
+                ..Pose::REST
+            },
+            [0.; 2],
+        )
+        .unwrap();
+    }
+    src.set_frame(0).unwrap();
+    src.select_all().unwrap();
+    let original = src.copy().unwrap();
+    for reason in ["outline", "after crop", "depth"] {
+        let mut clip = (*original).clone();
+        let paint = &mut clip.layer;
+        match reason {
+            "outline" => {
+                paint.outline = Some(Outline {
+                    width: 2.,
+                    color: Rgba8([255; 4]),
+                })
+            }
+            "after crop" => paint.ops.insert(
+                0,
+                Op::Crop {
+                    size: clip.canvas,
+                    offset: [0; 2],
+                },
+            ),
+            _ => {
+                for _ in 0..limits::SECTION_DEPTH {
+                    paint.ops = vec![Op::Isolated(Box::new(Section {
+                        ops: std::mem::take(&mut paint.ops),
+                        opacity: 1.,
+                        wobble: None,
+                    }))];
+                }
+            }
+        }
+        let mut dst = session();
+        dst.select_all().unwrap();
+        let before = dst.document().clone();
+        dst.paste(&clip).unwrap();
+        let id = dst.current_layer();
+        let ancestors = dst.document().ancestors(id).unwrap();
+        assert_eq!(ancestors.len(), 1, "{reason}");
+        assert_eq!(ancestors[0].opacity(), 0.5);
+        let LayerKind::Paint(pasted) = &dst.document().layer(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(pasted, &clip.layer);
+        dst.cancel_transform();
+        dst.undo().unwrap();
+        assert_eq!(dst.document(), &before);
+
+        clip.layer.keys.keys.truncate(1);
+        dst.paste(&clip).unwrap();
+        assert_eq!(
+            dst.document().layer(dst.current_layer()).unwrap().opacity(),
+            0.5
+        );
+        assert_eq!(ops(&dst, dst.current_layer()), clip.layer.ops);
+    }
+}
+
+#[test]
+fn paste_rolls_back_if_an_opacity_group_would_exceed_tree_limits() {
+    let mut src = session();
+    let id = src.current_layer();
+    draw(&mut src, &Tools::default(), 10., 20.);
+    src.add_group().unwrap();
+    let parent = src.document().position(id).unwrap().0.unwrap();
+    for (id, opacity) in [(parent, 0.5), (id, 0.6)] {
+        src.set_pose(
+            id,
+            ugu_core::keys::Pose {
+                opacity,
+                ..ugu_core::keys::Pose::REST
+            },
+            [0.; 2],
+        )
+        .unwrap();
+    }
+    src.select_all().unwrap();
+    let clip = src.copy().unwrap();
+    let mut deep = session();
+    for _ in 1..limits::LAYER_DEPTH {
+        deep.add_group().unwrap();
+    }
+    let mut wide = Document::new([200, 100]);
+    let template = wide.layers[0].clone();
+    for i in 2..limits::LAYERS {
+        wide.layers.push(Layer {
+            id: LayerId(i as u32),
+            ..template.clone()
+        });
+    }
+    for mut dst in [deep, Session::new(wide, false)] {
+        dst.select_all().unwrap();
+        let before = dst.document().clone();
+        let selected = dst.selection().cloned();
+        let step = dst.history.top_step();
+        assert!(matches!(
+            dst.paste(&clip),
+            Err(EditError::Document(
+                ugu_core::document::DocumentError::TooManyLayers(_)
+                    | ugu_core::document::DocumentError::TooDeep(_)
+            ))
+        ));
+        assert_eq!(dst.document(), &before);
+        assert_eq!(dst.selection(), selected.as_ref());
+        assert_eq!(dst.history.top_step(), step);
+        assert!(dst.pending().is_none());
+    }
+}
+
+#[test]
+fn sliding_the_ink_crop_does_not_move_or_shrink_a_partial_selection() {
+    let mut src = Session::new(Document::new([128; 2]), false);
+    draw(&mut src, &Tools::default(), 92., 98.);
+    src.make_animation_folder().unwrap();
+    src.set_pose(
+        src.folder().unwrap(),
+        ugu_core::keys::Pose {
+            scale: 0.5,
+            ..ugu_core::keys::Pose::REST
+        },
+        [0.; 2],
+    )
+    .unwrap();
+    src.begin_selection(ShapeKind::Rectangle, [8., 4.], Combine::Replace);
+    src.end_selection(&Tools::default(), [60., 55.]).unwrap();
+    let mut dst = Session::new(Document::new([64; 2]), false);
+    dst.paste(&src.copy().unwrap()).unwrap();
+    assert_eq!(dst.selection().unwrap().mask().bounds, [8, 4, 52, 51]);
+    assert!(
+        matches!(ops(&dst,dst.current_layer()).last(),Some(Op::Crop { offset, .. }) if offset[0] < 0)
+    );
+}
+
+#[test]
+fn pasting_refuses_a_bake_that_would_clip_visible_ink_in_the_new_parent() {
+    let mut source = Session::new(Document::new([128; 2]), false);
+    source.make_animation_folder().unwrap();
+    let half = ugu_core::keys::Pose {
+        scale: 0.5,
+        ..ugu_core::keys::Pose::REST
+    };
+    source
+        .set_pose(source.folder().unwrap(), half, [0.; 2])
+        .unwrap();
+    source.select_all().unwrap();
+    let clip = source.copy().unwrap();
+    let mut target = Session::new(Document::new([64; 2]), false);
+    let layer = target.current_layer();
+    target.add_group().unwrap();
+    let parent = target.document().position(layer).unwrap().0.unwrap();
+    target
+        .set_pose(
+            parent,
+            ugu_core::keys::Pose {
+                offset: [2., 0.],
+                ..half
+            },
+            [0.; 2],
+        )
+        .unwrap();
+    // A screen-space bake can now cancel this parent exactly. Refuse
+    // instead when the compensating offset cannot be stored in a key.
+    target.paste(&clip).unwrap();
+    assert!(target.selection().unwrap().covers_canvas());
+    target.cancel_transform();
+    target.undo().unwrap();
+    target
+        .set_pose(
+            parent,
+            ugu_core::keys::Pose {
+                scale: 0.05,
+                offset: [2000., 0.],
+                ..half
+            },
+            [0.; 2],
+        )
+        .unwrap();
+    let before = target.document().clone();
+    let step = target.history.top_step();
+    assert!(matches!(
+        target.paste(&clip),
+        Err(EditError::Document(
+            ugu_core::document::DocumentError::Transform(_)
+        ))
+    ));
+    assert_eq!(target.document(), &before);
+    assert_eq!(target.history.top_step(), step);
+}
+
+#[test]
+fn paste_uses_the_copied_ancestors_but_the_new_layers_own_keys_only_once() {
+    use ugu_core::keys::Pose;
+    let mut s = session();
+    let cel = s.current_layer();
+    s.make_animation_folder().unwrap();
+    let folder = s.folder().unwrap();
+    let pivot = [100., 50.];
+    s.set_pose(folder, moved_by(10.), pivot).unwrap();
+    s.set_frame(7).unwrap();
+    s.set_pose(folder, moved_by(20.), pivot).unwrap();
+    s.set_pose(
+        cel,
+        Pose {
+            rotation: 30.,
+            scale: 1.25,
+            ..Pose::REST
+        },
+        pivot,
+    )
+    .unwrap();
+    drag(
+        &mut s,
+        ShapeKind::Rectangle,
+        [112., 45.],
+        [128., 55.],
+        Combine::Replace,
+    );
+    let mut clip = (*s.copy().unwrap()).clone();
+    assert_eq!(clip.ancestor_transform, Some(Affine::translation(20., 0.)));
+    let from = Affine::scaling_about([1.5, 1.5], pivot)
+        .then(Affine::rotation_about(0.3, pivot))
+        .then(clip.ancestor_transform.unwrap());
+    clip.ancestor_transform = Some(from);
+
+    let mut target = session();
+    let layer = target.current_layer();
+    target.add_group().unwrap();
+    let parent = target.document().position(layer).unwrap().0.unwrap();
+    target
+        .set_pose(
+            parent,
+            Pose {
+                rotation: -25.,
+                flip: true,
+                ..Pose::REST
+            },
+            pivot,
+        )
+        .unwrap();
+    target.paste(&clip).unwrap();
+    let pasted = target.current_layer();
+    assert!(
+        !ops(&target, pasted)
+            .iter()
+            .any(|op| matches!(op, Op::TransformSelection { .. }))
+    );
+    let actual = target.layer_transform().unwrap();
+    let expected = clip
+        .layer
+        .keys
+        .at(0, target.document().frames)
+        .unwrap()
+        .then(from);
+    for p in [[0., 0.], [100., 50.], [120., 40.]] {
+        for (got, want) in actual.apply(p).into_iter().zip(expected.apply(p)) {
+            assert!((got - want).abs() < 1e-9, "{got} != {want}");
+        }
+    }
+}
+
+#[test]
+fn cutting_a_rotated_cel_checks_the_selected_pixels_not_empty_corners() {
+    let mut s = session();
+    s.make_animation_folder().unwrap();
+    let folder = s.folder().unwrap();
+    s.set_pose(
+        folder,
+        ugu_core::keys::Pose {
+            rotation: 45.,
+            ..ugu_core::keys::Pose::REST
+        },
+        [100., 50.],
+    )
+    .unwrap();
+    drag(
+        &mut s,
+        ShapeKind::Rectangle,
+        [60., 38.],
+        [140., 62.],
+        Combine::Replace,
+    );
+    // The local selection is diagonal. Its empty top-left corner moves
+    // above the canvas, but all selected pixels remain near the centre.
+    let clip = s.copy().unwrap();
+    let [x, y, _, _] = clip.selection.mask().bounds;
+    assert!(clip.ancestor_transform.unwrap().apply([x.into(), y.into()])[1] < 0.);
+    assert!(matches!(
+        s.extract_selection(true),
+        Ok(Outcome::Committed(_))
+    ));
+}
+
+#[test]
+fn opposite_cel_and_folder_shifts_cancel_without_a_local_crop() {
+    for shift in [200., 30., -0.5] {
+        let mut s = session();
+        let cel = s.current_layer();
+        s.make_animation_folder().unwrap();
+        let folder = s.folder().unwrap();
+        draw(&mut s, &Tools::default(), 10., 60.);
+        s.set_pose(cel, moved_by(shift), [0.; 2]).unwrap();
+        s.set_pose(folder, moved_by(-shift), [0.; 2]).unwrap();
+        s.select_all().unwrap();
+        let before = s.document().clone();
+        let selection = s.selection().cloned();
+        let step = s.history.top_step();
+        let state = s.state();
+        s.extract_selection(true).unwrap();
+        assert!(s.layer_transform().is_none());
+        assert_eq!(s.selection(), selection.as_ref());
+        assert!(s.cancel_transform());
+        s.undo().unwrap();
+        assert_eq!(s.document(), &before);
+        assert_eq!(s.selection(), selection.as_ref());
+        assert_eq!(s.current_layer(), cel);
+        assert_eq!(s.state(), state);
+        assert_eq!(s.history.top_step(), step);
+        assert!(s.pending().is_none());
+    }
+}
+
+#[test]
+fn a_failed_cel_correction_leaves_the_document_selection_and_history_intact() {
+    use ugu_core::document::DocumentError;
+    use ugu_core::keys::Pose;
+    let pivot = [100., 50.];
+    let double = Pose {
+        scale: 2.,
+        ..Pose::REST
+    };
+    for (own, centre, parent) in [
+        (
+            Pose {
+                scale: 20.,
+                ..Pose::REST
+            },
+            pivot,
+            double,
+        ),
+        (
+            Pose {
+                scale: 0.05,
+                ..Pose::REST
+            },
+            pivot,
+            Pose {
+                scale: 0.5,
+                ..Pose::REST
+            },
+        ),
+        // Still centred on the drawing, but the composed offset about
+        // the original distant pivot would exceed the limit.
+        (
+            Pose {
+                offset: [32667., 0.],
+                ..double
+            },
+            [32767., 50.],
+            double,
+        ),
+    ] {
+        let mut s = session();
+        let cel = s.current_layer();
+        s.make_animation_folder().unwrap();
+        let folder = s.folder().unwrap();
+        draw(&mut s, &Tools::default(), 10., 60.);
+        s.set_pose(cel, own, centre).unwrap();
+        s.set_pose(folder, parent, pivot).unwrap();
+        s.select_all().unwrap();
+        let before = s.document().clone();
+        let selection = s.selection().cloned();
+        let step = s.history.top_step();
+        let state = s.state();
+        assert!(matches!(
+            s.extract_selection(true),
+            Err(FillError::Edit(EditError::Document(
+                DocumentError::Transform(_)
+            )))
+        ));
+        let mut clip = (*s.copy().unwrap()).clone();
+        for invalid in [
+            Affine::scaling_about([0., 1.], pivot),
+            Affine::scaling_about([1.5, 0.8], pivot),
+            Affine([1., 0.6, 0., 0., 0.8, 0.]),
+        ] {
+            clip.ancestor_transform = Some(invalid);
+            assert!(matches!(
+                s.paste(&clip),
+                Err(EditError::Document(DocumentError::Transform(_)))
+            ));
+        }
+        assert_eq!(s.document(), &before);
+        assert_eq!(s.selection(), selection.as_ref());
+        assert_eq!(s.current_layer(), cel);
+        assert_eq!(s.state(), state);
+        assert_eq!(s.history.top_step(), step);
+        assert!(s.pending().is_none());
+    }
 }
 
 #[test]
@@ -4807,6 +5426,40 @@ fn a_gradient_is_cut_to_the_selection_and_follows_a_moved_layer() {
 }
 
 #[test]
+fn a_gradient_laid_with_alpha_locked_is_not_editable_after_unlocking() {
+    let mut s = session();
+    s.set_alpha_lock(true).unwrap();
+    s.lay_gradient(&Tools::default(), [0., 0.], [40., 20.])
+        .unwrap();
+    s.set_alpha_lock(false).unwrap();
+
+    let before = s.document().clone();
+    let (fill, _) = last_gradient(&s, s.current_layer()).unwrap();
+    assert!(s.editable_gradient().is_none());
+    assert_eq!(s.replace_gradient(fill), Err(FillError::NoLayer));
+    assert_eq!(s.document(), &before);
+}
+
+#[test]
+fn a_lock_after_a_gradient_only_blocks_replacement_while_locked() {
+    let mut s = session();
+    let tools = Tools::default();
+    s.lay_gradient(&tools, [0., 0.], [40., 20.]).unwrap();
+    let changed = s.gradient_between(&tools, [0., 0.], [0., 20.]).unwrap();
+    s.set_alpha_lock(true).unwrap();
+    assert!(s.editable_gradient().is_some());
+    assert_eq!(
+        s.replace_gradient(changed.clone()),
+        Err(FillError::LockedLayer)
+    );
+    s.set_alpha_lock(false).unwrap();
+    s.replace_gradient(changed.clone()).unwrap();
+    assert_eq!(s.editable_gradient().unwrap().0, &changed);
+    s.lay_gradient(&tools, [0., 0.], [40., 20.]).unwrap();
+    assert!(s.editable_gradient().is_none());
+}
+
+#[test]
 fn gradient_remains_editable_after_unlocking_transparent_pixels() {
     let mut s = session();
     s.set_alpha_lock(true).unwrap();
@@ -5451,9 +6104,25 @@ fn extract_selection_during_auto_cel_drops_live_before_capturing_source() {
     assert_eq!(session.current_layer(), folder);
     session.select_all().unwrap();
     let tools = Tools::default();
+    let before = session.document().clone();
+    let selection = session.selection().cloned();
+    let step = session.history.top_step();
     // Begins an auto-cel on the empty frame without committing it yet.
     session.begin_stroke(&tools, at(10., 10., 0.)).unwrap();
     // Cutting while live drops the uncommitted auto-cel cleanly instead of
     // trying to clear a retracted LayerId.
     assert_eq!(session.extract_selection(true), Err(FillError::NoLayer));
+    assert_eq!(session.document(), &before);
+    assert_eq!(session.selection(), selection.as_ref());
+    assert_eq!(session.history.top_step(), step);
+    session.begin_stroke(&tools, at(10., 10., 0.)).unwrap();
+    session.add_layer().unwrap();
+    assert!(session.live().is_none());
+    assert_eq!(
+        session.document().position(session.current_layer()),
+        Some((None, 1))
+    );
+    session.undo().unwrap();
+    assert_eq!(session.document(), &before);
+    assert_eq!(session.history.top_step(), step);
 }

@@ -10,8 +10,8 @@
 //! export frames, then layer thumbnails. Only the newest click, split and
 //! list of playback frames matter; anything waiting that they replace is
 //! dropped. A render under way that is no longer wanted is stopped between
-//! layers or rows, and an export stopped that way starts again later. A
-//! click stops whatever is under way, as the user waits for it.
+//! layers or rows. A click stops whatever is under way, as the user waits
+//! for it. Exports and still-wanted splits and onion skins resume later.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -67,6 +67,7 @@ pub enum Rendered {
         /// The split put together.
         display: Pixmap,
     },
+    SplitFailed(Key),
     Frame {
         version: Version,
         frame: u32,
@@ -83,8 +84,10 @@ pub enum Rendered {
         key: OnionKey,
         pixels: Pixmap,
     },
-    /// What click `number` reads; `None` when it could not be drawn.
+    OnionFailed(OnionKey),
+    /// What click `number` in `document` reads; `None` when it could not be drawn.
     Reference {
+        document: u64,
         number: u64,
         pixels: Option<Pixmap>,
     },
@@ -103,6 +106,7 @@ pub struct Snapshot {
 
 enum Job {
     Reference {
+        document: u64,
         number: u64,
         snapshot: Snapshot,
         plan: RenderPlan,
@@ -142,6 +146,9 @@ struct Queue {
     /// The newest list of thumbnails wanted.
     thumbnails: Option<Job>,
     running: Option<Running>,
+    // Tests can interrupt a particular job after dequeue and before drawing.
+    #[cfg(test)]
+    pause: Option<(Running, Sender<()>, std::sync::mpsc::Receiver<()>)>,
     /// Its tab has closed: only exports are drawn, while any are asked for.
     quit: bool,
     /// `Renders` that may still ask for exports.
@@ -218,40 +225,47 @@ impl CacheWorker {
                 let mut onion = Vec::new();
                 while let Some(job) = next(&worker) {
                     renderer.set_surface_budget(worker.surface_budget.load(Ordering::Relaxed));
-                    let click = match &job {
-                        Job::Reference { number, .. } => Some(*number),
+                    // A panic is not an interruption. Release the caller's
+                    // pending request without retrying the same broken job.
+                    let failure = match &job {
+                        Job::Reference {
+                            document, number, ..
+                        } => Some(Rendered::Reference {
+                            document: *document,
+                            number: *number,
+                            pixels: None,
+                        }),
+                        Job::Split(key, _) => Some(Rendered::SplitFailed(*key)),
+                        Job::Onion(key, ..) => Some(Rendered::OnionFailed(*key)),
                         _ => None,
                     };
-                    // A job that panics is dropped, so an export waiting for
-                    // it gets no picture and a click reads nothing; the
-                    // panic hook has recorded it.
                     let again = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         run(&mut renderer, &mut onion, job, &done)
                     }))
                     .unwrap_or_else(|_| {
                         renderer = renderer_for(&worker);
-                        if let Some(number) = click {
-                            done(Rendered::Reference {
-                                number,
-                                pixels: None,
-                            });
+                        if let Some(failure) = failure {
+                            done(failure);
                         }
                         None
                     });
-                    if let Some(job) = again {
-                        // An export stopped for other work goes first next.
-                        worker
-                            .queue
-                            .lock()
-                            .expect("queue lock")
-                            .exports
-                            .push_front(job);
-                    }
                     worker
                         .surface_bytes
                         .store(renderer.surface_bytes(), Ordering::Relaxed);
                     let mut queue = worker.queue.lock().expect("queue lock");
                     queue.running = None;
+                    // A newer request wins. Exports still have a waiting
+                    // caller even when their tab has closed.
+                    match again {
+                        Some(Job::Split(key, snapshot)) if !queue.quit && queue.split.is_none() => {
+                            queue.split = Some((key, snapshot));
+                        }
+                        Some(job @ Job::Onion(..)) if !queue.quit && queue.onion.is_none() => {
+                            queue.onion = Some(job);
+                        }
+                        Some(job @ Job::Export { .. }) => queue.exports.push_front(job),
+                        _ => {}
+                    }
                     let idle = queue.reference.is_none()
                         && queue.split.is_none()
                         && queue.onion.is_none()
@@ -307,8 +321,16 @@ impl CacheWorker {
     /// Draws what click `number` reads, `plan` on `frame` of `snapshot`,
     /// before anything else: what is under way stops, and a click waiting
     /// is replaced. Answered as `Rendered::Reference`.
-    pub fn request_reference(&self, number: u64, snapshot: Snapshot, plan: RenderPlan, frame: i64) {
+    pub fn request_reference(
+        &self,
+        document: u64,
+        number: u64,
+        snapshot: Snapshot,
+        plan: RenderPlan,
+        frame: i64,
+    ) {
         self.shared.request_reference(Job::Reference {
+            document,
             number,
             snapshot,
             plan,
@@ -465,6 +487,13 @@ fn next(shared: &Shared) -> Option<Job> {
         if let Some((running, job)) = job {
             queue.running = Some(running);
             shared.stop.store(false, Ordering::Relaxed);
+            #[cfg(test)]
+            if queue.pause.as_ref().is_some_and(|p| p.0 == running) {
+                let (_, started, resume) = queue.pause.take().unwrap();
+                drop(queue);
+                let _ = started.send(());
+                let _ = resume.recv_timeout(std::time::Duration::from_secs(10));
+            }
             return Some(job);
         }
         queue = shared.wake.wait(queue).expect("queue lock");
@@ -482,7 +511,7 @@ struct OnionFrame {
 }
 
 /// Runs `job`, drawing again only the onion skin frames not in `onion`;
-/// returns an export that was stopped, to run again.
+/// returns interrupted work that may still be wanted.
 fn run(
     renderer: &mut DocumentRenderer,
     onion: &mut Vec<(OnionFrame, Pixmap)>,
@@ -497,6 +526,7 @@ fn run(
     });
     match job {
         Job::Reference {
+            document: generation,
             number,
             snapshot,
             plan,
@@ -512,6 +542,7 @@ fn run(
             }
             tracing::debug!(ms = ms(), "reference rendered");
             done(Rendered::Reference {
+                document: generation,
                 number,
                 pixels: Some(pixels),
             });
@@ -535,7 +566,7 @@ fn run(
                 &mut display,
             ) else {
                 tracing::debug!(ms = ms(), "canvas split stopped");
-                return None;
+                return Some(Job::Split(key, snapshot));
             };
             let held: usize = split
                 .sources
@@ -627,7 +658,7 @@ fn run(
                 let Some(pixels) = renderer.render_isolated(document, &wanted.plan) else {
                     tracing::debug!(ms = ms(), "onion skin stopped");
                     onion.extend(kept);
-                    return None;
+                    return Some(Job::Onion(key, frames, snapshot));
                 };
                 drawn += 1;
                 onion.push((wanted, pixels));
@@ -700,6 +731,19 @@ pub fn worker_threads() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl CacheWorker {
+        fn pause(&self, job: Running) -> (std::sync::mpsc::Receiver<()>, Sender<()>) {
+            let (started, waiting) = channel();
+            let (resume, paused) = channel();
+            self.shared.queue.lock().unwrap().pause = Some((job, started, paused));
+            (waiting, resume)
+        }
+
+        pub(crate) fn pause_split(&self) -> (std::sync::mpsc::Receiver<()>, Sender<()>) {
+            self.pause(Running::Split)
+        }
+    }
 
     fn snapshot(document: Document) -> Snapshot {
         Snapshot {
@@ -779,14 +823,11 @@ mod tests {
             .ok()
     }
 
-    #[test]
-    fn an_export_whose_render_panics_gets_no_picture_and_the_next_one_does() {
+    fn panicking_document() -> Document {
         use ugu_core::document::LayerKind;
         use ugu_core::ops::{MaskId, Op, Rgba8};
         use ugu_core::store::Mask;
 
-        let worker = CacheWorker::start(|_| {}).unwrap();
-        let renders = worker.renders();
         // A mask no file or edit can hold any more: its pixels on either
         // side of i32::MAX made drawing it panic.
         let mut broken = Document::new([8, 8]);
@@ -809,7 +850,65 @@ mod tests {
             clip: None,
             behind: false,
         });
-        assert!(matches!(export_within(&renders, broken), Some(None)));
+        broken
+    }
+
+    #[test]
+    fn a_panic_answers_the_original_request_and_does_not_retry_it() {
+        use std::time::Duration;
+        let (done, rendered) = channel();
+        let worker = CacheWorker::start(move |r| {
+            let _ = done.send(r);
+        })
+        .unwrap();
+        let answer = || rendered.recv_timeout(Duration::from_secs(10)).unwrap();
+        let state = snapshot(panicking_document());
+        let version = Version {
+            document: 42,
+            revision: 1,
+            posed: 0,
+        };
+        let split = Key {
+            version,
+            layer: LayerId(1),
+            on_mask: false,
+            frame: 0,
+        };
+        worker.request(split, state.clone());
+        assert!(matches!(answer(), Rendered::SplitFailed(key) if key == split));
+
+        let onion = OnionKey {
+            version,
+            folder: split.layer,
+            frame: 0,
+            settings: crate::canvas::OnionSettings::DEFAULT,
+        };
+        worker.request_onion(onion, vec![(1, false)], state.clone());
+        assert!(matches!(answer(), Rendered::OnionFailed(key) if key == onion));
+
+        let plan = RenderPlan::new(&state.document, Purpose::Reference, 0);
+        worker.request_reference(version.document, 7, state, plan, 0);
+        assert!(matches!(
+            answer(),
+            Rendered::Reference {
+                document: 42,
+                number: 7,
+                pixels: None
+            }
+        ));
+
+        worker.request(split, snapshot(Document::new([8, 8])));
+        assert!(matches!(answer(), Rendered::Split { key, .. } if key == split));
+    }
+
+    #[test]
+    fn an_export_whose_render_panics_gets_no_picture_and_the_next_one_does() {
+        let worker = CacheWorker::start(|_| {}).unwrap();
+        let renders = worker.renders();
+        assert!(matches!(
+            export_within(&renders, panicking_document()),
+            Some(None)
+        ));
         assert!(matches!(
             export_within(&renders, Document::new([8, 8])),
             Some(Some(_))
@@ -854,6 +953,7 @@ mod tests {
         shared.queue.lock().unwrap().running = Some(Running::Frame(version, 2, full(1)));
         shared.request_frames(version, &[2, 3, 4], &state, full(1));
         let reference = |number| Job::Reference {
+            document: version.document,
             number,
             snapshot: state.clone(),
             plan: RenderPlan::new(&state.document, Purpose::Reference, 0),
@@ -930,6 +1030,87 @@ mod tests {
             shrink,
             detail: FULL_DETAIL,
         }
+    }
+
+    #[test]
+    fn a_stopped_onion_runs_again_unless_a_newer_one_is_waiting() {
+        use std::time::Duration;
+        let mut session = ugu_session::Session::new(Document::new([16, 16]), false);
+        session.make_animation_folder().unwrap();
+        let state = snapshot(session.document().clone());
+        let key = OnionKey {
+            version: Version {
+                document: 1,
+                revision: 0,
+                posed: 0,
+            },
+            folder: session.folder().unwrap(),
+            frame: 0,
+            settings: crate::canvas::OnionSettings::DEFAULT,
+        };
+        for newer in [false, true] {
+            let (done, rendered) = channel();
+            let worker = CacheWorker::start(move |r| done.send(r).unwrap()).unwrap();
+            let (started, resume) = worker.pause(Running::Onion);
+            worker.request_onion(key, vec![(1, false)], state.clone());
+            started.recv_timeout(Duration::from_secs(10)).unwrap();
+            let split = Key {
+                version: key.version,
+                layer: key.folder,
+                on_mask: false,
+                frame: 0,
+            };
+            worker.request(split, state.clone());
+            let expected = if newer {
+                let next = OnionKey { frame: 1, ..key };
+                worker.request_onion(next, vec![(0, true)], state.clone());
+                next
+            } else {
+                key
+            };
+            resume.send(()).unwrap();
+            assert!(matches!(
+                rendered.recv_timeout(Duration::from_secs(10)),
+                Ok(Rendered::Split { .. })
+            ));
+            assert!(
+                matches!(rendered.recv_timeout(Duration::from_secs(10)), Ok(Rendered::Onion { key, .. }) if key == expected)
+            );
+        }
+    }
+
+    #[test]
+    fn a_stopped_export_still_answers_when_its_tab_closes() {
+        use std::time::Duration;
+        let worker = CacheWorker::start(|_| {}).unwrap();
+        let (started, resume) = worker.pause(Running::Export);
+        let renders = worker.renders();
+        let state = snapshot(Document::new([8, 8]));
+        let document = state.document.clone();
+        let (sent, answer) = channel();
+        std::thread::spawn(move || sent.send(renders.export(document, 0)).unwrap());
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.request(
+            Key {
+                version: Version {
+                    document: 0,
+                    revision: 0,
+                    posed: 0,
+                },
+                layer: LayerId(1),
+                on_mask: false,
+                frame: 0,
+            },
+            state,
+        );
+        drop(worker);
+        resume.send(()).unwrap();
+        assert!(
+            answer
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
