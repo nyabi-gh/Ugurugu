@@ -308,9 +308,13 @@ symmetry-centre-tip = 把对称尺的中心移到画布正中
 
 # Wobble
 wobble-dock = 抖动
-target-strokes = 笔画
-target-images = 图像
-target-both = 全部
+wobble-target = 抖动对象
+target-strokes = 绘制的线条
+target-images = 插入的图像
+target-both = 两者
+target-strokes-tip = 只有在 Ugurugu 中绘制的线条会抖动。
+target-images-tip = 只有插入或粘贴的图像会抖动。
+target-both-tip = 绘制的线条和插入或粘贴的图像都会抖动。
 image-motion = 图像动态
 image-hand = 手绘
 image-jelly = 果冻
@@ -766,7 +770,7 @@ help-mask-paint = 点击图层行的蒙版图标切换编辑目标。新蒙版�
 help-merge-down = 向下合并需要两个相邻且不带蒙版的绘画图层。带蒙版的组无法取消编组。要保留原图层，请选择“合并可见图层到新图层”。
 help-merge-still = 合并可见图层或所选图层会得到当前帧不含抖动的静态图像。替换原图层会丢失其中的动画。请选择同一组内相邻的图层，并包括剪贴基底及剪贴到它的所有图层。
 help-wobble = 分层抖动
-help-image-wobble = 插入或粘贴图像，在抖动面板中选择当前图层 → 图像 → 手绘，然后播放。选择全部可让笔画一起动起来。
+help-image-wobble = 插入或粘贴图像，在抖动面板中选择当前图层 → 插入的图像 → 手绘，然后播放。选择“两者”可让绘制的线条一起动起来。
 help-flower = 在不同图层上画花盆和花。关闭花盆图层的抖动再播放，只有花会动。重新开启后花盆会跟随整幅画的设置。
 help-style = 在抖动面板选择当前图层。减少线条形态数可使变化变慢。经典和阶梯模式会保持每个形状，平滑模式会在形状间过渡。提高弯曲密度可使小弯曲更密集。
 help-move = 移动和关键帧

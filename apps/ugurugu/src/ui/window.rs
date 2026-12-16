@@ -428,6 +428,57 @@ mod tests {
     }
 
     #[test]
+    fn wobble_targets_explain_each_choice_even_when_wrapped() {
+        use crate::i18n::tr;
+        for width in [106., 250.] {
+            for (key, tip) in [
+                ("target-strokes", "target-strokes-tip"),
+                ("target-images", "target-images-tip"),
+                ("target-both", "target-both-tip"),
+            ] {
+                let ctx = egui::Context::default();
+                theme::apply(&ctx);
+                ctx.enable_accesskit();
+                ctx.global_style_mut(|style| {
+                    style.interaction.tooltip_delay = 0.;
+                    style.interaction.show_tooltips_only_when_still = false;
+                });
+                let frame = |events| {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            events,
+                            focused: true,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.set_width(width);
+                            let mut wobble = ugu_core::ops::Wobble::classic(1.6);
+                            super::super::image_controls(ui, &mut wobble, None);
+                        },
+                    );
+                    out.textures_delta.clear();
+                    out
+                };
+                let visible = |out: &egui::FullOutput, label: &str| {
+                    out.shapes.iter().any(|item| {
+                    matches!(&item.shape, egui::Shape::Text(text) if text.galley.text() == label)
+                })
+                };
+                let output = frame(vec![]);
+                assert!(visible(&output, tr("wobble-target")));
+                let rect = bounds(&output, tr(key)).unwrap();
+                let center = egui::pos2(
+                    (rect.x0 + rect.x1) as f32 * 0.5,
+                    (rect.y0 + rect.y1) as f32 * 0.5,
+                );
+                frame(vec![egui::Event::PointerMoved(center)]);
+                let hovered = frame(vec![]);
+                assert!(visible(&hovered, tr(tip)), "{key} at {width}");
+            }
+        }
+    }
+
+    #[test]
     fn image_wobble_never_falls_back_to_global_controls_for_a_group() {
         let mut shown = Shown::new();
         shown.panels.wobble_layer = true;

@@ -308,9 +308,13 @@ symmetry-centre-tip = Puts the ruler's center in the middle of the canvas
 
 # Wobble
 wobble-dock = Wobble
+wobble-target = What moves
 target-strokes = Strokes
 target-images = Images
 target-both = Both
+target-strokes-tip = Only strokes drawn in Ugurugu wobble.
+target-images-tip = Only images you insert or paste wobble.
+target-both-tip = Both drawn strokes and inserted or pasted images wobble.
 image-motion = Image motion
 image-hand = Hand-drawn
 image-jelly = Jelly

@@ -10,7 +10,7 @@
 
 ## 사용 설명서
 
-[정적 이미지 움직이기](manual/ko/README.md#정적-이미지-움직이기)
+[우글거릴 대상 고르기](manual/ko/README.md#우글거릴-대상-고르기) · [정적 이미지 움직이기](manual/ko/README.md#정적-이미지-움직이기)
 
 [레이어 버튼 두 줄 배치](manual/ko/README.md#레이어-하단-버튼)
 

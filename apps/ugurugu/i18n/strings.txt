@@ -306,9 +306,13 @@ symmetry-centre-tip | Puts the ruler's center in the middle of the canvas | 대�
 
 # Wobble
 wobble-dock | Wobble | 우글거림 | ゆらぎ | 抖动
-target-strokes | Strokes | 획 | 線 | 笔画
-target-images | Images | 이미지 | 画像 | 图像
-target-both | Both | 전체 | 両方 | 全部
+wobble-target | What moves | 우글거릴 대상 | ゆらす対象 | 抖动对象
+target-strokes | Strokes | 그린 선 | 描いた線 | 绘制的线条
+target-images | Images | 삽입 이미지 | 挿入画像 | 插入的图像
+target-both | Both | 둘 다 | 両方 | 两者
+target-strokes-tip | Only strokes drawn in Ugurugu wobble. | 우구루구에서 직접 그린 선만 우글거립니다. | Ugurugu で描いた線だけがゆらぎます。 | 只有在 Ugurugu 中绘制的线条会抖动。
+target-images-tip | Only images you insert or paste wobble. | 삽입하거나 붙여넣은 이미지만 우글거립니다. | 挿入または貼り付けた画像だけがゆらぎます。 | 只有插入或粘贴的图像会抖动。
+target-both-tip | Both drawn strokes and inserted or pasted images wobble. | 직접 그린 선과 삽입하거나 붙여넣은 이미지가 함께 우글거립니다. | 描いた線と、挿入または貼り付けた画像の両方がゆらぎます。 | 绘制的线条和插入或粘贴的图像都会抖动。
 image-motion | Image motion | 이미지 움직임 | 画像の動き | 图像动态
 image-hand | Hand-drawn | 손그림 | 手描き | 手绘
 image-jelly | Jelly | 말랑말랑 | ぷるぷる | 果冻
@@ -764,7 +768,7 @@ help-mask-paint | Click the mask icon on the layer row to switch between layer a
 help-merge-down | Merge with layer below requires two adjacent paint layers without masks. A group with a mask cannot be ungrouped. To keep your originals, choose Merge visible to new layer. | 아래 레이어와 병합하려면 두 페인트 레이어가 이웃하고 마스크가 없어야 합니다. | 下のレイヤーと結合するには、隣り合うマスクなしの描画レイヤーが2枚必要です。マスク付きのグループは解除できません。元の絵を残すには「表示レイヤーのコピーを結合」を選びます。 | 向下合并需要两个相邻且不带蒙版的绘画图层。带蒙版的组无法取消编组。要保留原图层，请选择“合并可见图层到新图层”。
 help-merge-still | Merging visible or selected layers captures the current frame without wobble. Replacing originals discards their animation. Select adjacent layers in one group, including the base and all layers clipped to it. | 결합하면 현재 프레임만 남고 애니메이션은 사라집니다. 원본을 남기려면 표시 레이어 복사본 결합을 쓰세요. | 表示レイヤーや選択中のレイヤーを結合すると、ゆらぎを除いた現在のフレーム1枚になります。元のレイヤーを置き換えるとそのアニメーションは失われます。同じグループ内で連続するレイヤーを選び、クリッピング先とその上のクリッピングレイヤーをすべて含めてください。 | 合并可见图层或所选图层会得到当前帧不含抖动的静态图像。替换原图层会丢失其中的动画。请选择同一组内相邻的图层，并包括剪贴基底及剪贴到它的所有图层。
 help-wobble | Wobble by layer | 레이어별 우글거림 | レイヤーごとのゆらぎ | 分层抖动
-help-image-wobble | Insert or paste an image. In Wobble, select Active layer → Images, choose Hand-drawn and play. Both also moves strokes. | 이미지를 삽입하거나 붙여넣고 우글거림에서 활성 레이어 → 이미지 → 손그림을 고른 뒤 재생하세요. 전체를 고르면 획도 함께 움직입니다. | 画像を挿入または貼り付け、ゆらぎで編集中のレイヤー → 画像 → 手描きを選び、再生します。両方を選ぶと線も動きます。 | 插入或粘贴图像，在抖动面板中选择当前图层 → 图像 → 手绘，然后播放。选择全部可让笔画一起动起来。
+help-image-wobble | Insert or paste an image. In Wobble, select Active layer → Images, choose Hand-drawn and play. Both also moves strokes. | 이미지를 삽입하거나 붙여넣고 우글거림에서 활성 레이어 → 삽입 이미지 → 손그림을 고른 뒤 재생하세요. 둘 다를 고르면 직접 그린 선도 함께 움직입니다. | 画像を挿入または貼り付け、ゆらぎで編集中のレイヤー → 挿入画像 → 手描きを選び、再生します。両方を選ぶと線も動きます。 | 插入或粘贴图像，在抖动面板中选择当前图层 → 插入的图像 → 手绘，然后播放。选择“两者”可让绘制的线条一起动起来。
 help-flower | Draw a pot and a flower on separate layers. Turn off wobble on the pot’s row and play. Only the flower shakes. Turning the pot back on restores the whole drawing’s settings. | 꽃과 화분을 따로 그리고 화분 레이어의 우글거림을 끄면 꽃만 흔들립니다. | 鉢と花を別々のレイヤーに描きます。鉢の行でゆらぎを切って再生すると花だけが揺れます。再び有効にすると鉢は絵全体の設定に戻ります。 | 在不同图层上画花盆和花。关闭花盆图层的抖动再播放，只有花会动。重新开启后花盆会跟随整幅画的设置。
 help-style | In Wobble, select the active paint layer. Reduce Line shapes to slow the changes. Classic and Stepped hold each shape. Smooth blends the shapes. Increase Bend density for more closely spaced bends. | 우글거림 → 활성 레이어에서 선 모양 수를 줄이면 선이 천천히 바뀝니다. 부드럽게를 고르면 모양이 자연스럽게 이어집니다. | ゆらぎで編集中のレイヤーを選びます。線の形の数を減らすと変化が遅くなります。クラシックとステップは各形を保ち、滑らかは形の間をつなぎます。うねりの密度を上げると細かく波打ちます。 | 在抖动面板选择当前图层。减少线条形态数可使变化变慢。经典和阶梯模式会保持每个形状，平滑模式会在形状间过渡。提高弯曲密度可使小弯曲更密集。
 help-move | Moving and keyframes | 이동과 키프레임 | 移動とキーフレーム | 移动和关键帧

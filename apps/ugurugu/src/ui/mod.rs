@@ -2184,7 +2184,8 @@ fn image_controls(ui: &mut egui::Ui, edited: &mut Wobble, previous: Option<Image
     use ugu_core::ops::ImageStyle;
     let before = edited.image;
     let mut target = before.map(|image| image.include_strokes);
-    if widgets::segmented(
+    widgets::panel_heading(ui, tr("wobble-target"));
+    if widgets::segmented_with_tips(
         ui,
         &mut target,
         &[
@@ -2193,6 +2194,13 @@ fn image_controls(ui: &mut egui::Ui, edited: &mut Wobble, previous: Option<Image
             (Some(true), tr("target-both")),
         ],
         3,
+        |target| {
+            Some(match target {
+                None => tr("target-strokes-tip"),
+                Some(false) => tr("target-images-tip"),
+                Some(true) => tr("target-both-tip"),
+            })
+        },
     )
     .changed()
     {

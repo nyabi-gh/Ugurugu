@@ -1096,6 +1096,16 @@ pub fn segmented<T: PartialEq + Copy>(
     options: &[(T, &str)],
     columns: usize,
 ) -> Response {
+    segmented_with_tips(ui, current, options, columns, |_| None)
+}
+
+pub fn segmented_with_tips<'a, T: PartialEq + Copy>(
+    ui: &mut Ui,
+    current: &mut T,
+    options: &[(T, &str)],
+    columns: usize,
+    tip: impl Fn(T) -> Option<&'a str>,
+) -> Response {
     const INSET: f32 = 2.0;
     const SEGMENT: f32 = theme::CONTROL_HEIGHT - 2.0 * INSET;
     let width = ui.available_width();
@@ -1179,6 +1189,9 @@ pub fn segmented<T: PartialEq + Copy>(
         let galley =
             painter.layout_no_wrap(text.to_owned(), FontId::proportional(theme::BODY), ink);
         painter.galley(segment.center() - galley.size() / 2.0, galley, ink);
+        if let Some(text) = tip(value) {
+            each.on_hover_text(text);
+        }
     }
     response
 }

@@ -308,9 +308,13 @@ symmetry-centre-tip = 대칭자의 중심을 캔버스 가운데로 옮깁니다
 
 # Wobble
 wobble-dock = 우글거림
-target-strokes = 획
-target-images = 이미지
-target-both = 전체
+wobble-target = 우글거릴 대상
+target-strokes = 그린 선
+target-images = 삽입 이미지
+target-both = 둘 다
+target-strokes-tip = 우구루구에서 직접 그린 선만 우글거립니다.
+target-images-tip = 삽입하거나 붙여넣은 이미지만 우글거립니다.
+target-both-tip = 직접 그린 선과 삽입하거나 붙여넣은 이미지가 함께 우글거립니다.
 image-motion = 이미지 움직임
 image-hand = 손그림
 image-jelly = 말랑말랑
@@ -766,7 +770,7 @@ help-mask-paint = 마스크 아이콘을 눌러 편집하세요. 지우개로 �
 help-merge-down = 아래 레이어와 병합하려면 두 페인트 레이어가 이웃하고 마스크가 없어야 합니다.
 help-merge-still = 결합하면 현재 프레임만 남고 애니메이션은 사라집니다. 원본을 남기려면 표시 레이어 복사본 결합을 쓰세요.
 help-wobble = 레이어별 우글거림
-help-image-wobble = 이미지를 삽입하거나 붙여넣고 우글거림에서 활성 레이어 → 이미지 → 손그림을 고른 뒤 재생하세요. 전체를 고르면 획도 함께 움직입니다.
+help-image-wobble = 이미지를 삽입하거나 붙여넣고 우글거림에서 활성 레이어 → 삽입 이미지 → 손그림을 고른 뒤 재생하세요. 둘 다를 고르면 직접 그린 선도 함께 움직입니다.
 help-flower = 꽃과 화분을 따로 그리고 화분 레이어의 우글거림을 끄면 꽃만 흔들립니다.
 help-style = 우글거림 → 활성 레이어에서 선 모양 수를 줄이면 선이 천천히 바뀝니다. 부드럽게를 고르면 모양이 자연스럽게 이어집니다.
 help-move = 이동과 키프레임
