@@ -35,7 +35,7 @@
 | [설계 결정](rust/decisions.md) | 동작을 정한 이유와 2.2.13에서 바뀐 점. 코드 주석의 옛 ID는 출처 칸에서 찾는다. |
 | [편집 연산과 파일 형식](rust/adr-operations-and-format.md) | [레이어 마스크](rust/adr-operations-and-format.md#레이어-마스크), [병합과 결합](rust/adr-operations-and-format.md#3-병합과-결합), [필수 기능과 버전 호환성](rust/adr-operations-and-format.md#8-키프레임애니메이션-폴더와-필수-기능) |
 | [2.x 파일 가져오기](rust/ugu-import.md) | `.ugu` 스키마 13 변환, 거절 조건, 시험 파일 |
-| [측정 근거](rust/evidence.md) | [그라데이션 레이어](rust/evidence.md#167-그라데이션-레이어-2026-12-16) · [대칭 블렌드 미리보기](rust/evidence.md#166-대칭-블렌드-미리보기-2026-12-15) · [레이어·마스크·PSD·서브 뷰·입력·접근성 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14) · [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
+| [측정 근거](rust/evidence.md) | [3.11.0 코드 검토 수정 및 검증](rust/evidence.md#168-3110-코드-검토-수정-및-검증-2026-12-16) · [그라데이션 레이어](rust/evidence.md#167-그라데이션-레이어-2026-12-16) · [대칭 블렌드 미리보기](rust/evidence.md#166-대칭-블렌드-미리보기-2026-12-15) · [레이어·마스크·PSD·서브 뷰·입력·접근성 검증](rust/evidence.md#165-레이어-편집과-파일-교환-2026-12-14) · [통과 그룹·선택 변형·기존 프로젝트 비교](rust/evidence.md#164-통과-그룹-클리핑과-선택-변형-2026-12-14) · [선택 경계·레이어 편집·PSD 저장 비교](rust/evidence.md#163-선택-경계와-레이어-편집psd-저장-2026-12-14) |
 | [지난 검증 기록](rust/evidence-log.md) | [도구 순서·패널 이동·레이어 속성 회귀 시험 실행](../BUILDING.md#tool-order-panel-dragging-and-layer-controls) · [레이어와 파일 교환 회귀 시험 실행](../BUILDING.md#layer-editing-and-file-exchange) |
 | [남은 일](rust/backlog.md) | 알려진 한계, 미룬 결정, 플랫폼별 미검증 항목과 개선 후보 |
 

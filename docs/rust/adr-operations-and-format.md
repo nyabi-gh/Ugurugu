@@ -20,7 +20,7 @@ Paint 레이어의 프레임 f 결과 S(f)는 투명한 표면에서 시작해 �
 | `Blend { stroke, clip, mode, strength, stretch }` | 지금까지의 레이어 화소를 읽어 색을 섞거나(`Mix`) 흐리거나(`Blur`) 문지른다(`Smear`) | 없음(2026-12-14) |
 | `Fill { coverage, color, antialias, clip, behind, pattern, follow }` | 저장한 마스크를 기준으로 칠한다. `follow`가 있으면 재생할 때 경계를 옮긴다. 프레임마다 영역을 다시 탐색하지 않는다 | 2.2.13의 `fillCoverage`(새 채우기는 이미 이 방식). 구형 procedural fill은 옮기지 않는다 |
 | `PlaceImage { asset, transform, sampling }` | 자산을 변환해 지금까지의 결과 위에 그린다 | `Image` |
-| `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 전용 레이어도 페인트 레이어에 이 연산을 저장한다. 재편집은 같은 위치의 연산을 바꾸고 기존 `clip`을 유지한다. 별도 파일 형식이나 레이어 종류를 추가하지 않는다. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
+| `Gradient { fill, clip }` | 그라데이션 도구의 그라데이션(`ugu_core::gradient::GradientFill`)을 레이어 캔버스 전체에 계산해 지금까지의 결과 위에 덮는다(source-over), `clip` 안에서만. 전용 레이어도 페인트 레이어에 이 연산을 저장한다. 재편집은 작성 당시 투명 픽셀 잠금이 꺼져 있던 단일 그라데이션의 연산을 같은 위치에서 바꾸고 기존 `clip`을 유지한다. 별도 파일 형식이나 레이어 종류를 추가하지 않는다. 화소 격자에 고정되어 모션으로 움직이지 않는다(`a_gradient_lies_over_the_layer_within_its_clip_and_stays_put`, decisions.md 4절) | 없음(3.8.1) |
 | `TransformSelection { mask, transform, sampling, keep_source }` | 선택된 화소에 아핀 변환을 적용한다. `keep_source`가 참이면 원래 위치에도 남긴다 | `PixelSelection`(clearSource·drawDestination) |
 | `FreeTransform { mask, corners, sampling, keep_source }` | 선택의 경계 사각형을 네 점에 맞춰 투시 변형한다. 선택 내부의 빈 곳도 유지한다 | 없음(2026-12-14) |
 | `ClearSelection { mask }` | 이 프레임의 지금까지 결과에서 마스크 부분을 지운다 | `PixelSelection`(drawDestination=false) |
@@ -135,7 +135,7 @@ images/<sha256>.png  래스터 자산 (RGBA8, straight alpha, 정규화한 PNG)
 - **한 항목에 모으는 이유**: 처음에는 획마다 `strokes/<id>.bin` 항목을 두었다. 그러자 짧은 획 20,000개(fixture ④)의 저장이 646ms로 2.2.13(286ms)보다 느렸다. 원인은 데이터 양이 아니라 ZIP 항목마다 드는 고정 비용(로컬 헤더, Deflate 스트림 시작)이었다. 메모리로 인코딩만 해도 313ms가 걸렸다. 한 항목으로 모은 뒤 저장은 57ms, 열기는 226ms에서 25ms가 됐다(evidence.md 24절). 읽을 때는 레코드가 id 순으로 엄격히 증가하고 항목을 정확히 덮어야 하며, `document.json`의 획·마스크 표와 일대일로 맞아야 한다.
 - **images**: 이름이 내용의 SHA-256이므로 같은 이미지를 여러 번 배치해도 한 번만 저장한다. PNG는 다시 압축하지 않고 ZIP에 stored로 넣는다. 나머지 항목은 Deflate(`zip` crate의 pure-Rust `zlib-rs` backend)로 넣는다.
 - **읽기 검증**: 항목 수·이름 중복·경로(디렉터리 탈출 금지)·압축/해제 크기·실제 해제량 누계·이미지 화소 수·좌표 유한성·연산 수·section 깊이·id 참조를 제한하고 검사한다. manifest 선언값만 믿지 않는다. `schema`·`render_revision`이 모르는 값이거나 `required`에 모르는 기능이 있으면 거절한다. 구형 `.ugu`는 schema 13만 가져오기로 변환하고(2026-10-10, decisions.md 파일·형식·가져오기), 그 밖의 구형 파일은 "지원하지 않는 형식" 판별만 한다(scope.md 5절).
-- **저장**: 같은 디렉터리의 임시 파일에 쓰고 검증·flush한 뒤 교체한다(계획 8.2절). 작업자 스레드에서 직렬화한다.
+- **저장**: 쓰기 단계에서 `document.json` 64MiB·비압축 총량·자산 PNG·선언/실제 엔트리 수·파일 크기(`FILE_BYTES`)를 읽기와 같은 한도로 검사하고(`WriteError::TooLarge`), 같은 디렉터리의 임시 파일에 쓰고 검증·flush한 뒤 교체한다(계획 8.2절, PR #320). 작업자 스레드에서 직렬화한다.
 
 ## 5. 결과
 
