@@ -1298,12 +1298,16 @@ impl Canvas {
 
     /// Allows the wobble animation to play or not; not stops it.
     pub fn allow_animation(&mut self, allowed: bool) {
+        let changed = self.animation_allowed != allowed;
         self.animation_allowed = allowed;
         if !allowed {
             self.tab.resume_playback = false;
             if self.is_playing() {
                 self.toggle_playback();
             }
+        }
+        if changed {
+            self.sync_onion();
         }
     }
 
@@ -8710,6 +8714,10 @@ mod tests {
         };
         let tinted = pixel(canvas.display());
         assert!(tinted[0] > tinted[2], "{tinted:?}");
+        canvas.allow_animation(false);
+        assert!(canvas.display().data_as_u8_slice() == full.data_as_u8_slice());
+        canvas.allow_animation(true);
+        assert_eq!(pixel(canvas.display()), tinted);
         // What is exported and read is the frame alone.
         assert!(full_render(&canvas).data_as_u8_slice() == full.data_as_u8_slice());
         canvas.set_onion_skin(false);

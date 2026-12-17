@@ -242,28 +242,7 @@ impl Ink<'_> {
                     edit = action.next;
                     continue;
                 }
-                let mut copies = Vec::new();
-                for part in &mut parts {
-                    let local = part.map.then(action.local);
-                    if !local.overlaps(bounds, action.bounds) {
-                        continue;
-                    }
-                    if let Action::Move(_, change, keep) = action.action {
-                        copies.push(Piece {
-                            map: part.map.then(change),
-                            region: Some(rules.len()),
-                        });
-                        rules.push(Rule::Limit(part.region, local, action.clone(), true));
-                        if keep {
-                            continue;
-                        }
-                    }
-                    rules.push(Rule::Limit(part.region, local, action.clone(), false));
-                    part.region = Some(rules.len() - 1);
-                }
-                if !copies.is_empty() {
-                    merge_copies(&mut parts, copies, &mut rules);
-                }
+                apply_edit(bounds, action, &mut parts, &mut rules);
                 edit = action.next;
             }
             if space.may_move {
@@ -372,10 +351,26 @@ impl Mapping {
         }
         self.0.inverse().map(Self)
     }
-    fn overlaps(self, bounds: [f64; 4], area: [f64; 4]) -> bool {
-        // A stroke's bounds can straddle the horizon outside the selection.
-        // In that case leave rejection to the per-point mask test.
-        self.affine().is_none_or(|a| overlaps(bounds, a, area))
+    // A positive denominator at every corner is positive throughout the
+    // rectangle. Its projection is then bounded by the projected corners.
+    // Across a horizon leave the decision to the per-point mask test.
+    fn projected_bounds(self, [x, y, u, v]: [f64; 4]) -> Option<[f64; 4]> {
+        let mut result = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for corner in [[x, y], [x, v], [u, y], [u, v]] {
+            let [a, b] = self.0.apply_positive(corner)?;
+            result = [
+                result[0].min(a),
+                result[1].min(b),
+                result[2].max(a),
+                result[3].max(b),
+            ];
+        }
+        Some(result)
     }
     // Bound the projected pen radius using the smallest denominator on
     // the disc. A disc touching the horizon can reach any occupied cell.
@@ -399,6 +394,49 @@ struct Piece {
 enum Rule<'a> {
     Limit(Option<usize>, Mapping, Rc<Edit<'a>>, bool),
     Union(usize, usize),
+}
+
+fn apply_edit<'a>(
+    bounds: [f64; 4],
+    action: &Rc<Edit<'a>>,
+    parts: &mut Vec<Piece>,
+    rules: &mut Vec<Rule<'a>>,
+) {
+    let mut copies = Vec::new();
+    parts.retain_mut(|part| {
+        let local = part.map.then(action.local);
+        let projected = local.projected_bounds(bounds);
+        let [left, top, right, bottom] = action.bounds;
+        if projected.is_some_and(|[x, y, u, v]| u < left || v < top || x > right || y > bottom) {
+            return true;
+        }
+        if let Action::Move(_, change, keep) = action.action {
+            copies.push(Piece {
+                map: part.map.then(change),
+                region: Some(rules.len()),
+            });
+            rules.push(Rule::Limit(part.region, local, action.clone(), true));
+            if keep {
+                return true;
+            }
+            // No ink survives at the old location. Leave a pixel
+            // around the stroke for fill-edge sampling. Retain
+            // the mask rule on the moved piece and merge as usual.
+            if action.solid
+                && projected.is_some_and(|[x, y, u, v]| {
+                    x >= left + 1. && y >= top + 1. && u < right - 1. && v < bottom - 1.
+                })
+            {
+                return false;
+            }
+        }
+        rules.push(Rule::Limit(part.region, local, action.clone(), false));
+        part.region = Some(rules.len() - 1);
+        true
+    });
+    if !copies.is_empty() {
+        merge_copies(parts, copies, rules);
+    }
 }
 
 // Distinct sequences of copies can arrive at the same location. Keep one
@@ -440,6 +478,7 @@ enum Action<'a> {
 }
 
 struct Edit<'a> {
+    solid: bool,
     bounds: [f64; 4],
     action: Action<'a>,
     local: Affine,
@@ -682,6 +721,8 @@ impl<'a> Trace<'a> {
                         let [x, y, w, h] = mask.bounds.map(f64::from);
                         let bounds = [x, y, x + w, y + h];
                         self.edits.push(Rc::new(Edit {
+                            solid: matches!(action, Action::Move(_, _, false))
+                                && solid_rectangle(mask),
                             bounds,
                             action,
                             local,
@@ -705,6 +746,7 @@ impl<'a> Trace<'a> {
                             &Pen::new(stroke, Wobble::classic(0.), doc.frames),
                         );
                         self.edits.push(Rc::new(Edit {
+                            solid: false,
                             bounds,
                             action,
                             local,
@@ -761,6 +803,7 @@ impl<'a> Trace<'a> {
         };
         let [w, h] = size.map(f64::from);
         self.edits.push(Rc::new(Edit {
+            solid: false,
             bounds: [0., 0., w, h],
             action: Action::Bounds,
             local,
@@ -780,13 +823,19 @@ fn covers_canvas(mask: &Mask, [width, height]: [u32; 2]) -> bool {
     if mask.bounds != [0, 0, width as i32, height as i32] {
         return false;
     }
+    solid_rectangle(mask)
+}
+
+fn solid_rectangle(mask: &Mask) -> bool {
+    let [_, _, width, height] = mask.bounds;
+    if width <= 0 || height <= 0 || mask.bits.len() != Mask::row_bytes(width) * height as usize {
+        return false;
+    }
     let last = 0xff_u8 << ((8 - width % 8) % 8);
-    mask.bits
-        .chunks_exact(Mask::row_bytes(width as i32))
-        .all(|row| {
-            row.split_last()
-                .is_some_and(|(&end, rest)| end == last && rest.iter().all(|&b| b == 255))
-        })
+    mask.bits.chunks_exact(Mask::row_bytes(width)).all(|row| {
+        row.split_last()
+            .is_some_and(|(&end, rest)| end == last && rest.iter().all(|&b| b == 255))
+    })
 }
 
 struct BrushSpace<'a> {
@@ -929,5 +978,115 @@ impl Field<'_> {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projected_bounds_skip_distant_edits_but_keep_intersections_and_horizons() {
+        let map = Mapping(
+            Homography::from_rect_to_quad(
+                [0., 0., 32., 32.],
+                [[0., 0.], [32., 0.], [28., 32.], [4., 32.]],
+            )
+            .unwrap(),
+        );
+        let overlaps = |bounds, area| {
+            let mask = Mask {
+                bounds: [0, 0, 1, 1],
+                bits: [128].into(),
+            };
+            let action = Rc::new(Edit {
+                solid: false,
+                bounds: area,
+                local: Affine::IDENTITY,
+                size: [128, 128],
+                next: None,
+                action: Action::Move(&mask, Affine::translation(2., 1.).into(), true),
+            });
+            let mut parts = vec![Piece { map, region: None }];
+            apply_edit(bounds, &action, &mut parts, &mut Vec::new());
+            parts.len() == 2
+        };
+        let bounds = [4., 4., 20., 20.];
+        assert!(!overlaps(bounds, [100., 100., 120., 120.]));
+        assert!(overlaps(bounds, [10., 10., 12., 12.]));
+        assert!(overlaps([0., 0., 32., 32.], [32., 0., 34., 2.]));
+        // The upper corners are behind the horizon. A corner-only
+        // rejection would miss the unbounded projection of the interior.
+        assert!(overlaps([4., -110., 20., 20.], [100., -500., 120., -450.]));
+    }
+
+    #[test]
+    fn moving_whole_ink_only_splits_for_copies_holes_or_partial_coverage() {
+        let count = |middle: u8, keep: bool, right: f64| {
+            let mask = Mask {
+                bounds: [10, 20, 10, 6],
+                bits: [
+                    255, 192, 255, 192, middle, 192, 255, 192, 255, 192, 255, 192,
+                ]
+                .into(),
+            };
+            let action = Rc::new(Edit {
+                solid: solid_rectangle(&mask),
+                bounds: [10., 20., 20., 26.],
+                local: Affine::IDENTITY,
+                size: [64, 64],
+                next: None,
+                action: Action::Move(&mask, Affine::translation(2., 1.).into(), keep),
+            });
+            let mut parts = vec![Piece {
+                map: Affine::IDENTITY.into(),
+                region: None,
+            }];
+            let mut rules = Vec::new();
+            apply_edit([11., 21.5, right, 23.5], &action, &mut parts, &mut rules);
+            assert!(
+                parts
+                    .iter()
+                    .any(|part| part.map.0.apply_positive([11., 21.]) == Some([13., 22.]))
+            );
+            parts.len()
+        };
+        assert_eq!(count(255, true, 18.5), 2);
+        assert_eq!(count(128, false, 18.5), 2);
+        assert_eq!(count(255, false, 20.), 2);
+        assert_eq!(count(255, false, 18.5), 1);
+    }
+
+    #[test]
+    fn repeated_whole_selection_warps_track_one_piece() {
+        let mask = Mask {
+            bounds: [0, 0, 256, 256],
+            bits: vec![255; 32 * 256].into(),
+        };
+        let mut parts = vec![Piece {
+            map: Affine::IDENTITY.into(),
+            region: None,
+        }];
+        let mut rules = Vec::new();
+        let bounds = [0., 0., 256., 256.];
+        for j in 1..=16 {
+            let edge = 256. - f64::from(j);
+            let warp = Homography::from_rect_to_quad(
+                bounds,
+                [[0., 0.], [256., 0.], [edge, edge], [0., edge]],
+            )
+            .unwrap();
+            let action = Rc::new(Edit {
+                solid: solid_rectangle(&mask),
+                bounds,
+                local: Affine::IDENTITY,
+                size: [256, 256],
+                next: None,
+                action: Action::Move(&mask, Mapping(warp), false),
+            });
+            apply_edit([32., 32., 128., 128.], &action, &mut parts, &mut rules);
+        }
+        assert_eq!(parts.len(), 1);
+        assert_eq!(rules.len(), 16);
     }
 }

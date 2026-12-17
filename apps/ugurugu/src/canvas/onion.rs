@@ -192,7 +192,7 @@ impl Canvas {
     /// The onion skin wanted now: on, not playing, and editing a folder or
     /// one of its cels.
     fn onion_wanted(&self) -> Option<OnionKey> {
-        if !self.onion_skin || self.tab.playback.is_some() {
+        if !self.animation_allowed || !self.onion_skin || self.tab.playback.is_some() {
             return None;
         }
         let session = &self.tab.session;

@@ -566,12 +566,13 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         | A::PreviousFrame
         | A::NextFrame
         | A::NextKey
-        | A::PreviousKey => canvas.animation_allowed(),
+        | A::PreviousKey
+        | A::OnionSkin => canvas.animation_allowed(),
         A::NextTab | A::PreviousTab => canvas.tab_count() > 1,
-        A::ToggleKey => can_toggle_key(canvas),
-        A::NewCel => can_add_cel(canvas),
+        A::ToggleKey => canvas.animation_allowed() && can_toggle_key(canvas),
+        A::NewCel => canvas.animation_allowed() && can_add_cel(canvas),
         // It wraps the current layer as a group does.
-        A::AnimationFolder => can_make_animation_folder(canvas),
+        A::AnimationFolder => canvas.animation_allowed() && can_make_animation_folder(canvas),
         // A drawing that moves keeps them on, so it can be seen why.
         A::AnimationTools => !animated(canvas),
         _ => true,
@@ -1462,10 +1463,24 @@ mod tests {
             animation_tools: true,
             ..Layout::default()
         };
-        for a in [A::PreviousFrame, A::NextFrame, A::NextKey, A::PreviousKey] {
+        for a in [
+            A::PreviousFrame,
+            A::NextFrame,
+            A::NextKey,
+            A::PreviousKey,
+            A::ToggleKey,
+            A::AnimationFolder,
+            A::OnionSkin,
+        ] {
             assert!(!enabled(a, &canvas, &layout), "{a:?}");
         }
         assert!(enabled(A::AnimationBar, &canvas, &layout));
+        canvas.edit(Session::make_animation_folder).unwrap();
+        assert!(!enabled(A::NewCel, &canvas, &layout));
+        canvas.allow_animation(true);
+        for a in [A::ToggleKey, A::OnionSkin, A::NewCel] {
+            assert!(enabled(a, &canvas, &layout), "{a:?}");
+        }
     }
 
     #[test]
