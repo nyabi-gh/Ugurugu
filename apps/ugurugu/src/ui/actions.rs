@@ -65,6 +65,7 @@ pub const EDIT: &[Entry] = &[
     Gap,
     Do(A::Settings),
     Do(A::ShortcutSettings),
+    Do(A::ModifierSettings),
 ];
 
 /// 2.2.13's Edit > Selection submenu, as a menu of its own.
@@ -72,6 +73,7 @@ pub const SELECT: &[Entry] = &[
     Do(A::SelectAll),
     Do(A::InvertSelection),
     Do(A::Deselect),
+    Do(A::Reselect),
     Gap,
     Do(A::FillSelection),
     Do(A::Restyle),
@@ -120,6 +122,7 @@ pub const LAYER: &[Entry] = &[
     Gap,
     Do(A::ShowLayer),
     Do(A::LockLayer),
+    Do(A::LayerColor),
     Do(A::DeleteLayer),
 ];
 
@@ -128,6 +131,7 @@ pub const VIEW: &[Entry] = &[
     Do(A::ZoomOut),
     Do(A::ActualPixels),
     Do(A::Fit),
+    Do(A::ResetDisplay),
     Gap,
     Do(A::TurnLeft),
     Do(A::TurnRight),
@@ -224,7 +228,7 @@ pub(super) fn shortcut_groups() -> impl Iterator<Item = (&'static str, impl Iter
     MENUS.into_iter().map(|(title, _, entries)| {
         let extra: &[Action] = match title {
             "menu-edit" => &[A::Escape],
-            "menu-view" => &[A::RotateView, A::ZoomView, A::Hand],
+            "menu-view" => &[A::PickLayer, A::RotateView, A::ZoomView, A::Hand],
             _ => &[],
         };
         let commands = entries
@@ -514,6 +518,7 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
             .layers
             .iter()
             .any(|layer| layer.visible && !layer.reference && layer.opacity() > 0.0),
+        A::LayerColor => is_paint && session.selected_layers().len() == 1,
         A::MergeSelected => {
             let targets = session.top_selected_layers();
             targets.len() >= 2
@@ -536,6 +541,7 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
         }
         A::Undo => session.undo_label().is_some(),
         A::Redo => session.redo_label().is_some(),
+        A::Reselect => session.can_reselect(),
         A::InvertSelection | A::Deselect => selected,
         A::Copy => selected && is_paint && !session.editing_mask(),
         A::OutlineSelection | A::FillSelection => selected && (pending || session.can_paint_here()),
@@ -659,6 +665,9 @@ fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
             .document()
             .layer(canvas.session().current_layer())
             .map(|layer| layer.visible),
+        A::LayerColor => Some(
+            matches!(canvas.session().document().layer(canvas.session().current_layer()).map(|l| &l.kind), Some(ugu_core::document::LayerKind::Paint(p)) if p.layer_color.is_some()),
+        ),
         A::LockLayer => Some(layers::selection_locked(canvas)),
         A::MultipleReference => Some(canvas.tools().fill.reads != ugu_session::Reads::Current),
         A::ToggleLayerMask => canvas
@@ -915,6 +924,9 @@ pub fn run(
         A::InvertSelection => {
             canvas.edit_settled(Session::invert_selection);
         }
+        A::Reselect => {
+            canvas.edit_settled(Session::reselect);
+        }
         A::Deselect => {
             canvas.edit_settled(Session::deselect);
         }
@@ -957,7 +969,9 @@ pub fn run(
             }
         }
         // Held, not run: see `shortcuts`.
-        A::Hand | A::RotateView | A::ZoomView => {}
+        A::LayerColor => panels.layers.toggle_color(canvas),
+        A::ModifierSettings => panels.settings = Some(settings::Dialog::modifiers()),
+        A::PickLayer | A::Hand | A::RotateView | A::ZoomView => {}
         A::ShortcutSettings => panels.settings = Some(settings::Dialog::shortcuts()),
         A::SelectAbove | A::SelectBelow => panels
             .layers
@@ -982,16 +996,7 @@ pub fn run(
                 settings.preset.brush.flow = flow;
             }
         }
-        A::MultipleReference => {
-            use ugu_session::Reads;
-            let fill = &mut canvas.tools_mut().fill;
-            fill.reads = if fill.reads == Reads::Current {
-                panels.last_reference.unwrap_or(Reads::Visible)
-            } else {
-                panels.last_reference = Some(fill.reads);
-                Reads::Current
-            };
-        }
+        A::MultipleReference => canvas.toggle_reference(),
         A::PreviousTool | A::NextTool => {
             let tools = panels.layout.tool_order.map(|(tool, ..)| tool);
             if let Some(i) = tools.iter().position(|&t| t == canvas.tool()) {
@@ -1010,6 +1015,11 @@ pub fn run(
         A::ZoomIn => canvas.zoom_in_place(1.0),
         A::ZoomOut => canvas.zoom_in_place(-1.0),
         A::ActualPixels => canvas.zoom_to(1.0),
+        A::ResetDisplay => {
+            canvas.turn_to(0.0);
+            canvas.set_mirrored(false);
+            canvas.fit();
+        }
         A::Fit => canvas.fit(),
         A::TurnLeft => canvas.turn_by(-TURN_STEP),
         A::TurnRight => canvas.turn_by(TURN_STEP),
@@ -1134,6 +1144,7 @@ pub fn shortcuts(
         tracing::debug!("canvas {}", chord.text());
         use crate::input::Gesture;
         let held = match action {
+            A::PickLayer => Some(Gesture::Layer),
             A::Hand => Some(Gesture::Pan),
             A::RotateView => Some(Gesture::Turn),
             A::ZoomView => Some(Gesture::Zoom),
@@ -1145,6 +1156,8 @@ pub fn shortcuts(
         }
         let action = if panels.keys.cycles_fill(chord) && canvas.tool() == Tool::Fill {
             A::Gradient
+        } else if panels.keys.cycles_shape(chord) && canvas.tool() == Tool::Shape {
+            A::SymmetryRuler
         } else {
             action
         };
@@ -1289,6 +1302,17 @@ fn take_shortcuts(
     // A whole chord can arrive within one frame, so each key is matched with
     // the modifiers it was pressed with, not the frame's last state.
     let focused = ctx.memory(|memory| memory.focused().is_some());
+    let canvas_tab = !blocked
+        && !focused
+        && keys.canvas_tab()
+        && ctx.pointer_hover_pos().is_some_and(|p| {
+            let scale = ctx.pixels_per_point();
+            canvas.contains([f64::from(p.x * scale), f64::from(p.y * scale)])
+                && ctx
+                    .layer_id_at(p)
+                    .is_none_or(|l| l.order == egui::Order::Background)
+        });
+    let mut consumed_tab = false;
     let renaming_row_focused = super::layers::is_row_focused(ctx);
     let mut shortcuts = Vec::new();
     ctx.input_mut(|input| {
@@ -1314,6 +1338,13 @@ fn take_shortcuts(
                 return true;
             }
             let chord = Chord::new(modifiers, key);
+            if canvas_tab && key == egui::Key::Tab && modifiers.is_none() {
+                if !matches!(event, egui::Event::Key { repeat: true, .. }) {
+                    shortcuts.push(Shortcut::Press(chord, A::HidePanels));
+                }
+                consumed_tab = true;
+                return false;
+            }
             // F2 renames the focused layer row even when a keyset aliases F2
             // to Cut (Clip Studio Paint).
             if renaming_row_focused && chord == Chord::new(egui::Modifiers::NONE, egui::Key::F2) {
@@ -1339,6 +1370,9 @@ fn take_shortcuts(
             false
         });
     });
+    if consumed_tab {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
     if blocked {
         return shortcuts;
     }
@@ -1576,7 +1610,13 @@ mod tests {
         // hand works only while its key is held.
         assert_eq!(
             missing,
-            [&A::Escape, &A::RotateView, &A::ZoomView, &A::Hand]
+            [
+                &A::Escape,
+                &A::PickLayer,
+                &A::RotateView,
+                &A::ZoomView,
+                &A::Hand
+            ]
         );
     }
 

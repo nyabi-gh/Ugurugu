@@ -277,6 +277,19 @@ impl History {
         self.selection.as_ref()
     }
 
+    /// Last cleared selection on the current undo branch, in this canvas size.
+    pub fn previous_selection(&self) -> Option<&Selection> {
+        if self.selection.is_some() {
+            return None;
+        }
+        self.undo
+            .iter()
+            .rev()
+            .find_map(|entry| entry.selection.as_ref())?
+            .as_deref()
+            .filter(|s| s.canvas() == self.document.canvas)
+    }
+
     /// Makes `selection` the selection as one undo step; returns `false`,
     /// recording nothing, when it is the selection already.
     pub fn select(&mut self, label: &str, selection: Option<Selection>) -> bool {

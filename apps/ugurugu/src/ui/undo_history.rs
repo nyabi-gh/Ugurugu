@@ -128,6 +128,8 @@ fn label_text(label: &str) -> &str {
         "Show cel" => "history-show-cel",
         "Show or hide layer" => "layer-show-hide",
         "Shrink selection" => "selection-shrink",
+        "Reselect" => "select-again",
+        "Intersect selection" => "history-select-intersect",
         "Subtract from selection" => "history-select-subtract",
         "Toggle layer mask" => "history-toggle-mask",
         "Transform selection" => "history-transform",

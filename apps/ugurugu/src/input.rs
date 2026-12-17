@@ -32,6 +32,7 @@ pub enum HeldView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
     Draw,
+    Layer,
     Pan,
     /// Turns the view: Shift+Space and drag.
     Turn,
@@ -246,11 +247,14 @@ impl InputRouter {
                                     (Some(HeldView::Space), false, false, true) => Gesture::ZoomOut,
                                     (Some(HeldView::Space), false, true, _) => Gesture::Turn,
                                     (Some(HeldView::Space), false, false, false) => Gesture::Pan,
+                                    (Some(HeldView::Key(Gesture::Zoom)), _, _, true) => {
+                                        Gesture::ZoomOut
+                                    }
                                     (Some(HeldView::Key(held)), ..) => held,
                                     (None, ..)
                                         if brush_sized
                                             && sizes_with_primary(
-                                                modifiers.ctrl,
+                                                modifiers.ctrl || modifiers.command,
                                                 modifiers.alt,
                                             ) =>
                                     {
@@ -659,6 +663,10 @@ mod tests {
         );
         // Alt and a primary press stay the eyedropper's, or a selection's.
         assert_eq!(press(Buttons::PRIMARY, alt, true), Some(Gesture::Draw));
+        assert_eq!(
+            press(Buttons::PRIMARY, egui::Modifiers::COMMAND | alt, true),
+            Some(Gesture::BrushSize)
+        );
         let control_option = egui::Modifiers::CTRL | alt;
 
         assert_eq!(

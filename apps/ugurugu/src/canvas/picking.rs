@@ -24,13 +24,8 @@ impl Canvas {
         match self.tools.tool {
             Tool::Eyedropper => true,
             Tool::Pen | Tool::Eraser | Tool::Fill | Tool::Blend => alt,
-            Tool::Select
-            | Tool::Wand
-            | Tool::Gradient
-            | Tool::Text
-            | Tool::Shape
-            | Tool::Move
-            | Tool::Symmetry => false,
+            Tool::Gradient | Tool::Text => self.clip_studio && alt,
+            Tool::Select | Tool::Wand | Tool::Shape | Tool::Move | Tool::Symmetry => false,
         }
     }
 

@@ -175,6 +175,7 @@ impl Session {
             Combine::Replace => "Select area",
             Combine::Add => "Add to selection",
             Combine::Subtract => "Subtract from selection",
+            Combine::Intersect => "Intersect selection",
         };
         self.settle()?;
         let next = Selection::combine(self.selection().map(Arc::as_ref), Some(area), combine);
@@ -207,6 +208,7 @@ impl Session {
             Combine::Replace => "Deselect",
             Combine::Add => "Add to selection",
             Combine::Subtract => "Subtract from selection",
+            Combine::Intersect => "Intersect selection",
         };
         if drawn.is_none() && combine != Combine::Replace {
             return Ok(false);

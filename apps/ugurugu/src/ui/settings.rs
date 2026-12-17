@@ -52,6 +52,7 @@ impl Tab {
 #[derive(Default)]
 pub struct Dialog {
     tab: Tab,
+    scroll_to_modifiers: bool,
     /// Whether the accent picker is open.
     picking_accent: bool,
     /// The action whose new key is awaited.
@@ -114,6 +115,14 @@ impl Dialog {
         }
     }
 
+    pub(super) fn modifiers() -> Self {
+        Self {
+            tab: Tab::Drawing,
+            scroll_to_modifiers: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn shortcuts() -> Self {
         Self {
             tab: Tab::Shortcuts,
@@ -144,6 +153,7 @@ pub fn apply(
     canvas.allow_animation(settings.wobble_animation);
     canvas.tools_mut().uses_pressure = settings.tools.uses_pressure;
     canvas.tools_mut().pressure_curve = settings.tools.pressure_curve;
+    canvas.clip_studio = settings.shortcuts.set() == KeySet::ClipStudio;
     canvas.set_modifier_actions(settings.right_click_action, settings.ctrl_click_action);
     files.set_default_save_folder(settings.default_save_folder.clone());
     files.set_recent_files(settings.recent_files.clone());
@@ -516,6 +526,9 @@ fn drawing(ui: &mut egui::Ui, dialog: &mut Dialog, settings: &mut Settings) {
             pressure_curve_editor(ui, dialog, &mut settings.tools.pressure_curve);
         });
     });
+    if std::mem::take(&mut dialog.scroll_to_modifiers) {
+        ui.scroll_to_cursor(Some(egui::Align::Min));
+    }
     widgets::section(ui, tr("settings-modifiers"), false);
     widgets::card(ui, |ui| {
         use crate::settings::{CtrlClickAction, RightClickAction};

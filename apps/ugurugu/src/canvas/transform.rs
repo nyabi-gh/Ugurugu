@@ -486,6 +486,9 @@ impl Canvas {
             self.fill_notice(&error);
             return;
         }
+        if self.clip_studio && self.modifiers.1 {
+            self.tab.session.set_keep_source(true);
+        }
         self.refresh_preview();
         let Some(pending) = self.tab.session.pending() else {
             return;
@@ -502,6 +505,11 @@ impl Canvas {
             return;
         };
         let point = self.to_document(position);
+        let point = if self.clip_studio && self.modifiers.0 {
+            super::axis_locked(start, point)
+        } else {
+            point
+        };
         let mut by = [point[0] - start[0], point[1] - start[1]];
         if self.tab.session.pixel_mode() {
             by = by.map(f64::round);

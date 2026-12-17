@@ -1536,6 +1536,41 @@ fn selected(session: &Session) -> Option<[i32; 4]> {
 }
 
 #[test]
+fn intersect_and_reselect_follow_undo_and_redo() {
+    let mut s = session();
+    assert!(!s.can_reselect());
+    assert!(drag(
+        &mut s,
+        ShapeKind::Rectangle,
+        [10., 10.],
+        [30., 30.],
+        Combine::Replace
+    ));
+    assert!(drag(
+        &mut s,
+        ShapeKind::Rectangle,
+        [20., 20.],
+        [40., 40.],
+        Combine::Intersect
+    ));
+    let overlap = Some([20, 20, 10, 10]);
+    assert_eq!(selected(&s), overlap);
+    s.deselect().unwrap();
+    assert!(s.can_reselect());
+    assert!(s.reselect().unwrap());
+    assert_eq!(selected(&s), overlap);
+    s.undo().unwrap();
+    assert_eq!(selected(&s), None);
+    s.redo().unwrap();
+    assert_eq!(selected(&s), overlap);
+    for _ in 0..3 {
+        s.undo().unwrap();
+    }
+    assert_eq!(selected(&s), Some([10, 10, 20, 20]));
+    assert!(!s.can_reselect());
+}
+
+#[test]
 fn shapes_replace_add_and_subtract_one_undo_step_each() {
     let mut session = session();
     assert!(drag(

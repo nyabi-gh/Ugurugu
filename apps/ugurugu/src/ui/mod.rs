@@ -60,7 +60,6 @@ use crate::widgets;
 #[derive(Default)]
 pub struct Panels {
     launcher: Launcher,
-    last_reference: Option<ugu_session::Reads>,
     pub layers: layers::LayerDock,
     pub color: color::ColorDock,
     pub history: history::HistoryDock,
@@ -1366,7 +1365,10 @@ pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
     let (alt, pointer, view_held) = ui.input(|input| {
         let hand = canvas.view_key().is_some_and(|key| input.key_down(key));
         (
-            canvas.tool_alt(input.modifiers.ctrl, input.modifiers.alt),
+            canvas.tool_alt(
+                input.modifiers.ctrl || input.modifiers.command,
+                input.modifiers.alt,
+            ),
             input.pointer.hover_pos(),
             input.key_down(egui::Key::Space) || hand,
         )

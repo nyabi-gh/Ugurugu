@@ -454,6 +454,8 @@ actions! {
     PixelMode "pixelMode" "pixel-mode" [ctrl_shift(Key::P)] [];
     SelectAll "selectAll" "edit-select-all" [ctrl(Key::A)] [];
     InvertSelection "invertSelection" "edit-invert-selection" [ctrl_shift(Key::I)] [];
+    Reselect "reselect" "select-again" [] [];
+    ResetDisplay "resetDisplay" "view-reset-display" [] [];
     Deselect "deselectSelection" "edit-deselect" [ctrl(Key::D)] [];
     OutlineSelection "outlineSelection" "edit-outline-selection" [] [];
     FillSelection "fillSelection" "edit-fill-selection" [alt(Key::Delete)] [];
@@ -493,6 +495,9 @@ actions! {
     LockLayer "lockLayer" "layer-lock-unlock" [] [];
     DeleteLayer "deleteLayer" "layer-delete" [ctrl(Key::Delete)] [];
     Escape "escapeCanvas" "escape-canvas" [plain(Key::Escape)] [];
+    ModifierSettings "modifierSettings" "settings-modifiers" [] [];
+    LayerColor "layerColor" "layer-color" [] [];
+    PickLayer "pickLayer" "shortcut-pick-layer" [] [];
     ShortcutSettings "shortcutSettings" "settings-shortcuts" [] [];
     SelectAbove "selectLayerAbove" "shortcut-layer-above" [] [];
     SelectBelow "selectLayerBelow" "shortcut-layer-below" [] [];
@@ -614,6 +619,10 @@ impl Action {
     fn clip_studio_key(self) -> Option<Chord> {
         use Action as A;
         match self {
+            A::ModifierSettings => Some(Chord {shift:true,..ctrl_alt(Key::Y)}),
+            A::MergeSelected => Some(alt_shift(Key::E)),
+            A::LayerColor => Some(ctrl(Key::B)),
+            A::PickLayer => Some(plain(Key::D)),
             A::ShortcutSettings => Some(Chord {shift:true,..ctrl_alt(Key::K)}),
             A::Pen => Some(plain(Key::P)),
             A::FreeTransform => Some(ctrl_shift(Key::T)),
@@ -633,7 +642,9 @@ impl Action {
             A::RotateView => Some(plain(Key::R)),
             A::ZoomView => Some(plain(Key::Slash)),
             A::ZoomIn => Some(ctrl(Key::Semicolon)),
-            A::Symmetry => None,
+            A::Reselect => Some(ctrl_shift(Key::D)),
+            // @ on US and Korean keyboards.
+            A::ResetDisplay => Some(ctrl_shift(Key::Num2)),
             A::Select => Some(plain(Key::M)),
             A::MoveLayer => Some(plain(Key::K)),
             A::Hand => Some(plain(Key::H)),
@@ -817,6 +828,7 @@ impl Shortcuts {
 /// Which action each key runs.
 pub struct Keymap {
     shared_fill: bool,
+    shared_shape: bool,
     set: KeySet,
     primary: Vec<Option<Chord>>,
     actions: HashMap<Chord, Action>,
@@ -865,6 +877,9 @@ impl Keymap {
             primary,
             actions,
             set: shortcuts.set,
+            shared_shape: shortcuts.set == KeySet::ClipStudio
+                && !shortcuts.changed.contains_key(&Action::Shape)
+                && !shortcuts.changed.contains_key(&Action::SymmetryRuler),
             shared_fill: shortcuts.set == KeySet::ClipStudio
                 && !shortcuts.changed.contains_key(&Action::Fill)
                 && !shortcuts.changed.contains_key(&Action::Gradient),
@@ -883,8 +898,12 @@ impl Keymap {
     /// Include only aliases that survived the user's overrides.
     pub fn bindings(&self, action: Action) -> String {
         let primary = self.key(action);
-        let shared = (action == Action::Gradient && self.cycles_fill(plain(Key::G)))
-            .then_some(plain(Key::G));
+        let shared = match action {
+            Action::Gradient if self.cycles_fill(plain(Key::G)) => Some(plain(Key::G)),
+            Action::SymmetryRuler if self.cycles_shape(plain(Key::U)) => Some(plain(Key::U)),
+            Action::HidePanels if self.canvas_tab() => Some(plain(Key::Tab)),
+            _ => None,
+        };
         primary
             .into_iter()
             .chain(shared)
@@ -898,6 +917,14 @@ impl Keymap {
             .map(Chord::shown)
             .collect::<Vec<_>>()
             .join(" / ")
+    }
+
+    pub fn canvas_tab(&self) -> bool {
+        self.set == KeySet::ClipStudio && self.key(Action::HidePanels) == Some(plain(Key::F11))
+    }
+
+    pub fn cycles_shape(&self, key: Chord) -> bool {
+        self.shared_shape && key == plain(Key::U) && self.action(key) == Some(Action::Shape)
     }
 
     pub fn cycles_fill(&self, key: Chord) -> bool {
@@ -981,6 +1008,16 @@ mod tests {
     fn the_clip_studio_set_has_its_keys_and_leaves_its_other_keys_unused() {
         let keymap = Keymap::new(&Shortcuts::in_set(KeySet::ClipStudio));
         for (key, action) in [
+            (ctrl(Key::B), Some(Action::LayerColor)),
+            (alt_shift(Key::E), Some(Action::MergeSelected)),
+            (plain(Key::D), Some(Action::PickLayer)),
+            (
+                Chord {
+                    shift: true,
+                    ..ctrl_alt(Key::Y)
+                },
+                Some(Action::ModifierSettings),
+            ),
             (plain(Key::M), Some(Action::Select)),
             (plain(Key::G), Some(Action::Fill)),
             (shift(Key::G), Some(Action::Gradient)),
@@ -1012,7 +1049,9 @@ mod tests {
             (plain(Key::Num0), Some(Action::MultipleReference)),
             (plain(Key::Comma), Some(Action::PreviousTool)),
             (ctrl(Key::OpenBracket), Some(Action::LessOpacity)),
-            (ctrl(Key::Num2), None),
+            (ctrl(Key::Num2), Some(Action::Symmetry)),
+            (ctrl_shift(Key::D), Some(Action::Reselect)),
+            (ctrl_shift(Key::Num2), Some(Action::ResetDisplay)),
             (shift(Key::Num6), Some(Action::TurnRight)),
             (plain(Key::Slash), Some(Action::ZoomView)),
             (ctrl_alt(Key::G), Some(Action::ClipBelow)),

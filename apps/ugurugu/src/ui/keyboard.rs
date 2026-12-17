@@ -1442,3 +1442,53 @@ fn discard_can_be_cancelled_before_deleting_recovery() {
     recovery::end(&current, lock).unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn clip_studio_merge_selected_only_and_undo() {
+    let mut w = Window::new();
+    w.canvas.edit(Session::add_layer).unwrap();
+    let middle = w.canvas.session().current_layer();
+    w.canvas.edit(Session::add_layer).unwrap();
+    w.canvas.edit(|s| s.toggle_layer_selected(middle)).unwrap();
+    w.key(Modifiers::SHIFT | Modifiers::ALT, Key::E);
+    assert_eq!(w.canvas.session().document().layers.len(), 2);
+    w.key(Modifiers::COMMAND, Key::Z);
+    assert_eq!(w.canvas.session().document().layers.len(), 3);
+}
+
+#[test]
+fn clip_studio_canvas_tab_and_edit_commands() {
+    let mut w = Window::new();
+    let ctrl = Modifiers::COMMAND;
+    w.frame(vec![Event::PointerMoved(egui::pos2(800., 450.))]);
+    w.key(NONE, Key::Tab);
+    assert!(w.panels.layout.panels_hidden);
+    w.key(NONE, Key::Tab);
+    assert!(!w.panels.layout.panels_hidden);
+    w.key(ctrl, Key::A);
+    w.key(ctrl, Key::D);
+    assert!(w.canvas.session().selection().is_none());
+    w.key(ctrl | Modifiers::SHIFT, Key::D);
+    assert!(w.canvas.session().selection().unwrap().covers_canvas());
+    w.key(ctrl, Key::Z);
+    assert!(w.canvas.session().selection().is_none());
+    w.key(ctrl, Key::Y);
+    assert!(w.canvas.session().selection().unwrap().covers_canvas());
+    w.key(ctrl, Key::B);
+    assert_eq!(w.canvas.session().undo_label(), Some("Layer color"));
+    for tool in [
+        ugu_session::Tool::Shape,
+        ugu_session::Tool::Symmetry,
+        ugu_session::Tool::Shape,
+    ] {
+        w.key(NONE, Key::U);
+        assert_eq!(w.canvas.tool(), tool);
+    }
+    w.key(ctrl, Key::Num2);
+    assert!(w.canvas.symmetry().on);
+    w.canvas.turn_to(45.);
+    w.key(ctrl | Modifiers::SHIFT, Key::Num2);
+    assert_eq!(w.canvas.angle(), 0.);
+    w.key(ctrl | Modifiers::ALT | Modifiers::SHIFT, Key::Y);
+    assert!(w.panels.settings.is_some());
+}

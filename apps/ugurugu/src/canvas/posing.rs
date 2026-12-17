@@ -458,7 +458,7 @@ impl Canvas {
             return;
         }
         drag.moved = true;
-        let poses = compute_drag_poses(drag, now_doc, shift, pixel_mode);
+        let poses = compute_drag_poses(drag, now_doc, shift, pixel_mode, self.clip_studio);
         self.tab.posed += 1;
         self.tab.session.drag_poses(poses);
     }
@@ -482,6 +482,7 @@ impl Canvas {
             now_doc,
             self.modifiers.0,
             self.tab.session.pixel_mode(),
+            self.clip_studio,
         );
         self.tab.posed += 1;
         self.tab.session.drag_poses(poses);
@@ -641,7 +642,13 @@ fn compute_drag_poses(
     now_doc: [f64; 2],
     shift: bool,
     pixel_mode: bool,
+    clip_studio: bool,
 ) -> Vec<Posing> {
+    let now_doc = if clip_studio && shift && matches!(drag.grip, Grip::Move) {
+        super::axis_locked(drag.start_doc, now_doc)
+    } else {
+        now_doc
+    };
     if drag.targets.len() == 1 {
         let target = &drag.targets[0];
         let [from, to] = [drag.start_doc, now_doc].map(|pt| target.outer_inv.apply(pt));
@@ -1064,7 +1071,7 @@ mod tests {
             click_reach: 0.0,
             click_select: None,
         };
-        let posed = compute_drag_poses(&drag, [0.0, 46.0], false, false);
+        let posed = compute_drag_poses(&drag, [0.0, 46.0], false, false, false);
         assert_eq!(posed.len(), 1);
         let deg = posed[0].pose.rotation;
         assert!(

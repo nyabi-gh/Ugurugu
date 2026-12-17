@@ -54,6 +54,7 @@ pub enum Combine {
     Replace,
     Add,
     Subtract,
+    Intersect,
 }
 
 /// Where a flood fill stops, as 2.2.13 `FloodFillMask` decides it.
@@ -1088,6 +1089,7 @@ impl Selection {
         match (how, current, shape) {
             (Combine::Replace, _, shape) => shape,
             (Combine::Add, None, shape) => shape,
+            (Combine::Intersect, None, _) | (Combine::Intersect, _, None) => None,
             (_, current, None) => current.cloned(),
             (Combine::Subtract, None, _) => None,
             (_, Some(current), Some(shape)) => {
@@ -1096,6 +1098,8 @@ impl Selection {
                 for (byte, &set) in pixels.bits.iter_mut().zip(&other.bits) {
                     if how == Combine::Add {
                         *byte |= set;
+                    } else if how == Combine::Intersect {
+                        *byte &= set;
                     } else {
                         *byte &= !set;
                     }
@@ -1464,6 +1468,14 @@ mod tests {
     fn shapes_add_and_subtract() {
         let a = rectangle([0.0, 0.0], [4.0, 1.0]);
         let b = rectangle([2.0, 0.0], [6.0, 1.0]);
+        assert_eq!(
+            Selection::combine(a.as_ref(), b.clone(), Combine::Intersect),
+            rectangle([2.0, 0.0], [4.0, 1.0])
+        );
+        assert_eq!(
+            Selection::combine(a.as_ref(), None, Combine::Intersect),
+            None
+        );
         let added = Selection::combine(a.as_ref(), b.clone(), Combine::Add).unwrap();
         assert_eq!(added, rectangle([0.0, 0.0], [6.0, 1.0]).unwrap());
         let less = Selection::combine(a.as_ref(), b.clone(), Combine::Subtract).unwrap();

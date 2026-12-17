@@ -200,6 +200,8 @@ impl Canvas {
         self.interaction = Interaction::Idle;
         if zoom_out_click && !did_move {
             self.zoom(start, 1.0 / super::ZOOM_STEP);
+        } else if self.clip_studio && !did_move {
+            self.zoom(start, super::ZOOM_STEP);
         }
     }
 
@@ -373,6 +375,25 @@ mod tests {
         let [ox, oy] = canvas.to_client([0.0, 0.0]);
         let [x, y] = canvas.to_client([10.0, 0.0]);
         assert!((x - ox).abs() < 1e-9 && y > oy);
+    }
+
+    #[test]
+    fn clip_studio_zoom_clicks_step_in_and_back_out() {
+        let mut c = canvas();
+        let pointer = [120., 130.];
+        let initial = c.tab.scale;
+        for (gesture, expected) in [
+            (Gesture::Zoom, initial * crate::canvas::ZOOM_STEP),
+            (Gesture::ZoomOut, initial),
+        ] {
+            c.apply(CanvasInput::Begin(
+                gesture,
+                PointerKind::Mouse,
+                sample(pointer),
+            ));
+            c.apply(CanvasInput::End(sample(pointer)));
+            assert!((c.tab.scale - expected).abs() < 1e-9);
+        }
     }
 
     #[test]

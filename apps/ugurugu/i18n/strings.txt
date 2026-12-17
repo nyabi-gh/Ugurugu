@@ -801,7 +801,8 @@ help-start | Getting started | 시작하기 | はじめに | 入门
 help-start-draw | Draw with the brush, choose a motion in Wobble and play. Save the project before exporting. | 브러시로 선을 그리고 우글거림에서 움직임을 골라 재생하세요. 내보내기 전에 프로젝트를 저장하세요. | ブラシで線を描き、ゆらぎで動きを選んで再生します。書き出す前にプロジェクトを保存しましょう。 | 用画笔画线，在抖动面板选择运动并播放。导出前请保存项目。
 help-start-line | With the brush or the eraser, Shift+click draws a straight line from where the last stroke ended. | 브러시나 지우개로 Shift+클릭하면 마지막 선이 끝난 곳부터 직선을 긋습니다. | ブラシや消しゴムで Shift+クリックすると、最後のストロークの終わりから直線を引きます。 | 使用画笔或橡皮擦时，按 Shift+点击会从上一笔的终点画一条直线。
 help-start-size | Ctrl+Alt+drag or Alt+right-drag to resize the brush, eraser or shape outline. | Ctrl+Alt+드래그 또는 Alt+우클릭 드래그로 브러시·지우개·도형 외곽선의 굵기를 바꿉니다. | Ctrl+Alt+ドラッグまたは Alt+右ドラッグでブラシ・消しゴム・図形の線幅を変更します。 | Ctrl+Alt+拖动或 Alt+右键拖动可调整画笔、橡皮擦或形状轮廓的粗细。
-help-start-size-mac | Control+Option+drag or Option+right-drag to resize the brush, eraser or shape outline. | Control+Option+드래그 또는 Option+우클릭 드래그로 브러시·지우개·도형 외곽선의 굵기를 바꿉니다. | Control+Option+ドラッグまたは Option+右ドラッグでブラシ・消しゴム・図形の線幅を変更します。 | Control+Option+拖动或 Option+右键拖动可调整画笔、橡皮擦或形状轮廓的粗细。
+help-csp-modifiers | In the Clip Studio Paint set, Shift+Alt intersects selections. When moving artwork without animation, Shift locks the axis and Alt leaves the original in place. On Mac use Option for Alt. | 클립 스튜디오 페인트 방식에서는 Shift+Alt로 선택 영역이 겹치는 부분만 남깁니다. 정지 그림을 옮길 때 Shift는 방향을 고정하고 Alt는 원본을 남깁니다. Mac에서는 Alt 대신 Option을 씁니다. | CLIP STUDIO PAINT 方式では Shift+Alt で選択範囲の共通部分を残します。静止画の移動時は Shift で方向を固定し、Alt で元の絵を残します。Mac では Alt の代わりに Option を使います。 | 在 CLIP STUDIO PAINT 模式下，Shift+Alt 保留选区交集。移动静态图像时，Shift 锁定方向，Alt 保留原图。Mac 上用 Option 代替 Alt。
+help-start-size-mac | ⌘+Option+drag or Control+Option+drag to resize the brush, eraser or shape outline. | ⌘+Option+드래그 또는 Control+Option+드래그로 브러시·지우개·도형 외곽선의 굵기를 바꿉니다. | ⌘+Option+ドラッグまたは Control+Option+ドラッグでブラシ・消しゴム・図形の線幅を変更します。 | ⌘+Option+拖动或 Control+Option+拖动可调整画笔、橡皮擦或形状轮廓的粗细。
 help-start-fade | Fade narrows the stroke as you draw. For a fine point on either end, adjust Start taper and End taper separately. Wobble scale controls how much strokes from this brush move. | 페이드로 선을 점점 가늘게 만듭니다. 양 끝은 시작 가늘게와 끝 가늘게로 조절하세요. | フェードは描き進めるにつれて線を細くします。線の両端は「入り」と「抜き」で別々に調整できます。「ゆらぎ倍率」でこのブラシの線の動きを調整します。 | “渐细”会让线条越画越细。用“起笔渐细”和“收笔渐细”分别调整两端。用“抖动倍率”调整该画笔所绘线条的抖动幅度。
 help-start-outline | Outline under a paint layer's properties draws a line around everything the layer shows. | 외곽선은 레이어 그림 전체에 테두리를 두릅니다. | ペイントレイヤーのプロパティの輪郭線は、レイヤーに見えているものすべての周りに線を描きます。 | 绘画图层属性中的描边会在图层显示的所有内容周围绘制线条。
 help-start-pixel | For pixel art, turn on Pixel mode in the Edit menu, or when making a new project. | 픽셀 그림을 그리려면 편집 메뉴에서, 또는 새 프로젝트를 만들 때 픽셀 모드를 켜세요. | ピクセルアートを描くときは、編集メニューで、または新しい作業を作るときにピクセルモードをオンにします。 | 要画像素画，请在编辑菜单中或新建项目时打开像素模式。
@@ -1107,6 +1108,10 @@ history-rename | Rename layer | 레이어 이름 변경 | レイヤー名を変�
 history-select-area | Select area | 영역 선택 | 範囲を選択 | 选择区域
 history-select-layer | Select layer content | 레이어의 그림 선택 | 描画部分を選択 | 选择图层内容
 history-show-cel | Show cel | 셀 표시 | セルを表示 | 显示动画单元
+select-again | Reselect | 다시 선택 | 再選択 | 重新选择
+view-reset-display | Reset display | 보기 초기화 | 表示をリセット | 重置显示
+history-select-intersect | Intersect selection | 선택 영역 교차 | 選択範囲の共通部分 | 选区交集
+shortcut-pick-layer | Select layer under pointer (hold) | 포인터 아래 레이어 선택(누르고 있기) | ポインター下のレイヤーを選択（長押し） | 选择指针下的图层（按住）
 history-select-subtract | Subtract from selection | 선택에서 빼기 | 選択範囲から削除 | 从选区中减去
 history-toggle-mask | Toggle layer mask | 레이어 마스크 켜기 또는 끄기 | レイヤーマスクの切り替え | 切换图层蒙版
 history-transform | Transform selection | 선택 영역 변형 | 選択範囲を変形 | 变换选区

@@ -89,8 +89,8 @@ impl Session {
     pub fn begin_selection(&mut self, kind: ShapeKind, position: [f64; 2], combine: Combine) {
         self.drop_live();
         let combine = match kind {
-            ShapeKind::Pen => Combine::Add,
-            ShapeKind::Erase => Combine::Subtract,
+            ShapeKind::Pen if combine == Combine::Replace => Combine::Add,
+            ShapeKind::Erase if combine == Combine::Replace => Combine::Subtract,
             _ => combine,
         };
         self.lasso = Some(Lasso {
@@ -200,6 +200,7 @@ impl Session {
             (_, None) => return Ok(false),
             (Combine::Replace, Some(_)) => "Select area",
             (Combine::Add, Some(_)) => "Add to selection",
+            (Combine::Intersect, Some(_)) => "Intersect selection",
             (Combine::Subtract, Some(_)) => "Subtract from selection",
         };
         self.settle()?;
@@ -265,6 +266,20 @@ impl Session {
         };
         let [x, y, w, h] = selection.mask().bounds;
         self.crop_canvas([-x, -y], [w as u32, h as u32])
+    }
+
+    pub fn can_reselect(&self) -> bool {
+        self.history.previous_selection().is_some()
+    }
+
+    pub fn reselect(&mut self) -> Result<bool, EditError> {
+        self.drop_live();
+        self.lasso = None;
+        self.settle()?;
+        let Some(previous) = self.history.previous_selection().cloned() else {
+            return Ok(false);
+        };
+        Ok(self.history_mut()?.select("Reselect", Some(previous)))
     }
 
     pub fn deselect(&mut self) -> Result<bool, EditError> {

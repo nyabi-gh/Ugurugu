@@ -742,7 +742,8 @@ impl RenderThread {
                 };
                 self.canvas.set_modifiers(
                     modifiers.shift,
-                    self.canvas.tool_alt(modifiers.ctrl, modifiers.alt),
+                    self.canvas
+                        .tool_alt(modifiers.ctrl || modifiers.command, modifiers.alt),
                 );
                 self.canvas.set_command(modifiers.command);
                 let canvas = &self.canvas;
@@ -792,8 +793,11 @@ impl RenderThread {
                         // has not moved since.
                         self.canvas.set_modifiers(
                             self.modifiers.shift_key(),
-                            self.canvas
-                                .tool_alt(self.modifiers.control_key(), self.modifiers.alt_key()),
+                            self.canvas.tool_alt(
+                                self.modifiers.control_key()
+                                    || (cfg!(target_os = "macos") && self.modifiers.super_key()),
+                                self.modifiers.alt_key(),
+                            ),
                         );
                         let command = if cfg!(target_os = "macos") {
                             self.modifiers.super_key()

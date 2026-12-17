@@ -1160,6 +1160,7 @@ impl LayerDock {
         {
             // As in Clip Studio Paint, and the current layer stays.
             let combine = match (modifiers.shift, modifiers.alt) {
+                (true, true) if canvas.clip_studio => Combine::Intersect,
                 (true, false) => Combine::Add,
                 (false, true) => Combine::Subtract,
                 _ => Combine::Replace,
@@ -1547,6 +1548,23 @@ impl LayerDock {
         }
     }
 
+    pub(super) fn toggle_color(&mut self, canvas: &mut Canvas) {
+        let current = canvas.session().current_layer();
+        let result = canvas.edit(|session| {
+            session.update_layer(current, "Layer color", |layer| {
+                if let LayerKind::Paint(paint) = &mut layer.kind {
+                    paint.layer_color = paint
+                        .layer_color
+                        .is_none()
+                        .then_some([[0, 0, 255], [255; 3]]);
+                }
+            })
+        });
+        canvas.report(result);
+        self.layer_color = None;
+        self.color_picking = None;
+    }
+
     fn color_controls(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId, toggle: bool) {
         let Some(LayerKind::Paint(paint)) =
             canvas.session().document().layer(current).map(|l| &l.kind)
@@ -1565,12 +1583,7 @@ impl LayerDock {
             canvas.report(result);
         };
         if toggle {
-            set(
-                canvas,
-                colors.is_none().then_some([[0, 0, 255], [255, 255, 255]]),
-            );
-            self.layer_color = None;
-            self.color_picking = None;
+            self.toggle_color(canvas);
             return;
         }
         let Some(colors) = colors else { return };

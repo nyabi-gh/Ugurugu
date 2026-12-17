@@ -95,6 +95,7 @@ const TOPICS: &[Topic] = &[
             A::FreeTransform,
             A::ApplyTransform,
             A::Deselect,
+            A::Reselect,
         ],
     ),
     topic(
@@ -111,6 +112,8 @@ const TOPICS: &[Topic] = &[
         ],
         &[
             A::Layers,
+            A::LayerColor,
+            A::PickLayer,
             A::AddLayer,
             A::AddGroup,
             A::DuplicateLayer,
@@ -157,6 +160,7 @@ const TOPICS: &[Topic] = &[
         "help-move",
         &[
             "help-move-still",
+            "help-csp-modifiers",
             "help-animate-tools",
             "help-move-box",
             "help-animate-keys",
@@ -263,7 +267,7 @@ const TOPICS: &[Topic] = &[
     topic(
         "help-problems",
         &["help-disabled", "help-recover", "help-problems-logs"],
-        &[A::Settings, A::About],
+        &[A::Settings, A::ModifierSettings, A::About],
     ),
 ];
 
