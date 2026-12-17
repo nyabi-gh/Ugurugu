@@ -53,6 +53,10 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 **도움말 → 업데이트 확인…** · [3.11.0 변경 사항](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
 
+[3.11.0 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [개발판 변경 사항](release-notes/3.11.1.en.md)
+
+3.11.0 이후 개발판에서는 다른 크기의 캔버스로 붙여넣을 때 화면 밖에 놓일 고정 선택 영역이 통째로 들어가면 중앙에 배치합니다. 우글거림 애니메이션을 끄면 이동 도구로 그림을 옮겨도 키프레임이 생기지 않습니다.
+
 [이미지 우글거림](docs/manual/ko/README.md#정적-이미지-움직이기)을 사용하면 3.10.3 이하에서, 레이어 마스크나 자유 변형을 사용하면 3.9.2에서 파일을 열 수 없습니다. 이전 버전에서도 편집하려면 원본을 따로 보관하세요.
 
 [문제 신고](https://github.com/nyabi-gh/Ugurugu/issues) · [보안 문제 제보](SECURITY.md)

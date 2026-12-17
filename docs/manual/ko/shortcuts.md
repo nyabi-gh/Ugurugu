@@ -18,7 +18,7 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 | G | 채우기와 그라데이션 공유 | G를 짧게 눌렀다 떼며 두 도구를 전환한다. Shift+G는 그라데이션을 바로 고른다. |
 | P / B | 펜·연필과 브러시 계열을 구분 | P는 펜·마커, B는 에어브러시·스프레이·내 브러시에서 마지막으로 쓴 프리셋을 선택한다. 픽셀 모드에서는 현재 픽셀 브러시를 쓴다. |
 | H | 손 도구 선택, 길게 누른 동안 임시 전환 가능 | H를 누른 채 끌어 화면을 옮긴다. E·I 등 [다른 도구로 잠시 전환](README.md#그리기)할 수도 있다. |
-| K | 레이어 이동 | [애니메이션 도구가 꺼져 있으면](README.md#레이어-이동) 레이어 그림이나 선택 영역을 옮긴다. 방향키는 1px, Shift+방향키는 10px 단위다. 켜져 있으면 현재 프레임에 키를 만든다. |
+| K | 레이어 이동 | [우글거림 애니메이션과 애니메이션 도구](README.md#레이어-이동)를 모두 켜면 현재 프레임에 키를 만든다. 하나라도 끄면 그림이나 선택 영역을 직접 옮긴다. 방향키는 1px, Shift+방향키는 10px 단위다. |
 | Tab / F11 | Tab으로 팔레트 숨기기 | Tab은 키보드 포커스 이동용으로 예약되어 있어 팔레트 숨기기/보이기는 F11에 배정했다. |
 | U / T | 각각 여러 도구가 공유 | 도형 / 텍스트만 고른다. |
 | 오른쪽 회전 | 공식 표의 ^ | = 또는 Shift+6을 쓴다. 키보드 배열별 실물 확인이 필요하다. |
@@ -31,7 +31,7 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 | --- | --- |
 | 그리기 | P 펜, B 브러시, J 색 혼합, E 지우개, M 선택(자유형·사각형·타원·다각형 반복 전환), W 자동 선택, G 채우기·그라데이션, I 스포이드(우클릭 임시 스포이드, 설정에서 변경 가능), X 메인/보조색 교환, C 투명색, Ctrl+Shift+O·Ctrl+Shift+P 농도 조절, Space+드래그 화면 이동, Alt+Space+드래그 축소 |
 | 파일 | Ctrl+N 새로 만들기, Ctrl+O 열기(.ugurugu·.ugu·.psd), Ctrl+W 닫기, Ctrl+S 저장, Ctrl+Shift+S·Alt+Shift+S·Ctrl+Alt+S 다른 이름으로 저장, Ctrl+Q 종료 |
-| 편집 | Ctrl+Z 취소, Ctrl+Y·Ctrl+Shift+Z 다시 실행, Ctrl+X·C·V 및 F2·F3·F4 잘라내기·복사·붙여넣기, Ctrl+U 색조·채도·명도 레이어 추가. 레이어 행에 포커스가 있으면 F2는 이름 변경 |
+| 편집 | Ctrl+Z 취소, Ctrl+Y·Ctrl+Shift+Z 다시 실행, Ctrl+X·C·V 및 F2·F3·F4 잘라내기·복사·[붙여넣기](README.md#다른-캔버스에-붙여넣기), Ctrl+U 색조·채도·명도 레이어 추가. 레이어 행에 포커스가 있으면 F2는 이름 변경 |
 | 선택 | Ctrl+A 전체, Ctrl+D 해제, Ctrl+Shift+I·Shift+F7 반전, Ctrl+T 확대·축소·회전, Ctrl+Shift+T 자유 변형(Ctrl+모서리 드래그 포함) |
 | 지우기·채우기 | Delete·Backspace에 Ctrl을 붙이거나 단독으로 지우기, Shift+Delete·Shift+Backspace 선택 밖 지우기, Alt+Delete·Alt+Backspace 채우기 |
 | 레이어 | Ctrl+Shift+N 새 레이어, Ctrl+G 그룹, Ctrl+Shift+G 그룹 해제, Ctrl+E [아래 레이어와 병합](README.md#레이어-결합), Ctrl+Shift+E [표시 레이어 결합](README.md#레이어-결합), Alt+[ 또는 ] 아래·위 레이어 선택, Ctrl+Alt+G 아래 레이어에 클리핑, Ctrl+드래그 임시 이동(설정에서 변경 가능), Ctrl+Shift+클릭 [그림의 레이어 선택](README.md#레이어를-고르는-방법) |

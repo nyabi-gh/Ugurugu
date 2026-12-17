@@ -53,6 +53,10 @@ If Ugurugu finds unsaved work at startup, choose **Recover**, review the project
 
 **Help → Check for updates…** · [3.11.0 release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
 
+[3.11.0 manual in Korean](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [Development build notes](release-notes/3.11.1.en.md)
+
+In builds after 3.11.0, a fixed selection pasted onto a different-sized canvas is centered if it would land entirely outside and fits in full. With wobble animation off, the Move tool moves artwork without creating keyframes.
+
 Keep a copy for older versions. Image wobble requires 3.11.0 or later. Projects with layer masks or Free Transform won’t open in 3.9.2.
 
 [Report a problem](https://github.com/nyabi-gh/Ugurugu/issues) · [Report a security issue privately](SECURITY.md)
