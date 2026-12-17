@@ -2,15 +2,13 @@
 
 [한국어](../README.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [빌드와 검사](../BUILDING.md#checks) · [기여 방법](../CONTRIBUTING.md) · [보안 제보](../SECURITY.md)
 
-## 3.11.0
+## 3.11.1
 
-[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0) · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.11.0.en.md) · [출시 확인](rust/evidence-log.md#3110-출시-확인)
+[설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.1) · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/README.md) · [단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.11.1.en.md)
 
 **3.9.2에서도 편집하려면 원본을 따로 보관하세요.** 레이어 마스크나 자유 변형 등 새 기능을 기록한 파일은 3.9.2에서 열리지 않습니다. [이전 버전 안내](#이전-버전)
 
-## 3.11.0 이후 개발판
-
-[변경 사항](../release-notes/3.11.1.en.md) · [다른 캔버스에 붙여넣기](manual/ko/README.md#다른-캔버스에-붙여넣기) · [레이어 이동과 키프레임](manual/ko/README.md#레이어-이동) · [그라데이션 편집](manual/ko/README.md#그라데이션과-필터) · [편집 회귀 검사와 PSD 성능 측정](rust/evidence.md#171-편집과-미리보기-회귀-검사-2026-12-17)
+[다른 캔버스에 붙여넣기](manual/ko/README.md#다른-캔버스에-붙여넣기) · [레이어 이동과 키프레임](manual/ko/README.md#레이어-이동) · [그라데이션 편집](manual/ko/README.md#그라데이션과-필터) · [편집 회귀 검사와 PSD 성능 측정](rust/evidence.md#171-편집과-미리보기-회귀-검사-2026-12-17)
 
 ## 사용 설명서
 
@@ -47,6 +45,7 @@
 
 ## 이전 버전
 
+- 3.11.0 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.11.0.en.md) · [출시 확인](rust/evidence-log.md#3110-출시-확인)
 - 3.10.2 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.2/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.10.2.en.md) · [출시 확인](rust/evidence-log.md#3102-출시-확인)
 - 3.10.1 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.1/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.10.1.en.md) · [출시 확인](rust/evidence-log.md#3101-출시-확인)
 - 3.10.0 · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.10.0/docs/manual/ko/README.md) · [변경 사항](../release-notes/3.10.0.en.md) · [출시 확인](rust/evidence-log.md#3100-출시-확인) · [출시 전 검증](rust/evidence-log.md#392-이후-개발판-검증)

@@ -28,13 +28,13 @@
 
 ## Download
 
-| Platform | Requirements | Download for 3.11.0 |
+| Platform | Requirements | Download for 3.11.1 |
 | --- | --- | --- |
-| Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Windows-x64-Setup.exe) |
-| macOS | macOS 14 or later, Apple Silicon | [macOS disk image](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-macOS-arm64.dmg) |
-| Linux | x86_64, glibc 2.35 or later, X11 or Wayland, a Vulkan driver | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.0/Ugurugu-3.11.0-Linux-x64.AppImage) |
+| Windows | Windows 10 or later, x64 | [Windows installer](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-Windows-x64-Setup.exe) |
+| macOS | macOS 14 or later, Apple Silicon | [macOS disk image](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-macOS-arm64.dmg) |
+| Linux | x86_64, glibc 2.35 or later, X11 or Wayland, a Vulkan driver | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-Linux-x64.AppImage) |
 
-On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `chmod +x Ugurugu-3.11.0-Linux-x64.AppImage` in the download folder, then open the file.
+On macOS, open the DMG and drag `Ugurugu 3.app` to Applications. On Linux, run `chmod +x Ugurugu-3.11.1-Linux-x64.AppImage` in the download folder, then open the file.
 
 ## Getting started
 
@@ -51,11 +51,11 @@ If Ugurugu finds unsaved work at startup, choose **Recover**, review the project
 
 ## Updates
 
-**Help → Check for updates…** · [3.11.0 release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.0)
+**Help → Check for updates…** · [3.11.1 release notes](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.1)
 
-[3.11.0 manual in Korean](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.0/docs/manual/ko/README.md) · [Development build notes](release-notes/3.11.1.en.md)
+[3.11.1 manual in Korean](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/README.md)
 
-In builds after 3.11.0, a fixed selection pasted onto a different-sized canvas is centered if it would land entirely outside and fits in full. With wobble animation off, the Move tool moves artwork without creating keyframes.
+In 3.11.1, a fixed selection pasted onto a different-sized canvas is centered if it would land entirely outside and fits in full. With wobble animation off, the Move tool moves artwork without creating keyframes.
 
 Keep a copy for older versions. Image wobble requires 3.11.0 or later. Projects with layer masks or Free Transform won’t open in 3.9.2.
 
