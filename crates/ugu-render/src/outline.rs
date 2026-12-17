@@ -5,8 +5,7 @@
 //! exact distance to the nearest covered pixel, in the layer's own pixels,
 //! before it is put together with the others (decisions.md section 2).
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::parallel::each_chunk;
 
 use ugu_core::ops::{LayerColor, Outline, PaintLayer};
 use vello_cpu::Pixmap;
@@ -21,7 +20,7 @@ const STRIP: usize = 64;
 /// it to tell how much it covers (see [`under`]).
 const NEARBY: usize = 6;
 
-/// Thread start-up outweighs the work below about this many pixels.
+/// Scheduling outweighs the work below about this many pixels.
 const WORTH_THREADS: usize = 65_536;
 
 /// An outline at the size a layer is drawn.
@@ -120,46 +119,6 @@ impl Scratch {
         self.pixels.resize(length, [0; 4]);
         self.heights.resize(length, 0);
     }
-}
-
-/// `work` on each `chunk` long piece of `data`, by its index, on `threads`
-/// threads. Each thread makes its own state with `state`.
-fn each_chunk<T: Send, S>(
-    data: &mut [T],
-    chunk: usize,
-    threads: usize,
-    state: impl Fn() -> S + Sync,
-    work: impl Fn(&mut S, usize, &mut [T]) + Sync,
-) {
-    if threads <= 1 {
-        let mut state = state();
-        for (index, part) in data.chunks_mut(chunk).enumerate() {
-            work(&mut state, index, part);
-        }
-        return;
-    }
-    let chunks: Vec<Mutex<&mut [T]>> = data.chunks_mut(chunk).map(Mutex::new).collect();
-    let next = AtomicUsize::new(0);
-    let run = || {
-        let mut state = state();
-        loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(part) = chunks.get(index) else {
-                return;
-            };
-            work(
-                &mut state,
-                index,
-                &mut part.lock().expect("one thread per chunk"),
-            );
-        }
-    };
-    std::thread::scope(|scope| {
-        for _ in 1..threads {
-            scope.spawn(run);
-        }
-        run();
-    });
 }
 
 /// `strip` holds the columns from `from`, one row after another: how far each
@@ -812,8 +771,51 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual eight-worker render benchmark"]
+    fn bench_outline_and_warp() {
+        let threads = std::env::var("UGU_WORKER_THREADS")
+            .unwrap()
+            .parse()
+            .unwrap();
+        for (w, h) in [(512, 320), (1536, 1024)] {
+            let surface = surface([w, h], 128, &scattered(w, h));
+            let image = surface.to_pixmap();
+            let look = look(12.5, [10, 200, 30, 180]);
+            let mut scratch = Scratch::default();
+            let mut wobble = ugu_core::ops::Wobble::classic(4.);
+            wobble.image = Some(Default::default());
+            for effect in ["outline", "warp"] {
+                let mut times = Vec::new();
+                for i in 0..45 {
+                    let start = std::time::Instant::now();
+                    if effect == "outline" {
+                        std::hint::black_box(around(&surface, &look, threads, &mut scratch));
+                    } else {
+                        std::hint::black_box(crate::image_wobble::warp(
+                            &image,
+                            wobble,
+                            i % 30,
+                            30,
+                            false,
+                            threads,
+                        ));
+                    }
+                    if i >= 4 {
+                        times.push(start.elapsed().as_micros());
+                    }
+                }
+                times.sort_unstable();
+                println!(
+                    "{effect} {w}x{h} median={}us p95={}us",
+                    times[20], times[38]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn threads_and_tile_sizes_change_nothing() {
-        let (w, h) = (96u32, 80u32);
+        let (w, h) = (321u32, 257u32);
         let pixels = scattered(w, h);
         let look = look(12.5, [10, 200, 30, 180]);
         let expected = whole(&around(

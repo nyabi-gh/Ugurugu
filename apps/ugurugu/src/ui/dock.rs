@@ -819,7 +819,7 @@ fn group_ui(
             // As tall with tabs as with a title alone.
             ui.set_min_height(HEAD);
             let handle = handle(ui, front);
-            if handle.drag_started() {
+            if moved_enough(ui, &handle) {
                 start(
                     ui,
                     panels,
@@ -835,7 +835,7 @@ fn group_ui(
                     if tab.clicked() {
                         panels.layout.bring_to_front(*panel);
                     }
-                    if tab.drag_started() {
+                    if moved_enough(ui, &tab) {
                         start(ui, panels, vec![*panel], origin, false);
                     }
                 }
@@ -1005,7 +1005,25 @@ fn background_drag_started(
     moved
 }
 
+// egui starts a drag on a long press too. Keep watching after that
+// frame so a deliberate movement following the hold can still dock.
+fn moved_enough(ui: &Ui, response: &Response) -> bool {
+    if !response.dragged_by(egui::PointerButton::Primary) {
+        return false;
+    }
+    let threshold = ui.ctx().options(|o| o.input_options.max_click_dist);
+    ui.input(|i| {
+        i.pointer
+            .press_origin()
+            .zip(i.pointer.interact_pos())
+            .is_some_and(|(from, to)| from.distance(to) > threshold)
+    })
+}
+
 fn start(ui: &Ui, panels: &mut Panels, moved: Vec<Panel>, top: Pos2, follows: bool) {
+    if panels.docks.drag.is_some() {
+        return;
+    }
     let pointer = ui
         .input(|input| input.pointer.press_origin())
         .unwrap_or(top);
@@ -1457,6 +1475,25 @@ mod tests {
             "{:?}",
             widths(&window)
         );
+    }
+
+    #[test]
+    fn holding_a_tab_without_moving_does_not_undock_it() {
+        let mut w = Window::new();
+        w.panels
+            .layout
+            .move_to(Panel::Color, Place::With(Panel::ToolSettings));
+        w.settle();
+        let header = w.target(Place::With(Panel::Color));
+        let at = pos2(header.left() + 40., header.center().y);
+        w.frame(vec![Event::PointerMoved(at)]);
+        w.frame(vec![Window::button(at, true)]);
+        for _ in 0..65 {
+            w.frame(vec![]);
+        }
+        w.frame(vec![Window::button(at, false)]);
+        w.frame(vec![]);
+        assert!(w.panels.layout.floating.is_empty());
     }
 
     #[test]

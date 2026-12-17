@@ -483,6 +483,7 @@ pub struct Files {
     recovery: Option<Recovering>,
     /// Work of windows no longer running, to ask about in turn.
     found: VecDeque<Found>,
+    confirming_discard: bool,
     /// Asking about recovered work is waiting for it to be read.
     reading_found: bool,
     exporting: Option<Exporting>,
@@ -602,6 +603,7 @@ impl Files {
             close: false,
             recovery: None,
             found: VecDeque::new(),
+            confirming_discard: false,
             reading_found: false,
             exporting: None,
             animation_dialog: None,
@@ -817,6 +819,7 @@ impl Files {
         }
         // Left for the next start.
         self.found.clear();
+        self.confirming_discard = false;
         // Their unfinished files are removed before the process ends.
         for export in self
             .exporting
@@ -2259,6 +2262,7 @@ impl Files {
             }
             FileEvent::RecoveryBegun(result) => match result {
                 Ok(found) => {
+                    self.confirming_discard = false;
                     self.found = found.into();
                 }
                 Err(error) => {
@@ -2408,6 +2412,21 @@ impl Files {
         let Some(found) = self.found.front() else {
             return;
         };
+        if self.confirming_discard {
+            if let Some(discard) = widgets::confirm_removal(
+                ctx,
+                "discard recovery",
+                &found.meta.name,
+                tr("recovery-discard-confirm"),
+                tr("recovery-discard"),
+            ) {
+                self.confirming_discard = false;
+                if discard && let Some(found) = self.found.pop_front() {
+                    let _ = self.to_worker.send(Job::DiscardRecovery(Box::new(found)));
+                }
+            }
+            return;
+        }
         let meta = &found.meta;
         let time = ugu_platform::clock::local_text(meta.time).unwrap_or_default();
         let [width, height] = meta.canvas;
@@ -2477,11 +2496,7 @@ impl Files {
         match choice {
             // Unsaved changes are asked about first, as before opening.
             Some(Answer::Recover) => self.request(Action::Recover, canvas),
-            Some(Answer::Discard) => {
-                if let Some(found) = self.found.pop_front() {
-                    let _ = self.to_worker.send(Job::DiscardRecovery(Box::new(found)));
-                }
-            }
+            Some(Answer::Discard) => self.confirming_discard = true,
             // Unlocked, so the next start asks again.
             Some(Answer::Later) => drop(self.found.pop_front()),
             None => {}

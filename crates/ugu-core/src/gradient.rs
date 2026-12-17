@@ -69,9 +69,20 @@ impl GradientFill {
         let [px, py] = [at[0] - fx, at[1] - fy];
         match self.shape {
             Shape::Linear => {
-                let along = i128::from(px * dx + py * dy);
-                let length = i128::from(dx * dx + dy * dy);
-                (along * i128::from(UNIT) / length).clamp(0, i128::from(UNIT)) as u32
+                let along = px * dx + py * dy;
+                let length = dx * dx + dy * dy;
+                if along <= 0 {
+                    return 0;
+                }
+                if along >= length {
+                    return UNIT;
+                }
+                // Most canvases fit in a native division. Preserve the exact
+                // quotient for long diagonals at the document limits.
+                match (along as u64).checked_mul(u64::from(UNIT)) {
+                    Some(n) => (n / length as u64) as u32,
+                    None => (i128::from(along) * i128::from(UNIT) / i128::from(length)) as u32,
+                }
             }
             Shape::Radial => {
                 let distance = ((px * px + py * py) as u64).isqrt();
@@ -238,6 +249,19 @@ mod tests {
         let mut banded = fill(Shape::Linear, [0, 0], [4, 0]);
         banded.quantize = Quantize::Overall(65);
         assert!(!banded.is_valid());
+    }
+
+    #[test]
+    fn linear_projection_matches_wide_division_at_both_scales() {
+        for edge in [2048, 32768] {
+            let ramp = fill(Shape::Linear, [-edge; 2], [edge; 2]);
+            let half = i128::from(edge * SUBPIXEL);
+            for x in [-half - 1, -half, 0, half / 3, half - 1, half, half + 1] {
+                let expected =
+                    ((x + half) * i128::from(UNIT) / (2 * half)).clamp(0, i128::from(UNIT));
+                assert_eq!(ramp.place([x as i64; 2]), expected as u32);
+            }
+        }
     }
 
     #[test]

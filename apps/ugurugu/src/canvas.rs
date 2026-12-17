@@ -637,6 +637,7 @@ impl Canvas {
         self.notice = None;
         self.sizing = None;
         self.spare_coverage.clear();
+        self.helpers.clear();
         self.upload_all();
         if let Some(area) = self.area {
             self.place(area);
@@ -906,6 +907,7 @@ impl Canvas {
         // What was refused was the other document's.
         self.notice = None;
         self.spare_coverage.clear();
+        self.helpers.clear();
         self.tab.requested = None;
         self.tab.failed_split = None;
         self.tab.onion.asked = None;
@@ -960,6 +962,7 @@ impl Canvas {
             self.tab.outline_changed = None;
             self.tab.reference = None;
             self.spare_coverage.clear();
+            self.helpers.clear();
             self.fit();
         } else if let Some((_, split)) = self.tab.split.as_mut() {
             split.set_alpha_locked(self.tab.session.document().alpha_locked(split.layer));
@@ -1352,6 +1355,7 @@ impl Canvas {
         self.tab.split = None;
         self.tab.requested = None;
         self.spare_coverage.clear();
+        self.helpers.clear();
         let shown = self.tab.held.take().unwrap_or_else(|| {
             let display = std::mem::replace(&mut self.tab.display, Pixmap::new(1, 1));
             (Arc::new(display), 1)
@@ -1829,10 +1833,11 @@ impl Canvas {
                             from,
                             to,
                             destination,
+                            preview,
                             ..
                         } = std::mem::replace(&mut self.interaction, Interaction::Idle)
                         {
-                            self.end_gradient(from, to, destination);
+                            self.end_gradient(from, to, destination, preview);
                         }
                     }
                     view @ Interaction::Turning { .. } => {
@@ -7369,6 +7374,38 @@ mod tests {
         canvas.edit(Session::redo).unwrap();
         assert!(canvas.load_gradient_layer());
         assert_eq!(canvas.tools.gradient.gradient, sunset);
+    }
+
+    #[test]
+    #[ignore = "manual large gradient latency benchmark"]
+    fn bench_gradient_gesture() {
+        let mut times = Vec::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut canvas = Canvas::new(Document::new([2048, 2048]), move |r| {
+            let _ = tx.send(r);
+        });
+        canvas.set_area([0, 0, 2048, 2048]);
+        canvas.set_tool(Tool::Gradient).unwrap();
+        for i in 0..13 {
+            settle(&mut canvas, &rx);
+            let now = std::time::Instant::now();
+            canvas.begin_gradient([10., 20.]);
+            let begin = now.elapsed().as_micros();
+            canvas.drag_gradient([1800., 1800.]);
+            canvas.show_gradient();
+            let drag = now.elapsed().as_micros();
+            canvas.apply(CanvasInput::End(press(1800., 1800.)));
+            let end = now.elapsed().as_micros();
+            assert_eq!(canvas.session().document().layers.len(), 2);
+            if i >= 2 {
+                times.push([begin, drag - begin, end - drag]);
+            }
+            canvas.edit(Session::undo).unwrap();
+        }
+        for i in 0..3 {
+            times.sort_unstable_by_key(|t| t[i]);
+            println!("gradient phase {i} median={}us", times[5][i]);
+        }
     }
 
     #[test]

@@ -148,16 +148,16 @@ pub(crate) fn warp(
             }
         }
     };
-    let lines = height.div_ceil(threads).max(65536usize.div_ceil(width));
-    std::thread::scope(|scope| {
-        let mut chunks = dst.data_as_u8_slice_mut().chunks_mut(lines * width * 4);
-        let first = chunks.next().expect("nonempty image");
-        for (index, chunk) in chunks.enumerate() {
-            let draw = &draw;
-            scope.spawn(move || draw((index + 1) * lines, chunk));
-        }
-        draw(0, first);
-    });
+    let lines = height
+        .div_ceil(threads.max(1))
+        .max(16384usize.div_ceil(width));
+    crate::parallel::each_chunk(
+        dst.data_as_u8_slice_mut(),
+        lines * width * 4,
+        threads,
+        || (),
+        |(), i, rows| draw(i * lines, rows),
+    );
     dst
 }
 

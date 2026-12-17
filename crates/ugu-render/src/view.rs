@@ -189,6 +189,14 @@ pub struct DocumentView {
 /// Uploads at least this large go through `Staging`.
 const STAGED_LEAST: u64 = 1 << 20;
 
+/// Grow in steps as a dirty rectangle expands, capped at one padded canvas.
+fn upload_capacity(bytes: u64, width: u32, height: u32) -> u64 {
+    let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    bytes
+        .next_power_of_two()
+        .min(u64::from(row) * u64::from(height))
+}
+
 /// A buffer large uploads are copied through, kept for the next one: the
 /// device takes small memory blocks, so each large upload would otherwise
 /// get fresh memory, which costs as much again as the copy (16MiB: 1.5ms).
@@ -378,7 +386,15 @@ impl DocumentView {
                 &self.sampler,
             );
             self.uploaded = None;
-            self.staging = None;
+            // The upload buffer holds bytes only and is independent of the
+            // texture. Keep it across similar tab sizes and preview changes.
+            if self
+                .staging
+                .as_ref()
+                .is_some_and(|s| s.buffer.size() > 2 * u64::from(width) * u64::from(height) * 4)
+            {
+                self.staging = None;
+            }
             rect = Some([0, 0, width, height]);
         }
         let Some([left, top, right, bottom]) = rect else {
@@ -402,7 +418,7 @@ impl DocumentView {
             let staging = self.staging.get_or_insert_with(|| Staging {
                 buffer: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("document upload"),
-                    size: staged,
+                    size: upload_capacity(staged, width, height),
                     usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
                 }),
@@ -801,6 +817,22 @@ pub(crate) mod tests {
             }
         }
         assert!(inside_count > 0);
+    }
+
+    #[test]
+    fn expanding_uploads_reuse_capacity() {
+        let mut capacity = 0;
+        let mut allocations = 0;
+        for rows in 256..=1024 {
+            let bytes = 4096 * rows;
+            if capacity < bytes {
+                allocations += 1;
+                capacity = upload_capacity(bytes, 1024, 1024);
+            }
+            assert!(capacity >= bytes && capacity <= 4096 * 1024);
+        }
+        assert_eq!(allocations, 3);
+        assert_eq!(upload_capacity(3_000_000, 1100, 700), 4608 * 700);
     }
 
     #[test]

@@ -19,7 +19,6 @@ pub enum Glyph {
     Add = 6,
     Duplicate = 7,
     Remove = 9,
-    MoveUp = 10,
     MoveDown = 11,
     EyeOpen = 12,
     EyeClosed = 13,
@@ -89,6 +88,8 @@ pub enum Glyph {
     Reference,
     LayerColor,
     Outline,
+    HideBar,
+    ExpandGroup,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -387,7 +388,11 @@ fn shapes(glyph: Glyph) -> Shapes {
             ]);
         }
         Glyph::Remove => lines.push(vec![[6.0, 12.0], [18.0, 12.0]]),
-        Glyph::MoveUp => lines.push(vec![[6.4, 14.6], [12.0, 8.6], [17.6, 14.6]]),
+        Glyph::HideBar => {
+            lines.push(vec![[5., 17.], [19., 17.]]);
+            lines.push(vec![[7., 7.], [12., 12.], [17., 7.]]);
+        }
+        Glyph::ExpandGroup => lines.push(vec![[9., 6.], [15., 12.], [9., 18.]]),
         Glyph::MoveDown => lines.push(vec![[6.4, 9.4], [12.0, 15.4], [17.6, 9.4]]),
         Glyph::EyeOpen => {
             let mut outline = quad([3.8, 12.0], [12.0, 5.2], [20.2, 12.0], 14);

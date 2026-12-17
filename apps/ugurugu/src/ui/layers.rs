@@ -142,6 +142,17 @@ enum Drop {
     Into(LayerId),
 }
 
+// Below an open group header is the top of its child list. The same
+// location on a folded row is outside the group.
+fn drop_at(id: LayerId, folded: Option<bool>, t: f32) -> Drop {
+    match folded {
+        Some(false) if t >= 0.3 => Drop::Into(id),
+        Some(true) if (0.3..0.7).contains(&t) => Drop::Into(id),
+        _ if t < 0.5 => Drop::Above(id),
+        _ => Drop::Below(id),
+    }
+}
+
 struct Row {
     id: LayerId,
     name: String,
@@ -769,9 +780,9 @@ impl LayerDock {
                 || fold_response.clicked()
                 || ui.ctx().is_being_dragged(fold_response.id);
             let glyph = if folded {
-                Glyph::MoveDown
+                Glyph::ExpandGroup
             } else {
-                Glyph::MoveUp
+                Glyph::MoveDown
             };
             icons::paint(&painter, fold, glyph, theme::muted(), 0.0);
             if fold_response.has_focus() {
@@ -1154,7 +1165,14 @@ impl LayerDock {
                 _ => Combine::Replace,
             };
             canvas.select_drawn(row.id, combine);
-        } else if !space && response.clicked() && !toggles_hit {
+        } else if !space
+            && response.clicked()
+            && !toggles_hit
+            && !(selected
+                && canvas.session().selected_layers().len() > 1
+                && response.has_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+        {
             let id = row.id;
             if modifiers.shift {
                 canvas.edit_settled(|session| session.select_layer_range(id, visible_order));
@@ -1211,13 +1229,7 @@ impl LayerDock {
             return None;
         }
         let t = (pointer.y - rect.top()) / rect.height();
-        let target = if row.folded.is_some() && (0.3..0.7).contains(&t) {
-            Drop::Into(row.id)
-        } else if t < 0.5 {
-            Drop::Above(row.id)
-        } else {
-            Drop::Below(row.id)
-        };
+        let target = drop_at(row.id, row.folded, t);
         let line = |y: f32| {
             Rect::from_min_max(
                 egui::pos2(card.left() + 8.0, y - 1.0),
@@ -1230,6 +1242,11 @@ impl LayerDock {
             }
             Drop::Below(_) => {
                 painter.rect_filled(line(rect.bottom()), CornerRadius::same(1), theme::accent())
+            }
+            Drop::Into(_) if t >= 0.7 => {
+                let mut marker = line(rect.bottom());
+                marker.min.x = (left + INDENT).min(marker.max.x);
+                painter.rect_filled(marker, CornerRadius::same(1), theme::accent())
             }
             Drop::Into(_) => painter.rect_stroke(
                 card,
@@ -1779,6 +1796,25 @@ mod tests {
     use ugu_core::document::Document;
 
     use super::*;
+
+    #[test]
+    fn expanded_group_lower_edge_inserts_above_its_first_child() {
+        let mut session = Session::new(Document::new([16, 16]), false);
+        let initial = session.current_layer();
+        session.add_layer().unwrap();
+        let moved = session.current_layer();
+        let (group, changes) =
+            command::wrap_in_group(session.document(), initial, "Group".into()).unwrap();
+        let mut doc = session.document().clone();
+        ugu_core::edit::commit(&mut doc, changes).unwrap();
+        let mut session = Session::new(doc, false);
+        let target = drop_at(group, Some(false), 0.95);
+        move_many_by_drop(&mut session, &[moved], target).unwrap();
+        assert_eq!(session.document().position(moved), Some((Some(group), 1)));
+        session.undo().unwrap();
+        assert_eq!(session.document().position(moved), Some((None, 1)));
+        assert!(drop_at(group, Some(true), 0.95) == Drop::Below(group));
+    }
 
     #[test]
     fn thumbnails_show_the_background_as_the_canvas_does() {

@@ -223,7 +223,10 @@ impl CacheWorker {
                 };
                 let mut renderer = renderer_for(&worker);
                 let mut onion = Vec::new();
-                while let Some(job) = next(&worker) {
+                while let Some(job) = next_with_idle(&worker, || {
+                    renderer.release_scratch();
+                    onion.clear();
+                }) {
                     renderer.set_surface_budget(worker.surface_budget.load(Ordering::Relaxed));
                     // A panic is not an interruption. Release the caller's
                     // pending request without retrying the same broken job.
@@ -265,17 +268,6 @@ impl CacheWorker {
                         }
                         Some(job @ Job::Export { .. }) => queue.exports.push_front(job),
                         _ => {}
-                    }
-                    let idle = queue.reference.is_none()
-                        && queue.split.is_none()
-                        && queue.onion.is_none()
-                        && queue.frames.is_empty()
-                        && queue.exports.is_empty()
-                        && queue.thumbnails.is_none();
-                    drop(queue);
-                    // Measured free: drawing allocates it again at no cost.
-                    if idle {
-                        renderer.release_scratch();
                     }
                 }
                 worker.queue.lock().expect("queue lock").ended = true;
@@ -451,7 +443,16 @@ impl Renders {
 
 /// The next job by priority, marked as running; `None` once the tab has
 /// closed and no export is or can still be asked for.
+#[cfg(test)]
 fn next(shared: &Shared) -> Option<Job> {
+    next_with_idle(shared, || {})
+}
+
+fn next_with_idle(shared: &Shared, on_idle: impl FnOnce()) -> Option<Job> {
+    // A gap between successive pointer events should not evict decoded
+    // images. Release scratch once per idle period, outside the queue lock.
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    let mut release = Some(on_idle);
     let mut queue = shared.queue.lock().expect("queue lock");
     loop {
         if queue.quit {
@@ -496,7 +497,15 @@ fn next(shared: &Shared) -> Option<Job> {
             }
             return Some(job);
         }
-        queue = shared.wake.wait(queue).expect("queue lock");
+        if release.is_none() {
+            queue = shared.wake.wait(queue).expect("queue lock");
+        } else if let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            queue = shared.wake.wait_timeout(queue, left).expect("queue lock").0;
+        } else if let Some(cleanup) = release.take() {
+            drop(queue);
+            cleanup();
+            queue = shared.queue.lock().expect("queue lock");
+        }
     }
 }
 

@@ -1545,6 +1545,38 @@ pub fn default_button(ui: &Ui, button: &Response) {
     ui.data_mut(|data| data.insert_temp(default_button_id(), button.id));
 }
 
+/// Return a decision only when the confirmation is dismissed.
+pub fn confirm_removal(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    description: &str,
+    remove: &str,
+) -> Option<bool> {
+    let modal = dialog(ctx, id, 420., title, Some(description), |ui| {
+        dialog_buttons(ui, |ui| {
+            let cancel = button(
+                ui,
+                crate::i18n::tr("dialog-cancel"),
+                Emphasis::Secondary,
+                true,
+            );
+            default_button(ui, &cancel);
+            let yes = button(ui, remove, Emphasis::Primary, true);
+            if cancel.clicked() {
+                Some(false)
+            } else if yes.clicked() {
+                Some(true)
+            } else {
+                None
+            }
+        })
+    });
+    modal
+        .inner
+        .or_else(|| modal.should_close().then_some(false))
+}
+
 /// Where `default_button` keeps the button it was last given.
 pub fn default_button_id() -> egui::Id {
     egui::Id::new("dialog default button")

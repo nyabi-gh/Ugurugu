@@ -66,8 +66,9 @@ preset-export-failed | Preset export failed | 프리셋 내보내기 실패 | �
 preset-too-large | The preset could not be read or is too large. | 프리셋을 읽을 수 없거나 파일이 너무 큽니다. | プリセットを読み込めないか、ファイルが大きすぎます。 | 无法读取预设，或文件过大。
 preset-not-preset | The file is not an Ugurugu tool preset. | Ugurugu 도구 프리셋 파일이 아닙니다. | Uguruguのツールプリセットではありません。 | 该文件不是 Ugurugu 工具预设。
 recovery-title | Recover unsaved work | 저장하지 않은 작업 복구 | 未保存の作業を復元 | 恢复未保存的工作
-recovery-found | Ugurugu found work from a previous session. Choose whether to recover or discard it. | Ugurugu에서 이전 세션의 작업을 발견했습니다. 복구할지 버릴지 선택하세요. | 前回のセッションの作業が見つかりました。復元するか破棄するかを選択してください。 | Ugurugu 发现了上次会话的工作。请选择恢复或丢弃。
+recovery-found | Ugurugu found work from a previous session. Choose whether to recover or discard it. | Ugurugu에서 이전 세션의 작업을 발견했습니다. 복구할지 버릴지 선택하세요. | 前回のセッションの作業が見つかりました。復元するか破棄するかを選択してください。 | Ugurugu 找到了上次未保存的内容。请选择恢复或丢弃。
 recovery-recover | Recover | 복구 | 復元 | 恢复
+recovery-discard-confirm | Discard this recovery copy? Unsaved changes will be lost. | 이 복구본을 버릴까요? 저장하지 않은 변경 사항이 사라집니다. | この復元用コピーを破棄しますか？未保存の変更は失われます。 | 确定丢弃此恢复副本吗？未保存的更改将丢失。
 recovery-discard | Discard | 버리기 | 破棄 | 丢弃
 recovery-later | Later | 나중에 | 後で | 稍后
 recovery-done | Recovered unsaved work. | 저장하지 않은 작업을 복구했습니다. | 未保存の作業を復元しました。 | 已恢复未保存的工作。
@@ -84,7 +85,7 @@ legacy-procedural-fill | This project has a fill that is redrawn on every frame,
 legacy-merge-canvas | This project crops or resizes the canvas between merged layers, which cannot be shown the same way. | 병합한 레이어 사이에서 캔버스를 자르거나 크기를 바꿔 같은 모습으로 보일 수 없습니다. | 結合したレイヤーの間でキャンバスを切り抜くかサイズを変えているため、同じ見た目で表示できません。 | 此项目在合并的图层之间裁剪或调整了画布大小，无法以相同方式显示。
 legacy-large-image | This project has an image wider or taller than 16384 pixels. | 너비나 높이가 16384픽셀을 넘는 이미지가 있습니다. | 幅か高さが 16384 ピクセルを超える画像があります。 | 此项目有宽度或高度超过 16384 像素的图像。
 legacy-color | This project has a color written as %1, which Ugurugu 2.2.13 does not write. | Ugurugu 2.2.13이 쓰지 않는 형식의 색 %1이(가) 있습니다. | Ugurugu 2.2.13 が書かない形式の色 %1 があります。 | 此项目有写作 %1 的颜色，Ugurugu 2.2.13 不会写出这种格式。 | args=color
-recovery-not-saving | Automatic recovery is not saving. Save your work yourself. | 자동 복구가 저장되지 않고 있습니다. 직접 저장하세요. | 自動復元が保存できていません。手動で保存してください。 | 自动恢复未能保存。请手动保存你的工作。
+recovery-not-saving | Automatic recovery is not saving. Save your work yourself. | 자동 복구가 저장되지 않고 있습니다. 직접 저장하세요. | 自動復元が保存できていません。手動で保存してください。 | 无法保存自动恢复副本。请手动保存文件。
 edit-undo | &Undo | 실행 취소(&U) | 元に戻す(&U) | 撤销(&U)
 edit-redo | &Redo | 다시 실행(&R) | やり直す(&R) | 重做(&R)
 view-zoom-in | Zoom &in | 확대(&I) | 拡大(&I) | 放大(&I)
@@ -366,7 +367,8 @@ color-field-triangle | HSV Triangle | HSV 삼각 필드 | HSV三角フィール�
 color-pair | Current color %1, previous color %2 | 현재 색상 %1, 이전 색상 %2 | 現在の色 %1、前の色 %2 | 当前颜色 %1，上一个颜色 %2 | args=current,previous
 color-pair-tip | Current and previous color. Click the rear swatch to swap. | 현재 색상과 이전 색상입니다. 뒤쪽 색상 칸을 누르면 서로 바뀝니다. | 現在の色と前の色です。後ろの色をクリックすると入れ替わります。 | 当前颜色和上一个颜色。点击后面的色块可互换。
 color-history | Color history | 색상 기록 | カラー履歴 | 颜色历史
-color-history-clear | Clear history | 기록 지우기 | 履歴を消去 | 清除历史
+color-history-confirm | Clear all recently used colors? This cannot be undone. | 최근 사용한 색을 모두 지울까요? 이 작업은 되돌릴 수 없습니다. | 最近使った色をすべて消去しますか？この操作は取り消せません。 | 确定清除所有最近使用的颜色吗？此操作无法撤销。
+color-history-clear | Clear history | 기록 지우기 | 履歴を消去 | 清除颜色历史
 color-history-swatch | History color %1 | 기록 색상 %1 | 履歴の色 %1 | 历史颜色 %1 | args=color
 picker-plane | Saturation and brightness | 채도와 명도 | 彩度と明度 | 饱和度和明度
 picker-hue | Hue | 색조 | 色相 | 色相
@@ -730,6 +732,7 @@ settings-shortcuts-hint | Click a field and press the new keys. | 입력란을 �
 settings-shortcut-taken | This shortcut is already assigned to %1. | 이 단축키는 이미 %1에 할당되어 있습니다. | このショートカットはすでに %1 に割り当てられています。 | 此快捷键已分配给 %1。 | args=action
 settings-shortcut-press | Press a key… (Esc cancels) | 키를 누르세요… (Esc: 취소) | キーを押す… (Escでキャンセル) | 请按键…（Esc 取消）
 settings-shortcut-none | None | 없음 | なし | 无
+settings-shortcut-restore | Restore shortcut | 단축키 복원 | ショートカットを復元 | 恢复快捷键
 settings-shortcut-clear | Clear shortcut | 단축키 지우기 | ショートカットを消去 | 清除快捷键
 settings-shortcut-set | Default shortcuts | 기본 단축키 | 基本のショートカット | 默认快捷键
 settings-shortcut-set-hint | Keeps custom shortcuts | 사용자 지정 단축키 유지 | 変更したキーは維持 | 保留自定义快捷键

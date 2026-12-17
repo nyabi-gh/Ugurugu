@@ -556,9 +556,17 @@ fn enabled(action: Action, canvas: &Canvas, layout: &Layout) -> bool {
                         l.kind == ugu_session::ShapeKind::Polyline && l.points.len() >= 3
                     }))
         }
-        A::CancelTransform => pending,
+        A::CancelTransform => {
+            pending || session.placed_text().is_some() || canvas.sizing().is_some()
+        }
         // As 2.2.13: without the animation there is nothing to animate.
-        A::Animate | A::ExportGif | A::ExportWebP => canvas.animation_allowed(),
+        A::Animate
+        | A::ExportGif
+        | A::ExportWebP
+        | A::PreviousFrame
+        | A::NextFrame
+        | A::NextKey
+        | A::PreviousKey => canvas.animation_allowed(),
         A::NextTab | A::PreviousTab => canvas.tab_count() > 1,
         A::ToggleKey => can_toggle_key(canvas),
         A::NewCel => can_add_cel(canvas),
@@ -711,7 +719,7 @@ pub fn glyph(action: Action) -> Option<Glyph> {
         A::InvertSelection => Glyph::InvertSelection,
         A::FillSelection => Glyph::FillSelection,
         A::Animate => Glyph::Play,
-        A::AnimationBar => Glyph::MoveDown,
+        A::AnimationBar => Glyph::HideBar,
         A::OnionSkin => Glyph::OnionSkin,
         A::ToggleKey => Glyph::Key,
         A::PreviousKey => Glyph::KeyPrevious,
@@ -919,6 +927,8 @@ pub fn run(
                 canvas.apply_pending();
             }
         }
+        A::CancelTransform if canvas.sizing().is_some() => canvas.cancel_sizing(),
+        A::CancelTransform if canvas.session().placed_text().is_some() => canvas.cancel_text(),
         A::CancelTransform => canvas.cancel_transform(),
         A::Escape => {
             if panels.help.open && !canvas.dragging() {
@@ -1015,7 +1025,13 @@ pub fn run(
             let tools = canvas.tools_mut();
             tools.transparent = !tools.transparent;
         }
-        A::ResetLayout => panels.set_layout(Layout::default()),
+        A::ResetLayout => panels.set_layout(Layout {
+            animation_tools: panels.layout.animation_tools,
+            tool_order: panels.layout.tool_order,
+            onion: panels.layout.onion,
+            color_field: panels.layout.color_field,
+            ..Layout::default()
+        }),
         A::AnimationTools => {
             panels.layout.animation_tools = !panels.layout.animation_tools;
             sync_animation_tools(canvas, &mut panels.layout);
@@ -1436,6 +1452,27 @@ mod tests {
         lock(&mut canvas, first, true);
         assert!(!enabled(A::ToggleKey, &canvas, &layout));
         assert!(enabled(A::NewCel, &canvas, &layout));
+    }
+
+    #[test]
+    fn disabled_animation_blocks_stepping_but_can_hide_the_bar() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        canvas.allow_animation(false);
+        let layout = Layout {
+            animation_tools: true,
+            ..Layout::default()
+        };
+        for a in [A::PreviousFrame, A::NextFrame, A::NextKey, A::PreviousKey] {
+            assert!(!enabled(a, &canvas, &layout), "{a:?}");
+        }
+        assert!(enabled(A::AnimationBar, &canvas, &layout));
+    }
+
+    #[test]
+    fn resizing_can_be_cancelled_from_the_menu() {
+        let mut canvas = Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+        canvas.begin_sizing();
+        assert!(enabled(A::CancelTransform, &canvas, &Layout::default()));
     }
 
     #[test]

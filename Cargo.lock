@@ -4381,6 +4381,7 @@ version = "3.11.0"
 dependencies = [
  "png",
  "pollster",
+ "rayon",
  "sha2",
  "tracing",
  "ugu-core",

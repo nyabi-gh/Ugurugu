@@ -2624,141 +2624,158 @@ pub fn layers(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
 /// buttons, the scrubber and the playback speed, over the timeline's rows.
 pub fn animation_bar(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) {
     // With the wobble animation off in the settings, as 2.2.13's timeline.
-    ui.add_enabled_ui(canvas.animation_allowed(), |ui| {
-        let track = animation_controls(ui, canvas, panels);
-        if !canvas.is_playing() && panels.layout.animation_tools {
-            ui.add_space(theme::space::XS);
-            timeline::rows(ui, canvas, track);
-        }
-    });
+    let track = animation_controls(ui, canvas, panels);
+    if !canvas.is_playing() && panels.layout.animation_tools {
+        ui.add_space(theme::space::XS);
+        ui.add_enabled_ui(canvas.animation_allowed(), |ui| {
+            timeline::rows(ui, canvas, track)
+        });
+    }
 }
 
 /// The bar's controls; returns the scrubber's span.
 fn animation_controls(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panels) -> egui::Rangef {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let playing = canvas.is_playing();
-        let enabled = ui.is_enabled();
-        let sense = if enabled {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        };
-        let (rect, play) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), sense);
-        let fill = if !enabled {
-            theme::control()
-        } else {
-            match (playing, play.hovered()) {
-                (true, true) => theme::accent_pressed(),
-                (true, false) => theme::accent(),
-                (false, true) => theme::hover(),
-                (false, false) => theme::control(),
-            }
-        };
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(theme::radius::CONTROL), fill);
-        let (glyph, ink) = if !enabled {
-            (
-                if playing {
-                    Glyph::Pause
+        let track = ui
+            .add_enabled_ui(canvas.animation_allowed(), |ui| {
+                let playing = canvas.is_playing();
+                let enabled = ui.is_enabled();
+                let sense = if enabled {
+                    egui::Sense::click()
                 } else {
-                    actions::button_glyph(Action::Animate)
-                },
-                theme::disabled(),
-            )
-        } else if playing {
-            (Glyph::Pause, theme::accent_text())
-        } else {
-            (actions::button_glyph(Action::Animate), theme::text())
-        };
-        icons::paint(
-            ui.painter(),
-            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(20.0)),
-            glyph,
-            ink,
-            0.0,
-        );
-        if play.has_focus() {
-            widgets::focus_ring(ui.painter(), rect, theme::radius::CONTROL);
-        }
-        play.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, playing, tr("play"))
-        });
-        if enabled
-            && play
-                .on_hover_text(widgets::with_key(
-                    tr("play-tip"),
-                    &panels.keys.bindings(Action::Animate),
-                ))
-                .on_disabled_hover_text(tr("help-disabled"))
-                .clicked()
-        {
-            canvas.toggle_playback();
-        }
+                    egui::Sense::hover()
+                };
+                let (rect, play) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), sense);
+                let fill = if !enabled {
+                    theme::control()
+                } else {
+                    match (playing, play.hovered()) {
+                        (true, true) => theme::accent_pressed(),
+                        (true, false) => theme::accent(),
+                        (false, true) => theme::hover(),
+                        (false, false) => theme::control(),
+                    }
+                };
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::same(theme::radius::CONTROL),
+                    fill,
+                );
+                let (glyph, ink) = if !enabled {
+                    (
+                        if playing {
+                            Glyph::Pause
+                        } else {
+                            actions::button_glyph(Action::Animate)
+                        },
+                        theme::disabled(),
+                    )
+                } else if playing {
+                    (Glyph::Pause, theme::accent_text())
+                } else {
+                    (actions::button_glyph(Action::Animate), theme::text())
+                };
+                icons::paint(
+                    ui.painter(),
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(20.0)),
+                    glyph,
+                    ink,
+                    0.0,
+                );
+                if play.has_focus() {
+                    widgets::focus_ring(ui.painter(), rect, theme::radius::CONTROL);
+                }
+                play.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        enabled,
+                        playing,
+                        tr("play"),
+                    )
+                });
+                if enabled
+                    && play
+                        .on_hover_text(widgets::with_key(
+                            tr("play-tip"),
+                            &panels.keys.bindings(Action::Animate),
+                        ))
+                        .on_disabled_hover_text(tr("help-disabled"))
+                        .clicked()
+                {
+                    canvas.toggle_playback();
+                }
 
-        let document = canvas.session().document();
-        let (frames, fps, wobble) = (document.frames, document.frames_per_second, document.wobble);
-        let mut frame = frame_in_cycle(canvas.session().frame(), frames) as f32 + 1.0;
-        let field = widgets::number(
-            ui,
-            &mut frame,
-            1.0..=frames as f32,
-            "",
-            0,
-            46.0,
-            tr("frame-current"),
-        )
-        .on_hover_text(tr("frame-current"));
-        if field.changed() {
-            if canvas.is_playing() {
-                canvas.toggle_playback();
-            }
-            canvas.edit_settled(|session| session.set_frame(frame as i64 - 1));
-        }
-        ui.label(egui::RichText::new("/").color(theme::muted()));
-        let (mut count, mut speed) = panels.animation.unwrap_or((frames as f32, fps));
-        let (low, high) = (*limits::FRAMES.start() as f32, *limits::FRAMES.end() as f32);
-        let count_field =
-            widgets::number(ui, &mut count, low..=high, "", 0, 46.0, tr("frame-count"))
-                .on_hover_text(tr("frame-count"));
+                let document = canvas.session().document();
+                let (frames, fps, wobble) =
+                    (document.frames, document.frames_per_second, document.wobble);
+                let mut frame = frame_in_cycle(canvas.session().frame(), frames) as f32 + 1.0;
+                let field = widgets::number(
+                    ui,
+                    &mut frame,
+                    1.0..=frames as f32,
+                    "",
+                    0,
+                    46.0,
+                    tr("frame-current"),
+                )
+                .on_hover_text(tr("frame-current"));
+                if field.changed() {
+                    if canvas.is_playing() {
+                        canvas.toggle_playback();
+                    }
+                    canvas.edit_settled(|session| session.set_frame(frame as i64 - 1));
+                }
+                ui.label(egui::RichText::new("/").color(theme::muted()));
+                let (mut count, mut speed) = panels.animation.unwrap_or((frames as f32, fps));
+                let (low, high) = (*limits::FRAMES.start() as f32, *limits::FRAMES.end() as f32);
+                let count_field =
+                    widgets::number(ui, &mut count, low..=high, "", 0, 46.0, tr("frame-count"))
+                        .on_hover_text(tr("frame-count"));
 
-        if panels.layout.animation_tools {
-            animation_buttons(ui, canvas, panels);
-        }
-        let right = 46.0 + 30.0 + 90.0 + 30.0;
-        let width = (ui.available_width() - right).max(160.0);
-        let current = frame_in_cycle(canvas.session().frame(), frames);
-        let (chosen, track) = scrubber(ui, current, frames, canvas.is_playing(), width);
-        if let Some(chosen) = chosen {
-            if canvas.is_playing() {
-                canvas.toggle_playback();
-            }
-            canvas.edit_settled(|session| session.set_frame(i64::from(chosen)));
-        }
+                if panels.layout.animation_tools {
+                    animation_buttons(ui, canvas, panels);
+                }
+                let right = 46.0 + 30.0 + 90.0 + 30.0;
+                let width = (ui.available_width() - right).max(160.0);
+                let current = frame_in_cycle(canvas.session().frame(), frames);
+                let (chosen, track) = scrubber(ui, current, frames, canvas.is_playing(), width);
+                if let Some(chosen) = chosen {
+                    if canvas.is_playing() {
+                        canvas.toggle_playback();
+                    }
+                    canvas.edit_settled(|session| session.set_frame(i64::from(chosen)));
+                }
 
-        ui.label(
-            egui::RichText::new(tr("fps"))
-                .size(theme::SMALL)
-                .color(theme::muted()),
-        );
-        let (low, high) = (
-            *limits::FRAMES_PER_SECOND.start(),
-            *limits::FRAMES_PER_SECOND.end(),
-        );
-        let speed_field = widgets::number(ui, &mut speed, low..=high, "", 0, 46.0, tr("fps-name"))
-            .on_hover_text(tr("fps-tip"));
-        let edited = count_field.changed() || speed_field.changed();
-        if edited {
-            panels.animation = Some((count, speed));
-        }
-        let ended = [&count_field, &speed_field].iter().any(|field| {
-            field.drag_stopped() || (field.changed() && !field.dragged()) || field.lost_focus()
-        });
-        if ended && let Some((count, speed)) = panels.animation.take() {
-            let result =
-                canvas.edit(|session| session.set_animation(count.round() as u32, speed, wobble));
-            canvas.report(result);
-        }
+                ui.label(
+                    egui::RichText::new(tr("fps"))
+                        .size(theme::SMALL)
+                        .color(theme::muted()),
+                );
+                let (low, high) = (
+                    *limits::FRAMES_PER_SECOND.start(),
+                    *limits::FRAMES_PER_SECOND.end(),
+                );
+                let speed_field =
+                    widgets::number(ui, &mut speed, low..=high, "", 0, 46.0, tr("fps-name"))
+                        .on_hover_text(tr("fps-tip"));
+                let edited = count_field.changed() || speed_field.changed();
+                if edited {
+                    panels.animation = Some((count, speed));
+                }
+                let ended = [&count_field, &speed_field].iter().any(|field| {
+                    field.drag_stopped()
+                        || (field.changed() && !field.dragged())
+                        || field.lost_focus()
+                });
+                if ended && let Some((count, speed)) = panels.animation.take() {
+                    let result = canvas
+                        .edit(|session| session.set_animation(count.round() as u32, speed, wobble));
+                    canvas.report(result);
+                }
+                track
+            })
+            .inner;
         let tip = widgets::with_key(tr("bar-hide-tip"), &panels.keys.text(Action::AnimationBar));
         let glyph = actions::button_glyph(Action::AnimationBar);
         let hide = widgets::text_icon_button(ui, glyph, tr("bar-hide"), &tip);

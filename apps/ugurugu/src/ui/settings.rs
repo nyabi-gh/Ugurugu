@@ -849,12 +849,7 @@ fn shortcuts_header(
                 .shortcuts
                 .assign(action, Some(key))
                 .err()
-                .map(|holder| {
-                    tr_with(
-                        "settings-shortcut-taken",
-                        &args([("action", actions::label(holder, canvas).to_owned())]),
-                    )
-                });
+                .map(|holder| conflict(holder, canvas));
         }
     }
     ui.add_space(theme::space::XS);
@@ -958,6 +953,13 @@ fn shortcuts(ui: &mut egui::Ui, dialog: &mut Dialog, canvas: &Canvas, settings: 
     }
 }
 
+fn conflict(holder: Action, canvas: &Canvas) -> String {
+    tr_with(
+        "settings-shortcut-taken",
+        &args([("action", actions::label(holder, canvas).to_owned())]),
+    )
+}
+
 fn shortcut_row(
     ui: &mut egui::Ui,
     first: bool,
@@ -975,14 +977,26 @@ fn shortcut_row(
         Some(key) => key.shown(),
         None => tr("settings-shortcut-none").to_owned(),
     };
+    let restore = if key.is_none() {
+        action.default_key(settings.shortcuts.set()).or_else(|| {
+            (action == Action::Escape).then(|| Chord::new(egui::Modifiers::NONE, egui::Key::Escape))
+        })
+    } else {
+        None
+    };
+    let (glyph, tip) = if restore.is_some() {
+        (Glyph::Undo, tr("settings-shortcut-restore"))
+    } else {
+        (Glyph::Cancel, tr("settings-shortcut-clear"))
+    };
     let (field, clear) = widgets::setting_row(ui, first, name, None, |ui| {
         let clear = widgets::icon_button_tip(
             ui,
-            Glyph::Cancel,
+            glyph,
             12.0,
-            &format!("{name}: {}", tr("settings-shortcut-clear")),
-            tr("settings-shortcut-clear"),
-            key.is_some(),
+            &format!("{name}: {tip}"),
+            tip,
+            key.is_some() || restore.is_some(),
         );
         let field = key_field(ui, &text, capturing, key.is_some());
         (field, clear)
@@ -1005,10 +1019,12 @@ fn shortcut_row(
         }
     }
     if clear.clicked() {
-        // Nothing conflicts with no key.
-        let _ = settings.shortcuts.assign(action, None);
+        dialog.refusal = settings
+            .shortcuts
+            .assign(action, restore)
+            .err()
+            .map(|holder| conflict(holder, canvas));
         dialog.capturing = None;
-        dialog.refusal = None;
     }
 }
 
@@ -1191,6 +1207,61 @@ mod tests {
             assert!(item.rect.expand(3.0).bottom() < next.rect.top());
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn restore_escape_without_resetting_other_shortcuts() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let canvas = Canvas::new(Files::new_canvas(), |_| {});
+        let mut dialog = Dialog::shortcuts();
+        let mut settings = Settings::default();
+        settings.shortcuts.assign(Action::Fit, None).unwrap();
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(CONTENT.x);
+                    let keys = Keymap::new(&settings.shortcuts);
+                    shortcut_row(
+                        ui,
+                        true,
+                        &mut dialog,
+                        &canvas,
+                        &mut settings,
+                        &keys,
+                        Action::Escape,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        for tip in ["settings-shortcut-clear", "settings-shortcut-restore"] {
+            let tree = frame(vec![]);
+            let target_node = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label().is_some_and(|label| label.ends_with(tr(tip))))
+                .unwrap()
+                .0;
+            frame(vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target_node,
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    data: None,
+                },
+            )]);
+        }
+        assert_eq!(
+            settings.shortcuts.key(Action::Escape),
+            Some(Chord::new(egui::Modifiers::NONE, egui::Key::Escape))
+        );
+        assert_eq!(settings.shortcuts.key(Action::Fit), None);
     }
 
     #[test]

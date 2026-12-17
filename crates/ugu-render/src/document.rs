@@ -445,16 +445,11 @@ impl DocumentRenderer {
     pub fn release_scratch(&mut self) {
         self.main = Raster::new(self.level, self.main_threads);
         self.singles.clear();
-        self.masks
-            .spare
-            .get_mut()
-            .expect("no panic while holding it")
-            .clear();
-        self.masks
-            .gradients
-            .get_mut()
-            .expect("no panic while holding it")
-            .clear();
+        self.outline_scratch = outline::Scratch::default();
+        self.masks = DrawCache {
+            spare_count: self.threads,
+            ..DrawCache::default()
+        };
     }
 
     pub fn timings(&self) -> Timings {

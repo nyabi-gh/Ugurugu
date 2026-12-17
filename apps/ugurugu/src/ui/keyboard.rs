@@ -705,6 +705,28 @@ fn unsaved_changes_are_answered_from_the_keyboard() {
 }
 
 #[test]
+fn resetting_panels_keeps_tools_and_preferences() {
+    use crate::shortcuts::Action;
+    let mut w = Window::new();
+    w.panels.layout.animation_tools = true;
+    w.panels.layout.tool_order.swap(0, 1);
+    w.panels.layout.onion.opacity = 21;
+    w.panels.layout.panels_hidden = true;
+    let before = w.panels.layout.clone();
+    super::actions::run(
+        Action::ResetLayout,
+        &mut w.canvas,
+        &mut w.files,
+        &mut w.clipboard,
+        &mut w.panels,
+    );
+    assert!(!w.panels.layout.panels_hidden);
+    assert_eq!(w.panels.layout.tool_order, before.tool_order);
+    assert_eq!(w.panels.layout.onion, before.onion);
+    assert!(w.panels.layout.animation_tools);
+}
+
+#[test]
 fn enter_chooses_a_layer_row() {
     let mut window = Window::new();
     let first = window.canvas.session().current_layer();
@@ -1329,4 +1351,87 @@ fn tool_order_menu_moves_and_resets_without_a_pointer() {
         assert_eq!(window.panels.layout.tool_order[index], original[2]);
     }
     assert_eq!(window.panels.layout.tool_order, original);
+}
+
+#[test]
+fn clear_colors_requires_confirmation() {
+    let mut w = Window::new();
+    w.canvas.tools_mut().colors.record(Rgba8([12, 34, 56, 255]));
+    w.panels
+        .layout
+        .bring_to_front(crate::layout::Panel::ColorHistory);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let count = w.canvas.tools().colors.colors().len();
+    w.click_named(tr("color-history-clear"));
+    w.frame(vec![]);
+    assert!(w.dialog());
+    w.key(NONE, Key::Escape);
+    assert!(!w.dialog());
+    assert_eq!(w.canvas.tools().colors.colors().len(), count);
+    w.click_named(tr("color-history-clear"));
+    w.frame(vec![]);
+    w.click_named(tr("color-history-clear"));
+    assert!(w.canvas.tools().colors.colors().is_empty());
+}
+
+#[test]
+fn disabled_animation_bar_can_be_hidden() {
+    let mut w = Window::new();
+    w.panels.layout.animation_bar = true;
+    w.canvas.allow_animation(false);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.click_named(tr("bar-hide"));
+    assert!(!w.panels.layout.animation_bar);
+}
+
+#[test]
+fn discard_can_be_cancelled_before_deleting_recovery() {
+    use crate::recovery;
+    let mut w = Window::new();
+    let root = std::env::temp_dir().join(format!(
+        "ugu-discard-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let old = root.join("old");
+    let (held, _) = recovery::begin(&root, &old).unwrap();
+    let tab = recovery::tab_folder(&old, 1);
+    let doc = w.canvas.session().document();
+    recovery::write(
+        &tab,
+        doc,
+        [1; 16],
+        &recovery::Meta::new(1, "Test".into(), None, doc.canvas),
+    )
+    .unwrap();
+    drop(held);
+    let current = root.join("current");
+    let (lock, found) = recovery::begin(&root, &current).unwrap();
+    w.files.handle(
+        crate::files::FileEvent::RecoveryBegun(Ok(found)),
+        &mut w.canvas,
+    );
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.click_named(tr("recovery-discard"));
+    w.frame(vec![]);
+    w.key(NONE, Key::Escape);
+    assert!(tab.exists() && w.files.asking());
+    w.frame(vec![]);
+    w.click_named(tr("recovery-discard"));
+    w.frame(vec![]);
+    w.click_named(tr("recovery-discard"));
+    assert!(!w.files.asking());
+    let start = std::time::Instant::now();
+    while old.exists() && start.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!tab.exists());
+    recovery::end(&current, lock).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

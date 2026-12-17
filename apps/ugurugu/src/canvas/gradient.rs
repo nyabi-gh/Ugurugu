@@ -174,6 +174,7 @@ impl Canvas {
         destination: &Destination,
         from: [f64; 2],
         to: [f64; 2],
+        previous: Option<Box<GradientPreview>>,
     ) -> Option<GradientPreview> {
         let session = &self.tab.session;
         let fill = session.gradient_between(&self.tools, from, to)?;
@@ -192,6 +193,11 @@ impl Canvas {
             return None;
         }
         let size = split.edited_size()?;
+        if let Some(previous) = previous
+            && previous.matches(&fill, clip, size)
+        {
+            return Some(*previous);
+        }
         let threads = usize::from(crate::cache::worker_threads().min(8));
         Some(
             GradientPreview::new(&fill, clip, size, threads)
@@ -218,7 +224,7 @@ impl Canvas {
             return;
         };
         if let Destination::Below { split, backdrop } = destination {
-            let made = self.below_preview(backdrop, from, to);
+            let made = self.below_preview(backdrop, from, to, None);
             self.tab.show_backdrop(split, made.as_ref());
             self.upload_all();
             if let Interaction::Gradient { moved, preview, .. } = &mut self.interaction {
@@ -227,7 +233,9 @@ impl Canvas {
             }
             return;
         }
-        let made = self.gradient_preview(destination, from, to).map(Box::new);
+        let made = self
+            .gradient_preview(destination, from, to, None)
+            .map(Box::new);
         if let Interaction::Gradient { moved, preview, .. } = &mut self.interaction {
             *moved = false;
             *preview = made;
@@ -241,8 +249,14 @@ impl Canvas {
         backdrop: &GradientBackdrop,
         from: [f64; 2],
         to: [f64; 2],
+        previous: Option<Box<GradientPreview>>,
     ) -> Option<GradientPreview> {
         let fill = backdrop.fill(&self.tools.gradient, from, to)?;
+        if let Some(previous) = previous
+            && previous.matches(&fill, backdrop.clip(), self.session().document().canvas)
+        {
+            return Some(*previous);
+        }
         Some(GradientPreview::new(
             &fill,
             backdrop.clip(),
@@ -253,13 +267,19 @@ impl Canvas {
 
     /// Lays the gradient dragged from `from` to `to`, stamped on the split
     /// when it was of the state before.
-    pub(super) fn end_gradient(&mut self, from: [f64; 2], to: [f64; 2], destination: Destination) {
+    pub(super) fn end_gradient(
+        &mut self,
+        from: [f64; 2],
+        to: [f64; 2],
+        destination: Destination,
+        previous: Option<Box<GradientPreview>>,
+    ) {
         if let Destination::Below {
             mut split,
             backdrop,
         } = destination
         {
-            let preview = self.below_preview(&backdrop, from, to);
+            let preview = self.below_preview(&backdrop, from, to, previous);
             match self
                 .tab
                 .session
@@ -284,7 +304,7 @@ impl Canvas {
             return;
         }
         let before = self.key();
-        let preview = self.gradient_preview(&destination, from, to);
+        let preview = self.gradient_preview(&destination, from, to, previous);
         let result = if matches!(destination, Destination::Replace) {
             match self.session().gradient_between(&self.tools, from, to) {
                 Some(fill) => self.tab.session.replace_gradient(fill),

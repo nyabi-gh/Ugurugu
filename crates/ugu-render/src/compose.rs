@@ -1299,6 +1299,7 @@ pub fn composite(split: &Split, live: &[&LiveStroke], rect: PixelRect, out: &mut
 /// is dragged and stamped on them once committed, as a full render lays
 /// `Op::Gradient`.
 pub struct GradientPreview {
+    fill: ugu_core::gradient::GradientFill,
     replace: bool,
     width: usize,
     /// Premultiplied, rows first.
@@ -1323,12 +1324,26 @@ impl GradientPreview {
             rect = clamp([left, top, left + width, top + height].map(f64::from), size);
         }
         Self {
+            fill: fill.clone(),
             replace: false,
             width: size[0] as usize,
             pixels: fill.pixels(size, 1, threads),
             clip: clip.cloned(),
             rect,
         }
+    }
+
+    /// Reuse preview pixels only for the exact same committed operation.
+    pub fn matches(
+        &self,
+        fill: &ugu_core::gradient::GradientFill,
+        clip: Option<&Mask>,
+        size: [u32; 2],
+    ) -> bool {
+        self.width == size[0] as usize
+            && self.pixels.len() == self.width * size[1] as usize
+            && self.fill == *fill
+            && self.clip.as_ref() == clip
     }
 
     /// On a mask each stop sets absolute coverage after the selection is cleared.

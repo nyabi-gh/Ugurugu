@@ -80,6 +80,7 @@ const SKIN_SET: &[[u8; 3]] = &[
 
 #[derive(Default)]
 pub struct HistoryDock {
+    confirm_clear: bool,
     /// 0 = Color History, 1 = Color Sets.
     tab: usize,
     /// 0 = Standard, 1 = Skin tones, 2 = My palette.
@@ -113,6 +114,23 @@ pub fn paint_swatch(ui: &Ui, rect: egui::Rect, color: Rgba8) {
 }
 
 impl HistoryDock {
+    pub(super) fn confirm_clear(&mut self, ctx: &egui::Context, canvas: &mut Canvas) {
+        if self.confirm_clear
+            && let Some(clear) = widgets::confirm_removal(
+                ctx,
+                "clear color history",
+                tr("color-history-clear"),
+                tr("color-history-confirm"),
+                tr("color-history-clear"),
+            )
+        {
+            self.confirm_clear = false;
+            if clear {
+                canvas.tools_mut().colors.clear();
+            }
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas) {
         widgets::segmented(
             ui,
@@ -122,7 +140,7 @@ impl HistoryDock {
         );
         ui.add_space(theme::space::XS);
         if self.tab == 0 {
-            show_history(ui, canvas);
+            show_history(ui, canvas, &mut self.confirm_clear);
         } else {
             self.show_sets(ui, canvas);
         }
@@ -229,7 +247,7 @@ impl HistoryDock {
     }
 }
 
-fn show_history(ui: &mut Ui, canvas: &mut Canvas) {
+fn show_history(ui: &mut Ui, canvas: &mut Canvas, confirm_clear: &mut bool) {
     let colors = canvas.tools().colors.colors().to_vec();
     let current = canvas.tools().color;
     ui.horizontal(|ui| {
@@ -241,7 +259,7 @@ fn show_history(ui: &mut Ui, canvas: &mut Canvas) {
                 !colors.is_empty(),
             );
             if clear.clicked() {
-                canvas.tools_mut().colors.clear();
+                *confirm_clear = true;
             }
         });
     });
