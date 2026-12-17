@@ -121,7 +121,7 @@ fn decode(path: PathBuf, max_side: usize, cancelled: Arc<AtomicBool>) -> LoadRes
         path,
         size,
         rgba,
-        _reservation: reservation,
+        _reservation: reservation.decoded(),
     })
 }
 

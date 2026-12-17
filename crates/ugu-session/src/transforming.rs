@@ -720,6 +720,25 @@ fn clips_visible(pixels: &PixelMove, ink: [i32; 4], doc: &Document, placed: Laye
     }) else {
         return true;
     };
+    // Clip the *local* bounds before projecting them through each pose.
+    // The interior cannot lose pixels. A valid free transform has a positive
+    // denominator throughout the selection, so the four ink corners bound it.
+    let [l, t, r, b] = if let PixelTransform::Free(_) = transform
+        && let Some(forward) = source.inverse()
+        && let [Some(a), Some(b), Some(c), Some(d)] =
+            ink_corners(ink).map(|p| forward.apply_positive(p))
+    {
+        ugu_core::ops::quad_bounds([a, b, c, d])
+    } else {
+        [l, t, r, b]
+    };
+    let (width, height) = (f64::from(w), f64::from(h));
+    let strips = [
+        [l, t, r.min(0.), b],
+        [l.max(width), t, r, b],
+        [l.max(0.), t, r.min(width), b.min(0.)],
+        [l.max(0.), t.max(height), r.min(width), b],
+    ];
     let mut previous = None;
     for frame in 0..doc.frames {
         let Some(placement) = doc.transform(placed, frame) else {
@@ -732,18 +751,28 @@ fn clips_visible(pixels: &PixelMove, ink: [i32; 4], doc: &Document, placed: Laye
         let Some(local) = placement.inverse() else {
             return true;
         };
-        for y in 0..h {
-            for x in 0..w {
-                let p = local.apply([f64::from(x) + 0.5, f64::from(y) + 0.5]);
-                if (0.0..f64::from(w)).contains(&p[0]) && (0.0..f64::from(h)).contains(&p[1]) {
-                    continue;
-                }
-                if let Some([sx, sy]) = source.apply_positive(p)
-                    && (ink[0]..ink[2]).contains(&(sx.floor() as i32))
-                    && (ink[1]..ink[3]).contains(&(sy.floor() as i32))
-                    && area.mask().contains(sx.floor() as i32, sy.floor() as i32)
-                {
-                    return true;
+        for [x0, y0, x1, y1] in strips {
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let [left, top, right, bottom] = ugu_core::ops::quad_bounds(
+                [[x0, y0], [x0, y1], [x1, y0], [x1, y1]].map(|p| placement.apply(p)),
+            );
+            // Round outward and retain the exact inverse pixel/mask test
+            // for rotated placements, holes and subpixel edges.
+            for y in top.floor() as u32..(bottom.ceil() as u32).min(h) {
+                for x in left.floor() as u32..(right.ceil() as u32).min(w) {
+                    let p = local.apply([f64::from(x) + 0.5, f64::from(y) + 0.5]);
+                    if (0.0..f64::from(w)).contains(&p[0]) && (0.0..f64::from(h)).contains(&p[1]) {
+                        continue;
+                    }
+                    if let Some([sx, sy]) = source.apply_positive(p)
+                        && (ink[0]..ink[2]).contains(&(sx.floor() as i32))
+                        && (ink[1]..ink[3]).contains(&(sy.floor() as i32))
+                        && area.mask().contains(sx.floor() as i32, sy.floor() as i32)
+                    {
+                        return true;
+                    }
                 }
             }
         }

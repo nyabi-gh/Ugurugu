@@ -80,7 +80,7 @@ const SKIN_SET: &[[u8; 3]] = &[
 
 #[derive(Default)]
 pub struct HistoryDock {
-    confirm_clear: bool,
+    pub(super) confirm_clear: bool,
     /// 0 = Color History, 1 = Color Sets.
     tab: usize,
     /// 0 = Standard, 1 = Skin tones, 2 = My palette.

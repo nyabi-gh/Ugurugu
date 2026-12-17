@@ -290,6 +290,9 @@ impl RenderPlan {
     pub(crate) fn group_thumbnail(document: &Document, layer: &Layer) -> Self {
         let mut plan = Self::empty_reference(document, 0);
         plan.add_one(layer, Composite::PLAIN, document, false, None, &[]);
+        // This isolated render retains no surfaces for other frames.
+        // The exposed cel is already among the layers drawn on this one.
+        plan.cels.clear();
         plan.without_wobble().in_place()
     }
 
@@ -636,6 +639,22 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn thumbnail_counts_only_the_exposed_cel_once() {
+        let mut folder = group(3, vec![paint(1), paint(2)]);
+        let LayerKind::Group(g) = &mut folder.kind else {
+            unreachable!()
+        };
+        g.cels = Some(vec![ugu_core::keys::Exposure {
+            frame: 0,
+            cel: Some(LayerId(1)),
+        }]);
+        let doc = document(vec![folder]);
+        let plan = RenderPlan::group_thumbnail(&doc, &doc.layers[0]);
+        assert_eq!(plan.layers, vec![(LayerId(1), false)]);
+        assert!(plan.cels.is_empty());
     }
 
     #[test]

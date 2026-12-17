@@ -1233,7 +1233,9 @@ fn gradient_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
             ui,
             tr("gradient-apply"),
             widgets::Emphasis::Primary,
-            canvas.session().can_change_alpha().is_ok(),
+            canvas.session().pending().is_none()
+                && canvas.session().placed_text().is_none()
+                && canvas.session().can_change_alpha().is_ok(),
         )
         .clicked()
     {
@@ -2694,14 +2696,14 @@ fn animation_controls(ui: &mut egui::Ui, canvas: &mut Canvas, panels: &mut Panel
                         tr("play"),
                     )
                 });
-                if enabled
-                    && play
-                        .on_hover_text(widgets::with_key(
-                            tr("play-tip"),
-                            &panels.keys.bindings(Action::Animate),
-                        ))
-                        .on_disabled_hover_text(tr("help-disabled"))
-                        .clicked()
+                if play
+                    .on_hover_text(widgets::with_key(
+                        tr("play-tip"),
+                        &panels.keys.bindings(Action::Animate),
+                    ))
+                    .on_disabled_hover_text(tr("help-disabled"))
+                    .clicked()
+                    && enabled
                 {
                     canvas.toggle_playback();
                 }

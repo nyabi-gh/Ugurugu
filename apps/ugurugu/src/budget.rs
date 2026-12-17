@@ -31,23 +31,49 @@ static REFERENCE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// Includes pending decodes and the reference still shown during replacement.
 #[derive(Default)]
-pub struct ReferenceBytes(usize);
+pub struct ReferenceBytes {
+    bytes: usize,
+    decoded: bool,
+}
+
+// Only completed allocations have already reduced the OS free-memory
+// figure. Pending reservations still count against the shared limit.
+static DECODED_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 impl ReferenceBytes {
     pub fn reserve(bytes: usize) -> Option<Self> {
-        let limit = Budget::new(ugu_platform::memory::status(), 0).surfaces;
+        let held = DECODED_BYTES.load(Ordering::Relaxed) as u64;
+        let limit = Self::limit(ugu_platform::memory::status(), held);
         REFERENCE_BYTES
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(bytes).filter(|&n| n <= limit)
             })
             .ok()?;
-        Some(Self(bytes))
+        Some(Self {
+            bytes,
+            decoded: false,
+        })
+    }
+
+    fn limit(memory: Option<Memory>, decoded: u64) -> usize {
+        Budget::new(memory, decoded).surfaces
+    }
+
+    pub fn decoded(mut self) -> Self {
+        if !self.decoded {
+            DECODED_BYTES.fetch_add(self.bytes, Ordering::Relaxed);
+            self.decoded = true;
+        }
+        self
     }
 }
 
 impl Drop for ReferenceBytes {
     fn drop(&mut self) {
-        REFERENCE_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+        if self.decoded {
+            DECODED_BYTES.fetch_sub(self.bytes, Ordering::Relaxed);
+        }
+        REFERENCE_BYTES.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -71,9 +97,12 @@ impl Budget {
     /// The budget for memory as it is now.
     pub fn now(held: u64) -> Self {
         let refs = REFERENCE_BYTES.load(Ordering::Relaxed);
-        let render = Self::new(ugu_platform::memory::status(), held + refs as u64)
-            .render
-            .saturating_sub(refs);
+        let render = Self::new(
+            ugu_platform::memory::status(),
+            held + DECODED_BYTES.load(Ordering::Relaxed) as u64,
+        )
+        .render
+        .saturating_sub(refs);
         Self {
             render,
             surfaces: render / 2,
@@ -93,6 +122,17 @@ mod tests {
             available,
             commit_available,
         })
+    }
+
+    #[test]
+    fn a_reference_replacement_counts_only_completed_decodes_as_resident() {
+        let available = memory(8 * GIB, 640 * MIB, GIB);
+        let needed = 192 * MIB;
+        // A 96 MiB image is still visible while its replacement loads.
+        assert!((ReferenceBytes::limit(available, 96 * MIB) as u64) < needed);
+        let available = memory(8 * GIB, 672 * MIB, GIB);
+        assert_eq!(ReferenceBytes::limit(available, 96 * MIB) as u64, needed);
+        assert!((ReferenceBytes::limit(available, 0) as u64) < needed);
     }
 
     #[test]

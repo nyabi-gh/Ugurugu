@@ -192,17 +192,15 @@ impl Canvas {
         if *key != self.key() {
             return None;
         }
+        let replace = session.editing_mask() || matches!(destination, Destination::Replace);
         let size = split.edited_size()?;
         if let Some(previous) = previous
-            && previous.matches(&fill, clip, size)
+            && previous.matches(&fill, clip, size, replace)
         {
             return Some(*previous);
         }
         let threads = usize::from(crate::cache::worker_threads().min(8));
-        Some(
-            GradientPreview::new(&fill, clip, size, threads)
-                .replacing(session.editing_mask() || matches!(destination, Destination::Replace)),
-        )
+        Some(GradientPreview::new(&fill, clip, size, threads).replacing(replace))
     }
 
     /// The edited layer's pixels, which a gradient covers.
@@ -253,7 +251,12 @@ impl Canvas {
     ) -> Option<GradientPreview> {
         let fill = backdrop.fill(&self.tools.gradient, from, to)?;
         if let Some(previous) = previous
-            && previous.matches(&fill, backdrop.clip(), self.session().document().canvas)
+            && previous.matches(
+                &fill,
+                backdrop.clip(),
+                self.session().document().canvas,
+                false,
+            )
         {
             return Some(*previous);
         }

@@ -244,6 +244,9 @@ impl Session {
     }
 
     pub fn replace_gradient(&mut self, fill: GradientFill) -> Result<Outcome, FillError> {
+        if self.pending().is_some() || self.placed_text().is_some() {
+            return Err(FillError::Pending);
+        }
         self.settle()?;
         self.can_change_alpha()?;
         let (index, old, clip) = self.gradient_op().ok_or(FillError::NoLayer)?;

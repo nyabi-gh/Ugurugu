@@ -282,6 +282,55 @@ fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, reason)
 }
 
+// The reader turns each nonempty raster or nonconstant mask into a PNG.
+// Retain indices into the already compressed channels, not a second PSD.
+struct ReopenAsset {
+    size: [u32; 2],
+    first: usize,
+    mask_inverted: Option<bool>,
+}
+
+impl ReopenAsset {
+    fn pixels(&self) -> u64 {
+        u64::from(self.size[0]) * u64::from(self.size[1])
+    }
+
+    // Allow 50% over the filtered RGBA scanlines for DEFLATE block overhead
+    // and 1 KiB for the PNG and zlib headers (import::from_rgba writes no
+    // metadata). The pinned encoder stores incompressible blocks verbatim.
+    fn png_bound(&self) -> u64 {
+        6 * self.pixels() + 2 * u64::from(self.size[1]) + 1024
+    }
+
+    fn measure(
+        &self,
+        channels: &[Vec<u8>],
+    ) -> Result<Option<(ugu_core::ops::AssetId, u64)>, PsdError> {
+        let [w, h] = self.size.map(|n| n as usize);
+        let plane = |i: usize| decode_channel_data(&channels[self.first + i], w, h);
+        let rgba = if let Some(inverted) = self.mask_inverted {
+            let alpha = plane(0usize)?;
+            if alpha.iter().all(|&a| a == 0) || alpha.iter().all(|&a| a == 255) {
+                return Ok(None);
+            }
+            alpha
+                .into_iter()
+                .flat_map(|a| [255, 255, 255, if inverted { 255 - a } else { a }])
+                .collect()
+        } else {
+            let mut pixels = vec![[0; 4]; w * h];
+            for (index, channel) in [3, 0, 1, 2].into_iter().enumerate() {
+                for (p, v) in pixels.iter_mut().zip(plane(index)?) {
+                    p[channel] = v;
+                }
+            }
+            pixels.into_flattened()
+        };
+        let (id, asset) = crate::import::from_rgba(self.size, rgba, self.size)?;
+        Ok(Some((id, asset.png.len() as u64)))
+    }
+}
+
 /// Compressed, bottom-to-top layers. PSD places all records before the channel
 /// data, so retain only the encoded bytes between successive layer renders.
 pub struct PsdLayers {
@@ -290,7 +339,9 @@ pub struct PsdLayers {
     records: Vec<u8>,
     channels: Vec<Vec<u8>>,
     info_bytes: u32,
-    raster_pixels: u64,
+    assets: Vec<ReopenAsset>,
+    layer_count: usize,
+    depth: usize,
 }
 
 // The two enclosing u32 lengths include alignment to an even byte. The outer
@@ -322,7 +373,9 @@ impl PsdLayers {
             count: 0,
             records: Vec::new(),
             channels: Vec::new(),
-            raster_pixels: 0,
+            assets: Vec::new(),
+            layer_count: 0,
+            depth: 0,
             info_bytes: 2, // Layer count.
         })
     }
@@ -464,16 +517,83 @@ impl PsdLayers {
             + blobs.iter().map(|blob| blob.len() as u64).sum::<u64>();
         let (_, section) = section_lengths(bytes)?;
         check_file_size(section, 0)?;
-        if matches!(layer.kind, PsdLayerKind::Raster(_)) {
-            self.raster_pixels += u64::from(rect[2] - rect[0]) * u64::from(rect[3] - rect[1]);
+        // The reader restores a plain bottom background without an asset.
+        let background = self.count == 0
+            && matches!(layer.kind, PsdLayerKind::Background(_))
+            && layer.visible
+            && layer.opacity == 255
+            && !layer.clipped
+            && layer.mask.is_none()
+            && layer.blend == Blend::Normal;
+        match layer.kind {
+            PsdLayerKind::GroupEnd => {
+                if self.depth >= limits::LAYER_DEPTH {
+                    return Err(invalid("PSD folders nested too deeply"));
+                }
+                self.depth += 1;
+            }
+            PsdLayerKind::GroupStart => {
+                self.depth = self
+                    .depth
+                    .checked_sub(1)
+                    .ok_or_else(|| invalid("missing PSD folder divider"))?;
+                self.layer_count += 1;
+            }
+            _ if !background => {
+                self.layer_count += 1;
+                if rect[2] > rect[0] && rect[3] > rect[1] {
+                    self.assets.push(ReopenAsset {
+                        size: [rect[3] - rect[1], rect[2] - rect[0]],
+                        first: self.channels.len(),
+                        mask_inverted: None,
+                    });
+                }
+            }
+            _ => {}
         }
-        if layer.mask.is_some() {
-            self.raster_pixels += u64::from(w) * u64::from(h);
+        if let Some(mask) = &layer.mask
+            && !matches!(layer.kind, PsdLayerKind::GroupEnd)
+        {
+            self.assets.push(ReopenAsset {
+                size: self.canvas,
+                first: self.channels.len() + 4,
+                mask_inverted: Some(mask.inverted),
+            });
         }
         self.info_bytes = bytes as u32;
         self.count = count;
         self.records.extend_from_slice(&record);
         self.channels.extend(blobs);
+        Ok(())
+    }
+
+    // Prove the stack fits before emitting any bytes. Only if upper bounds
+    // exceed a limit, measure one asset at a time, deduplicating as on import.
+    fn check_reopen(&self, byte_limit: u64, pixel_limit: u64) -> io::Result<()> {
+        if self.layer_count > limits::LAYERS || self.depth != 0 {
+            return Err(invalid("invalid PSD layer count or folder nesting"));
+        }
+        let mut bytes: u64 = self.assets.iter().map(ReopenAsset::png_bound).sum();
+        let mut pixels: u64 = self.assets.iter().map(ReopenAsset::pixels).sum();
+        let mut ids = std::collections::HashSet::new();
+        for asset in &self.assets {
+            if bytes <= byte_limit && pixels <= pixel_limit {
+                return Ok(());
+            }
+            bytes -= asset.png_bound();
+            pixels -= asset.pixels();
+            if let Some((id, len)) = asset
+                .measure(&self.channels)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?
+                && ids.insert(id)
+            {
+                bytes += len;
+                pixels += asset.pixels();
+            }
+        }
+        if bytes > byte_limit || pixels > pixel_limit {
+            return Err(invalid("PSD images exceed document limits"));
+        }
         Ok(())
     }
 
@@ -486,22 +606,10 @@ impl PsdLayers {
         let (info_len, section_len) = section_lengths(u64::from(self.info_bytes))?;
         let composite = rgba_channels(wu, hu, composite_rgba, &[0, 1, 2, 3]);
         check_file_size(section_len, composite.len())?;
-        // Large stacks can exceed the asset limits even when PackBits
-        // compresses well. Use the actual reader to count deduplicated PNGs.
-        if self.raster_pixels > ugu_core::store::limits::BYTES / 8
-            || self.count as usize > limits::LAYERS
-        {
-            let mut bytes = Vec::with_capacity(38 + section_len as usize + composite.len());
-            self.emit(&composite, info_len, section_len, &mut bytes)?;
-            import_psd(&bytes).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("Cannot reopen exported PSD: {e}"),
-                )
-            })?;
-            out.write_all(&bytes)?;
-            return out.flush();
-        }
+        self.check_reopen(
+            ugu_core::store::limits::BYTES,
+            ugu_core::store::limits::IMAGE_PIXELS,
+        )?;
         self.emit(&composite, info_len, section_len, out)
     }
 
@@ -1151,6 +1259,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reopen_budget_counts_unique_cropped_rasters_and_restored_masks() {
+        let mut stack = PsdLayers::new([3, 2]).unwrap();
+        let mut rgba = vec![0; 24];
+        rgba[4..8].copy_from_slice(&[1, 2, 3, 255]);
+        let layer = PsdLayer {
+            name: "Ink".into(),
+            visible: true,
+            opacity: 255,
+            blend: Blend::Normal,
+            clipped: false,
+            mask: Some(PsdMask {
+                alpha: vec![0, 1, 2, 3, 4, 5],
+                enabled: true,
+                inverted: true,
+            }),
+            kind: PsdLayerKind::Raster(rgba),
+        };
+        stack.push(&layer).unwrap();
+        stack.push(&layer).unwrap();
+        let mut data = Vec::new();
+        let mut copy = PsdLayers::new([3, 2]).unwrap();
+        copy.push(&layer).unwrap();
+        copy.write(&[0; 24], &mut data).unwrap();
+        let bytes = import_psd(&data).unwrap().store.bytes();
+        stack.check_reopen(bytes, 7).unwrap();
+        assert!(stack.check_reopen(bytes - 1, 7).is_err());
+        assert!(stack.check_reopen(bytes, 6).is_err());
+    }
+
+    #[test]
     fn psd_empty_folders_keep_their_depth_at_the_limit() {
         let mut layers = PsdLayers::new([1, 1]).unwrap();
         let marker = |kind| PsdLayer {
@@ -1414,5 +1552,40 @@ mod tests {
     fn psd_dimensions_reject_oversized_channel_planes() {
         assert!(dimensions([0, 0, 16_384, 16_384]).is_err());
         assert!(dimensions([0, 0, 4096, 4096]).is_ok());
+    }
+
+    #[test]
+    #[ignore = "manual 2048px PSD export benchmark"]
+    fn benchmark_psd_stack() {
+        let rgba = vec![255; 2048 * 2048 * 4];
+        let n = 5;
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let mut layers = PsdLayers::new([2048, 2048]).unwrap();
+            for i in 0..n {
+                let mut color = rgba.clone();
+                for pixel in color.as_chunks_mut::<4>().0 {
+                    pixel[0] = i * 20;
+                }
+                layers
+                    .push(&PsdLayer {
+                        name: format!("Layer {i}"),
+                        visible: true,
+                        opacity: 255,
+                        blend: Blend::Normal,
+                        clipped: false,
+                        kind: PsdLayerKind::Raster(color),
+                        mask: None,
+                    })
+                    .unwrap();
+            }
+            let now = std::time::Instant::now();
+            layers.write(&rgba, &mut std::io::sink()).unwrap();
+            println!(
+                "PSD {n} layers write {:?} total {:?}",
+                now.elapsed(),
+                started.elapsed()
+            );
+        }
     }
 }

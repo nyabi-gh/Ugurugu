@@ -78,6 +78,7 @@ pub enum Rendered {
     /// render stopped for other work brings what it had.
     Thumbnails {
         document: u64,
+        failed: Option<(LayerId, u64)>,
         thumbnails: Vec<(LayerId, u64, Pixmap)>,
     },
     Onion {
@@ -697,13 +698,27 @@ fn run(
                 if renderer.is_stopped() {
                     break;
                 }
-                if let Some(pixels) = renderer.thumbnail(&document, id, THUMBNAIL) {
-                    thumbnails.push((id, revision, pixels));
+                // Return completed layers and identify the failed revision
+                // before the outer handler replaces the damaged renderer.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    renderer.thumbnail(&document, id, THUMBNAIL)
+                })) {
+                    Ok(Some(pixels)) => thumbnails.push((id, revision, pixels)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        done(Rendered::Thumbnails {
+                            document: generation,
+                            thumbnails,
+                            failed: Some((id, revision)),
+                        });
+                        std::panic::resume_unwind(error);
+                    }
                 }
             }
             tracing::debug!(ms = ms(), count = thumbnails.len(), "thumbnails rendered");
             done(Rendered::Thumbnails {
                 document: generation,
+                failed: None,
                 thumbnails,
             });
         }
@@ -926,6 +941,40 @@ mod tests {
             behind: false,
         });
         broken
+    }
+
+    #[test]
+    fn thumbnail_panic_answers_for_the_failing_revision() {
+        let (done, rendered) = channel();
+        let worker = CacheWorker::start(move |r| {
+            let _ = done.send(r);
+        })
+        .unwrap();
+        let broken = panicking_document();
+        let id = broken.layers[0].id;
+        worker.request_thumbnails(1, vec![(id, 7)], Arc::new(broken));
+        let answer = || {
+            rendered
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap()
+        };
+        assert!(matches!(
+            answer(),
+            Rendered::Thumbnails {
+                document: 1,
+                failed: Some((_, 7)),
+                ..
+            }
+        ));
+        worker.request_thumbnails(1, vec![(id, 8)], Arc::new(Document::new([8, 8])));
+        assert!(matches!(
+            answer(),
+            Rendered::Thumbnails {
+                document: 1,
+                failed: None,
+                ..
+            }
+        ));
     }
 
     #[test]

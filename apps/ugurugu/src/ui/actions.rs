@@ -250,7 +250,9 @@ pub fn native_bar(canvas: &Canvas, panels: &Panels, modal: bool) -> ugu_platform
         Native::Action(ugu_platform::menu::Action {
             id: action.index() as u32,
             title: label(action, canvas).to_owned(),
-            enabled: !modal && enabled(action, canvas, &panels.layout),
+            enabled: !modal
+                && !panels.history.confirm_clear
+                && enabled(action, canvas, &panels.layout),
             checked: checked(action, canvas, &panels.layout) == Some(true),
             key: panels.keys.key(action).map(Chord::menu_key),
             edit: edit_role(action),
@@ -367,7 +369,11 @@ pub fn run_native(
     let Some(&action) = Action::ALL.get(id as usize) else {
         return;
     };
-    if !modal && !files.asking() && enabled(action, canvas, &panels.layout) {
+    if !modal
+        && !files.asking()
+        && !panels.history.confirm_clear
+        && enabled(action, canvas, &panels.layout)
+    {
         tracing::debug!("menu bar {}", action.id());
         run(action, canvas, files, clipboard, panels);
     }
@@ -788,8 +794,20 @@ pub fn items(
             checked(action, canvas, &panels.layout),
             enabled(action, canvas, &panels.layout),
         );
-        if matches!(action, A::Animate | A::ExportGif | A::ExportWebP)
-            && !canvas.animation_allowed()
+        if matches!(
+            action,
+            A::Animate
+                | A::ExportGif
+                | A::ExportWebP
+                | A::PreviousFrame
+                | A::NextFrame
+                | A::PreviousKey
+                | A::NextKey
+                | A::ToggleKey
+                | A::NewCel
+                | A::AnimationFolder
+                | A::OnionSkin
+        ) && !canvas.animation_allowed()
         {
             response = response.on_hover_text(tr("help-disabled"));
         } else if let Some(tip) = tip(action) {
@@ -1109,7 +1127,7 @@ pub fn shortcuts(
                 continue;
             }
         };
-        if files.asking() {
+        if files.asking() || panels.history.confirm_clear {
             continue;
         }
         // The IME test counts these.

@@ -40,17 +40,9 @@ fn can_flatten_opacities(paint: &PaintLayer, steps: &[f32], frames: u32) -> bool
     })
 }
 
-// A sliding crop chooses backing pixels, not the selection. Preserve
-// Select All when the whole source fits on a smaller canvas; otherwise
-// project the original selection, independently of the local crop window.
+// Project the selection independently of the crop used to store the ink.
 fn fitted_selection(clip: &Clip, screen: Affine, canvas: [u32; 2]) -> Option<Selection> {
     let work = [0, 1].map(|i| clip.canvas[i].max(canvas[i]));
-    if work == clip.canvas && clip.selection.covers_canvas() {
-        let [l, t, r, b] = clip.selection.transformed_bounds(screen);
-        if l >= 0. && t >= 0. && r <= f64::from(canvas[0]) && b <= f64::from(canvas[1]) {
-            return Selection::all(canvas);
-        }
-    }
     clip.selection
         .cropped([0; 2], work)?
         .transformed(screen)?
@@ -310,7 +302,7 @@ impl Session {
     }
 
     /// Slide the crop to retain visible ink without changing its sampler.
-    /// Return the original screen mapping for the selection.
+    /// Return the resulting screen mapping for the selection.
     fn fit_paste(
         &self,
         clip: &Clip,
@@ -332,7 +324,7 @@ impl Session {
         };
         // The bounding box of the union suffices to choose one crop for the
         // entire loop. Keep the actual visible mask for a single-pose bake.
-        let visible = clip.selection.visible_on(canvas, screen(cycle));
+        let mut visible = clip.selection.visible_on(canvas, screen(cycle));
         let mut bounds = visible.as_ref().map(|s| s.mask().bounds);
         if !constant {
             for frame in (0..doc.frames).filter(|&f| f != cycle) {
@@ -349,6 +341,31 @@ impl Session {
                 });
             }
         }
+        let mut placement = screen(cycle);
+        let mut from = from;
+        // Only relocate a fixed selection that fits in full. Never move
+        // a partially visible selection or change an animation's path.
+        if bounds.is_none() && constant {
+            let [l, t, r, b] = clip.selection.transformed_bounds(placement);
+            let [cw, ch] = canvas.map(f64::from);
+            if r - l > cw || b - t > ch {
+                return None;
+            }
+            let dx = ((cw - (r - l)) / 2.).floor() - l;
+            let dy = ((ch - (b - t)) / 2.).floor() - t;
+            let shift = Affine::translation(dx, dy);
+            placement = placement.then(shift);
+            if paint.keys.is_empty() && from == Affine::IDENTITY && to == from {
+                let Op::Crop { offset, .. } = paint.ops.last_mut()? else {
+                    return None;
+                };
+                *offset = [dx as i32, dy as i32];
+                return Some(placement);
+            }
+            from = from.then(shift);
+            visible = clip.selection.visible_on(canvas, placement);
+            bounds = visible.as_ref().map(|s| s.mask().bounds);
+        }
         let [x, y, w, h] = bounds?;
         let [l, t, r, b] = clip
             .layer
@@ -356,7 +373,6 @@ impl Session {
             .map(|[l, t, r, b]| [l.max(x), t.max(y), r.min(x + w), b.min(y + h)])
             .filter(|[l, t, r, b]| l < r && t < b)
             .unwrap_or([0; 4]);
-        let placement = screen(cycle);
         let back = to.inverse()?;
         let [cw, ch] = canvas.map(|v| v as i32);
         let Op::Crop { offset, .. } = paint.ops.last_mut()? else {

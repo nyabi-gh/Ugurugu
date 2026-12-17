@@ -273,8 +273,9 @@ struct Tab {
     generation: u64,
     /// The document as last handed to the worker, shared by its jobs.
     snapshot: Option<(u64, Snapshot)>,
-    /// Small images of paint layers' own pixels, with the revision each
-    /// shows.
+    /// Skip a failed layer revision until it changes or the tab reopens.
+    failed_thumbnails: HashMap<LayerId, u64>,
+    /// Small images of paint layers' own pixels, with the revision each shows.
     thumbnails: HashMap<LayerId, (u64, Arc<Pixmap>)>,
     /// Thumbnails asked for and not yet back.
     thumbnails_asked: bool,
@@ -314,6 +315,7 @@ impl Tab {
             playback: None,
             generation,
             snapshot: None,
+            failed_thumbnails: HashMap::new(),
             thumbnails: HashMap::new(),
             thumbnails_asked: false,
             left_area: None,
@@ -344,6 +346,7 @@ impl Tab {
         self.playback = None;
         self.snapshot = None;
         self.onion = onion::Onion::default();
+        self.failed_thumbnails.clear();
         self.thumbnails.clear();
         self.thumbnails_asked = false;
         self.left_area = None;
@@ -912,6 +915,7 @@ impl Canvas {
         self.tab.failed_split = None;
         self.tab.onion.asked = None;
         self.tab.onion.failed = None;
+        self.tab.failed_thumbnails.clear();
         self.tab.thumbnails_asked = false;
         self.upload_all();
         if let Some(area) = self.area {
@@ -1114,6 +1118,7 @@ impl Canvas {
                     .thumbnails
                     .get(&id)
                     .is_none_or(|(shown, _)| *shown != key)
+                    && self.tab.failed_thumbnails.get(&id) != Some(&key)
                 {
                     stale.push((id, key));
                 }
@@ -1270,16 +1275,24 @@ impl Canvas {
             }
             Rendered::Thumbnails {
                 document,
+                failed,
                 thumbnails,
             } => {
                 if document != self.tab.generation {
                     return;
                 }
                 self.tab.thumbnails_asked = false;
+                if let Some((id, key)) = failed {
+                    self.tab.failed_thumbnails.insert(id, key);
+                }
                 for (id, revision, pixels) in thumbnails {
+                    self.tab.failed_thumbnails.remove(&id);
                     self.tab.thumbnails.insert(id, (revision, Arc::new(pixels)));
                 }
                 let document = self.tab.session.document();
+                self.tab
+                    .failed_thumbnails
+                    .retain(|id, _| document.layer(*id).is_some());
                 self.tab
                     .thumbnails
                     .retain(|id, _| document.layer(*id).is_some());
@@ -1520,6 +1533,7 @@ impl Canvas {
         let drawn = drawn(&self.interaction);
         let gradient = match &self.interaction {
             Interaction::Gradient {
+                destination: gradient::Destination::Current | gradient::Destination::Replace,
                 preview: Some(preview),
                 ..
             } => Some(preview.as_ref()),
@@ -1621,7 +1635,7 @@ impl Canvas {
             }
             CanvasInput::Begin(Gesture::Draw, kind, sample) if self.tools.tool == Tool::Move => {
                 self.sample_count += 1;
-                if self.animation_tools {
+                if self.animation_tools && self.animation_allowed {
                     self.begin_pose_drag(sample.position, kind);
                 } else {
                     self.begin_still_move_drag(sample.position);
@@ -1645,7 +1659,7 @@ impl Canvas {
                 self.sample_count += 1;
                 match self.ctrl_click_action {
                     crate::settings::CtrlClickAction::MoveLayer => {
-                        if self.animation_tools {
+                        if self.animation_tools && self.animation_allowed {
                             self.begin_pose_drag(sample.position, kind);
                         } else {
                             self.begin_still_move_drag(sample.position);
@@ -5526,7 +5540,13 @@ mod tests {
             if pose.scale == 0.5 {
                 assert_eq!(count(c.display()), if left == 91. { 5 } else { 25 });
             }
-            assert!(c.session().selection().unwrap().covers_canvas());
+            let [width, height] = pose
+                .offset
+                .map(|offset| (offset + 128. * pose.scale).ceil() as i32);
+            assert_eq!(
+                c.session().selection().unwrap().mask().bounds,
+                [0, 0, width, height]
+            );
             check(c.session().document(), 0, c.display());
             check_smaller_loop(&src, c.session());
             let settled = c.session().settled_document().unwrap().unwrap();
@@ -6344,7 +6364,7 @@ mod tests {
         }
 
         #[test]
-        fn a_smaller_canvas_rejects_an_offscreen_untransformed_selection() {
+        fn a_smaller_canvas_centers_an_offscreen_untransformed_selection() {
             let mut src = small_source();
             src.begin_selection(
                 ugu_session::ShapeKind::Rectangle,
@@ -6352,7 +6372,19 @@ mod tests {
                 Combine::Replace,
             );
             src.end_selection(&Tools::default(), [100., 40.]).unwrap();
-            refused_on_small_canvas(&mut src);
+            let mut dst = Session::new(document(64), false);
+            let before = dst.document().clone();
+            dst.paste(&src.copy().unwrap()).unwrap();
+            assert_eq!(dst.selection().unwrap().mask().bounds, [27, 27, 10, 10]);
+            let placed = render(dst.document(), 0, Purpose::Display);
+            assert_eq!(count(&placed), 100);
+            assert_eq!(placed.sample(27, 27).a, 255);
+            dst.apply_transform().unwrap();
+            check(&reopen(dst.document()), 0, &placed);
+            assert!(dst.undo().unwrap());
+            assert_eq!(dst.document(), &before);
+            assert!(dst.redo().unwrap());
+            check(dst.document(), 0, &placed);
         }
 
         fn check_smaller_loop(src: &Session, dst: &Session) {
@@ -6580,6 +6612,48 @@ mod tests {
                 }
                 c.escape();
                 assert!(c.display().data_as_u8_slice() == before.data_as_u8_slice());
+            }
+        }
+
+        #[test]
+        fn scaled_paste_preserves_outline_pixels_and_selection_extent() {
+            for scale in [0.5, 0.25] {
+                let mut src = small_source();
+                src.update_layer(src.current_layer(), "Outline", |l| {
+                    if let LayerKind::Paint(p) = &mut l.kind {
+                        p.outline = Some(ugu_core::ops::Outline {
+                            width: 10.,
+                            color: Rgba8([0, 0, 255, 255]),
+                        })
+                    }
+                })
+                .unwrap();
+                src.make_animation_folder().unwrap();
+                src.set_pose(
+                    src.folder().unwrap(),
+                    Pose {
+                        scale,
+                        ..Pose::REST
+                    },
+                    [0.; 2],
+                )
+                .unwrap();
+                src.select_all().unwrap();
+                let mut dst = Session::new(document(64), false);
+                dst.paste(&src.copy().unwrap()).unwrap();
+                let expected = render(src.document(), 0, Purpose::Display);
+                let got = render(dst.document(), 0, Purpose::Display);
+                for (a, b) in expected
+                    .data_as_u8_slice()
+                    .as_chunks::<{ 128 * 4 }>()
+                    .0
+                    .iter()
+                    .zip(got.data_as_u8_slice().as_chunks::<{ 64 * 4 }>().0)
+                {
+                    assert!(a[..b.len()] == *b, "scale {scale}");
+                }
+                let edge = (128. * scale) as i32;
+                assert_eq!(dst.selection().unwrap().mask().bounds, [0, 0, edge, edge]);
             }
         }
 
@@ -8635,6 +8709,71 @@ mod tests {
         canvas.escape();
         assert!(canvas.session().posing().is_none());
         assert!(near(canvas.session().key_here(layer).unwrap().pose.offset));
+    }
+
+    #[test]
+    fn disabled_animation_move_does_not_create_a_key() {
+        let (mut canvas, renders) = animated_canvas();
+        stroke_through(&mut canvas, &[[30., 40.], [60., 40.]]);
+        settle(&mut canvas, &renders);
+        canvas.set_tool(Tool::Move).unwrap();
+        canvas.set_animation_tools(true);
+        canvas.allow_animation(false);
+        let at = |x| {
+            let [x, y] = canvas.to_client([x, 40.]);
+            press(x, y)
+        };
+        let (start, end) = (at(45.), at(55.));
+        canvas.apply(CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, start));
+        assert!(!canvas.posing_on_canvas());
+        canvas.apply(CanvasInput::Extend(end));
+        canvas.apply(CanvasInput::End(end));
+        assert!(
+            canvas
+                .session()
+                .document()
+                .layer(canvas.session().current_layer())
+                .unwrap()
+                .keys()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn below_gradient_never_enters_the_existing_outline_cache() {
+        let (mut canvas, renders) = animated_canvas();
+        let id = canvas.session().current_layer();
+        canvas
+            .edit(|s| {
+                s.update_layer(id, "Outline", |layer| {
+                    if let LayerKind::Paint(p) = &mut layer.kind {
+                        p.outline = Some(ugu_core::ops::Outline {
+                            width: 6.,
+                            color: ugu_core::ops::Rgba8([255, 0, 0, 255]),
+                        });
+                    }
+                })
+            })
+            .unwrap();
+        settle(&mut canvas, &renders);
+        let [x, y] = canvas.to_client([30., 40.]);
+        canvas.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        let [x, y] = canvas.to_client([90., 40.]);
+        canvas.apply(CanvasInput::Extend(press(x, y)));
+        canvas.apply(CanvasInput::End(press(x, y)));
+        assert!(canvas.tab.outline_changed.is_some());
+        canvas.set_tool(Tool::Gradient).unwrap();
+        canvas.begin_gradient([10., 10.]);
+        canvas.drag_gradient([100., 70.]);
+        canvas.take_upload();
+        canvas.escape();
+        canvas.take_upload();
+        canvas.recomposite_screen([0, 0, 120, 90]);
+        assert!(canvas.display().data_as_u8_slice() == full_render(&canvas).data_as_u8_slice());
     }
 
     #[test]

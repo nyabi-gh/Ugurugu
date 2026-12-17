@@ -116,7 +116,8 @@ impl Canvas {
 
     /// Whether the move tool's overlays and grips are active on the canvas.
     fn move_overlay_active(&self) -> bool {
-        self.animation_tools
+        self.animation_allowed
+            && self.animation_tools
             && self.tools.tool == ugu_session::Tool::Move
             && self.sizing.is_none()
             && self.tab.session.pending().is_none()
@@ -139,6 +140,9 @@ impl Canvas {
 
     /// Moves the current layer's pivot, keeping where it shows.
     pub fn set_pivot(&mut self, pivot: [f64; 2]) {
+        if !self.animation_allowed {
+            return;
+        }
         let layer = self.tab.session.current_layer();
         if let Err(error) = self.edit(|session| session.set_pivot(layer, pivot)) {
             self.notice = Some(super::failed_because(
@@ -493,6 +497,9 @@ impl Canvas {
 
     /// Gives the current layer `pose` on this frame, keying it there.
     pub fn set_pose(&mut self, pose: Pose) {
+        if !self.animation_allowed {
+            return;
+        }
         let layer = self.tab.session.current_layer();
         let pivot = self.default_pivot();
         if let Err(error) = self.edit(|session| session.set_pose(layer, pose, pivot)) {
@@ -505,6 +512,9 @@ impl Canvas {
 
     /// Keeps the current layer's key on this frame to paste.
     pub fn copy_key(&mut self) {
+        if !self.animation_allowed {
+            return;
+        }
         let session = &self.tab.session;
         if let Some(key) = session.key_here(session.current_layer()) {
             self.copied_key = Some(key);
@@ -517,6 +527,9 @@ impl Canvas {
 
     /// Puts the key copied on this frame of the current layer.
     pub fn paste_key(&mut self) {
+        if !self.animation_allowed {
+            return;
+        }
         let Some(key) = self.copied_key else {
             return;
         };
@@ -532,6 +545,9 @@ impl Canvas {
 
     /// Adds a key on this frame to the current layer, or takes it away.
     pub fn toggle_key(&mut self) {
+        if !self.animation_allowed {
+            return;
+        }
         let layer = self.tab.session.current_layer();
         let pivot = self.default_pivot();
         if let Err(error) = self.edit(|session| session.toggle_key(layer, pivot)) {
@@ -544,6 +560,9 @@ impl Canvas {
 
     /// Goes to the frame before (`-1`) or after (`1`).
     pub fn step_frame(&mut self, by: i64) {
+        if !self.animation_allowed {
+            return;
+        }
         if self.is_playing() {
             self.toggle_playback();
         }
@@ -554,6 +573,9 @@ impl Canvas {
     /// Goes to the key before (`-1`) or after (`1`) of the current layer or
     /// the groups holding it.
     pub fn step_key(&mut self, direction: i32) {
+        if !self.animation_allowed {
+            return;
+        }
         let Some(frame) = self.tab.session.neighbour_key(direction) else {
             return;
         };
@@ -565,6 +587,9 @@ impl Canvas {
 
     /// Goes to `frame`, stopping playback.
     pub fn go_to_frame(&mut self, frame: u32) {
+        if !self.animation_allowed {
+            return;
+        }
         if self.is_playing() {
             self.toggle_playback();
         }
@@ -575,6 +600,9 @@ impl Canvas {
 impl Canvas {
     /// Shows `pose` for the current layer without keying it yet.
     pub fn preview_pose(&mut self, pose: Pose) {
+        if !self.animation_allowed {
+            return;
+        }
         let layer = self.tab.session.current_layer();
         let pivot = self.default_pivot_of(layer);
         self.tab.posed += 1;
@@ -587,6 +615,9 @@ impl Canvas {
 
     /// How the current layer's key on this frame eases on to the next.
     pub fn set_ease(&mut self, ease: ugu_core::keys::Ease) {
+        if !self.animation_allowed {
+            return;
+        }
         let layer = self.tab.session.current_layer();
         let frame = self.tab.session.cycle();
         if let Err(error) = self.edit(|session| session.set_ease(layer, frame, ease)) {

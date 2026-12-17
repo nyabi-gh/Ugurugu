@@ -70,8 +70,11 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
     files.confirm(ui.ctx(), canvas);
     files.ask_export_close(ui.ctx(), canvas);
     files.ask_recovery(ui.ctx(), canvas);
-    panels.history.confirm_clear(ui.ctx(), canvas);
-    let mut telling = crate::logs::tell_about_crashes(ui.ctx(), files.asking());
+    let clearing = panels.history.confirm_clear;
+    if clearing && !files.asking() {
+        panels.history.confirm_clear(ui.ctx(), canvas);
+    }
+    let mut telling = clearing || crate::logs::tell_about_crashes(ui.ctx(), files.asking());
     telling |= files.show_told(ui.ctx(), telling);
     files.ask_update(ui.ctx(), telling, canvas);
     files.resume_closing(telling, canvas);
@@ -79,7 +82,9 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
     files.ask_image(ui.ctx(), canvas);
     files.ask_psd(ui.ctx(), canvas);
     files.ask_new_document(ui.ctx(), canvas);
-    super::dialogs(ui.ctx(), canvas, files, settings, panels, typed);
+    if !clearing {
+        super::dialogs(ui.ctx(), canvas, files, settings, panels, typed);
+    }
     if let Some(path) = files.subview_path.take() {
         panels.subview.load_image(ui.ctx(), path);
     }
@@ -96,7 +101,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                 super::menu_bar(ui, canvas, files, clipboard, panels)
             });
     }
-    panels.dialog_open = files.asking();
+    panels.dialog_open = files.asking() || clearing || telling;
     egui::Panel::bottom("status")
         .frame(bar(theme::status(), 8, 2))
         .show_separator_line(false)

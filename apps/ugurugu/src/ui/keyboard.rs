@@ -146,6 +146,11 @@ impl Window {
     /// Presses the control whose name starts with `name` as a screen reader
     /// does, by its accessibility node.
     fn click_named(&mut self, name: &str) {
+        self.press_named(name);
+        self.frame(Vec::new());
+    }
+
+    fn press_named(&mut self, name: &str) {
         let (node, _) = self
             .tree
             .as_ref()
@@ -164,7 +169,6 @@ impl Window {
             data: None,
         };
         self.frame(vec![Event::AccessKitActionRequest(request)]);
-        self.frame(Vec::new());
     }
 
     fn popup(&self) -> bool {
@@ -1363,7 +1367,10 @@ fn clear_colors_requires_confirmation() {
     w.frame(vec![]);
     w.frame(vec![]);
     let count = w.canvas.tools().colors.colors().len();
-    w.click_named(tr("color-history-clear"));
+    let before = w.canvas.tools().color;
+    w.press_named(tr("color-history-clear"));
+    w.key(NONE, Key::X);
+    assert_eq!(w.canvas.tools().color, before);
     w.frame(vec![]);
     assert!(w.dialog());
     w.key(NONE, Key::Escape);

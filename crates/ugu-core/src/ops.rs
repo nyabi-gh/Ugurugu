@@ -765,6 +765,13 @@ impl PaintLayer {
             self.wobble.unwrap_or(default_wobble),
             default_wobble,
         )
+        .and_then(|ink| {
+            let [w, h] = self.final_size();
+            let margin = self
+                .outline
+                .map_or(0, |line| (line.width + 0.5).ceil() as i32);
+            intersect(expanded(ink, margin), [0, 0, w as i32, h as i32])
+        })
     }
 
     /// The canvas size after the last operation.
@@ -879,8 +886,16 @@ fn content_bounds(
                 clip,
                 ..
             } => {
-                let extra = i32::from(*antialias) + if follow.is_some() { wobble_reach } else { 0 };
-                mask(coverage).and_then(|rect| clipped(expanded(rect, extra), clip))
+                // Other layers can have independent wobble and arbitrary
+                // placements. Their screen-space reach is not bounded by ours.
+                let rect = match follow {
+                    None => expanded(mask(coverage)?, i32::from(*antialias)),
+                    Some(FillMotion::Current | FillMotion::Outline) => {
+                        expanded(mask(coverage)?, wobble_reach + i32::from(*antialias))
+                    }
+                    Some(_) => full,
+                };
+                clipped(rect, clip)
             }
             Op::Gradient { clip, .. } => clipped(full, clip),
             Op::PlaceImage {
@@ -1143,6 +1158,33 @@ mod tests {
         };
         paint.ops = ops;
         paint
+    }
+
+    #[test]
+    fn external_motion_respects_the_clip_even_when_our_wobble_is_zero() {
+        let mut store = Store::default();
+        for (id, edges) in [(1, [10, 20, 16, 32]), (2, [1, 2, 100, 110])] {
+            let rect = crate::selection::Selection::rect(edges, [128; 2]).unwrap();
+            store.masks.insert(MaskId(id), rect.mask().clone());
+        }
+        for (clip, expected) in [
+            (None, [0, 0, 128, 128]),
+            (Some(MaskId(2)), [1, 2, 100, 110]),
+        ] {
+            let paint = layer_with_ink(vec![Op::Fill {
+                coverage: MaskId(1),
+                color: Rgba8([255; 4]),
+                clip,
+                antialias: false,
+                follow: Some(FillMotion::Marked),
+                behind: false,
+                pattern: None,
+            }]);
+            assert_eq!(
+                paint.content_bounds(&store, Wobble::classic(0.)),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

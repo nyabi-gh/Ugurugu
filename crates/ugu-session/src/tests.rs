@@ -6126,3 +6126,79 @@ fn extract_selection_during_auto_cel_drops_live_before_capturing_source() {
     assert_eq!(session.document(), &before);
     assert_eq!(session.history.top_step(), step);
 }
+
+#[test]
+fn undo_restores_the_exposed_cel_after_a_frame_change() {
+    let mut s = session();
+    s.make_animation_folder().unwrap();
+    let folder = s.folder().unwrap();
+    let cel = s.exposed(folder).unwrap();
+    s.set_frame(1).unwrap();
+    s.new_cel().unwrap();
+    s.set_frame(0).unwrap();
+    s.select_layer(cel).unwrap();
+    let (_, backdrop) = s.gradient_backdrop(true).unwrap();
+    s.lay_gradient_below(&Tools::default().gradient, [0., 0.], [60., 40.], &backdrop)
+        .unwrap();
+    s.set_frame(1).unwrap();
+    s.undo().unwrap();
+    assert_eq!(Some(s.current_layer()), s.exposed(folder));
+    assert_ne!(s.current_layer(), cel);
+    s.redo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(Some(s.current_layer()), s.exposed(folder));
+    let active = s.current_layer();
+    let rev = |s: &Session, id| s.document().layer(id).unwrap().clone();
+    let before = rev(&s, active);
+    draw(&mut s, &Tools::default(), 10., 40.);
+    assert_ne!(before, rev(&s, active));
+}
+#[test]
+fn gradient_replacement_does_not_commit_a_pending_transform() {
+    let mut s = session();
+    let (_, backdrop) = s.gradient_backdrop(true).unwrap();
+    s.lay_gradient_below(&Tools::default().gradient, [0., 0.], [60., 40.], &backdrop)
+        .unwrap();
+    s.select_all().unwrap();
+    s.begin_transform().unwrap();
+    assert!(s.set_transform(ugu_core::ops::Affine::translation(3., 5.)));
+    let fill = s.editable_gradient().unwrap().0.clone();
+    assert_eq!(s.replace_gradient(fill), Err(FillError::Pending));
+    assert!(s.pending().is_some());
+}
+
+#[test]
+#[ignore = "manual transformed paste preview benchmark"]
+fn benchmark_paste_preview_near_the_canvas_edge() {
+    use ugu_core::keys::Pose;
+    let mut s = Session::new(Document::new([2048; 2]), false);
+    draw(&mut s, &Tools::default(), 2028., 2044.);
+    let id = s.current_layer();
+    s.add_group().unwrap();
+    let parent = s.document().position(id).unwrap().0.unwrap();
+    for (f, x) in [(0, 0.), (15, 16.)] {
+        s.set_frame(f).unwrap();
+        s.set_pose(
+            parent,
+            Pose {
+                offset: [x, 0.],
+                ..Pose::REST
+            },
+            [0.; 2],
+        )
+        .unwrap();
+    }
+    s.set_frame(0).unwrap();
+    s.select_all().unwrap();
+    s.extract_selection(true).unwrap();
+    s.set_keep_source(true);
+    assert!(s.set_transform(Affine::translation(32., 0.)));
+    let mut times = [std::time::Duration::ZERO; 7];
+    for time in &mut times {
+        let start = std::time::Instant::now();
+        std::hint::black_box(s.pending_pixel_move().unwrap());
+        *time = start.elapsed();
+    }
+    times.sort();
+    println!("2048x2048 30 frames median {:?}", times[3]);
+}

@@ -197,6 +197,8 @@ pub struct Split {
     pub(crate) alpha_locked: bool,
     on_mask: bool,
     pub layer: LayerId,
+    cycle: u32,
+    wobble: bool,
     /// Stroke sampling frame, independent of the selected cel.
     pub frame: u32,
     /// How the shown image is put together.
@@ -253,7 +255,24 @@ impl Split {
         plan: &RenderPlan,
         layer: LayerId,
     ) -> Option<Self> {
-        if self.redraw || self.on_mask || self.has_outline() {
+        let inserted = document.layer(layer)?;
+        let LayerKind::Paint(paint) = &inserted.kind else {
+            return None;
+        };
+        if self.redraw
+            || self.on_mask
+            || self.has_outline()
+            || self.cycle != plan.frame
+            || self.wobble != plan.stroke_frame(plan.frame).is_some()
+            || self.edited_size() != Some(document.canvas)
+            || paint.initial_size != document.canvas
+            || !paint.ops.is_empty()
+            || paint.outline.is_some()
+            || paint.layer_color.is_some()
+            || inserted.mask.is_some()
+            || !paint.keys.is_empty()
+            || document.alpha_locked(layer)
+        {
             return None;
         }
         let old = self.layers.as_ref()?;
@@ -285,6 +304,8 @@ impl Split {
             alpha_locked: false,
             on_mask: false,
             layer,
+            cycle: self.cycle,
+            wobble: self.wobble,
             frame: self.frame,
             puts: composite::program(plan),
             background: Some(plan.background(document)),
@@ -1146,6 +1167,8 @@ impl DocumentRenderer {
             let split = Split {
                 moved,
                 layer,
+                cycle,
+                wobble: plan.stroke_frame(cycle).is_some(),
                 frame: stroke_frame,
                 on_mask,
                 alpha_locked: !on_mask && document.alpha_locked(layer),
@@ -1213,6 +1236,8 @@ impl DocumentRenderer {
         Some(Split {
             moved,
             layer,
+            cycle,
+            wobble: plan.stroke_frame(cycle).is_some(),
             frame: stroke_frame,
             on_mask,
             alpha_locked: !on_mask && document.alpha_locked(layer),
@@ -1339,8 +1364,10 @@ impl GradientPreview {
         fill: &ugu_core::gradient::GradientFill,
         clip: Option<&Mask>,
         size: [u32; 2],
+        replace: bool,
     ) -> bool {
-        self.width == size[0] as usize
+        self.replace == replace
+            && self.width == size[0] as usize
             && self.pixels.len() == self.width * size[1] as usize
             && self.fill == *fill
             && self.clip.as_ref() == clip
@@ -2977,6 +3004,29 @@ mod tests {
                 spread: Spread::Ordered(Dither::Bayer4),
             },
         ]
+    }
+
+    #[test]
+    fn gradient_reuse_checks_placement_sampling_and_replacement() {
+        let mut h = History::new(Document::new([120, 80]), false);
+        let (base, _) = split(&h, LayerId(1), 0);
+        let (fresh, changes) = command::add_paint_layer(h.document(), None, 1, "Fresh".into());
+        h.edit("Add layer", |_| changes).unwrap();
+        let doc = h.document();
+        let plan = RenderPlan::new(doc, Purpose::Display, 0);
+        assert!(base.with_blank_layer(doc, &plan, fresh).is_some());
+        assert!(
+            base.with_blank_layer(doc, &RenderPlan::new(doc, Purpose::Display, 1), fresh)
+                .is_none()
+        );
+        assert!(
+            base.with_blank_layer(doc, &plan.without_wobble(), fresh)
+                .is_none()
+        );
+        let fill = gradient_fills().remove(0);
+        let preview = GradientPreview::new(&fill, None, doc.canvas, 1).replacing(true);
+        assert!(preview.matches(&fill, None, doc.canvas, true));
+        assert!(!preview.matches(&fill, None, doc.canvas, false));
     }
 
     #[test]

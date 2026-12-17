@@ -1140,6 +1140,7 @@ impl Session {
         let undone = self.history.undo()?;
         if let Some(layer) = focus {
             self.set_single_layer(layer);
+            self.follow_cel();
         }
         self.keep_layer_valid();
         // The stroke it lifted from may be gone.
@@ -1160,6 +1161,7 @@ impl Session {
         let redone = self.history.redo()?;
         if let Some(layer) = focus {
             self.set_single_layer(layer);
+            self.follow_cel();
         }
         self.keep_layer_valid();
         self.stroke_end = None;

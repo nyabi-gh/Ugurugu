@@ -26,6 +26,11 @@ pub fn settings(ui: &mut egui::Ui, canvas: &mut Canvas, keys: &Keymap) {
     .on_hover_text(tr("move-auto-select-tip"));
     ui.add_space(theme::space::XS);
 
+    if !canvas.animation_allowed() {
+        ui.label(egui::RichText::new(tr("help-disabled")).color(theme::muted()));
+        return;
+    }
+
     let selected_count = canvas.session().selected_layers().len();
     if selected_count > 1 {
         let summary = tr_with(
