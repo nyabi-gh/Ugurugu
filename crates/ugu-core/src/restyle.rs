@@ -172,7 +172,7 @@ fn strokes_of(layer: &Layer, except: Option<LayerId>, out: &mut HashSet<StrokeId
     fn ops_strokes(ops: &[Op], out: &mut HashSet<StrokeId>) {
         for op in ops {
             match op {
-                Op::Paint { stroke, .. } | Op::Erase { stroke, .. } => {
+                Op::Paint { stroke, .. } | Op::Erase { stroke, .. } | Op::Blend { stroke, .. } => {
                     out.insert(*stroke);
                 }
                 Op::Isolated(section) => ops_strokes(&section.ops, out),
@@ -182,6 +182,9 @@ fn strokes_of(layer: &Layer, except: Option<LayerId>, out: &mut HashSet<StrokeId
     }
     if except == Some(layer.id) {
         return;
+    }
+    if let Some(mask) = &layer.mask {
+        ops_strokes(&mask.ops, out);
     }
     match &layer.kind {
         LayerKind::Paint(paint) => ops_strokes(&paint.ops, out),
@@ -834,6 +837,27 @@ mod tests {
         assert!(again.is_empty(), "nothing left to change");
         commit(&mut document, undo).expect("undoes");
         assert_eq!(document, before);
+    }
+
+    #[test]
+    fn regression_kept_mask_and_blend_strokes() {
+        let mut doc = crate::document::Document::new([16, 16]);
+        let mut mask = crate::document::LayerMask::hide_all(doc.canvas);
+        mask.ops.push(paint(1));
+        doc.layers[0].mask = Some(mask);
+        let LayerKind::Paint(p) = &mut doc.layers[0].kind else {
+            unreachable!()
+        };
+        p.ops.push(Op::Blend {
+            stroke: StrokeId(2),
+            clip: None,
+            mode: crate::ops::BlendBrushMode::Mix,
+            strength: 1.,
+            stretch: 1.,
+        });
+        let mut kept = HashSet::new();
+        strokes_of(&doc.layers[0], None, &mut kept);
+        assert_eq!(kept, HashSet::from([StrokeId(1), StrokeId(2)]));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! keeps more, and no more than half of what is free when it is worked out,
 //! so other programs are not paged out and allocations are not refused.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use ugu_platform::memory::Memory;
 
 const MIB: u64 = 1024 * 1024;
@@ -24,6 +25,30 @@ pub struct Budget {
     pub render: usize,
     /// The surfaces alone.
     pub surfaces: usize,
+}
+
+static REFERENCE_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Includes pending decodes and the reference still shown during replacement.
+#[derive(Default)]
+pub struct ReferenceBytes(usize);
+
+impl ReferenceBytes {
+    pub fn reserve(bytes: usize) -> Option<Self> {
+        let limit = Budget::new(ugu_platform::memory::status(), 0).surfaces;
+        REFERENCE_BYTES
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|&n| n <= limit)
+            })
+            .ok()?;
+        Some(Self(bytes))
+    }
+}
+
+impl Drop for ReferenceBytes {
+    fn drop(&mut self) {
+        REFERENCE_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+    }
 }
 
 impl Budget {
@@ -45,7 +70,14 @@ impl Budget {
 
     /// The budget for memory as it is now.
     pub fn now(held: u64) -> Self {
-        Self::new(ugu_platform::memory::status(), held)
+        let refs = REFERENCE_BYTES.load(Ordering::Relaxed);
+        let render = Self::new(ugu_platform::memory::status(), held + refs as u64)
+            .render
+            .saturating_sub(refs);
+        Self {
+            render,
+            surfaces: render / 2,
+        }
     }
 }
 

@@ -3295,6 +3295,7 @@ fn thumbnail_keys(
             LayerKind::Filter(_) => revisions.of(layer.id),
             LayerKind::Group(group) => {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                revisions.of(layer.id).hash(&mut hasher);
                 thumbnail_keys(&group.children, frames, revisions, each).hash(&mut hasher);
                 group
                     .cels
@@ -4086,6 +4087,36 @@ mod tests {
             .unwrap();
         play_until(&mut canvas, 150);
         assert_eq!(canvas.display().height(), 113);
+    }
+
+    #[test]
+    fn regression_group_thumbnail_tracks_mask_only_edits() {
+        use ugu_core::{command, history::History};
+        let mut history = History::new(Document::new([16, 16]), false);
+        let (group, changes) =
+            command::wrap_in_group(history.document(), LayerId(1), String::new()).unwrap();
+        history.edit("group", |_| changes).unwrap();
+        let key = |history: &History| {
+            let mut result = None;
+            thumbnail_keys(
+                &history.document().layers,
+                1,
+                history.layer_revisions(),
+                &mut |id, k| {
+                    if id == group {
+                        result = Some(k)
+                    }
+                },
+            );
+            result.unwrap()
+        };
+        let before = key(&history);
+        history
+            .edit("mask", |doc| {
+                command::create_layer_mask(doc, group, false, None).unwrap()
+            })
+            .unwrap();
+        assert_ne!(before, key(&history));
     }
 
     #[test]

@@ -77,7 +77,7 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
         (folders, CELS_FEATURE),
         (long, FRAMES_FEATURE),
         (document.fades(), KEY_OPACITY_FEATURE),
-        (fills_behind(&document.layers), FILL_BEHIND_FEATURE),
+        (used.behind, FILL_BEHIND_FEATURE),
         (
             used.strokes
                 .iter()
@@ -100,12 +100,12 @@ fn required(document: &Document, used: &Used) -> Vec<String> {
             IMAGE_TIP_FEATURE,
         ),
         (filters(&document.layers), FILTER_LAYER_FEATURE),
-        (gradients(&document.layers), GRADIENT_OP_FEATURE),
+        (used.gradient, GRADIENT_OP_FEATURE),
         (
             used.strokes
                 .iter()
                 .any(|id| document.store.strokes[id].pattern.is_some())
-                || patterned_fills(&document.layers),
+                || used.patterned_fill,
             PATTERN_FEATURE,
         ),
         (extended_blends(&document.layers), EXTENDED_BLEND_FEATURE),
@@ -199,63 +199,12 @@ fn extended_filters(layers: &[ugu_core::document::Layer]) -> bool {
     })
 }
 
-/// Whether `layers`, inside groups and merged sections too, hold a
-/// gradient.
-fn gradients(layers: &[ugu_core::document::Layer]) -> bool {
-    fn ops_gradient(ops: &[Op]) -> bool {
-        ops.iter().any(|op| match op {
-            Op::Gradient { .. } => true,
-            Op::Isolated(section) => ops_gradient(&section.ops),
-            _ => false,
-        })
-    }
-    layers.iter().any(|layer| match &layer.kind {
-        LayerKind::Paint(paint) => ops_gradient(&paint.ops),
-        LayerKind::Group(group) => gradients(&group.children),
-        LayerKind::Filter(_) => false,
-    })
-}
-
-/// Whether `layers`, inside groups and merged sections too, hold a fill
-/// with a pattern.
-fn patterned_fills(layers: &[ugu_core::document::Layer]) -> bool {
-    fn ops_patterned(ops: &[Op]) -> bool {
-        ops.iter().any(|op| match op {
-            Op::Fill { pattern, .. } => pattern.is_some(),
-            Op::Isolated(section) => ops_patterned(&section.ops),
-            _ => false,
-        })
-    }
-    layers.iter().any(|layer| match &layer.kind {
-        LayerKind::Paint(paint) => ops_patterned(&paint.ops),
-        LayerKind::Group(group) => patterned_fills(&group.children),
-        LayerKind::Filter(_) => false,
-    })
-}
-
 fn pattern(pattern: Pattern) -> PatternDto {
     PatternDto {
         width: pattern.width,
         height: pattern.height,
         rows: pattern.rows[..usize::from(pattern.height)].to_vec(),
     }
-}
-
-/// Whether a fill in `layers`, inside groups and merged sections too, is
-/// laid behind.
-fn fills_behind(layers: &[ugu_core::document::Layer]) -> bool {
-    fn ops_behind(ops: &[Op]) -> bool {
-        ops.iter().any(|op| match op {
-            Op::Fill { behind, .. } => *behind,
-            Op::Isolated(section) => ops_behind(&section.ops),
-            _ => false,
-        })
-    }
-    layers.iter().any(|layer| match &layer.kind {
-        ugu_core::document::LayerKind::Paint(paint) => ops_behind(&paint.ops),
-        ugu_core::document::LayerKind::Group(group) => fills_behind(&group.children),
-        ugu_core::document::LayerKind::Filter(_) => false,
-    })
 }
 
 fn keys(keys: &Keys) -> Option<KeysDto> {
@@ -535,6 +484,9 @@ pub fn masks_bytes<'a>(masks: impl ExactSizeIterator<Item = (MaskId, &'a Mask)>)
 
 #[derive(Default)]
 struct Used {
+    gradient: bool,
+    behind: bool,
+    patterned_fill: bool,
     alpha_lock: bool,
     moving_fill: bool,
     seeds: u64,
@@ -588,8 +540,12 @@ impl Used {
                     coverage,
                     clip,
                     follow,
+                    behind,
+                    pattern,
                     ..
                 } => {
+                    self.behind |= *behind;
+                    self.patterned_fill |= pattern.is_some();
                     self.moving_fill |= follow.is_some();
                     if let Some(ugu_core::ops::FillMotion::Sources { seeds, .. }) = follow {
                         self.seeds += seeds.len() as u64;
@@ -597,7 +553,10 @@ impl Used {
                     self.masks.insert(*coverage);
                     self.masks.extend(clip);
                 }
-                Op::Gradient { clip, .. } => self.masks.extend(clip),
+                Op::Gradient { clip, .. } => {
+                    self.gradient = true;
+                    self.masks.extend(clip);
+                }
                 Op::PlaceImage { asset, .. } => {
                     self.assets.insert(*asset);
                 }

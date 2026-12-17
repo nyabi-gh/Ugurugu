@@ -616,7 +616,9 @@ impl DocumentRenderer {
                     None => own.to_pixmap(),
                 }
             }
-            LayerKind::Group(_) => self.group_alone(document, layer, shrink.next_power_of_two()),
+            LayerKind::Group(_) => {
+                return self.group_alone(document, layer, shrink.next_power_of_two());
+            }
             LayerKind::Filter(_) => return None,
         })
     }
@@ -625,30 +627,9 @@ impl DocumentRenderer {
     /// the group, shown, at full opacity and Normal, over transparency, its
     /// children blended and clipped as they are. The surfaces kept for reuse
     /// are left as they were.
-    fn group_alone(&mut self, document: &Document, group: &Layer, shrink: u32) -> Pixmap {
-        let mut root = group.clone();
-        root.visible = true;
-        if let LayerKind::Group(group) = &mut root.kind {
-            group.opacity = 1.0;
-            group.blend = ops::Blend::Normal;
-            group.clip_to_below = false;
-            group.keys = ugu_core::keys::Keys::default();
-        }
-        let alone = Document {
-            layers: vec![root],
-            background: ops::Rgba8([0, 0, 0, 0]),
-            ..document.clone()
-        };
-        // Thumbnails show what is drawn, where it is drawn.
-        let plan = RenderPlan::new(&alone, Purpose::Display, 0)
-            .without_wobble()
-            .in_place();
-        let [width, height] = scaled_size(alone.canvas, shrink).map(|edge| edge as u16);
-        let mut pixmap = Pixmap::new(width, height);
-        let kept = std::mem::take(&mut self.cache);
-        self.render_scaled(&alone, &plan, 0, None, shrink, &mut pixmap);
-        self.cache = kept;
-        pixmap
+    fn group_alone(&mut self, document: &Document, group: &Layer, shrink: u32) -> Option<Pixmap> {
+        let plan = RenderPlan::group_thumbnail(document, group);
+        self.isolated_scaled(document, &plan, shrink)
     }
 
     /// Layer `id` alone on `frame` as `RenderPlan::alone` says, over
@@ -661,14 +642,30 @@ impl DocumentRenderer {
 
     /// Renders a preview without replacing the canvas's cached surfaces.
     pub fn render_isolated(&mut self, document: &Document, plan: &RenderPlan) -> Option<Pixmap> {
-        let [width, height] = document.canvas.map(|edge| edge as u16);
+        self.isolated_scaled(document, plan, 1)
+    }
+
+    fn isolated_scaled(
+        &mut self,
+        document: &Document,
+        plan: &RenderPlan,
+        shrink: u32,
+    ) -> Option<Pixmap> {
+        let [width, height] = scaled_size(document.canvas, shrink).map(|edge| edge as u16);
         let mut pixmap = Pixmap::new(width, height);
         if plan.layers.is_empty() {
             return Some(pixmap);
         }
         let kept = std::mem::take(&mut self.cache);
         let kept_masks = std::mem::take(&mut self.mask_cache);
-        let finished = self.render_plan(document, plan, i64::from(plan.frame), None, &mut pixmap);
+        let finished = self.render_scaled(
+            document,
+            plan,
+            i64::from(plan.frame),
+            None,
+            shrink,
+            &mut pixmap,
+        );
         self.cache = kept;
         self.mask_cache = kept_masks;
         finished.then_some(pixmap)
@@ -3813,6 +3810,97 @@ mod tests {
     }
 
     #[test]
+    fn duplicated_group_follows_its_own_ink_after_reopening() {
+        use ugu_core::command;
+        let mut history = visible_fill_with_ink();
+        fill_box(&mut history, [20., 15.], [80., 65.]);
+        let original = history.document().clone();
+        let (group, changes) =
+            command::wrap_layers_in_group(&original, &[LayerId(1), LayerId(2)], "original".into())
+                .unwrap();
+        history.edit("group", |_| changes).unwrap();
+        let (_, changes) =
+            command::duplicate_layer(history.document(), group, "copy".into()).unwrap();
+        history.edit("duplicate", |_| changes).unwrap();
+        history
+            .edit("hide original", |doc| {
+                command::update_layer(doc, group, |l| l.visible = false).unwrap()
+            })
+            .unwrap();
+        let bytes = ugu_io::write::write(
+            history.document(),
+            [1; 16],
+            std::io::Cursor::new(Vec::new()),
+        )
+        .unwrap();
+        let reopened = ugu_io::read::read(std::io::Cursor::new(bytes.into_inner()))
+            .unwrap()
+            .0;
+        for frame in 0..6 {
+            let expected = render(&original, frame, 0);
+            assert_eq!(max_difference(&expected, &render(&reopened, frame, 0)), 0);
+        }
+    }
+
+    #[test]
+    fn regression_fill_tracks_free_warp_and_respects_keep_source() {
+        use ugu_core::selection::{Selection, Shape};
+        for keep in [true, false] {
+            for (x, moves) in [(20., keep), (34., true), (80., true)] {
+                let mut history = visible_fill_with_ink();
+                history
+                    .edit("warp", |doc| {
+                        let area = Selection::of_shape(
+                            &Shape::Rectangle([10., 5.], [26., 75.]),
+                            doc.canvas,
+                        )
+                        .unwrap();
+                        let mask = MaskId(2);
+                        let mut changes = vec![ugu_core::edit::Change::InsertMask(
+                            mask,
+                            area.mask().clone(),
+                        )];
+                        changes.extend(ugu_core::command::free_transform_selection(
+                            doc,
+                            LayerId(2),
+                            mask,
+                            [[24., 5.], [40., 5.], [41., 75.], [23., 75.]],
+                            ugu_core::ops::Sampling::Nearest,
+                            keep,
+                        ));
+                        changes
+                    })
+                    .unwrap();
+                fill_box(&mut history, [x, 28.], [x + 9., 52.]);
+                assert_eq!(fill_changes(history.document()), moves, "{keep} {x}");
+                if x == 34. {
+                    let doc = history.document().clone();
+                    history.undo().unwrap();
+                    history.redo().unwrap();
+                    assert_eq!(history.document(), &doc);
+                    let bytes =
+                        ugu_io::write::write(&doc, [1; 16], std::io::Cursor::new(Vec::new()))
+                            .unwrap();
+                    let saved = ugu_io::read::read(std::io::Cursor::new(bytes.into_inner()))
+                        .unwrap()
+                        .0;
+                    for frame in 0..6 {
+                        let display = render(&doc, frame, 0);
+                        let mut export = Pixmap::new(100, 80);
+                        DocumentRenderer::new(8).render(
+                            &saved,
+                            frame,
+                            Purpose::Export,
+                            &mut export,
+                        );
+                        assert_eq!(max_difference(&display, &export), 0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn moving_fill_tracks_only_remaining_parts_of_selected_ink() {
         use ugu_core::ops::{Affine, Sampling};
         use ugu_core::selection::{Selection, Shape};
@@ -6917,6 +7005,19 @@ mod tests {
             );
         }
         assert!(seen > 0);
+    }
+
+    #[test]
+    fn regression_interrupted_group_has_no_thumbnail() {
+        let mut doc = Document::new([16, 16]);
+        doc.layers = vec![tree_group(
+            10,
+            Blend::Normal,
+            std::mem::take(&mut doc.layers),
+        )];
+        let mut renderer = DocumentRenderer::new(0);
+        renderer.set_stop(Arc::new(AtomicBool::new(true)));
+        assert!(renderer.thumbnail(&doc, LayerId(10), [8, 8]).is_none());
     }
 
     #[test]

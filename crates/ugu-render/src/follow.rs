@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use ugu_core::document::{Document, LayerKind};
-use ugu_core::ops::{Affine, FillMotion, Op, PaintLayer, Wobble};
+use ugu_core::ops::{Affine, FillMotion, Homography, Op, PaintLayer, Wobble};
 use ugu_core::selection::{Selection, Shape};
 use ugu_core::store::{BrushEngine, Mask, Stroke};
 
@@ -226,7 +226,7 @@ impl Ink<'_> {
                 continue;
             }
             let mut parts = vec![Piece {
-                map: space.map,
+                map: space.map.into(),
                 region: None,
             }];
             let mut rules = Vec::new();
@@ -245,7 +245,7 @@ impl Ink<'_> {
                 let mut copies = Vec::new();
                 for part in &mut parts {
                     let local = part.map.then(action.local);
-                    if !overlaps(bounds, local, action.bounds) {
+                    if !local.overlaps(bounds, action.bounds) {
                         continue;
                     }
                     if let Action::Move(_, change, keep) = action.action {
@@ -267,7 +267,12 @@ impl Ink<'_> {
                 edit = action.next;
             }
             if space.may_move {
-                parts.retain(|part| field.near(bounds, part.map.then(base)));
+                parts.retain(|part| {
+                    part.map
+                        .then(base)
+                        .affine()
+                        .is_none_or(|a| field.near(bounds, a))
+                });
                 if parts.is_empty() {
                     continue;
                 }
@@ -282,8 +287,9 @@ impl Ink<'_> {
                 let Some(inverse) = transform.inverse() else {
                     continue;
                 };
-                let [a, b, _, d, e, _] = transform.0;
-                let reach = [a.hypot(b), d.hypot(e)].map(|scale| radius * scale + 1.);
+                let fixed_reach = transform.affine().map(|Affine([a, b, _, d, e, _])| {
+                    [a.hypot(b), d.hypot(e)].map(|scale| radius * scale + 1.)
+                });
                 let brush = field.brushes.len();
                 field.brushes.push(BrushSpace {
                     region,
@@ -291,16 +297,22 @@ impl Ink<'_> {
                     inverse,
                     radius,
                 });
-                let mut previous = None;
+                let mut previous: Option<(Point, Point, Point)> = None;
                 for i in 0..samples.len() {
                     let position = samples[i].position;
                     if clip.is_some_and(|cut| !contains(cut, position)) {
                         previous = None;
                         continue;
                     }
-                    let p = transform.apply(position);
-                    let to = transform.apply(moved[i]);
-                    if let Some((start, shifted)) = previous
+                    let (Some(p), Some(to)) = (
+                        transform.0.apply_positive(position),
+                        transform.0.apply_positive(moved[i]),
+                    ) else {
+                        previous = None;
+                        continue;
+                    };
+                    let reach = fixed_reach.unwrap_or_else(|| transform.reach(position, p, radius));
+                    if let Some((start, shifted, prev_reach)) = previous
                         && shown.as_ref().is_none_or(|visible| visible[i - 1])
                     {
                         field.add(
@@ -311,10 +323,10 @@ impl Ink<'_> {
                                 to,
                                 brush,
                             },
-                            reach,
+                            [reach[0].max(prev_reach[0]), reach[1].max(prev_reach[1])],
                         );
                     }
-                    previous = Some((p, to));
+                    previous = Some((p, to, reach));
                 }
             }
         }
@@ -325,15 +337,67 @@ fn contains(mask: &Mask, [x, y]: Point) -> bool {
     mask.contains(x.floor() as i32, y.floor() as i32)
 }
 
+// Only selected pieces need a projective map. Canvas changes stay affine.
+#[derive(Clone, Copy)]
+struct Mapping(Homography);
+
+impl From<Affine> for Mapping {
+    fn from(Affine([a, b, c, d, e, f]): Affine) -> Self {
+        Self(Homography([a, b, c, d, e, f, 0., 0., 1.]))
+    }
+}
+
+impl Mapping {
+    fn key(self) -> [u64; 9] {
+        let Homography(matrix) = self.0;
+        matrix.map(f64::to_bits)
+    }
+
+    fn then(self, next: impl Into<Self>) -> Self {
+        let Homography(a) = self.0;
+        let Homography(b) = next.into().0;
+        Self(Homography(std::array::from_fn(|i| {
+            let r = i / 3 * 3;
+            let c = i % 3;
+            b[r] * a[c] + b[r + 1] * a[c + 3] + b[r + 2] * a[c + 6]
+        })))
+    }
+    fn affine(self) -> Option<Affine> {
+        let Homography([a, b, c, d, e, f, g, h, k]) = self.0;
+        (g == 0. && h == 0. && k == 1.).then_some(Affine([a, b, c, d, e, f]))
+    }
+    fn inverse(self) -> Option<Self> {
+        if let Some(a) = self.affine() {
+            return a.inverse().map(Self::from);
+        }
+        self.0.inverse().map(Self)
+    }
+    fn overlaps(self, bounds: [f64; 4], area: [f64; 4]) -> bool {
+        // A stroke's bounds can straddle the horizon outside the selection.
+        // In that case leave rejection to the per-point mask test.
+        self.affine().is_none_or(|a| overlaps(bounds, a, area))
+    }
+    // Bound the projected pen radius using the smallest denominator on
+    // the disc. A disc touching the horizon can reach any occupied cell.
+    fn reach(self, [x, y]: Point, [u, v]: Point, r: f64) -> Point {
+        let Homography([a, b, _, d, e, _, g, h, k]) = self.0;
+        let w = g * x + h * y + k - r * g.hypot(h);
+        if w <= 0. {
+            return [f64::INFINITY; 2];
+        }
+        [(a - u * g).hypot(b - u * h), (d - v * g).hypot(e - v * h)].map(|n| r * n / w + 1.)
+    }
+}
+
 // Evaluate selection masks at the fill edge, not the stroke center. A
 // selection may pick up just one side of a broad pen stroke.
 struct Piece {
-    map: Affine,
+    map: Mapping,
     region: Option<usize>,
 }
 
 enum Rule<'a> {
-    Limit(Option<usize>, Affine, Rc<Edit<'a>>, bool),
+    Limit(Option<usize>, Mapping, Rc<Edit<'a>>, bool),
     Union(usize, usize),
 }
 
@@ -343,12 +407,10 @@ fn merge_copies(parts: &mut Vec<Piece>, copies: Vec<Piece>, rules: &mut Vec<Rule
     let mut locations: HashMap<_, _> = parts
         .iter()
         .enumerate()
-        .map(|(i, p)| (p.map.0.map(f64::to_bits), i))
+        .map(|(i, p)| (p.map.key(), i))
         .collect();
     for copy in copies {
-        let i = *locations
-            .entry(copy.map.0.map(f64::to_bits))
-            .or_insert(parts.len());
+        let i = *locations.entry(copy.map.key()).or_insert(parts.len());
         if i == parts.len() {
             parts.push(copy);
         } else if let (Some(a), Some(b)) = (parts[i].region, copy.region) {
@@ -369,7 +431,7 @@ fn overlaps([x, y, u, v]: [f64; 4], map: Affine, [left, top, right, bottom]: [f6
 enum Action<'a> {
     Bounds,
     Clear(&'a Mask),
-    Move(&'a Mask, Affine, bool),
+    Move(&'a Mask, Mapping, bool),
     Erase(
         &'a Stroke,
         Option<&'a Mask>,
@@ -576,7 +638,11 @@ impl<'a> Trace<'a> {
                         self.limit(&mut space, size);
                     }
                 }
-                Op::ClearSelection { mask } | Op::TransformSelection { mask, .. } if !after => {
+                Op::ClearSelection { mask }
+                | Op::TransformSelection { mask, .. }
+                | Op::FreeTransform { mask, .. }
+                    if !after =>
+                {
                     if let Some(mask) = doc.store.masks.get(mask)
                         && let Some(local) = space.map.inverse()
                     {
@@ -587,7 +653,29 @@ impl<'a> Trace<'a> {
                         } = op
                         {
                             space.may_move = true;
-                            Action::Move(mask, local.then(*transform).then(space.map), *keep_source)
+                            Action::Move(
+                                mask,
+                                local.then(*transform).then(space.map).into(),
+                                *keep_source,
+                            )
+                        } else if let Op::FreeTransform {
+                            corners,
+                            keep_source,
+                            ..
+                        } = op
+                        {
+                            let [x, y, w, h] = mask.bounds.map(f64::from);
+                            let Some(warp) =
+                                Homography::from_stored_quad([x, y, x + w, y + h], *corners)
+                            else {
+                                continue;
+                            };
+                            space.may_move = true;
+                            Action::Move(
+                                mask,
+                                Mapping::from(local).then(Mapping(warp)).then(space.map),
+                                *keep_source,
+                            )
                         } else {
                             Action::Clear(mask)
                         };
@@ -704,7 +792,7 @@ fn covers_canvas(mask: &Mask, [width, height]: [u32; 2]) -> bool {
 struct BrushSpace<'a> {
     region: Option<usize>,
     rules: Rc<Vec<Rule<'a>>>,
-    inverse: Affine,
+    inverse: Mapping,
     radius: f64,
 }
 
@@ -782,8 +870,19 @@ impl Field<'_> {
             let brush = &self.brushes[line.brush];
             // A round pen becomes an ellipse under a nonuniform resample.
             // Project in pen space, then allow one pixel in the fill's space.
-            let [a, b, _, d, e, _] = brush.inverse.0;
-            let local = |x: f64, y: f64| [a * x + b * y, d * x + e * y];
+            // Pull vectors back through the inverse Jacobian at the fill edge.
+            let Homography([a, b, _, d, e, _, g, h, k]) = brush.inverse.0;
+            let Some(source) = brush.inverse.0.apply_positive(p) else {
+                continue;
+            };
+            let w = g * p[0] + h * p[1] + k;
+            let local = |x: f64, y: f64| {
+                let dw = g * x + h * y;
+                [
+                    (a * x + b * y - source[0] * dw) / w,
+                    (d * x + e * y - source[1] * dw) / w,
+                ]
+            };
             let [dx, dy] = [line.end[0] - line.start[0], line.end[1] - line.start[1]];
             let [u, v] = local(dx, dy);
             let length = u * u + v * v;
@@ -804,14 +903,16 @@ impl Field<'_> {
                 || local_squared * (1. - 1. / distance.sqrt()).powi(2) <= radius_squared
             {
                 if let Some(last) = brush.region {
-                    let source = brush.inverse.apply(p);
                     let hits = &mut self.hits;
                     hits.clear();
                     for rule in &brush.rules[..=last] {
                         let hit = match rule {
                             Rule::Limit(prev, map, edit, inside) => {
                                 prev.is_none_or(|i| hits[i])
-                                    && edit.covers(doc, map.apply(source)) == *inside
+                                    && map
+                                        .0
+                                        .apply_positive(source)
+                                        .is_some_and(|point| edit.covers(doc, point) == *inside)
                             }
                             Rule::Union(a, b) => hits[*a] || hits[*b],
                         };

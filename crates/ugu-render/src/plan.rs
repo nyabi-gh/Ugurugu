@@ -253,17 +253,7 @@ impl RenderPlan {
     /// at full opacity, Normal and unclipped, over transparency: a frame of
     /// an onion skin. Has no layers when `id` is missing or not shown.
     pub fn alone(document: &Document, id: LayerId, frame: i64) -> Self {
-        let mut plan = Self {
-            purpose: Purpose::Reference,
-            steps: Vec::new(),
-            layers: Vec::new(),
-            masks: Vec::new(),
-            frame: frame_in_cycle(frame, document.frames),
-            wobble: true,
-            mask_target: None,
-            animated: false,
-            cels: Vec::new(),
-        };
+        let mut plan = Self::empty_reference(document, frame);
         let (Some(layer), Some(path)) = (document.layer(id), document.ancestors(id)) else {
             return plan;
         };
@@ -275,11 +265,32 @@ impl RenderPlan {
             .rev()
             .filter_map(|group| group.keys().at(plan.frame, document.frames))
             .reduce(|inner, outer| inner.then(outer));
-        // As without its opacity, so without the keys' too.
         plan.add_one(layer, Composite::PLAIN, document, false, outer, &[]);
         plan.cels
             .retain(|id| plan.layers.iter().all(|(drawn, _)| drawn != id));
         plan
+    }
+
+    fn empty_reference(document: &Document, frame: i64) -> Self {
+        Self {
+            purpose: Purpose::Reference,
+            steps: Vec::new(),
+            layers: Vec::new(),
+            masks: Vec::new(),
+            frame: frame_in_cycle(frame, document.frames),
+            wobble: true,
+            mask_target: None,
+            animated: false,
+            cels: Vec::new(),
+        }
+    }
+
+    /// Include hidden roots, ignoring placement and opacity. Borrow the original
+    /// document so thumbnails don't duplicate the store or the layer tree.
+    pub(crate) fn group_thumbnail(document: &Document, layer: &Layer) -> Self {
+        let mut plan = Self::empty_reference(document, 0);
+        plan.add_one(layer, Composite::PLAIN, document, false, None, &[]);
+        plan.without_wobble().in_place()
     }
 
     /// The plan for surfaces drawn at 1/`shrink` of the canvas size.

@@ -127,12 +127,31 @@ pub fn row(
     let (row_y, from) = (y as i64, first as i64);
     // Whole-number sums are exact, so stepping gives each pixel the same
     // place wherever the row starts.
-    let mut sx = a * from + b * row_y + c;
-    let mut sy = d * from + e * row_y + f;
-    for pixel in &mut row[first - left..last - left] {
-        let (at_x, at_y) = (sx, sy);
-        sx += a;
-        sy += d;
+    // Deeply nested scale keys can overflow 32.32 before the large
+    // translation cancels the scale. Only use fixed stepping if the whole
+    // row (including rounding and the final increment) fits.
+    // Use one bound for the whole surface, independent of tile boundaries.
+    let bound = i64::MAX / (2 * i64::from(u16::MAX) + 2);
+    let fixed = moved.fixed.iter().all(|v| v.unsigned_abs() <= bound as u64);
+    let (mut sx, mut sy) = if fixed {
+        (a * from + b * row_y + c, d * from + e * row_y + f)
+    } else {
+        (0, 0)
+    };
+    for (i, pixel) in row[first - left..last - left].iter_mut().enumerate() {
+        let [at_x, at_y] = if fixed {
+            let at = [sx, sy];
+            sx += a;
+            sy += d;
+            at
+        } else {
+            moved
+                .inverse
+                .apply([(first + i) as f64 + 0.5, y as f64 + 0.5])
+                .map(|v| {
+                    ((v - 0.5).clamp(-2., f64::from(u16::MAX) + 1.) * ONE as f64).round() as i64
+                })
+        };
         if moved.nearest {
             *pixel = read((at_x + HALF) >> 32, (at_y + HALF) >> 32);
             continue;
@@ -391,6 +410,22 @@ mod tests {
         .into_iter()
         .map(|(forward, nearest)| Moved::new(forward, nearest).unwrap())
         .collect()
+    }
+
+    #[test]
+    fn regression_deep_zoom_out_samples_the_correct_pixel() {
+        let surface = surface();
+        let factor = 0.05_f64.powi(5);
+        let transform = Affine::scaling_about([factor; 2], [0.; 2]).then(Affine::translation(
+            1024.5 - 5.5 * factor,
+            7.5 - 7.5 * factor,
+        ));
+        for nearest in [true, false] {
+            let moved = Moved::new(transform, nearest).unwrap();
+            let source = Source::Tiles(&surface);
+            let pixels = row(source, &moved, 7, 1023, 1026, None);
+            assert_eq!(pixels, [[0; 4], source.pixel(5, 7), [0; 4]]);
+        }
     }
 
     #[test]

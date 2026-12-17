@@ -44,8 +44,8 @@ pub enum ClipboardEvent {
     NotShared(String, Stamp),
     /// The system clipboard holds what it did when the copy was made, as
     /// document `.0` pastes.
-    #[cfg(target_os = "linux")]
-    StillOurs(u64),
+    #[cfg(any(test, target_os = "linux"))]
+    StillOurs(u64, std::sync::Weak<Clip>),
     /// The image another app put on the clipboard, as an asset for document
     /// `.0`; `None` when there is none.
     Read(u64, Result<Option<(AssetId, Asset)>, String>),
@@ -58,7 +58,7 @@ enum Job {
         generation: u64,
         /// What the clipboard holds while this app's copy is the newest.
         #[cfg(target_os = "linux")]
-        expected: Option<Stamp>,
+        expected: Option<(Stamp, std::sync::Weak<Clip>)>,
     },
 }
 
@@ -132,7 +132,7 @@ impl Clipboard {
             canvas.paste(clip);
             return;
         }
-        let expected = self.clip.as_ref().and(self.ours);
+        let expected = self.ours.zip(self.clip.as_ref().map(Arc::downgrade));
         let fit = canvas.session().document().canvas;
         let generation = canvas.generation();
         let _ = self.to_worker.send(Job::Read {
@@ -164,10 +164,11 @@ impl Clipboard {
                 not_shared(&error, canvas);
                 self.written(held);
             }
-            #[cfg(target_os = "linux")]
-            ClipboardEvent::StillOurs(generation) => {
+            #[cfg(any(test, target_os = "linux"))]
+            ClipboardEvent::StillOurs(generation, requested) => {
                 if generation == canvas.generation()
                     && let Some(clip) = &self.clip
+                    && requested.ptr_eq(&Arc::downgrade(clip))
                 {
                     canvas.paste(clip);
                 }
@@ -276,14 +277,14 @@ fn run(job: Job) -> ClipboardEvent {
         } => {
             let encoded = read_system();
             #[cfg(target_os = "linux")]
-            if let Some(expected) = expected
+            if let Some((expected, requested)) = expected
                 && expected == held(&encoded)
             {
                 tracing::debug!(
                     ms = started.elapsed().as_secs_f64() * 1000.0,
                     "clipboard holds our copy"
                 );
-                return ClipboardEvent::StillOurs(generation);
+                return ClipboardEvent::StillOurs(generation, requested);
             }
             let result = encoded.and_then(|image| {
                 image
@@ -325,6 +326,20 @@ mod tests {
     }
 
     #[test]
+    fn regression_late_clipboard_reply_cannot_paste_a_newer_copy() {
+        let mut canvas = Canvas::new(Document::new([8, 8]), |_| {});
+        canvas.edit(ugu_session::Session::select_all).unwrap();
+        let (first, _) = canvas.copy().unwrap();
+        let mut clipboard = Clipboard::new(|_| {});
+        clipboard.clip = Some(first.clone());
+        let late = ClipboardEvent::StillOurs(canvas.generation(), Arc::downgrade(&first));
+        clipboard.clip = Some(Arc::new((*first).clone()));
+        let before = canvas.session().document().layers.len();
+        clipboard.handle(late, &mut canvas);
+        assert_eq!(canvas.session().document().layers.len(), before);
+    }
+
+    #[test]
     fn a_copy_other_apps_do_not_get_is_said() {
         let mut clipboard = Clipboard::new(|_| {});
         let mut canvas = Canvas::new(Document::new([8, 8]), |_| {});
@@ -361,9 +376,13 @@ mod tests {
         let Ok(Job::Read { expected, .. }) = jobs.try_recv() else {
             panic!("the paste did not look at the system clipboard");
         };
-        assert_eq!(expected, Some(held));
+        let (stamp, requested) = expected.unwrap();
+        assert_eq!(stamp, held);
 
-        clipboard.handle(ClipboardEvent::StillOurs(canvas.generation()), &mut canvas);
+        clipboard.handle(
+            ClipboardEvent::StillOurs(canvas.generation(), requested),
+            &mut canvas,
+        );
         assert_eq!(layers(&canvas), before + 1);
     }
 

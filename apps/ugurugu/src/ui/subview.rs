@@ -5,7 +5,13 @@
 //! independent pan, zoom, and horizontal flip, and picks colors straight into
 //! the drawing color on click, as in Clip Studio Paint's Sub View palette.
 
+use crate::budget::ReferenceBytes;
+use std::io::{Read, Seek};
 use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use ugu_core::ops::Rgba8;
@@ -23,7 +29,7 @@ pub struct SubView {
     zoom: f32,
     offset: Vec2,
     flipped: bool,
-    pending: Option<std::sync::mpsc::Receiver<LoadResult>>,
+    pending: Option<Pending>,
     failure: Option<Failure>,
     pub pick_requested: bool,
 }
@@ -38,25 +44,89 @@ enum Failure {
 
 type LoadResult = Result<Loaded, Failure>;
 
+struct Pending {
+    rx: std::sync::mpsc::Receiver<LoadResult>,
+    cancelled: Arc<AtomicBool>,
+}
+impl Pending {
+    fn new(rx: std::sync::mpsc::Receiver<LoadResult>) -> Self {
+        Self {
+            rx,
+            cancelled: Arc::default(),
+        }
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+// Decoders may retry Interrupted. Use a terminal error on cancellation.
+struct Cancellable<R>(R, Arc<AtomicBool>);
+impl<R> Cancellable<R> {
+    fn check(&self) -> std::io::Result<()> {
+        if self.1.load(Ordering::Relaxed) {
+            Err(std::io::Error::other("reference load cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+}
+impl<R: Read> Read for Cancellable<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.check()?;
+        self.0.read(buf)
+    }
+}
+impl<R: Seek> Seek for Cancellable<R> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.check()?;
+        self.0.seek(pos)
+    }
+}
+
+#[cfg(test)]
 fn load(path: PathBuf, max_side: usize) -> LoadResult {
+    decode(path, max_side, Arc::default())
+}
+
+fn decode(path: PathBuf, max_side: usize, cancelled: Arc<AtomicBool>) -> LoadResult {
     let file = std::fs::File::open(&path).map_err(|error| {
         tracing::warn!(%error,"Sub View image could not be opened");
         Failure::Read(path.clone())
     })?;
-    let (size, rgba) =
-        ugu_io::import::read_rgba_with_limit(std::io::BufReader::new(file), max_side).map_err(
-            |error| {
-                tracing::warn!(%error, max_side, "Sub View image could not be decoded");
-                match error {
-                    ugu_io::import::ImportError::TooLarge => Failure::TooLarge(path.clone()),
-                    _ => Failure::Decode(path.clone()),
-                }
-            },
-        )?;
-    Ok(Loaded { path, size, rgba })
+    let (size, rgba, reservation) = ugu_io::import::read_rgba_reserved(
+        std::io::BufReader::new(Cancellable(file, cancelled.clone())),
+        max_side,
+        |bytes| {
+            if cancelled.load(Ordering::Relaxed) {
+                None
+            } else {
+                ReferenceBytes::reserve(bytes)
+            }
+        },
+    )
+    .map_err(|error| {
+        if cancelled.load(Ordering::Relaxed) {
+            return Failure::Worker;
+        }
+        tracing::warn!(%error, max_side, "Sub View image could not be decoded");
+        match error {
+            ugu_io::import::ImportError::TooLarge => Failure::TooLarge(path.clone()),
+            _ => Failure::Decode(path.clone()),
+        }
+    })?;
+    Ok(Loaded {
+        path,
+        size,
+        rgba,
+        _reservation: reservation,
+    })
 }
 
 struct Loaded {
+    _reservation: ReferenceBytes,
     path: PathBuf,
     size: [u32; 2],
     rgba: Vec<u8>,
@@ -78,14 +148,26 @@ impl Loaded {
 impl SubView {
     pub fn load_image(&mut self, ctx: &egui::Context, path: PathBuf) {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.pending = Some(rx);
+        let pending = Pending::new(rx);
+        let cancelled = pending.cancelled.clone();
+        self.pending = Some(pending);
         self.failure = None;
         let ctx = ctx.clone();
         let max_side = ctx.input(|input| input.max_texture_side);
-        std::thread::spawn(move || {
-            let _ = tx.send(load(path, max_side));
-            ctx.request_repaint();
-        });
+        let worker = std::thread::Builder::new()
+            .name("subview".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(|| decode(path, max_side, cancelled))
+                    .unwrap_or(Err(Failure::Worker));
+                if tx.send(result).is_ok() {
+                    ctx.request_repaint();
+                }
+            });
+        if let Err(error) = worker {
+            tracing::warn!(%error,"Sub View worker could not start");
+            self.pending = None;
+            self.failure = Some(Failure::Worker);
+        }
     }
 
     pub fn forget_textures(&mut self) {
@@ -111,8 +193,8 @@ impl SubView {
 
     fn poll(&mut self, ctx: &egui::Context) {
         use std::sync::mpsc::TryRecvError;
-        if let Some(rx) = &self.pending {
-            let result = match rx.try_recv() {
+        if let Some(pending) = &self.pending {
+            let result = match pending.rx.try_recv() {
                 Ok(result) => result,
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => Err(Failure::Worker),
@@ -293,7 +375,7 @@ mod tests {
         ));
         image::RgbaImage::new(width, height).save(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        view.pending = Some(rx);
+        view.pending = Some(Pending::new(rx));
         tx.send(load(path.clone(), max_side)).unwrap();
         std::fs::remove_file(&path).unwrap();
         path
@@ -365,6 +447,7 @@ mod tests {
                 .collect();
             view.accept(
                 Ok(Loaded {
+                    _reservation: ReferenceBytes::default(),
                     path: "pixels.png".into(),
                     size,
                     rgba,
@@ -435,7 +518,7 @@ mod tests {
         view.accept(open(damaged.clone()), &ctx);
         assert_eq!(view.failure, Some(Failure::Decode(damaged)));
         let (tx, rx) = std::sync::mpsc::channel();
-        view.pending = Some(rx);
+        view.pending = Some(Pending::new(rx));
         drop(tx);
         view.poll(&ctx);
         assert!(view.pending.is_none());
@@ -446,11 +529,27 @@ mod tests {
     }
 
     #[test]
+    fn regression_replacing_or_closing_cancels_reference_reads() {
+        let mut view = SubView::default();
+        let pending = Pending::new(std::sync::mpsc::channel().1);
+        let mut input = Cancellable(std::io::Cursor::new([1, 2, 3]), pending.cancelled.clone());
+        view.pending = Some(pending);
+        input.read_exact(&mut [0]).unwrap();
+        view.pending = Some(Pending::new(std::sync::mpsc::channel().1));
+        assert!(input.read_exact(&mut [0]).is_err());
+        let flag = view.pending.as_ref().unwrap().cancelled.clone();
+        drop(view);
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(ReferenceBytes::reserve(usize::MAX).is_none());
+    }
+
+    #[test]
     fn clearing_subview_drops_pending_load_and_transparent_pixels_are_not_picked() {
         let ctx = egui::Context::default();
         let mut canvas = Canvas::new(Document::new([16, 16]), |_| {});
         let mut view = SubView::default();
         let loaded = Loaded {
+            _reservation: ReferenceBytes::default(),
             path: PathBuf::from("alpha.png"),
             size: [2, 1],
             // Left pixel transparent black; right pixel opaque green.
@@ -497,7 +596,7 @@ mod tests {
 
         // Queue an in-flight load, then click Clear; a late arrival must not repopulate.
         let (tx, rx) = std::sync::mpsc::channel();
-        view.pending = Some(rx);
+        view.pending = Some(Pending::new(rx));
         ctx.enable_accesskit();
         let out = frame(&ctx, &mut view, &mut canvas, None, Vec::new());
         let clear_label = tr("subview-clear");
@@ -524,6 +623,7 @@ mod tests {
         // Late send from the old background worker is discarded.
         assert!(
             tx.send(Ok(Loaded {
+                _reservation: ReferenceBytes::default(),
                 path: PathBuf::from("late.png"),
                 size: [1, 1],
                 rgba: vec![255, 0, 0, 255],

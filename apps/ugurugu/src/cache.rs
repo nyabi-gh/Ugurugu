@@ -506,6 +506,7 @@ fn next(shared: &Shared) -> Option<Job> {
 struct OnionFrame {
     plan: RenderPlan,
     revisions: Vec<u64>,
+    outlines: Vec<Option<ugu_core::ops::Outline>>,
     canvas: [u32; 2],
     frames: u32,
 }
@@ -645,7 +646,16 @@ fn run(
                     revisions: plan
                         .layers
                         .iter()
+                        .chain(&plan.masks)
                         .map(|(id, _)| snapshot.layers.of(*id))
+                        .collect(),
+                    outlines: plan
+                        .layers
+                        .iter()
+                        .map(|(id, _)| match &document.layer(*id)?.kind {
+                            ugu_core::document::LayerKind::Paint(p) => p.outline,
+                            _ => None,
+                        })
                         .collect(),
                     plan,
                     canvas: document.canvas,
@@ -794,11 +804,67 @@ mod tests {
             pixels.data_as_u8_slice_mut()[..4].copy_from_slice(&[255; 4]);
         }
         assert_ne!(corner(snapshot.clone(), &mut onion), 0, "kept");
+        let mut outlined = snapshot.clone();
+        fn outline(layers: &mut [ugu_core::document::Layer]) {
+            use ugu_core::document::LayerKind;
+            for layer in layers {
+                match &mut layer.kind {
+                    LayerKind::Paint(p) => {
+                        p.outline = Some(ugu_core::ops::Outline {
+                            width: 3.,
+                            color: ugu_core::ops::Rgba8([0, 0, 0, 255]),
+                        })
+                    }
+                    LayerKind::Group(g) => outline(&mut g.children),
+                    _ => {}
+                }
+            }
+        }
+        outline(&mut Arc::make_mut(&mut outlined.document).layers);
+        assert_eq!(
+            corner(outlined, &mut onion),
+            0,
+            "outline invalidates onion frames"
+        );
+        corner(snapshot.clone(), &mut onion);
+        for (_, pixels) in &mut onion {
+            pixels.data_as_u8_slice_mut()[..4].copy_from_slice(&[255; 4]);
+        }
         let changed = Snapshot {
             layers: Arc::new(LayerRevisions::default()),
             ..snapshot
         };
         assert_eq!(corner(changed, &mut onion), 0, "drawn again");
+
+        // A group mask has its own revision, separate from the cel pixels.
+        let mut history = ugu_core::history::History::new(session.document().clone(), false);
+        history
+            .edit("mask", |doc| {
+                ugu_core::command::create_layer_mask(doc, folder, false, None).unwrap()
+            })
+            .unwrap();
+        let masked = |history: &ugu_core::history::History| Snapshot {
+            document: Arc::new(history.document().clone()),
+            layers: Arc::new(history.layer_revisions().clone()),
+        };
+        corner(masked(&history), &mut onion);
+        for (_, pixels) in &mut onion {
+            pixels.data_as_u8_slice_mut()[..4].fill(255);
+        }
+        assert_ne!(corner(masked(&history), &mut onion), 0);
+        history
+            .edit("mask pixels", |doc| {
+                vec![
+                    ugu_core::command::mask_op(doc, folder, ugu_core::ops::Op::AlphaLock(true))
+                        .unwrap(),
+                ]
+            })
+            .unwrap();
+        assert_eq!(
+            corner(masked(&history), &mut onion),
+            0,
+            "group mask invalidates onion frames"
+        );
     }
 
     fn shared() -> Shared {

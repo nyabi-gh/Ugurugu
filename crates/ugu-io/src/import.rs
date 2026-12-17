@@ -65,6 +65,17 @@ pub fn read_rgba_with_limit(
     file: impl BufRead + Seek,
     max_side: usize,
 ) -> Result<([u32; 2], Vec<u8>), ImportError> {
+    let (size, rgba, ()) = read_rgba_reserved(file, max_side, |_| Some(()))?;
+    Ok((size, rgba))
+}
+
+/// Reserve the upright RGBA buffer after reading dimensions but before decoding.
+/// The caller keeps the reservation as long as it holds the returned pixels.
+pub fn read_rgba_reserved<T>(
+    file: impl BufRead + Seek,
+    max_side: usize,
+    reserve: impl FnOnce(usize) -> Option<T>,
+) -> Result<([u32; 2], Vec<u8>, T), ImportError> {
     let mut reader = ImageReader::new(file)
         .with_guessed_format()
         .map_err(|error| ImportError::Damaged(error.to_string()))?;
@@ -74,11 +85,14 @@ pub fn read_rgba_with_limit(
     if width == 0 || height == 0 {
         return Err(ImportError::Damaged("the image is empty".to_owned()));
     }
+    let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4)
+        .map_err(|_| ImportError::TooLarge)?;
+    let reservation = reserve(bytes).ok_or(ImportError::TooLarge)?;
     let orientation = decoder.orientation().map_err(error)?;
     let mut image = DynamicImage::from_decoder(decoder).map_err(error)?;
     image.apply_orientation(orientation);
     let rgba = image.into_rgba8();
-    Ok(([rgba.width(), rgba.height()], rgba.into_raw()))
+    Ok(([rgba.width(), rgba.height()], rgba.into_raw(), reservation))
 }
 
 /// Decodes a png, jpg, webp, bmp, gif or tiff file, upright, as an asset no
@@ -644,6 +658,18 @@ mod tests {
                 "edge {edge}: {decoded:?}"
             );
         }
+    }
+
+    #[test]
+    fn reference_reserves_rgba_before_decoding_pixels() {
+        let header = bmp_header(100, 200);
+        let mut requested = None;
+        let result = read_rgba_reserved(Cursor::new(&header), 2048, |bytes| {
+            requested = Some(bytes);
+            None::<()>
+        });
+        assert_eq!(requested, Some(100 * 200 * 4));
+        assert_eq!(result.unwrap_err(), ImportError::TooLarge);
     }
 
     #[test]

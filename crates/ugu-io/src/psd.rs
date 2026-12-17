@@ -13,6 +13,9 @@ use ugu_core::document::{Document, Group, Layer, LayerId, LayerKind, LayerMask, 
 use ugu_core::keys::Keys;
 use ugu_core::ops::{Affine, Blend, Op, PaintLayer, Rgba8, Sampling};
 
+/// Share the file limit with the desktop reader.
+pub const FILE_BYTES: u64 = crate::read::limits::FILE_BYTES;
+
 /// One entry in a bottom-to-top PSD layer stack for export.
 pub struct PsdLayer {
     pub name: String,
@@ -287,6 +290,7 @@ pub struct PsdLayers {
     records: Vec<u8>,
     channels: Vec<Vec<u8>>,
     info_bytes: u32,
+    raster_pixels: u64,
 }
 
 // The two enclosing u32 lengths include alignment to an even byte. The outer
@@ -300,6 +304,14 @@ fn section_lengths(bytes: u64) -> io::Result<(u32, u32)> {
     Ok((inner, inner + 8))
 }
 
+fn check_file_size(section: u32, composite: usize) -> io::Result<()> {
+    // Header, two empty sections and the outer layer section length.
+    if 38 + u64::from(section) + composite as u64 > FILE_BYTES {
+        return Err(invalid("PSD exceeds the file size limit for reopening"));
+    }
+    Ok(())
+}
+
 impl PsdLayers {
     pub fn new(canvas: [u32; 2]) -> io::Result<Self> {
         if !canvas.iter().all(|edge| limits::CANVAS_EDGE.contains(edge)) {
@@ -310,6 +322,7 @@ impl PsdLayers {
             count: 0,
             records: Vec::new(),
             channels: Vec::new(),
+            raster_pixels: 0,
             info_bytes: 2, // Layer count.
         })
     }
@@ -342,8 +355,31 @@ impl PsdLayers {
                 if rgba.len() != wu * hu * 4 {
                     return Err(invalid("invalid PSD raster dimensions"));
                 }
-                let encoded = [3, 0, 1, 2].map(|c| rgba_channels(wu, hu, rgba, &[c]));
-                ([0, 0, h, w], encoded.into())
+                // Only allocate a placed asset for the painted rectangle on
+                // reimport. Masks retain independent full-canvas coordinates.
+                let pixels = rgba.as_chunks::<4>().0;
+                let (mut left, mut top, mut right, mut bottom) = (wu, hu, 0, 0);
+                for (y, row) in pixels.chunks_exact(wu).enumerate() {
+                    if let Some(x) = row.iter().position(|p| p[3] != 0) {
+                        left = left.min(x);
+                        top = top.min(y);
+                        right = right.max(row.iter().rposition(|p| p[3] != 0).unwrap() + 1);
+                        bottom = y + 1;
+                    }
+                }
+                if bottom == 0 {
+                    ([0; 4], vec![vec![0; 2]; 4])
+                } else {
+                    let encoded = [3, 0, 1, 2].map(|c| {
+                        encode_rle(right - left, bottom - top, |y, row| {
+                            let start = (top + y) * wu + left;
+                            for (v, p) in row.iter_mut().zip(&pixels[start..]) {
+                                *v = p[c];
+                            }
+                        })
+                    });
+                    ([top, left, bottom, right].map(|v| v as u32), encoded.into())
+                }
             }
             PsdLayerKind::GroupStart | PsdLayerKind::GroupEnd => ([0; 4], vec![vec![0; 2]; 4]),
         };
@@ -426,7 +462,14 @@ impl PsdLayers {
         let bytes = u64::from(self.info_bytes)
             + record.len() as u64
             + blobs.iter().map(|blob| blob.len() as u64).sum::<u64>();
-        section_lengths(bytes)?;
+        let (_, section) = section_lengths(bytes)?;
+        check_file_size(section, 0)?;
+        if matches!(layer.kind, PsdLayerKind::Raster(_)) {
+            self.raster_pixels += u64::from(rect[2] - rect[0]) * u64::from(rect[3] - rect[1]);
+        }
+        if layer.mask.is_some() {
+            self.raster_pixels += u64::from(w) * u64::from(h);
+        }
         self.info_bytes = bytes as u32;
         self.count = count;
         self.records.extend_from_slice(&record);
@@ -436,12 +479,40 @@ impl PsdLayers {
 
     /// Write the file and propagate any final buffered error to the caller.
     pub fn write(self, composite_rgba: &[u8], out: &mut impl Write) -> io::Result<()> {
-        let [w, h] = self.canvas;
         let [wu, hu] = self.canvas.map(|edge| edge as usize);
         if composite_rgba.len() != wu * hu * 4 {
             return Err(invalid("invalid PSD composite dimensions"));
         }
         let (info_len, section_len) = section_lengths(u64::from(self.info_bytes))?;
+        let composite = rgba_channels(wu, hu, composite_rgba, &[0, 1, 2, 3]);
+        check_file_size(section_len, composite.len())?;
+        // Large stacks can exceed the asset limits even when PackBits
+        // compresses well. Use the actual reader to count deduplicated PNGs.
+        if self.raster_pixels > ugu_core::store::limits::BYTES / 8
+            || self.count as usize > limits::LAYERS
+        {
+            let mut bytes = Vec::with_capacity(38 + section_len as usize + composite.len());
+            self.emit(&composite, info_len, section_len, &mut bytes)?;
+            import_psd(&bytes).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("Cannot reopen exported PSD: {e}"),
+                )
+            })?;
+            out.write_all(&bytes)?;
+            return out.flush();
+        }
+        self.emit(&composite, info_len, section_len, out)
+    }
+
+    fn emit(
+        self,
+        composite: &[u8],
+        info_len: u32,
+        section_len: u32,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let [w, h] = self.canvas;
         // 1. File Header (26 bytes).
         out.write_all(b"8BPS")?;
         out.write_all(&1u16.to_be_bytes())?; // Version 1
@@ -470,7 +541,7 @@ impl PsdLayers {
             out.write_all(&[0])?;
         }
         out.write_all(&0u32.to_be_bytes())?; // Global mask.
-        out.write_all(&rgba_channels(wu, hu, composite_rgba, &[0, 1, 2, 3]))?;
+        out.write_all(composite)?;
         out.flush()
     }
 }
@@ -689,9 +760,8 @@ fn read_layers(
         let section = rec.section.map(|(kind, _)| kind);
         let folder = matches!(section, Some(1 | 2));
         let [lw, lh] = dimensions(rec.rect)?;
-        // Layers larger than a single document asset are clipped to the canvas
-        // instead of being silently downscaled by `from_rgba`.
-        let clip_to_canvas = (lw as u64) * (lh as u64) > ugu_core::store::limits::ASSET_PIXELS;
+        let [top, left, bottom, right] = rec.rect;
+        let clip_to_canvas = top < 0 || left < 0 || bottom > height as i32 || right > width as i32;
         let (dst_at, dst_w, dst_h) = if clip_to_canvas {
             let [top, left, bottom, right] = rec.rect.map(i64::from);
             let x0 = left.clamp(0, i64::from(width));
@@ -1113,6 +1183,12 @@ mod tests {
     }
 
     #[test]
+    fn psd_file_limit_includes_header_and_composite() {
+        assert!(check_file_size(1024, FILE_BYTES as usize - 38 - 1024).is_ok());
+        assert!(check_file_size(1024, FILE_BYTES as usize - 37 - 1024).is_err());
+    }
+
+    #[test]
     fn psd_section_must_fit_with_padding_and_global_mask() {
         let max = u32::MAX - 9;
         for length in [max - 1, max] {
@@ -1233,6 +1309,38 @@ mod tests {
         let mut buffered = io::BufWriter::new(&mut bytes[..]);
         let result = encode_psd([16, 8], &[0; 16 * 8 * 4], &[], &mut buffered);
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::WriteZero);
+    }
+
+    #[test]
+    fn regression_sparse_psd_and_clipped_import() {
+        let mut rgba = vec![0; 16 * 16 * 4];
+        rgba[4..12].fill(255);
+        let layer = PsdLayer {
+            name: "ink".into(),
+            visible: true,
+            opacity: 255,
+            blend: Blend::Normal,
+            clipped: false,
+            mask: None,
+            kind: PsdLayerKind::Raster(rgba.clone()),
+        };
+        let mut bytes = Vec::new();
+        encode_psd([16, 16], &rgba, &[layer], &mut bytes).unwrap();
+        let size = |bytes: &[u8]| {
+            import_psd(bytes)
+                .unwrap()
+                .store
+                .assets
+                .values()
+                .next()
+                .unwrap()
+                .size
+        };
+        assert_eq!(size(&bytes), [2, 1]);
+        // First record starts after the header, section lengths and layer count.
+        bytes[48..52].copy_from_slice(&(-1i32).to_be_bytes());
+        bytes[56..60].copy_from_slice(&1i32.to_be_bytes());
+        assert_eq!(size(&bytes), [1, 1]);
     }
 
     #[test]

@@ -489,6 +489,27 @@ fn gradients_read_back_and_name_their_feature() {
         manifest_of(&bytes)
     );
     assert_eq!(read_bytes(bytes).unwrap().0, document);
+    let mut masked = document.clone();
+    let LayerKind::Paint(p) = &mut masked.layers[0].kind else {
+        unreachable!()
+    };
+    let mut mask = ugu_core::document::LayerMask::hide_all(masked.canvas);
+    mask.ops = p.ops.split_off(p.ops.len() - 4);
+    mask.ops.push(Op::Fill {
+        follow: None,
+        coverage: MaskId(0),
+        clip: None,
+        behind: true,
+        antialias: false,
+        color: Rgba8([255; 4]),
+        pattern: Some(ugu_core::pattern::PATTERNS[2].pattern),
+    });
+    masked.layers[0].mask = Some(mask);
+    let bytes = written(&masked);
+    for feature in ["gradient-op", "fill-behind", "pattern"] {
+        assert!(manifest_of(&bytes).contains(feature));
+    }
+    assert_eq!(read_bytes(bytes).unwrap().0, masked);
     // A gradient with its ends at one place is refused.
     let LayerKind::Paint(paint) = &mut document.layers[0].kind else {
         unreachable!();

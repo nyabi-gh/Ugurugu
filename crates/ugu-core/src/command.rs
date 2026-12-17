@@ -561,45 +561,62 @@ pub fn duplicate_layer(
     let (parent, index) = document.position(id).ok_or(EditError::NoSuchLayer(id))?;
     let source = document.layer(id).ok_or(EditError::NoSuchLayer(id))?;
     let mut ids = free_layer_ids(document);
-    fn clone_tree(layer: &Layer, ids: &mut FreeIds<std::vec::IntoIter<u32>>) -> Layer {
-        let copy_id = LayerId(ids.take());
-        let kind = match &layer.kind {
-            LayerKind::Paint(paint) => LayerKind::Paint(paint.clone()),
-            LayerKind::Filter(filter) => LayerKind::Filter(filter.clone()),
-            LayerKind::Group(group) => {
-                let mut remap = std::collections::HashMap::new();
-                let children: Vec<Layer> = group
-                    .children
-                    .iter()
-                    .map(|child| {
-                        let cloned = clone_tree(child, ids);
-                        remap.insert(child.id, cloned.id);
-                        cloned
-                    })
-                    .collect();
-                let cels = group.cels.as_ref().map(|exposures| {
-                    exposures
-                        .iter()
-                        .map(|exposure| Exposure {
-                            frame: exposure.frame,
-                            cel: exposure.cel.and_then(|old| remap.get(&old).copied()),
-                        })
-                        .collect()
-                });
-                LayerKind::Group(Group {
-                    children,
-                    cels,
-                    ..group.clone()
-                })
+    // Assign the entire subtree first. A fill can refer to a later sibling
+    // or a layer in a different branch of the copied group.
+    type LayerMap = std::collections::HashMap<LayerId, LayerId>;
+    fn assign(layer: &mut Layer, ids: &mut FreeIds<std::vec::IntoIter<u32>>, map: &mut LayerMap) {
+        let id = LayerId(ids.take());
+        map.insert(layer.id, id);
+        layer.id = id;
+        if let LayerKind::Group(group) = &mut layer.kind {
+            for child in &mut group.children {
+                assign(child, ids, map);
             }
-        };
-        Layer {
-            id: copy_id,
-            kind,
-            ..layer.clone()
         }
     }
-    let mut layer = clone_tree(source, &mut ids);
+    fn remap_ops(ops: &mut [Op], map: &LayerMap) {
+        for op in ops {
+            match op {
+                Op::Isolated(section) => remap_ops(&mut section.ops, map),
+                Op::Fill {
+                    follow: Some(ops::FillMotion::Ranges { ink, .. }),
+                    ..
+                } => {
+                    for range in std::sync::Arc::make_mut(ink) {
+                        if let Some(old) = range.layer
+                            && let Some(&new) = map.get(&old)
+                        {
+                            range.layer = Some(new);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn remap(layer: &mut Layer, map: &LayerMap) {
+        if let Some(mask) = &mut layer.mask {
+            remap_ops(&mut mask.ops, map);
+        }
+        match &mut layer.kind {
+            LayerKind::Paint(p) => remap_ops(&mut p.ops, map),
+            LayerKind::Filter(_) => {}
+            LayerKind::Group(group) => {
+                if let Some(cels) = &mut group.cels {
+                    for exposure in cels {
+                        exposure.cel = exposure.cel.and_then(|old| map.get(&old).copied());
+                    }
+                }
+                for child in &mut group.children {
+                    remap(child, map);
+                }
+            }
+        }
+    }
+    let mut map = LayerMap::new();
+    let mut layer = source.clone();
+    assign(&mut layer, &mut ids, &mut map);
+    remap(&mut layer, &map);
     layer.name = name;
     let copy = layer.id;
     Ok((
@@ -1479,7 +1496,11 @@ pub fn create_layer_mask(
     mask.enabled = true;
     let mut copy = source.clone();
     copy.mask = Some(mask);
-    changes.push(Change::ReplaceLayer(copy));
+    let replace_at = changes.len();
+    if source.mask.is_some() {
+        remove_unused(document, &[id], Some(&copy), &mut changes);
+    }
+    changes.insert(replace_at, Change::ReplaceLayer(copy));
     Ok(changes)
 }
 
@@ -1878,6 +1899,71 @@ mod tests {
 
     fn ids(layers: &[Layer]) -> Vec<u32> {
         layers.iter().map(|layer| layer.id.0).collect()
+    }
+
+    #[test]
+    fn duplicated_group_remaps_fill_ranges() {
+        let mut doc = Document::new([16, 16]);
+        let id = LayerId(1);
+        let clip = crate::selection::Selection::all(doc.canvas).unwrap();
+        let changes =
+            create_layer_mask(&doc, id, false, Some((MaskId(3), clip.mask().clone()))).unwrap();
+        commit(&mut doc, changes).unwrap();
+        let mut fill = doc.layers[0].mask.as_ref().unwrap().ops[0].clone();
+        let Op::Fill { follow, .. } = &mut fill else {
+            unreachable!()
+        };
+        *follow = Some(ops::FillMotion::Ranges {
+            marked: false,
+            ink: vec![ops::InkRange {
+                layer: Some(id),
+                start: 0,
+                end: 1,
+                last_seed: 42,
+            }]
+            .into(),
+        });
+        let LayerKind::Paint(p) = &mut doc.layers[0].kind else {
+            unreachable!()
+        };
+        p.ops.push(fill);
+        let (group, changes) = wrap_in_group(&doc, id, String::new()).unwrap();
+        commit(&mut doc, changes).unwrap();
+        let before = doc.clone();
+        let (copy, changes) = duplicate_layer(&doc, group, String::new()).unwrap();
+        let applied = commit(&mut doc, changes).unwrap();
+        let LayerKind::Group(g) = &doc.layer(copy).unwrap().kind else {
+            unreachable!()
+        };
+        let LayerKind::Paint(p) = &g.children[0].kind else {
+            unreachable!()
+        };
+        let Op::Fill {
+            follow: Some(ops::FillMotion::Ranges { ink, .. }),
+            ..
+        } = &p.ops[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(ink[0].layer, Some(g.children[0].id));
+        undo(&mut doc, applied);
+        assert_eq!(doc, before);
+    }
+
+    #[test]
+    fn regression_replacing_mask_releases_old_selection_and_undo_restores_it() {
+        let mut doc = Document::new([16, 16]);
+        let id = LayerId(1);
+        let clip = crate::selection::Selection::all(doc.canvas).unwrap();
+        let changes =
+            create_layer_mask(&doc, id, false, Some((MaskId(3), clip.mask().clone()))).unwrap();
+        commit(&mut doc, changes).unwrap();
+        let before = doc.clone();
+        let changes = create_layer_mask(&doc, id, true, None).unwrap();
+        let applied = commit(&mut doc, changes).unwrap();
+        assert!(doc.store.masks.is_empty());
+        undo(&mut doc, applied);
+        assert_eq!(doc, before);
     }
 
     #[test]

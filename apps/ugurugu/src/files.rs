@@ -4203,7 +4203,7 @@ fn open(path: &Path) -> Result<Opened, String> {
     {
         use std::io::Read;
         let file = File::open(path).map_err(|error| error.to_string())?;
-        let limit = ugu_io::read::limits::FILE_BYTES;
+        let limit = ugu_io::psd::FILE_BYTES;
         let mut bytes = Vec::new();
         file.take(limit + 1)
             .read_to_end(&mut bytes)
