@@ -28,13 +28,13 @@
 
 ## ダウンロード
 
-| プラットフォーム | 動作環境 | 3.11.1 のファイル |
+| プラットフォーム | 動作環境 | 3.11.2 のファイル |
 | --- | --- | --- |
-| Windows | Windows 10 以降、x64 | [Windows インストーラー](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-Windows-x64-Setup.exe) |
-| macOS | macOS 14 以降、Apple Silicon | [macOS ディスクイメージ](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-macOS-arm64.dmg) |
-| Linux | x86_64、glibc 2.35 以降、X11 または Wayland、Vulkan ドライバー | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-Linux-x64.AppImage) |
+| Windows | Windows 10 以降、x64 | [Windows インストーラー](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.2/Ugurugu-3.11.2-Windows-x64-Setup.exe) |
+| macOS | macOS 14 以降、Apple Silicon | [macOS ディスクイメージ](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.2/Ugurugu-3.11.2-macOS-arm64.dmg) |
+| Linux | x86_64、glibc 2.35 以降、X11 または Wayland、Vulkan ドライバー | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.2/Ugurugu-3.11.2-Linux-x64.AppImage) |
 
-macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォルダーに移します。Linux ではダウンロード先で `chmod +x Ugurugu-3.11.1-Linux-x64.AppImage` を実行してからファイルを開きます。
+macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォルダーに移します。Linux ではダウンロード先で `chmod +x Ugurugu-3.11.2-Linux-x64.AppImage` を実行してからファイルを開きます。
 
 ## はじめに
 
@@ -51,11 +51,11 @@ macOS では DMG を開き、`Ugurugu 3.app` をアプリケーションフォ�
 
 ## アップデート
 
-**ヘルプ → アップデートを確認…** · [3.11.1 の変更点（英語）](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.1)
+**ヘルプ → アップデートを確認…** · [3.11.2 の変更点（英語）](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.2)
 
-[3.11.1 マニュアル（韓国語）](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/README.md)
+[3.11.2 マニュアル（韓国語）](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.2/docs/manual/ko/README.md)
 
-3.11.1 では、サイズの違うキャンバスに貼り付けるとき、位置と形が固定された選択範囲が完全に画面外に出る場合、全体が収まれば中央に配置します。ゆらぎアニメーションをオフにすると、移動ツールで絵を動かしてもキーフレームは作成されません。
+3.11.2 では、ツールバーのペンとエアブラシのボタンを分けました。初期設定では P でペン、B でエアブラシを選べます。レイヤーのプロパティと編集ボタンはレイヤー一覧の上に 2 段で並びます。
 
 旧バージョンでも編集する場合は、元のファイルを別に保存してください。画像のゆらぎには 3.11.0 以降が必要です。レイヤーマスクや自由変形を使ったファイルは 3.9.2 では開けません。
 

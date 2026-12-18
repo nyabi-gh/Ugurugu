@@ -28,13 +28,13 @@
 
 ## 다운로드
 
-| 플랫폼 | 지원 환경 | 3.11.1 설치 파일 |
+| 플랫폼 | 지원 환경 | 3.11.2 설치 파일 |
 | --- | --- | --- |
-| Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-Windows-x64-Setup.exe) |
-| macOS | macOS 14 이상, Apple Silicon | [macOS 디스크 이미지](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-macOS-arm64.dmg) |
-| Linux | x86_64, glibc 2.35 이상, X11 또는 Wayland, Vulkan 드라이버 | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.1/Ugurugu-3.11.1-Linux-x64.AppImage) |
+| Windows | Windows 10 이상, x64 | [Windows 설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.2/Ugurugu-3.11.2-Windows-x64-Setup.exe) |
+| macOS | macOS 14 이상, Apple Silicon | [macOS 디스크 이미지](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.2/Ugurugu-3.11.2-macOS-arm64.dmg) |
+| Linux | x86_64, glibc 2.35 이상, X11 또는 Wayland, Vulkan 드라이버 | [Linux AppImage](https://github.com/nyabi-gh/Ugurugu/releases/download/v3.11.2/Ugurugu-3.11.2-Linux-x64.AppImage) |
 
-macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 옮기세요. Linux에서는 다운로드한 폴더에서 `chmod +x Ugurugu-3.11.1-Linux-x64.AppImage`를 실행한 뒤 파일을 여세요.
+macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 옮기세요. Linux에서는 다운로드한 폴더에서 `chmod +x Ugurugu-3.11.2-Linux-x64.AppImage`를 실행한 뒤 파일을 여세요.
 
 ## 처음 시작하기
 
@@ -51,11 +51,11 @@ macOS에서는 DMG를 열고 `Ugurugu 3.app`을 응용 프로그램 폴더로 �
 
 ## 업데이트
 
-**도움말 → 업데이트 확인…** · [3.11.1 변경 사항](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.1)
+**도움말 → 업데이트 확인…** · [3.11.2 변경 사항](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.2)
 
-[3.11.1 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/README.md)
+[3.11.2 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.2/docs/manual/ko/README.md)
 
-3.11.1에서는 다른 크기의 캔버스로 붙여넣을 때 화면 밖에 놓일 고정 선택 영역이 통째로 들어가면 중앙에 배치합니다. 우글거림 애니메이션을 끄면 이동 도구로 그림을 옮겨도 키프레임이 생기지 않습니다.
+3.11.2에서는 펜과 에어브러시가 도구 막대에서 분리됐습니다. 기본 단축키로 P는 펜, B는 에어브러시를 고릅니다. 레이어 목록 위 두 줄에 속성과 편집 버튼을 모았습니다.
 
 [이미지 우글거림](docs/manual/ko/README.md#정적-이미지-움직이기)을 사용하면 3.10.3 이하에서, 레이어 마스크나 자유 변형을 사용하면 3.9.2에서 파일을 열 수 없습니다. 이전 버전에서도 편집하려면 원본을 따로 보관하세요.
 

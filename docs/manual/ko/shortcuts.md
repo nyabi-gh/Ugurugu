@@ -1,6 +1,6 @@
 # 클립 스튜디오 페인트 방식 단축키 대조
 
-개발 빌드 기준 · [3.11.1 단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/shortcuts.md) · [사용 설명서](README.md)
+3.11.2 기준 · [3.11.1 단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.1/docs/manual/ko/shortcuts.md) · [사용 설명서](README.md)
 
 기본값은 **클립 스튜디오 페인트 방식**입니다. Ctrl+Alt+Shift+K로 단축키 설정을 열어 [기존 Ugurugu 방식](README.md#단축키)과 비교하세요. 직접 배정한 키가 기본값보다 우선합니다. F1을 누르면 현재 키로 검색할 수 있습니다. 개별 키를 바꾸거나 초기화하려면 [설정과 도움말](README.md#설정과-도움말)을 보세요.
 
@@ -24,7 +24,7 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 | 지우개 | E | 짧게 누르면 지우개로 전환한다. 누른 채 지우고 떼면 직전 도구로 돌아간다. |
 | 선택 영역 안 지우기 | Delete | 선택한 부분만 지우고 선택은 유지한다. |
 
-개발 빌드에서는 **설정 → 단축키**와 **F1 도움말**에서 `Space`나 `Alt`로도 위 조작을 찾을 수 있다. 손 도구와 스포이드의 키를 바꿔도 Space+드래그와 Alt+클릭은 그대로 쓸 수 있다.
+**설정 → 단축키**와 **F1 도움말**에서 `Space`나 `Alt`로도 위 조작을 찾을 수 있다. 손 도구와 스포이드의 키를 바꿔도 Space+드래그와 Alt+클릭은 그대로 쓸 수 있다.
 
 ## 먼저 알아둘 차이
 
@@ -41,7 +41,7 @@ CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_sh
 | 브러시 크기 드래그 | Ctrl+Alt+드래그 | Windows·Linux는 Ctrl+Alt, macOS는 ⌘+Option 또는 Control+Option을 누르고 좌우로 끈다. Alt+오른쪽 드래그도 된다. |
 | 대괄호 | 프리셋 크기 이동 | 크기를 줄이거나 늘린다. 수치 단계까지 같다고 보장하지 않는다. |
 
-## 개발 빌드에서 추가한 조작
+## 3.11.2에서 추가한 조작
 
 | 기능 | 기본 조작 | 적용 범위 |
 | --- | --- | --- |
