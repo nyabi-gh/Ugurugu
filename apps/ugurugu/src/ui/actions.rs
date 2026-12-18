@@ -1179,7 +1179,7 @@ pub fn pointer_view(
     pending: &[egui::Event],
 ) -> Option<crate::input::HeldView> {
     use crate::input::HeldView;
-    if panels.dialog_open || shortcuts_blocked(ctx) {
+    if panels.dialog_open || panels.history.confirm_clear || shortcuts_blocked(ctx) {
         return None;
     }
     let (mut space, mut held) = ctx.input(|input| {
@@ -1189,10 +1189,12 @@ pub fn pointer_view(
             canvas.view_key().zip(gesture),
         )
     });
+    let mut down = None;
     for event in pending {
         if matches!(event, egui::Event::WindowFocused(false)) {
             space = false;
             held = None;
+            down = Some(Default::default());
             continue;
         }
         let egui::Event::Key {
@@ -1205,14 +1207,25 @@ pub fn pointer_view(
         else {
             continue;
         };
+        // egui-winit leaves repeat false until egui processes the frame.
+        // Replay transitions in order so a release and new press still work.
+        let down = down.get_or_insert_with(|| ctx.input(|input| input.keys_down.clone()));
+        if pressed {
+            if !down.insert(key) || repeat {
+                continue;
+            }
+        } else {
+            down.remove(&key);
+        }
         if key == egui::Key::Space {
             space = pressed;
         } else if !pressed {
             if held.is_some_and(|(active, _)| active == key) {
                 held = None;
             }
-        } else if !repeat
-            && !(key == egui::Key::F2 && modifiers.is_none() && super::layers::is_row_focused(ctx))
+        } else if !(key == egui::Key::F2
+            && modifiers.is_none()
+            && super::layers::is_row_focused(ctx))
             && let Some(gesture) = panels
                 .keys
                 .action(Chord::new(modifiers, key))
@@ -1292,17 +1305,17 @@ pub fn shortcuts(
             continue;
         }
         // Record plain single-key tool presses for CSP temporary tool hold.
-        let active_preset = |canvas: &Canvas| {
-            let tool = canvas.tool();
-            matches!(tool, Tool::Pen | Tool::Eraser | Tool::Shape)
-                .then(|| canvas.brushes().get(tool).preset)
-        };
         let prev_tool = canvas.tool();
-        let prev_preset = active_preset(canvas);
+        // P and B change the pen even when the previous tool was the eraser
+        // or a tool without a brush. Shapes share that pen.
+        let prev_pen = canvas.brushes().pen.preset;
         let is_tool_switch = !(chord.ctrl || chord.alt || chord.shift) && tool(action).is_some();
         run(action, canvas, files, clipboard, panels);
-        if is_tool_switch && (canvas.tool() != prev_tool || active_preset(canvas) != prev_preset) {
-            canvas.begin_tool_hold(chord.key, prev_tool, prev_preset, now);
+        if is_tool_switch {
+            let changed_pen = canvas.brushes().pen.preset != prev_pen;
+            if canvas.tool() != prev_tool || changed_pen {
+                canvas.begin_tool_hold(chord.key, prev_tool, changed_pen.then_some(prev_pen), now);
+            }
         }
     }
 

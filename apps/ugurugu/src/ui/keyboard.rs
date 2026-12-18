@@ -1132,24 +1132,78 @@ fn clip_studio_b_recalls_the_airbrush_after_spray_and_custom_brush() {
     assert_eq!(current(&w), custom.id);
 }
 
-fn hold_airbrush(w: &mut Window, key: Key) {
-    let event = |pressed| Event::Key {
+fn plain_key(key: Key, pressed: bool) -> Event {
+    Event::Key {
         key,
         physical_key: None,
         pressed,
         repeat: false,
         modifiers: NONE,
+    }
+}
+
+fn hold_drawing_tool(w: &mut Window, key: Key) {
+    use ugu_core::brush::Category;
+    w.frame(vec![plain_key(key, true)]);
+    assert_eq!(w.canvas.tool(), ugu_session::Tool::Pen);
+    let expected = if w.canvas.session().pixel_mode() {
+        Category::Pixel
+    } else if key == Key::P {
+        Category::Pen
+    } else {
+        Category::Airbrush
     };
-    w.frame(vec![event(true)]);
-    assert_eq!(
-        w.canvas.brushes().pen.preset.category,
-        ugu_core::brush::Category::Airbrush
-    );
+    assert_eq!(w.canvas.brushes().pen.preset.category, expected);
     w.canvas.release_tool_hold(
         key,
         std::time::Instant::now() + std::time::Duration::from_secs(1),
     );
-    w.frame(vec![event(false)]);
+    w.frame(vec![plain_key(key, false)]);
+}
+
+#[test]
+fn temporary_pen_and_airbrush_restore_the_outline_from_other_tools() {
+    use ugu_session::Tool;
+    for (key, name) in [(Key::B, "dust-spray"), (Key::P, "hard-airbrush")] {
+        for from in [Key::E, Key::K, Key::G, Key::M, Key::J] {
+            let mut w = Window::new();
+            let original = *ugu_core::brush::find(name).unwrap();
+            w.canvas.choose_preset(Tool::Pen, original);
+            w.canvas.brushes_mut().pen.width = 49.;
+            w.key(NONE, from);
+            let was = w.canvas.tool();
+            let eraser = w.canvas.brushes().eraser.preset;
+            hold_drawing_tool(&mut w, key);
+            assert_eq!(w.canvas.tool(), was);
+            assert_eq!(w.canvas.brushes().eraser.preset, eraser);
+            w.key(NONE, Key::U);
+            assert_eq!(w.canvas.tool(), Tool::Shape);
+            assert_eq!(w.canvas.brushes().pen.preset.id, original.id, "{was:?}");
+            assert_eq!(w.canvas.brushes().pen.width, 49.);
+        }
+    }
+}
+
+#[test]
+fn temporary_airbrush_keeps_custom_and_pixel_presets_from_eraser() {
+    use ugu_session::Tool;
+    let mut w = Window::new();
+    let tip = ugu_io::import::from_rgba([1, 1], vec![0, 0, 0, 255], [8, 8]).unwrap();
+    let mine = crate::canvas::brush_tip::brush_of(1, "Leaf".into(), tip);
+    let custom = mine.preset;
+    w.canvas.tools_mut().mine.push(mine);
+    for (pixel_mode, preset) in [
+        (false, custom),
+        (false, *ugu_core::brush::find("round-pixel-pencil").unwrap()),
+        (true, *ugu_core::brush::find("pixel-pencil").unwrap()),
+    ] {
+        w.canvas.edit(|s| s.set_pixel_mode(pixel_mode)).unwrap();
+        w.canvas.choose_preset(Tool::Pen, preset);
+        w.key(NONE, Key::E);
+        hold_drawing_tool(&mut w, Key::B);
+        assert_eq!(w.canvas.tool(), Tool::Eraser);
+        assert_eq!(w.canvas.brushes().pen.preset.id, preset.id);
+    }
 }
 
 #[test]
@@ -1161,7 +1215,7 @@ fn temporary_airbrush_restores_the_shape_outline_brush() {
     w.canvas.brushes_mut().pen.width = 49.;
     w.key(NONE, Key::U);
     assert_eq!(w.canvas.tool(), Tool::Shape);
-    hold_airbrush(&mut w, Key::B);
+    hold_drawing_tool(&mut w, Key::B);
     assert_eq!(w.canvas.tool(), Tool::Shape);
     assert_eq!(w.canvas.brushes().pen.preset.id, spray.id);
     assert_eq!(w.canvas.brushes().pen.width, 49.);
@@ -1175,7 +1229,7 @@ fn temporary_airbrush_does_not_reset_the_fill_edge_setting() {
     w.canvas.choose_preset(Tool::Pen, pixel);
     w.canvas.tools_mut().fill.antialias = true;
     w.key(NONE, Key::U);
-    hold_airbrush(&mut w, Key::B);
+    hold_drawing_tool(&mut w, Key::B);
     assert_eq!(w.canvas.brushes().pen.preset.id, pixel.id);
     assert!(w.canvas.tools().fill.antialias);
 }
@@ -1194,7 +1248,7 @@ fn remapped_airbrush_respects_temporary_holds_and_pixel_mode() {
     let original = brush(&w);
     w.key(NONE, Key::B);
     assert_eq!(brush(&w), original);
-    hold_airbrush(&mut w, Key::O);
+    hold_drawing_tool(&mut w, Key::O);
     assert_eq!(brush(&w), original);
     w.canvas.edit(|s| s.set_pixel_mode(true)).unwrap();
     let pixel = brush(&w);
@@ -1621,6 +1675,57 @@ fn tool_order_menu_moves_and_resets_without_a_pointer() {
 }
 
 #[test]
+fn pending_modal_and_repeat_after_modal_do_not_start_view_gestures() {
+    for key in [Key::R, Key::H, Key::D, Key::Slash] {
+        let mut w = Window::new();
+        w.canvas.tools_mut().colors.record(Rgba8([12, 34, 56, 255]));
+        w.panels
+            .layout
+            .bring_to_front(crate::layout::Panel::ColorHistory);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w.press_named(tr("color-history-clear"));
+        assert!(w.panels.history.confirm_clear);
+        let view = |w: &mut Window, events: &[Event]| {
+            super::pointer_view(&w.ctx, &mut w.canvas, &w.panels, events)
+        };
+        let press = plain_key(key, true);
+        assert_eq!(view(&mut w, std::slice::from_ref(&press)), None);
+        w.frame(vec![]);
+        assert!(w.dialog());
+        w.frame(vec![press.clone()]);
+        w.key(NONE, Key::Escape);
+        w.frame(vec![]);
+        assert!(!w.dialog());
+        assert!(w.ctx.input(|i| i.key_down(key)));
+        // egui-winit sends the same event again, still with repeat=false.
+        assert_eq!(view(&mut w, std::slice::from_ref(&press)), None);
+        w.frame(vec![press.clone()]);
+        assert_eq!(w.canvas.view_key(), None);
+        // A genuine second press in the same batch must still work.
+        assert!(view(&mut w, &[plain_key(key, false), press]).is_some());
+    }
+}
+
+#[test]
+fn reference_setting_is_remembered_when_returning_to_current() {
+    use ugu_session::Reads;
+    let mut w = Window::new();
+    w.key(NONE, Key::G);
+    for (label, expected) in [
+        ("reads-marked", Reads::Marked),
+        ("reads-visible", Reads::Visible),
+    ] {
+        w.click_named(tr(label));
+        assert_eq!(w.canvas.tools().fill.reads, expected);
+        w.click_named(tr("reads-current"));
+        assert_eq!(w.canvas.tools().fill.reads, Reads::Current);
+        w.key(NONE, Key::Num0);
+        assert_eq!(w.canvas.tools().fill.reads, expected);
+    }
+}
+
+#[test]
 fn clear_colors_requires_confirmation() {
     let mut w = Window::new();
     w.canvas.tools_mut().colors.record(Rgba8([12, 34, 56, 255]));
@@ -1857,4 +1962,143 @@ fn clip_studio_canvas_tab_and_edit_commands() {
     assert_eq!(w.canvas.angle(), 0.);
     w.key(ctrl | Modifiers::ALT | Modifiers::SHIFT, Key::Y);
     assert!(w.panels.settings.is_some());
+}
+
+fn click_at(w: &mut Window, at: Pos2, modifiers: Modifiers, batch: bool) {
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    w.frame(vec![Event::PointerMoved(at)]);
+    if batch {
+        w.frame(vec![b(true), b(false)]);
+    } else {
+        w.frame(vec![b(true)]);
+        w.frame(vec![b(false)]);
+    }
+    w.frame(vec![]);
+}
+
+fn control_bounds(w: &Window, label: &str) -> egui::accesskit::Rect {
+    w.tree
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(label))
+        .and_then(|(_, n)| n.bounds())
+        .unwrap_or_else(|| panic!("missing {label}"))
+}
+
+fn rename_then_click(which: &str, batch: bool) {
+    let mut w = Window::new();
+    w.panels.native_menu = which != "menu-undo";
+    let (tx, rx) = std::sync::mpsc::channel();
+    w.canvas = Canvas::new(ugu_core::document::Document::new([32, 32]), move |r| {
+        let _ = tx.send(r);
+    });
+    let lower = w.canvas.session().current_layer();
+    w.canvas.edit(Session::add_layer).unwrap();
+    let upper = w.canvas.session().current_layer();
+    w.canvas.edit(Session::select_all).unwrap();
+    w.canvas.fill_selection();
+    w.canvas.edit(Session::deselect).unwrap();
+    let name = |w: &Window, id| {
+        w.canvas
+            .session()
+            .document()
+            .layer(id)
+            .unwrap()
+            .name
+            .clone()
+    };
+    let orig = name(&w, lower);
+    let target = if which.starts_with("same") {
+        lower
+    } else {
+        upper
+    };
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let row = control_bounds(&w, &orig);
+    click_at(
+        &mut w,
+        Pos2::new(row.x0 as f32 + 117., ((row.y0 + row.y1) * 0.5) as f32),
+        NONE,
+        false,
+    );
+    assert_eq!(w.canvas.session().current_layer(), lower);
+    w.key(NONE, Key::F2);
+    w.frame(vec![]);
+    w.frame(vec![Event::Text("NEW".into())]);
+    assert!(w.ctx.text_edit_focused());
+    for _ in 0..32 {
+        w.canvas.sync();
+        if !w.canvas.awaits_renders() {
+            break;
+        }
+        w.canvas
+            .adopt(rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap());
+    }
+    let row = control_bounds(&w, &name(&w, target));
+    let cy = ((row.y0 + row.y1) * 0.5) as f32;
+    let (at, mods) = match which {
+        "same-eye" | "above-eye" => (Pos2::new(row.x1 as f32 - 22., cy), NONE),
+        "same-wobble" | "above-wobble" => (Pos2::new(row.x1 as f32 - 47., cy), NONE),
+        "above-thumb" => (Pos2::new(row.x0 as f32 + 46., cy), Modifiers::COMMAND),
+        "rail-undo" | "menu-undo" => {
+            let rect = control_bounds(&w, tr("edit-undo"));
+            (
+                Pos2::new(
+                    ((rect.x0 + rect.x1) * 0.5) as f32,
+                    ((rect.y0 + rect.y1) * 0.5) as f32,
+                ),
+                NONE,
+            )
+        }
+        _ => unreachable!(),
+    };
+    click_at(&mut w, at, mods, batch);
+    if which.ends_with("-undo") {
+        assert_eq!(name(&w, lower), orig);
+        assert!(w.canvas.session().selection().is_none());
+        assert_eq!(w.canvas.session().redo_label(), Some("Rename layer"));
+        w.canvas.edit(Session::redo).unwrap();
+        assert!(name(&w, lower).contains("NEW"));
+        return;
+    }
+    let action = match which {
+        "same-eye" | "above-eye" => "Show or hide layer",
+        "same-wobble" | "above-wobble" => "Layer wobble",
+        "above-thumb" => "Select layer",
+        _ => unreachable!(),
+    };
+    assert_eq!(w.canvas.session().undo_label(), Some(action), "{which}");
+    w.canvas.edit(Session::undo).unwrap();
+    assert_eq!(w.canvas.session().undo_label(), Some("Rename layer"));
+    assert!(name(&w, lower).contains("NEW"));
+    w.canvas.edit(Session::undo).unwrap();
+    assert_eq!(name(&w, lower), orig);
+    w.canvas.edit(Session::redo).unwrap();
+    w.canvas.edit(Session::redo).unwrap();
+    assert_eq!(w.canvas.session().undo_label(), Some(action));
+}
+
+#[test]
+fn rename_precedes_row_actions_and_both_undo_buttons() {
+    for batch in [false, true] {
+        for which in [
+            "same-eye",
+            "same-wobble",
+            "above-eye",
+            "above-wobble",
+            "above-thumb",
+            "rail-undo",
+            "menu-undo",
+        ] {
+            rename_then_click(which, batch);
+        }
+    }
 }

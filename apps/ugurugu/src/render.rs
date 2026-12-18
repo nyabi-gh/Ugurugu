@@ -731,12 +731,7 @@ impl RenderThread {
                     &self.panels,
                     &self.egui_state.egui_input().events,
                 );
-                self.canvas.set_modifiers(
-                    modifiers.shift,
-                    self.canvas
-                        .tool_alt(modifiers.ctrl || modifiers.command, modifiers.alt),
-                );
-                self.canvas.set_command(modifiers.command);
+                self.canvas.set_pointer_modifiers(modifiers);
                 let canvas = &self.canvas;
                 let egui_ctx = &self.egui_ctx;
                 // Menus, popups and the selection bar float over the canvas
@@ -782,20 +777,8 @@ impl RenderThread {
                         self.modifiers = modifiers.state();
                         // Shift shows the joining guide under a pointer that
                         // has not moved since.
-                        self.canvas.set_modifiers(
-                            self.modifiers.shift_key(),
-                            self.canvas.tool_alt(
-                                self.modifiers.control_key()
-                                    || (cfg!(target_os = "macos") && self.modifiers.super_key()),
-                                self.modifiers.alt_key(),
-                            ),
-                        );
-                        let command = if cfg!(target_os = "macos") {
-                            self.modifiers.super_key()
-                        } else {
-                            self.modifiers.control_key()
-                        };
-                        self.canvas.set_command(command);
+                        self.canvas
+                            .set_pointer_modifiers(egui_modifiers(self.modifiers));
                         self.needs_frame = true;
                     }
                     WindowEvent::DroppedFile(path) => {

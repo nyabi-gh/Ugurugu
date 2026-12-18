@@ -10,8 +10,17 @@ use super::{Canvas, Interaction};
 use crate::i18n::tr;
 
 impl Canvas {
-    pub fn tool_alt(&self, ctrl: bool, alt: bool) -> bool {
-        alt && !(self.has_brush_size() && crate::input::sizes_with_primary(ctrl, alt))
+    pub fn sizes_brush(&self, modifiers: egui::Modifiers) -> bool {
+        self.has_brush_size()
+            && crate::input::sizes_with_primary(modifiers.ctrl || modifiers.command, modifiers.alt)
+    }
+
+    /// The sizing chord takes precedence over both the eyedropper and
+    /// Ctrl+Shift layer picking, just as it does in the pointer router.
+    pub fn set_pointer_modifiers(&mut self, modifiers: egui::Modifiers) {
+        let sizing = self.sizes_brush(modifiers);
+        self.set_modifiers(modifiers.shift && !sizing, modifiers.alt && !sizing);
+        self.set_command(modifiers.command);
     }
 
     /// Whether a press picks a colour, with Alt held or not: the eyedropper,

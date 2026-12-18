@@ -730,28 +730,24 @@ impl LayerDock {
         }
     }
 
-    // The toolbar runs before the row receives its focus loss. Commit the
-    // name first so Undo reverses the toolbar command before the rename.
-    fn finish_rename(&mut self, canvas: &mut Canvas) {
-        let Some((id, text)) = self.renaming.take() else {
-            return;
-        };
+    // Other controls can run before the row receives its focus loss.
+    // Include the pending rename even if it is the document's first edit.
+    pub(super) fn pending_rename(&self, canvas: &Canvas) -> Option<(LayerId, String)> {
+        let (id, text) = self.renaming.as_ref()?;
         let edited: String = text
             .trim()
             .chars()
             .take(ugu_core::document::limits::LAYER_NAME_CHARS)
             .collect();
-        if !edited.is_empty()
-            && canvas
-                .session()
-                .document()
-                .layer(id)
-                .is_some_and(|layer| layer.name != edited)
-        {
-            let result = canvas.edit(|session| {
-                session.update_layer(id, "Rename layer", |layer| layer.name = edited)
-            });
-            canvas.report(result);
+        let layer = canvas.session().document().layer(*id)?;
+        (!edited.is_empty() && layer.name != edited).then_some((*id, edited))
+    }
+
+    pub(super) fn finish_rename(&mut self, canvas: &mut Canvas) {
+        let change = self.pending_rename(canvas);
+        self.renaming = None;
+        if let Some((id, edited)) = change {
+            canvas.rename_layer(id, edited);
             tracing::info!("layer renamed");
         }
     }
@@ -908,6 +904,7 @@ impl LayerDock {
             )
         });
         if eye_response.clicked() {
+            self.finish_rename(canvas);
             let (id, shown) = (row.id, !row.visible);
             let result = canvas.edit(|session| {
                 session.update_layer(id, "Show or hide layer", |layer| layer.visible = shown)
@@ -955,6 +952,7 @@ impl LayerDock {
                 )
             });
             if wobble_response.clicked() {
+                self.finish_rename(canvas);
                 let id = row.id;
                 // Held still, or back to following the drawing.
                 let result = canvas.edit(|session| {
@@ -1040,6 +1038,7 @@ impl LayerDock {
                 )
             });
             if mask_resp.clicked() {
+                self.finish_rename(canvas);
                 if !editable {
                     canvas.report(Err(EditError::Locked(row.id)));
                 } else if canvas.session().current_layer() != row.id {
@@ -1189,6 +1188,7 @@ impl LayerDock {
             .is_some_and(|at| thumb.contains(at));
         let modifiers = click_modifiers(ui);
         if space_toggle {
+            self.finish_rename(canvas);
             let ids: Vec<LayerId> = canvas.session().selected_layers().to_vec();
             let shown = !row.visible;
             let result = canvas.edit(|session| {
@@ -1197,6 +1197,7 @@ impl LayerDock {
             canvas.report(result);
         } else if !space && response.clicked() && !toggles_hit && on_thumbnail && modifiers.command
         {
+            self.finish_rename(canvas);
             // As in Clip Studio Paint, and the current layer stays.
             let combine = match (modifiers.shift, modifiers.alt) {
                 (true, true) if canvas.clip_studio => Combine::Intersect,

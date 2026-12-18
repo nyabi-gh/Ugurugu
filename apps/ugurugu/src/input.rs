@@ -679,6 +679,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn sizing_chord_keeps_the_brush_ring_even_with_shift() {
+        for extra in [false, true] {
+            let mut c =
+                crate::canvas::Canvas::new(ugu_core::document::Document::new([64, 64]), |_| {});
+            egui::Context::default()
+                .run_ui(egui::RawInput::default(), |ui| {
+                    c.layout(ui);
+                })
+                .textures_delta
+                .clear();
+            let mut m = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
+            m.shift = extra;
+            c.set_pointer_modifiers(m);
+            let point = [20., 20.];
+            assert!(c.brush_cursor(point).is_some());
+            let mut r = InputRouter::default();
+            let routed = r.route(
+                vec![samples(
+                    1,
+                    vec![PointerSample {
+                        position: point,
+                        ..sample(20., Buttons::PRIMARY, 1)
+                    }],
+                )],
+                1.,
+                m,
+                None,
+                c.has_brush_size(),
+                |p| c.contains(p),
+            );
+            assert!(matches!(
+                routed.canvas.first(),
+                Some(CanvasInput::Begin(Gesture::BrushSize, ..))
+            ));
+            for i in routed.canvas {
+                c.apply(i);
+            }
+            assert!(c.brush_cursor(point).is_some());
+        }
+    }
+
     fn finger(pointer: u32, x: f64, down: bool) -> PointerEvent {
         let buttons = if down {
             Buttons::PRIMARY

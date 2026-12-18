@@ -157,7 +157,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                             &panels.keys,
                             &mut panels.layout.tool_order,
                             &mut panels.presets,
-                            panels.native_menu,
+                            panels.native_menu.then_some(&mut panels.layers),
                         )
                     });
             });

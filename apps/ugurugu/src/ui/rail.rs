@@ -15,7 +15,7 @@ pub(super) fn show(
     keys: &Keymap,
     order: &mut ToolRail,
     presets: &mut super::brushes::Presets,
-    undo_buttons: bool,
+    undo_buttons: Option<&mut super::layers::LayerDock>,
 ) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let mut rects = [Rect::NOTHING; TOOL_RAIL.len()];
@@ -83,11 +83,11 @@ pub(super) fn show(
             }
         }
     }
-    if undo_buttons {
+    if let Some(layers) = undo_buttons {
         const GLYPH: f32 = 20.0;
         let height = 2.0 * (GLYPH + 8.0) + ui.spacing().item_spacing.y;
         ui.add_space((ui.available_height() - height).max(0.0));
-        ui.vertical_centered(|ui| undo_and_redo(ui, canvas, GLYPH));
+        ui.vertical_centered(|ui| undo_and_redo(ui, canvas, layers, GLYPH));
     }
 }
 
@@ -110,7 +110,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| show(ui, canvas, &keys, order, &mut Default::default(), false),
+                |ui| show(ui, canvas, &keys, order, &mut Default::default(), None),
             );
             output.textures_delta.clear();
         };

@@ -358,7 +358,9 @@ impl Canvas {
                 }
             }
         }
-        let grip = if hit_move {
+        // A temporary Ctrl/Cmd drag has no Move-tool box or handles. When
+        // auto-select is off, translate the current targets directly.
+        let grip = if hit_move || self.tools.tool != ugu_session::Tool::Move {
             Grip::Move
         } else {
             let Some(grip) = self.pose_box_grip_at(position) else {

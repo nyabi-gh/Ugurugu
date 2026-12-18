@@ -127,7 +127,7 @@ fn axis_locked(start: [f64; 2], mut point: [f64; 2]) -> [f64; 2] {
 enum Interaction {
     Idle,
     PickingLayer(Combine),
-    WandPress([f64; 2]),
+    WandPress([f64; 2], PointerKind),
     ShapePress(PointerSample),
     Drawing {
         live: Box<LiveStroke>,
@@ -236,6 +236,13 @@ enum Interaction {
     },
 }
 
+/// Samples received while waiting for a layer pick's frame to render.
+struct LayerPick {
+    key: Key,
+    mode: Combine,
+    points: Vec<[f64; 2]>,
+}
+
 /// One open document and how it is shown: what each of the window's tabs
 /// holds.
 struct Tab {
@@ -261,7 +268,7 @@ struct Tab {
     /// as 2.2.13's.
     resume_playback: bool,
     /// Document coordinates awaiting the layer surfaces for this frame.
-    layer_pick: Option<(Key, [f64; 2], Combine)>,
+    layer_pick: Option<LayerPick>,
     /// What the wand and the bucket last read, kept for the next click.
     reference: Option<Pixmap>,
     /// Clicks not ended yet, oldest first, and how many references were
@@ -388,7 +395,7 @@ struct HeldTool {
     key: egui::Key,
     pressed_at: Instant,
     previous_tool: Tool,
-    previous_preset: Option<ugu_core::brush::Preset>,
+    previous_pen: Option<ugu_core::brush::Preset>,
     pixel_mode: bool,
     used: bool,
     /// Key was released while a gesture was in progress; revert once it ends.
@@ -435,7 +442,7 @@ pub struct Canvas {
     ctrl_click_action: crate::settings::CtrlClickAction,
     pub(crate) clip_studio: bool,
     /// Multiple-layer source restored by 0 or a temporary reference toggle.
-    last_reference: ugu_session::Reads,
+    last_reference: Reads,
     /// What the last stroke drew into, for the next stroke.
     spare_coverage: Vec<Spare>,
     /// Canvas area in client physical pixels: left, top, right, bottom.
@@ -549,7 +556,7 @@ impl Canvas {
             animation_tools: false,
             right_click_action: crate::settings::RightClickAction::default(),
             clip_studio: true,
-            last_reference: ugu_session::Reads::Visible,
+            last_reference: Reads::Visible,
             ctrl_click_action: crate::settings::CtrlClickAction::default(),
             spare_coverage: Vec::new(),
             area: None,
@@ -1562,29 +1569,51 @@ impl Canvas {
         self.recomposite_screen(rect);
     }
 
+    // Changing the active layer doesn't change the frame's hit surfaces.
+    fn layer_hits_ready(&self, key: Key) -> bool {
+        self.tab.split.as_ref().is_some_and(|(shown, split)| {
+            shown.version == key.version && shown.frame == key.frame && !split.redraw
+        })
+    }
+
     fn request_layer_pick(&mut self, position: [f64; 2], mode: Combine) {
         self.pause_playback();
-        self.tab.layer_pick = Some((self.key(), self.to_document(position), mode));
+        // A render may have arrived between pointer messages, before sync.
         self.finish_layer_pick();
+        self.pick_layer_at(self.to_document(position), mode);
     }
 
     fn finish_layer_pick(&mut self) {
-        let Some((key, point, mode)) = self.tab.layer_pick else {
+        let Some(pick) = self.tab.layer_pick.take() else {
             return;
         };
-        if key != self.key() {
-            self.tab.layer_pick = None;
+        if pick.key != self.key() || self.tab.failed_split == Some(pick.key) {
             return;
         }
-        if !self
-            .tab
-            .split
-            .as_ref()
-            .is_some_and(|(shown, split)| *shown == key && !split.redraw)
-        {
+        if !self.layer_hits_ready(pick.key) {
+            self.tab.layer_pick = Some(pick);
             return;
         }
-        self.tab.layer_pick = None;
+        for point in pick.points {
+            self.pick_layer_at(point, pick.mode);
+        }
+    }
+
+    fn pick_layer_at(&mut self, point: [f64; 2], mode: Combine) {
+        let key = self.key();
+        if !self.layer_hits_ready(key) {
+            if self.tab.failed_split != Some(key) {
+                let pending = self.tab.layer_pick.get_or_insert_with(|| LayerPick {
+                    key,
+                    mode,
+                    points: Vec::new(),
+                });
+                if pending.points.last() != Some(&point) {
+                    pending.points.push(point);
+                }
+            }
+            return;
+        }
         if let Some(hit) = self.layer_at_document_point(point, true) {
             let dragging = matches!(self.interaction, Interaction::PickingLayer(_));
             self.edit_settled(|session| match mode {
@@ -1633,10 +1662,15 @@ impl Canvas {
                     self.interaction = Interaction::Idle;
                     self.begin_shape(&start);
                 }
-                Interaction::WandPress(start) if moved(*start) => {
-                    let start = *start;
+                Interaction::WandPress(start, kind) if moved(*start) => {
+                    let (start, kind) = (*start, *kind);
                     self.interaction = Interaction::Idle;
-                    self.begin_still_move_drag(start);
+                    // An existing pixel selection travels with the selected ink.
+                    if self.moves_with_keys() && self.tab.session.selection().is_none() {
+                        self.begin_pose_drag(start, kind);
+                    } else {
+                        self.begin_still_move_drag(start);
+                    }
                 }
                 _ => {}
             }
@@ -1720,7 +1754,7 @@ impl Canvas {
                 match self.ctrl_click_action {
                     crate::settings::CtrlClickAction::MoveLayer => {
                         if self.clip_studio && self.tools.tool == Tool::Wand {
-                            self.interaction = Interaction::WandPress(sample.position);
+                            self.interaction = Interaction::WandPress(sample.position, kind);
                         } else if self.moves_with_keys() {
                             self.begin_pose_drag(sample.position, kind);
                         } else {
@@ -1812,7 +1846,7 @@ impl Canvas {
                         let mode = *mode;
                         self.request_layer_pick(sample.position, mode);
                     }
-                    Interaction::ShapePress(_) | Interaction::WandPress(_) => {}
+                    Interaction::ShapePress(_) | Interaction::WandPress(..) => {}
                     Interaction::Selecting => {
                         let point = self.to_document(sample.position);
                         self.tab.session.extend_selection(point);
@@ -1838,8 +1872,10 @@ impl Canvas {
                 self.sample_count += 1;
                 match std::mem::replace(&mut self.interaction, Interaction::Idle) {
                     Interaction::ShapePress(start) => self.pick(start.position),
-                    Interaction::PickingLayer(_) => {}
-                    Interaction::WandPress(start) => {
+                    Interaction::PickingLayer(mode) => {
+                        self.request_layer_pick(sample.position, mode);
+                    }
+                    Interaction::WandPress(start, _) => {
                         self.click_area_with(self.to_document(start), true);
                     }
                     Interaction::Drawing {
@@ -2030,7 +2066,7 @@ impl Canvas {
             Interaction::Panning { .. }
             | Interaction::PickingLayer(_)
             | Interaction::ShapePress(_)
-            | Interaction::WandPress(_)
+            | Interaction::WandPress(..)
             | Interaction::Picking(_)
             | Interaction::Turning { .. }
             | Interaction::Zooming { .. }
@@ -2170,6 +2206,26 @@ impl Canvas {
         self.report(result);
     }
 
+    pub fn rename_layer(&mut self, id: LayerId, name: String) {
+        // A thumbnail click can commit the name and select ink in the same
+        // frame. Keep the current surfaces usable for that click only when
+        // the rename cannot also commit a pending pixel edit.
+        let before = self.key();
+        let only_name = !self.dragging()
+            && self.session().pending().is_none()
+            && self.session().placed_text().is_none();
+        let result = self.edit(|s| s.update_layer(id, "Rename layer", |layer| layer.name = name));
+        let after = self.key();
+        if only_name
+            && matches!(result, Ok(Outcome::Committed(_)))
+            && let Some((shown, _)) = self.tab.split.as_mut()
+            && *shown == before
+        {
+            shown.version.revision = after.version.revision;
+        }
+        self.report(result);
+    }
+
     pub fn create_layer_mask(&mut self, from_selection: bool) {
         self.notice = None;
         let result = self.edit(|session| session.create_layer_mask(true, from_selection));
@@ -2206,7 +2262,7 @@ impl Canvas {
         &mut self,
         key: egui::Key,
         previous_tool: Tool,
-        previous_preset: Option<ugu_core::brush::Preset>,
+        previous_pen: Option<ugu_core::brush::Preset>,
         now: Instant,
     ) {
         if self.held_tool.as_ref().is_some_and(|h| h.key == key) {
@@ -2216,7 +2272,7 @@ impl Canvas {
             key,
             pressed_at: now,
             previous_tool,
-            previous_preset,
+            previous_pen,
             pixel_mode: self.tab.session.pixel_mode(),
             used: false,
             pending_release: false,
@@ -2258,12 +2314,12 @@ impl Canvas {
 
     fn revert_held_tool(&mut self, held: HeldTool) {
         if self.choose_tool(held.previous_tool)
-            && let Some(preset) = held.previous_preset
+            && let Some(preset) = held.previous_pen
             && self.tab.session.pixel_mode() == held.pixel_mode
         {
             // A temporary switch must not reset fill antialiasing or change
             // the preset history as a fresh selection would.
-            self.brushes_mut().choose(held.previous_tool, preset);
+            self.brushes_mut().choose(Tool::Pen, preset);
         }
     }
 
@@ -2315,15 +2371,23 @@ impl Canvas {
         }
     }
 
-    pub fn toggle_reference(&mut self) {
-        use ugu_session::Reads;
-        let reads = &mut self.tools.fill.reads;
-        if *reads == Reads::Current {
-            *reads = self.last_reference;
-        } else {
-            self.last_reference = *reads;
-            *reads = Reads::Current;
+    pub fn set_reference(&mut self, reads: Reads) {
+        if reads == Reads::Current && self.tools.fill.reads != Reads::Current {
+            self.last_reference = self.tools.fill.reads;
         }
+        self.tools.fill.reads = reads;
+    }
+
+    fn alternate_reference(&self) -> Reads {
+        if self.tools.fill.reads == Reads::Current {
+            self.last_reference
+        } else {
+            Reads::Current
+        }
+    }
+
+    pub fn toggle_reference(&mut self) {
+        self.set_reference(self.alternate_reference());
     }
 
     /// A click with the wand or the bucket at `point`. It ends after the
@@ -2350,12 +2414,7 @@ impl Canvas {
         }
         let mut tools = self.tools.clone();
         if toggle_reference {
-            use ugu_session::Reads;
-            tools.fill.reads = if tools.fill.reads == Reads::Current {
-                self.last_reference
-            } else {
-                Reads::Current
-            };
+            tools.fill.reads = self.alternate_reference();
         }
         self.tab.area_clicks.push_back(AreaClick {
             number: 0,
@@ -4338,10 +4397,18 @@ mod tests {
             for (from, to) in [
                 (Reads::Visible, Reads::Current),
                 (Reads::Current, Reads::Visible),
+                (Reads::Current, Reads::Marked),
             ] {
                 let mut c = Canvas::new(Document::new([16, 16]), |_| {});
                 c.set_tool(tool).unwrap();
-                c.tools.fill.reads = from;
+                if to == Reads::Marked {
+                    c.edit(|s| {
+                        s.update_layer(s.current_layer(), "Reference", |l| l.reference = true)
+                    })
+                    .unwrap();
+                    c.set_reference(Reads::Marked);
+                }
+                c.set_reference(from);
                 c.set_command(tool == Tool::Wand);
                 c.set_modifiers(tool == Tool::Fill, false);
                 c.apply(CanvasInput::Begin(
@@ -9921,6 +9988,208 @@ mod tests {
                 matches!(ops.last(), Some(Op::Erase { .. })),
                 "tool {tool:?} should commit Op::Erase"
             );
+        }
+    }
+
+    #[test]
+    fn layer_drag_keeps_every_hit_even_while_waiting_for_the_frame() {
+        for waiting in [false, true] {
+            let (mut c, renders) = animated_canvas();
+            let mut ids = Vec::new();
+            for x in [15., 55., 95.] {
+                ids.push(c.session().current_layer());
+                stroke_through(&mut c, &[[x - 5., 40.], [x + 5., 40.]]);
+                c.edit(Session::add_layer).unwrap();
+            }
+            let start = c.session().current_layer();
+            settle(&mut c, &renders);
+            let [first, middle, last] = [15., 55., 95.].map(|x| {
+                let [x, y] = c.to_client([x, 40.]);
+                press(x, y)
+            });
+            if waiting {
+                c.tab.split = None;
+            }
+            c.set_modifiers(true, false);
+            c.apply(CanvasInput::Begin(
+                Gesture::Layer,
+                PointerKind::Mouse,
+                first,
+            ));
+            c.apply(CanvasInput::Extend(middle));
+            c.apply(CanvasInput::Extend(last));
+            c.apply(CanvasInput::End(last));
+            if waiting {
+                assert_eq!(c.session().selected_layers(), &[start]);
+                settle(&mut c, &renders);
+                c.sync();
+            }
+            assert_eq!(
+                c.session().selected_layers(),
+                &[start, ids[0], ids[1], ids[2]]
+            );
+            // Remove in reverse order, including a hit at release only.
+            c.set_modifiers(false, true);
+            c.apply(CanvasInput::Begin(Gesture::Layer, PointerKind::Mouse, last));
+            c.apply(CanvasInput::Extend(middle));
+            c.apply(CanvasInput::End(first));
+            assert_eq!(c.session().selected_layers(), &[start]);
+        }
+    }
+
+    #[test]
+    fn layer_drag_replaces_with_the_last_hit_and_ignores_empty_space() {
+        let (mut c, renders) = animated_canvas();
+        let left = c.session().current_layer();
+        stroke_through(&mut c, &[[10., 40.], [20., 40.]]);
+        c.edit(Session::add_layer).unwrap();
+        let right = c.session().current_layer();
+        stroke_through(&mut c, &[[90., 40.], [100., 40.]]);
+        settle(&mut c, &renders);
+        let [first, last, empty] = [15., 95., 55.].map(|x| {
+            let [x, y] = c.to_client([x, 40.]);
+            press(x, y)
+        });
+        for gesture in [Gesture::Layer, Gesture::Draw] {
+            let command = gesture == Gesture::Draw;
+            c.set_command(command);
+            c.set_modifiers(command, false);
+            for release_only in [true, false] {
+                c.apply(CanvasInput::Begin(gesture, PointerKind::Mouse, first));
+                assert_eq!(c.session().current_layer(), left);
+                if release_only {
+                    c.apply(CanvasInput::End(last));
+                } else {
+                    c.apply(CanvasInput::Extend(last));
+                    c.apply(CanvasInput::Extend(empty));
+                    c.apply(CanvasInput::End(empty));
+                }
+                assert_eq!(c.session().selected_layers(), &[right]);
+            }
+        }
+    }
+
+    fn command_drag(c: &mut Canvas, tool: Tool) {
+        c.set_tool(tool).unwrap();
+        c.set_command(true);
+        let [x, y] = c.to_client([45., 40.]);
+        let [tx, ty] = c.to_client([55., 45.]);
+        c.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        c.apply(CanvasInput::Extend(press(tx, ty)));
+        c.apply(CanvasInput::End(press(tx, ty)));
+    }
+
+    #[test]
+    fn command_drag_animates_the_layer_without_changing_its_pixels() {
+        for tool in [Tool::Move, Tool::Pen, Tool::Wand] {
+            for auto in [true, false] {
+                let (mut c, renders) = animated_canvas();
+                let id = c.session().current_layer();
+                stroke_through(&mut c, &[[30., 40.], [60., 40.]]);
+                settle(&mut c, &renders);
+                c.tools_mut().move_auto_select = auto;
+                let before = layer_ops(c.session().document(), id).len();
+                command_drag(&mut c, tool);
+                assert_eq!(layer_ops(c.session().document(), id).len(), before);
+                let pose = c.session().key_here(id).expect("key at current frame").pose;
+                assert_eq!(pose.offset, [10., 5.], "{tool:?} auto={auto}");
+                c.edit(Session::undo).unwrap();
+                assert!(c.session().key_here(id).is_none());
+                c.edit(Session::redo).unwrap();
+                assert_eq!(c.session().key_here(id).unwrap().pose, pose);
+                settle(&mut c, &renders);
+                assert_eq!(
+                    max_difference(c.display(), &full_render_for(&c, Purpose::Export)),
+                    0
+                );
+                let doc = c.session().document();
+                let bytes =
+                    ugu_io::write::write(doc, [3; 16], std::io::Cursor::new(Vec::new())).unwrap();
+                assert!(ugu_io::read::read(bytes).unwrap().0 == *doc);
+            }
+        }
+    }
+
+    #[test]
+    fn rename_only_reuses_pixels_from_the_current_revision() {
+        let (mut c, renders) = animated_canvas();
+        let id = c.session().current_layer();
+        c.edit(|s| colored_rect(s, [1., 1.], [6., 6.], [255, 0, 0, 255]));
+        c.rename_layer(id, "Ink".into());
+        assert!(!c.layer_hits_ready(c.key()));
+        settle(&mut c, &renders);
+        c.rename_layer(id, "Outline".into());
+        assert!(c.layer_hits_ready(c.key()));
+        assert_eq!(
+            max_difference(c.display(), &full_render_for(&c, Purpose::Export)),
+            0
+        );
+        c.select_drawn(id, Combine::Replace);
+        assert_eq!(c.session().selection().unwrap().mask().bounds, [1, 1, 5, 5]);
+        c.edit(Session::undo).unwrap();
+        c.edit(Session::undo).unwrap();
+        assert_eq!(c.session().document().layer(id).unwrap().name, "Ink");
+    }
+
+    #[test]
+    fn wand_moves_groups_but_does_not_key_filters() {
+        let (mut c, renders) = animated_canvas();
+        stroke_through(&mut c, &[[30., 40.], [60., 40.]]);
+        c.edit(Session::add_group).unwrap();
+        let group = c.session().document().layers[0].id;
+        c.edit(|s| s.select_layer(group)).unwrap();
+        settle(&mut c, &renders);
+        command_drag(&mut c, Tool::Wand);
+        assert_eq!(c.session().key_here(group).unwrap().pose.offset, [10., 5.]);
+        c.edit(|s| s.add_filter_layer(ugu_core::filter::Effect::new_screentone()))
+            .unwrap();
+        settle(&mut c, &renders);
+        let revision = c.session().revision();
+        command_drag(&mut c, Tool::Wand);
+        assert_eq!(c.session().revision(), revision);
+    }
+
+    #[test]
+    fn wand_moves_selected_ink_and_still_layers_without_keys() {
+        for selection in [true, false] {
+            let (mut c, renders) = animated_canvas();
+            stroke_through(&mut c, &[[30., 40.], [60., 40.]]);
+            if selection {
+                c.edit(|s| {
+                    s.begin_selection(
+                        ugu_session::ShapeKind::Rectangle,
+                        [25., 30.],
+                        Combine::Replace,
+                    );
+                    s.end_selection(&Tools::default(), [65., 50.])
+                })
+                .unwrap();
+            } else {
+                c.allow_animation(false);
+            }
+            settle(&mut c, &renders);
+            let id = c.session().current_layer();
+            command_drag(&mut c, Tool::Wand);
+            assert!(c.session().key_here(id).is_none());
+            assert!(matches!(
+                layer_ops(c.session().document(), id).last(),
+                Some(Op::TransformSelection { .. })
+            ));
+            if selection {
+                assert_eq!(
+                    c.session().selection().unwrap().mask().bounds,
+                    [35, 35, 40, 20]
+                );
+                c.edit(Session::undo).unwrap();
+                assert_eq!(
+                    c.session().selection().unwrap().mask().bounds,
+                    [25, 30, 40, 20]
+                );
+            }
         }
     }
 

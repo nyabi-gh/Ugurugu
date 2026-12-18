@@ -455,18 +455,22 @@ fn quick_buttons(
         actions::run(action, canvas, files, clipboard, panels);
     }
     ui.add_space(GROUP_GAP);
-    undo_and_redo(ui, canvas, GLYPH);
+    undo_and_redo(ui, canvas, &mut panels.layers, GLYPH);
 }
 
 /// One click to undo and redo, for a hand on a pen.
-fn undo_and_redo(ui: &mut egui::Ui, canvas: &mut Canvas, glyph: f32) {
-    let session = canvas.session();
-    let (can_undo, can_redo) = (
-        session.undo_label().is_some(),
-        session.redo_label().is_some(),
-    );
+fn undo_and_redo(
+    ui: &mut egui::Ui,
+    canvas: &mut Canvas,
+    layers: &mut layers::LayerDock,
+    glyph: f32,
+) {
+    let renaming = layers.pending_rename(canvas).is_some();
+    let can_undo = renaming || canvas.session().undo_label().is_some();
+    let can_redo = !renaming && canvas.session().redo_label().is_some();
     let undo = actions::button_glyph(Action::Undo);
     if widgets::icon_button(ui, undo, glyph, tr("edit-undo"), can_undo).clicked() {
+        layers.finish_rename(canvas);
         report_bool("undo", canvas.edit(Session::undo));
     }
     let redo = actions::button_glyph(Action::Redo);
@@ -1113,17 +1117,24 @@ fn selection_settings(ui: &mut egui::Ui, canvas: &mut Canvas) {
 /// select and paint bucket panels; the bucket also sets how fills look.
 /// The wand shows the comparison too, as it uses it.
 fn fill_settings(ui: &mut egui::Ui, canvas: &mut Canvas, bucket: bool) {
-    let mut fill: FillSettings = canvas.tools().fill;
     widgets::panel_heading(ui, tr("fill-reference"));
     for (reads, title, description) in [
         (Reads::Current, "reads-current", "reads-current-tip"),
         (Reads::Marked, "reads-marked", "reads-marked-tip"),
         (Reads::Visible, "reads-visible", "reads-visible-tip"),
     ] {
-        if shape_option(ui, fill.reads == reads, tr(title), tr(description)).clicked() {
-            fill.reads = reads;
+        if shape_option(
+            ui,
+            canvas.tools().fill.reads == reads,
+            tr(title),
+            tr(description),
+        )
+        .clicked()
+        {
+            canvas.set_reference(reads);
         }
     }
+    let mut fill: FillSettings = canvas.tools().fill;
     ui.add_space(theme::space::S);
     widgets::panel_heading(ui, tr("fill-comparison"));
     widgets::segmented(
@@ -1365,10 +1376,7 @@ pub fn pick_cursor(ui: &mut egui::Ui, canvas: &Canvas) {
     let (alt, pointer, view_held) = ui.input(|input| {
         let hand = canvas.view_key().is_some_and(|key| input.key_down(key));
         (
-            canvas.tool_alt(
-                input.modifiers.ctrl || input.modifiers.command,
-                input.modifiers.alt,
-            ),
+            input.modifiers.alt && !canvas.sizes_brush(input.modifiers),
             input.pointer.hover_pos(),
             input.key_down(egui::Key::Space) || hand,
         )
