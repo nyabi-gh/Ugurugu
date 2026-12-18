@@ -534,7 +534,7 @@ actions! {
     AnimationFolder "animationFolder" "animation-folder-make" [ctrl_alt(Key::F)] [];
     NewCel "newCel" "cel-new" [ctrl_alt(Key::N)] [];
     Pen "pen" "tool-pen" [] [];
-    Brush "brush" "tool-brush" [plain(Key::B)] [];
+    Brush "brush" "brush-airbrush" [plain(Key::B)] [];
     Eraser "eraser" "tool-eraser" [plain(Key::E)] [];
     Blend "blend" "tool-blend" [plain(Key::J)] [];
     Select "lasso" "tool-select" [plain(Key::L)] [];
@@ -921,6 +921,10 @@ impl Keymap {
 
     pub fn canvas_tab(&self) -> bool {
         self.set == KeySet::ClipStudio && self.key(Action::HidePanels) == Some(plain(Key::F11))
+    }
+
+    pub fn clip_studio(&self) -> bool {
+        self.set == KeySet::ClipStudio
     }
 
     pub fn cycles_shape(&self, key: Chord) -> bool {

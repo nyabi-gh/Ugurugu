@@ -337,8 +337,10 @@ pub struct Tools {
     pub pixel: Brushes,
     /// Last Pen/Marker preset remembered for CSP `P` shortcut.
     pub last_pen_preset: PresetId,
-    /// Last Airbrush/Spray/Mine preset remembered for CSP `B` shortcut.
+    /// Last Airbrush/Spray/Mine preset for the original Ugurugu shortcuts.
     pub last_brush_preset: PresetId,
+    /// Last airbrush, independent of spray and custom brush choices.
+    pub last_airbrush_preset: PresetId,
     /// Blend (`J`) tool settings.
     pub blend: BlendSettings,
     pub selection_shape: ShapeKind,
@@ -389,6 +391,7 @@ impl Default for Tools {
             pixel: Brushes::pixel(),
             last_pen_preset: brush::BRUSHES[0].id,
             last_brush_preset: DEFAULT_BRUSH,
+            last_airbrush_preset: DEFAULT_BRUSH,
             blend: BlendSettings::DEFAULT,
             selection_shape: ShapeKind::default(),
             selection_pen_width: 24.0,
@@ -521,14 +524,16 @@ impl Tools {
     pub fn remember_preset(&mut self, preset: Preset) {
         match preset.category {
             Category::Pen | Category::Marker => self.last_pen_preset = preset.id,
-            Category::Airbrush | Category::Spray | Category::Mine => {
-                self.last_brush_preset = preset.id
+            Category::Airbrush => {
+                self.last_airbrush_preset = preset.id;
+                self.last_brush_preset = preset.id;
             }
+            Category::Spray | Category::Mine => self.last_brush_preset = preset.id,
             Category::Pixel => {}
         }
     }
 
-    /// Recall the P or B preset after the canvas accepts the tool change.
+    /// Recall the pen or the original mixed brush group.
     pub fn recall_preset(&mut self, pixel_mode: bool, pen_group: bool) {
         if pixel_mode {
             return;
@@ -540,6 +545,13 @@ impl Tools {
         };
         if let Some(preset) = self.find_preset(target_id) {
             self.brushes_mut(false).choose(Tool::Pen, preset);
+        }
+    }
+
+    /// Clip Studio's airbrush shortcut keeps each airbrush's own settings.
+    pub fn recall_airbrush(&mut self) {
+        if let Some(preset) = self.find_preset(self.last_airbrush_preset) {
+            self.plain.choose(Tool::Pen, preset);
         }
     }
 

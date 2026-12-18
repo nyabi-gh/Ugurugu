@@ -156,6 +156,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                             canvas,
                             &panels.keys,
                             &mut panels.layout.tool_order,
+                            &mut panels.presets,
                             panels.native_menu,
                         )
                     });

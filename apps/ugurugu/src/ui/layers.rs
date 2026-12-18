@@ -83,8 +83,8 @@ pub struct LayerDock {
     /// The layer being dragged in the list.
     dragging: Option<LayerId>,
     thumbnails: HashMap<LayerId, Thumbnail>,
-    /// How tall the buttons and properties under the list were last drawn,
-    /// which the list leaves room for.
+    /// Space required by the command rows above and detail controls below the list.
+    above: f32,
     below: f32,
     /// Space the selection summary replaces when extending a selection.
     single_below: f32,
@@ -604,10 +604,9 @@ impl LayerDock {
             .retain(|generation, _| open.contains(generation));
     }
 
-    /// The least height of the panel: two rows of the list, the buttons and
-    /// the properties under it.
+    /// Leave at least two layers visible between the controls.
     pub fn least_height(&self) -> f32 {
-        ROW * 2.0 + self.below
+        self.above + ROW * 2.0 + self.below
     }
 
     pub fn show(&mut self, ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
@@ -631,6 +630,21 @@ impl LayerDock {
     }
 
     fn draw(&mut self, ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
+        let top = ui.cursor().top();
+        let target = canvas.session().current_layer();
+        let (color, outline) = ui
+            .scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                let toggles = self.header(ui, canvas, target);
+                commands::show(ui, canvas, keys);
+                toggles
+            })
+            .inner;
+        let above = ui.cursor().top() - top;
+        if above != self.above {
+            self.above = above;
+            ui.ctx().request_repaint();
+        }
         self.refresh_thumbnails(ui.ctx(), canvas);
         let current = canvas.session().current_layer();
         let mut rows = Vec::new();
@@ -691,9 +705,14 @@ impl LayerDock {
 
         let list_end = ui.cursor().top();
         ui.add_space(theme::space::XS);
-        commands::show(ui, canvas, keys);
-        ui.add_space(theme::space::XS);
-        self.properties(ui, canvas, canvas.session().current_layer());
+        let current = canvas.session().current_layer();
+        self.details(
+            ui,
+            canvas,
+            current,
+            color && current == target,
+            outline && current == target,
+        );
         let measured = ui.cursor().top() - list_end;
         if canvas.session().selected_layers().len() <= 1 {
             self.single_below = measured;
@@ -1261,12 +1280,12 @@ impl LayerDock {
             .then_some(target)
     }
 
-    fn properties(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) {
+    fn header(&mut self, ui: &mut Ui, canvas: &mut Canvas, current: LayerId) -> (bool, bool) {
         let selected_count = canvas.session().selected_layers().len();
         let single = selected_count <= 1;
         let document = canvas.session().document();
         let Some(layer) = document.layer(current) else {
-            return;
+            return (false, false);
         };
         let (opacity, blend, clipped, reference) = (
             layer.opacity(),
@@ -1277,12 +1296,90 @@ impl LayerDock {
         let locked = selection_locked(canvas);
         let is_group = matches!(layer.kind, LayerKind::Group(_));
         let is_paint = single && matches!(layer.kind, LayerKind::Paint(_));
-        let mask_state = layer.mask.as_ref().map(|m| m.enabled);
-        let editing_mask = canvas.session().editing_mask();
         let alpha_lock = document.alpha_locked(current);
         let has_color = matches!(&layer.kind, LayerKind::Paint(p) if p.layer_color.is_some());
         let has_outline = matches!(&layer.kind, LayerKind::Paint(p) if p.outline.is_some());
         let editable = !document.locked(current);
+        let modes: &[Blend] = if is_group {
+            &Blend::GROUP_MODES
+        } else {
+            &Blend::LAYER_MODES
+        };
+        let mut chosen = blend;
+        let shown = draft(&mut self.opacity, current, opacity);
+        let mut percent = *shown * 100.0;
+
+        let combined = ui.available_width() >= 206.;
+        let slider = ui
+            .add_enabled_ui(single, |ui| {
+                let controls = |ui: &mut Ui| {
+                    let width = if combined {
+                        (ui.available_width() * 0.43).min(156.)
+                    } else {
+                        ui.available_width()
+                    };
+                    egui::ComboBox::from_id_salt("layer-blend")
+                        .width(width)
+                        .truncate()
+                        .selected_text(blend_name(blend))
+                        .show_ui(ui, |ui| {
+                            for &each in modes {
+                                widgets::choice(ui, &mut chosen, each, blend_name(each));
+                            }
+                        })
+                        .response
+                        .on_hover_text(tr("blend-mode-name"))
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::ComboBox,
+                                true,
+                                tr("blend-mode-name"),
+                            )
+                        });
+                    widgets::ValueBar {
+                        label: tr("opacity"),
+                        name: tr("opacity"),
+                        suffix: "%",
+                        decimals: 0,
+                        scale: widgets::Scale::Even,
+                    }
+                    .show(ui, &mut percent, 0.0..=100.0)
+                };
+                if combined {
+                    ui.horizontal(controls).inner
+                } else {
+                    ui.vertical(controls).inner
+                }
+            })
+            .inner;
+        if chosen != blend {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Change layer blend mode", |layer| match &mut layer
+                    .kind
+                {
+                    LayerKind::Paint(paint) => paint.blend = chosen,
+                    LayerKind::Group(group) => group.blend = chosen,
+                    LayerKind::Filter(filter) => filter.blend = chosen,
+                })
+            });
+            canvas.report(result);
+        }
+
+        let value = percent.round() / 100.0;
+        *shown = value;
+        // One undo step when the drag ends, as 2.2.13 commits on release.
+        if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && value != opacity {
+            let result = canvas.edit(|session| {
+                session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
+                    LayerKind::Paint(paint) => paint.opacity = value,
+                    LayerKind::Group(group) => group.opacity = value,
+                    LayerKind::Filter(filter) => filter.opacity = value,
+                })
+            });
+            canvas.report(result);
+            self.opacity = None;
+        }
+
         let [clip, mark, lock, alpha, color, outline] = ui
             .horizontal(|ui| {
                 let mut strip = commands::Strip::new(ui);
@@ -1353,6 +1450,23 @@ impl LayerDock {
         if lock {
             run(LayerAction::Lock, canvas);
         }
+        if alpha {
+            let result = canvas.edit(|session| session.set_alpha_lock(!alpha_lock));
+            canvas.report(result);
+        }
+
+        (color, outline)
+    }
+
+    fn details(
+        &mut self,
+        ui: &mut Ui,
+        canvas: &mut Canvas,
+        current: LayerId,
+        color: bool,
+        outline: bool,
+    ) {
+        let selected_count = canvas.session().selected_layers().len();
         if selected_count > 1 {
             let summary = tr_with(
                 "layers-selected",
@@ -1365,78 +1479,17 @@ impl LayerDock {
             );
             return;
         }
-        if alpha {
-            let result = canvas.edit(|session| session.set_alpha_lock(!alpha_lock));
-            canvas.report(result);
-        }
-
         let document = canvas.session().document();
         let parent = document.position(current).and_then(|(parent, _)| parent);
         let mut groups = Vec::new();
         groups_outside(&document.layers, current, &mut groups);
 
-        let modes: &[Blend] = if is_group {
-            &Blend::GROUP_MODES
-        } else {
-            &Blend::LAYER_MODES
+        let Some(layer) = document.layer(current) else {
+            return;
         };
-        let mut chosen = blend;
-        widgets::form_row(ui, tr("blend-mode"), |ui| {
-            egui::ComboBox::from_id_salt("layer-blend")
-                .width(ui.available_width())
-                .selected_text(blend_name(blend))
-                .show_ui(ui, |ui| {
-                    for &each in modes {
-                        widgets::choice(ui, &mut chosen, each, blend_name(each));
-                    }
-                })
-                .response
-                .widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::ComboBox,
-                        true,
-                        tr("blend-mode-name"),
-                    )
-                });
-        });
-        if chosen != blend {
-            let result = canvas.edit(|session| {
-                session.update_layer(current, "Change layer blend mode", |layer| match &mut layer
-                    .kind
-                {
-                    LayerKind::Paint(paint) => paint.blend = chosen,
-                    LayerKind::Group(group) => group.blend = chosen,
-                    LayerKind::Filter(filter) => filter.blend = chosen,
-                })
-            });
-            canvas.report(result);
-        }
-
-        let shown = draft(&mut self.opacity, current, opacity);
-        let mut percent = *shown * 100.0;
-        let slider = widgets::ValueBar {
-            label: tr("opacity"),
-            name: tr("opacity"),
-            suffix: "%",
-            decimals: 0,
-            scale: widgets::Scale::Even,
-        }
-        .show(ui, &mut percent, 0.0..=100.0);
-        let value = percent.round() / 100.0;
-        *shown = value;
-        // One undo step when the drag ends, as 2.2.13 commits on release.
-        if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && value != opacity {
-            let result = canvas.edit(|session| {
-                session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
-                    LayerKind::Paint(paint) => paint.opacity = value,
-                    LayerKind::Group(group) => group.opacity = value,
-                    LayerKind::Filter(filter) => filter.opacity = value,
-                })
-            });
-            canvas.report(result);
-            self.opacity = None;
-        }
-
+        let editable = !document.locked(current);
+        let mask_state = layer.mask.as_ref().map(|m| m.enabled);
+        let editing_mask = canvas.session().editing_mask();
         self.color_controls(ui, canvas, current, color);
         self.outline_controls(ui, canvas, current, outline);
 
@@ -1975,7 +2028,7 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
                     ..RawInput::default()
                 },
-                |ui| dock.properties(ui, canvas, current),
+                |ui| dock.draw(ui, canvas, &Keymap::default()),
             );
             output.textures_delta.clear();
         };
@@ -2011,13 +2064,15 @@ mod tests {
                 },
                 |ui| {
                     ui.allocate_ui(vec2(300.0, 900.0), |ui| {
-                        dock.properties(ui, canvas, current);
+                        dock.draw(ui, canvas, &Keymap::default());
                     });
                 },
             );
             output.textures_delta.clear();
             output.platform_output.accesskit_update
         };
+        // Allow the list to reserve room for the filter before reading its buttons.
+        frame(&mut canvas, Vec::new());
         let tree = frame(&mut canvas, Vec::new()).unwrap();
         let add = tree
             .nodes
@@ -2101,7 +2156,7 @@ mod tests {
                     events,
                     ..RawInput::default()
                 },
-                |ui| dock.properties(ui, canvas, current),
+                |ui| dock.draw(ui, canvas, &Keymap::default()),
             );
             output.textures_delta.clear();
             output.platform_output.accesskit_update.unwrap()
@@ -2195,13 +2250,14 @@ mod tests {
                 },
                 |ui| {
                     ui.allocate_ui(vec2(300.0, 900.0), |ui| {
-                        dock.properties(ui, canvas, current);
+                        dock.draw(ui, canvas, &Keymap::default());
                     });
                 },
             );
             output.textures_delta.clear();
             output.platform_output.accesskit_update.unwrap()
         };
+        frame(&mut canvas, Vec::new());
         click(&mut canvas, &mut frame, tr("gradient-preset-save"));
         for events in [
             vec![egui::Event::Text("Red to blue".to_owned())],
@@ -2482,51 +2538,74 @@ mod tests {
     }
 
     #[test]
-    fn layer_commands_and_toggles_align_in_two_rows_before_opacity() {
+    fn compact_layer_toggles_and_commands_sit_between_opacity_and_the_list() {
         let ctx = egui::Context::default();
+        theme::apply(&ctx);
         ctx.enable_accesskit();
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
         let keys = Keymap::default();
         let mut dock = LayerDock::default();
-        for scale in [1., 1.25, 1.5, 2.] {
-            ctx.set_pixels_per_point(scale);
-            for width in [112., 132., 169., 210., 280., 460.] {
-                let mut output = ctx.run_ui(RawInput::default(), |ui| {
-                    ui.allocate_ui(vec2(width, 600.), |ui| dock.draw(ui, &mut canvas, &keys));
-                });
-                output.textures_delta.clear();
-                let tree = output.platform_output.accesskit_update.unwrap();
-                let bounds = |key| {
-                    tree.nodes
+        for mode in [theme::Mode::Dark, theme::Mode::Light] {
+            theme::set_mode(&ctx, mode);
+            for scale in [1., 1.25, 1.5, 2.] {
+                ctx.set_pixels_per_point(scale);
+                for width in [112., 132., 169., 205., 206., 210., 280., 460.] {
+                    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                        ui.allocate_ui(vec2(width, 600.), |ui| dock.draw(ui, &mut canvas, &keys));
+                    });
+                    output.textures_delta.clear();
+                    let tree = output.platform_output.accesskit_update.unwrap();
+                    let bounds = |key| {
+                        tree.nodes
+                            .iter()
+                            .find(|(_, node)| node.label() == Some(tr(key)))
+                            .and_then(|(_, node)| node.bounds())
+                            .unwrap_or_else(|| panic!("missing {key}"))
+                    };
+                    let mut right = 0.;
+                    let blend = bounds("blend-mode-name");
+                    let opacity = bounds("opacity");
+                    if width >= 206. {
+                        assert!(blend.x1 <= opacity.x0 && blend.y0 < opacity.y1);
+                    } else {
+                        assert!(blend.y1 <= opacity.y0);
+                    }
+                    let first = tree
+                        .nodes
                         .iter()
-                        .find(|(_, node)| node.label() == Some(tr(key)))
+                        .find(|(_, node)| {
+                            node.label() == Some(&canvas.session().document().layers[0].name)
+                        })
                         .and_then(|(_, node)| node.bounds())
-                        .unwrap_or_else(|| panic!("missing {key}"))
-                };
-                let mut right = 0.;
-                for (command, toggle) in [
-                    ("layer-more", "clip"),
-                    ("layer-add", "reference"),
-                    ("layer-add-group", "layer-lock"),
-                    ("layer-merge", "alpha-lock"),
-                    ("layer-mask-add", "layer-color"),
-                    ("layer-delete", "layer-outline"),
-                ] {
-                    let a = bounds(command);
-                    let b = bounds(toggle);
-                    assert!(
-                        a.y1 <= b.y0 && b.y1 <= bounds("blend-mode-name").y0,
-                        "{command} {toggle} {a:?} {b:?}"
-                    );
-                    assert_eq!((a.x0, a.x1), (b.x0, b.x1), "{width} {scale} {toggle}");
-                    assert!(
-                        // ScrollArea snaps the list edge to a physical pixel.
-                        b.x0 >= right
-                            && (b.x1 * f64::from(scale)).round()
-                                <= f64::from(width * scale).round(),
-                        "{width} {toggle} {b:?}"
-                    );
-                    right = b.x1;
+                        .expect("first layer");
+                    for (command, toggle) in [
+                        ("layer-more", "clip"),
+                        ("layer-add", "reference"),
+                        ("layer-add-group", "layer-lock"),
+                        ("layer-merge", "alpha-lock"),
+                        ("layer-mask-add", "layer-color"),
+                        ("layer-delete", "layer-outline"),
+                    ] {
+                        let a = bounds(command);
+                        let b = bounds(toggle);
+                        assert!(
+                            opacity.y1 <= b.y0
+                                && blend.y1 <= b.y0
+                                && b.y1 <= a.y0
+                                && a.y1 <= first.y0,
+                            "{command} {toggle} {a:?} {b:?}"
+                        );
+                        assert!(a.height() <= 24. && b.height() <= 24., "{a:?} {b:?}");
+                        assert_eq!((a.x0, a.x1), (b.x0, b.x1), "{width} {scale} {toggle}");
+                        assert!(
+                            // ScrollArea snaps the list edge to a physical pixel.
+                            b.x0 >= right
+                                && (b.x1 * f64::from(scale)).round()
+                                    <= f64::from(width * scale).round(),
+                            "{width} {toggle} {b:?}"
+                        );
+                        right = b.x1;
+                    }
                 }
             }
         }
@@ -2695,7 +2774,7 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
                     ..RawInput::default()
                 },
-                |ui| dock.properties(ui, canvas, current),
+                |ui| dock.draw(ui, canvas, &Keymap::default()),
             );
             output.textures_delta.clear();
         };

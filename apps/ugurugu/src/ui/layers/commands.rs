@@ -11,7 +11,7 @@ use crate::i18n::tr;
 use crate::icons::Glyph;
 use crate::shortcuts::{Action as A, Keymap};
 use crate::ui::actions::{button_glyph, layer_action};
-use crate::{theme, widgets};
+use crate::widgets;
 
 const BAR: [A; 5] = [
     A::AddLayer,
@@ -99,9 +99,7 @@ impl Strip {
     pub(super) fn new(ui: &mut Ui) -> Self {
         ui.spacing_mut().item_spacing.x = 0.;
         let room = ui.available_width();
-        let width = (room / (BAR.len() + 1) as f32)
-            .floor()
-            .min(theme::CONTROL_HEIGHT);
+        let width = (room / (BAR.len() + 1) as f32).floor().min(24.);
         Self {
             left: ui.cursor().left(),
             span: room - width,
@@ -115,10 +113,7 @@ impl Strip {
         let x = self.left + self.span * self.column as f32 / BAR.len() as f32;
         ui.add_space(x - ui.cursor().left());
         self.column += 1;
-        (
-            vec2(self.width, theme::CONTROL_HEIGHT),
-            (self.width - 3.).min(22.),
-        )
+        (vec2(self.width, 24.), (self.width - 3.).min(16.))
     }
 }
 

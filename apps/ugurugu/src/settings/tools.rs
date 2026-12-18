@@ -491,6 +491,15 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     if tools.plain.pen.preset.id != previous {
         tools.remember_preset(tools.plain.pen.preset);
     }
+    // Older settings remember only the combined brush group below.
+    if let Some(preset) = top
+        .get("lastAirbrush")
+        .and_then(Value::as_str)
+        .and_then(brush::find)
+        && preset.category == brush::Category::Airbrush
+    {
+        tools.last_airbrush_preset = preset.id;
+    }
     if let Some(last) = top.get("lastPresets").and_then(Value::as_array) {
         for key in last {
             if let Some(id) = key.as_str().and_then(PresetId::parse)
@@ -693,6 +702,7 @@ pub(super) fn to_json(tools: &Tools) -> Value {
     let mut value = json!({
         "tool": name(&TOOLS, tools.tool),
         "lastPresets": [tools.last_pen_preset.key(), tools.last_brush_preset.key()],
+        "lastAirbrush": tools.last_airbrush_preset.key(),
         "pixel": brushes_to_json(&tools.pixel),
         "selection": {
             "shape": name(&SHAPES, tools.selection_shape),
@@ -869,16 +879,33 @@ mod tests {
     fn brush_shortcuts_remember_both_families_and_infer_old_settings() {
         let mut tools = Tools::default();
         let pen = *brush::find("highlighter").unwrap();
+        let airbrush = *brush::find("hard-airbrush").unwrap();
         let spray = *brush::find("dust-spray").unwrap();
         tools.choose_preset(false, Tool::Pen, pen);
+        tools.choose_preset(false, Tool::Pen, airbrush);
+        tools.plain.pen.width = 87.;
         tools.choose_preset(false, Tool::Pen, spray);
         let mut restored = parse(&to_json(&tools));
+        restored.recall_airbrush();
+        assert_eq!(restored.plain.pen.preset, airbrush);
+        assert_eq!(restored.plain.pen.width, 87.);
         restored.recall_preset(false, true);
         assert_eq!(restored.plain.pen.preset, pen);
         restored.recall_preset(false, false);
         assert_eq!(restored.plain.pen.preset, spray);
         let old = parse(&json!({"brush":{"preset":"dust-spray"}}));
         assert_eq!(old.last_brush_preset, spray.id);
+        assert_eq!(
+            old.last_airbrush_preset,
+            Tools::default().last_airbrush_preset
+        );
+        let old = parse(&json!({"lastPresets":["highlighter", "hard-airbrush"]}));
+        assert_eq!(old.last_airbrush_preset, airbrush.id);
+        let invalid = parse(&json!({"lastAirbrush": "dust-spray"}));
+        assert_eq!(
+            invalid.last_airbrush_preset,
+            Tools::default().last_airbrush_preset
+        );
     }
 
     fn changed() -> Tools {

@@ -10,7 +10,7 @@ use egui::{Color32, Pos2, Rect, Shape, Stroke};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glyph {
-    Brush = 0,
+    Pen = 0,
     Eraser = 1,
     Undo = 2,
     Redo = 3,
@@ -90,6 +90,7 @@ pub enum Glyph {
     Outline,
     HideBar,
     ExpandGroup,
+    Airbrush,
 }
 
 /// A diamond, as a key is drawn on a timeline.
@@ -329,16 +330,41 @@ fn shapes(glyph: Glyph) -> Shapes {
                 ]);
             }
         }
-        Glyph::Brush => {
-            let mut handle = vec![[9., 12.], [18., 3.]];
-            handle.extend(quad([18., 3.], [23., 1.], [21., 6.], 8));
-            handle.extend([[12., 15.], [9., 12.]]);
-            lines.push(handle);
-            let mut tuft = quad([2., 21.], [4.5, 20.], [5., 16.], 8);
-            tuft.extend(quad([5., 16.], [7., 11.], [11., 16.], 8));
-            tuft.extend(quad([11., 16.], [11., 22.], [2., 21.], 10));
-            lines.push(tuft);
-            lines.push(vec![[12., 9.], [15., 12.]]);
+        Glyph::Pen => {
+            lines.push(vec![
+                [2.5, 21.5],
+                [5., 10.],
+                [13., 7.],
+                [17., 11.],
+                [14., 19.],
+                [2.5, 21.5],
+            ]);
+            lines.push(vec![[3., 21.], [9.5, 14.5]]);
+            shapes.fills.push(circle([9.5, 14.5], 1.9, 16));
+            shapes
+                .fills
+                .push(vec![[12., 5.], [16., 1.], [23., 8.], [19., 12.]]);
+        }
+        Glyph::Airbrush => {
+            // A gravity-feed cup above the nozzle and a fan of spray.
+            shapes
+                .fills
+                .push(vec![[6., 2.], [13., 2.], [11., 7.], [8., 7.]]);
+            lines.push(vec![[9.5, 6.], [9.5, 10.]]);
+            shapes
+                .fills
+                .push(vec![[7., 12.], [17., 5.], [22., 5.], [22., 7.], [10., 15.]]);
+            lines.push(vec![[15., 10.], [17., 16.], [20., 19.]]);
+            for at in [
+                [5., 14.],
+                [2., 16.],
+                [6., 18.],
+                [10., 18.],
+                [3., 22.],
+                [9., 22.],
+            ] {
+                shapes.fills.push(circle(at, 1.1, 12));
+            }
         }
         Glyph::Eraser => {
             lines.push(vec![
@@ -875,7 +901,8 @@ pub fn paint_on(
     // Marquee dashes and transform handles have to stay aligned even at toolbar size.
     if matches!(
         glyph,
-        Glyph::Brush
+        Glyph::Pen
+            | Glyph::Airbrush
             | Glyph::Blend
             | Glyph::Eraser
             | Glyph::Lasso

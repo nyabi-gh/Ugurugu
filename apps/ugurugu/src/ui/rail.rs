@@ -14,13 +14,13 @@ pub(super) fn show(
     canvas: &mut Canvas,
     keys: &Keymap,
     order: &mut ToolRail,
+    presets: &mut super::brushes::Presets,
     undo_buttons: bool,
 ) {
     ui.spacing_mut().item_spacing.y = 2.0;
-    let tool = canvas.tool();
     let mut rects = [Rect::NOTHING; TOOL_RAIL.len()];
     let mut drag = None;
-    for (i, (each, action, key)) in (*order).into_iter().enumerate() {
+    for (i, (action, key)) in (*order).into_iter().enumerate() {
         let response = ui
             .push_id(action.id(), |ui| {
                 widgets::tool_button(
@@ -28,13 +28,13 @@ pub(super) fn show(
                     actions::button_glyph(action),
                     tr(key),
                     &keys.text(action),
-                    tool == each,
+                    actions::tool_selected(action, canvas),
                 )
             })
             .inner;
         rects[i] = response.rect;
         if response.clicked() {
-            canvas.choose_tool(each);
+            actions::choose_tool(action, canvas, keys, presets);
         }
         let dropped = response.drag_stopped_by(PointerButton::Primary);
         if dropped || response.dragged_by(PointerButton::Primary) {
@@ -110,7 +110,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| show(ui, canvas, &keys, order, false),
+                |ui| show(ui, canvas, &keys, order, &mut Default::default(), false),
             );
             output.textures_delta.clear();
         };
@@ -131,15 +131,15 @@ mod tests {
                 frame(canvas, order, events);
             }
         };
-        let eraser = egui::pos2(17., 89.);
+        let eraser = egui::pos2(17., 125.);
         let top = egui::pos2(17., 5.);
         gesture(&mut canvas, &mut order, eraser, top);
-        assert_eq!(order[0].0, Tool::Eraser);
-        assert_eq!(order[1].0, Tool::Pen);
+        assert_eq!(order[0].0, crate::shortcuts::Action::Eraser);
+        assert_eq!(order[1].0, crate::shortcuts::Action::Pen);
         assert_eq!(canvas.tool(), Tool::Pen);
         gesture(&mut canvas, &mut order, top, top);
         assert_eq!(canvas.tool(), Tool::Eraser);
-        gesture(&mut canvas, &mut order, top, egui::pos2(17., 100.));
+        gesture(&mut canvas, &mut order, top, egui::pos2(17., 136.));
         assert_eq!(order, TOOL_RAIL);
         gesture(&mut canvas, &mut order, eraser, egui::pos2(75., 4.));
         assert_eq!(order, TOOL_RAIL);

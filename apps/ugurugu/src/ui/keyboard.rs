@@ -1104,6 +1104,124 @@ fn selection_launcher_buttons_follow_clip_studio_order() {
 }
 
 #[test]
+fn clip_studio_b_recalls_the_airbrush_after_spray_and_custom_brush() {
+    use crate::shortcuts::{KeySet, Keymap, Shortcuts};
+    use ugu_core::brush::find;
+    use ugu_session::Tool;
+
+    let mut w = Window::new();
+    let preset = |name| *find(name).unwrap();
+    let current = |w: &Window| w.canvas.brushes().pen.preset.id;
+    w.canvas.choose_preset(Tool::Pen, preset("dust-spray"));
+    w.key(NONE, Key::B);
+    assert_eq!(current(&w), preset("soft-airbrush").id);
+    w.canvas.choose_preset(Tool::Pen, preset("hard-airbrush"));
+    w.canvas.brushes_mut().pen.width = 71.;
+    let tip = ugu_io::import::from_rgba([1, 1], vec![0, 0, 0, 255], [8, 8]).unwrap();
+    let mine = crate::canvas::brush_tip::brush_of(1, "Leaf".into(), tip);
+    let custom = mine.preset;
+    w.canvas.tools_mut().mine.push(mine);
+    w.canvas.choose_preset(Tool::Pen, custom);
+    w.key(NONE, Key::P);
+    w.key(NONE, Key::B);
+    assert_eq!(current(&w), preset("hard-airbrush").id);
+    assert_eq!(w.canvas.brushes().pen.width, 71.);
+
+    w.panels.keys = Keymap::new(&Shortcuts::in_set(KeySet::Ugurugu));
+    w.key(NONE, Key::B);
+    assert_eq!(current(&w), custom.id);
+}
+
+#[test]
+fn remapped_airbrush_respects_temporary_holds_and_pixel_mode() {
+    use crate::shortcuts::{Action, Chord, Keymap, Shortcuts};
+    use ugu_core::brush::Category;
+    let mut w = Window::new();
+    let mut shortcuts = Shortcuts::default();
+    shortcuts
+        .assign(Action::Brush, Some(Chord::new(NONE, Key::O)))
+        .unwrap();
+    w.panels.keys = Keymap::new(&shortcuts);
+    let brush = |w: &Window| w.canvas.brushes().pen.preset;
+    let original = brush(&w);
+    w.key(NONE, Key::B);
+    assert_eq!(brush(&w), original);
+    w.frame(vec![Event::Key {
+        key: Key::O,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    }]);
+    assert_eq!(brush(&w).category, Category::Airbrush);
+    w.canvas.release_tool_hold(
+        Key::O,
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+    );
+    assert_eq!(brush(&w), original);
+    w.canvas.edit(|s| s.set_pixel_mode(true)).unwrap();
+    let pixel = brush(&w);
+    assert_eq!(pixel.category, Category::Pixel);
+    w.key(NONE, Key::O);
+    assert_eq!(brush(&w), pixel);
+    w.key(NONE, Key::Period);
+    assert_eq!(w.canvas.tool(), ugu_session::Tool::Blend);
+    w.key(NONE, Key::Comma);
+    assert_eq!(brush(&w), pixel);
+    w.canvas.edit(|s| s.set_pixel_mode(false)).unwrap();
+    w.key(NONE, Key::O);
+    assert_eq!(brush(&w).category, Category::Airbrush);
+}
+
+#[test]
+fn pen_and_airbrush_have_separate_buttons_and_preset_lists() {
+    use ugu_core::brush::Category;
+    let mut w = Window::new();
+    let check = |w: &Window, airbrush: bool| {
+        let nodes = &w.tree.as_ref().unwrap().nodes;
+        for (id, selected) in [("brush-pen", !airbrush), ("brush-airbrush", airbrush)] {
+            let button = nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Button && node.label() == Some(tr(id)))
+                .unwrap_or_else(|| panic!("missing {id} button"));
+            assert_eq!(button.1.toggled(), Some(selected.into()), "{id}");
+        }
+        for (id, visible) in [
+            ("brush-pen", !airbrush),
+            ("brush-marker", !airbrush),
+            ("brush-pixel", !airbrush),
+            ("ink-pen", !airbrush),
+            ("brush-airbrush", airbrush),
+            ("brush-spray", airbrush),
+            ("brush-mine", airbrush),
+            ("soft-airbrush", airbrush),
+        ] {
+            assert_eq!(
+                nodes.iter().any(|(_, node)| {
+                    node.role() == Role::RadioButton && node.label() == Some(tr(id))
+                }),
+                visible,
+                "{id}"
+            );
+        }
+    };
+    check(&w, false);
+    w.click_named(tr("brush-airbrush"));
+    check(&w, true);
+    w.click_named(tr("brush-pen"));
+    check(&w, false);
+    w.key(NONE, Key::B);
+    check(&w, true);
+    w.click_named(tr("brush-spray"));
+    w.click_named(tr("dust-spray"));
+    assert_eq!(w.canvas.brushes().pen.preset.category, Category::Spray);
+    w.key(NONE, Key::B);
+    check(&w, true);
+    w.key(NONE, Key::P);
+    check(&w, false);
+}
+
+#[test]
 fn brush_shortcuts_leave_a_refused_transform_and_tool_intact() {
     use crate::shortcuts::Action;
     use ugu_core::document::{Document, LayerKind, limits};
@@ -1213,14 +1331,24 @@ fn default_drawing_keys_follow_clip_studio_and_cycle_tools() {
     window.key(Modifiers::CTRL, Key::OpenBracket);
     assert!(window.canvas.brushes().pen.opacity < 1.);
     window.key(NONE, Key::Period);
+    assert_eq!(
+        window.canvas.brushes().pen.preset.category,
+        ugu_core::brush::Category::Airbrush
+    );
+    window.key(NONE, Key::Period);
     assert_eq!(window.canvas.tool(), Tool::Blend);
     window.key(NONE, Key::Period);
     assert_eq!(window.canvas.tool(), Tool::Eraser);
     window.key(NONE, Key::Comma);
     assert_eq!(window.canvas.tool(), Tool::Blend);
     window.key(NONE, Key::Comma);
+    assert_eq!(
+        window.canvas.brushes().pen.preset.category,
+        ugu_core::brush::Category::Airbrush
+    );
+    window.key(NONE, Key::Comma);
     assert_eq!(window.canvas.tool(), Tool::Pen);
-    window.panels.layout.tool_order.swap(1, 2);
+    window.panels.layout.tool_order.swap(1, 3);
     window.key(NONE, Key::Period);
     assert_eq!(window.canvas.tool(), Tool::Eraser);
     window.key(NONE, Key::Comma);
@@ -1396,15 +1524,15 @@ fn tool_order_menu_moves_and_resets_without_a_pointer() {
     let mut window = Window::new();
     let original = window.panels.layout.tool_order;
     for (command, index) in [
-        ("tool-order-up", 1),
-        ("tool-order-down", 2),
-        ("tool-order-up", 1),
-        ("tool-order-reset", 2),
+        ("tool-order-up", 2),
+        ("tool-order-down", 3),
+        ("tool-order-up", 2),
+        ("tool-order-reset", 3),
     ] {
         window.tab_to_label(tr("tool-eraser"));
         window.key(Modifiers::SHIFT, Key::F10);
         window.click_named(tr(command));
-        assert_eq!(window.panels.layout.tool_order[index], original[2]);
+        assert_eq!(window.panels.layout.tool_order[index], original[3]);
     }
     assert_eq!(window.panels.layout.tool_order, original);
 }

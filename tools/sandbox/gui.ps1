@@ -515,7 +515,7 @@ Step 'Exe and window icons' {
     "exe icon $($bitmap.Width)x$($bitmap.Height) in exe-icon.png; title bar and taskbar in $shot"
 }
 
-# At 100% so the buttons under the layer list are on the screen.
+# Check the compact rows above the layer list at 100%.
 Step 'Layer buttons' {
     $env:UGURUGU_UI_SCALE = '100'
     try {
@@ -951,23 +951,23 @@ Step 'Round pixel dots at several zooms' {
 Step 'Pixel mode from the Edit menu' {
     Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
     $process = Start-App
-    Send-Keys $process 'b'
+    Invoke-Named $process 'Pen'
     $before = (Test-Named $process 'Ink Pen'), (Test-Named $process 'Pixel Pencil')
     Invoke-Named $process 'Edit'
     Invoke-Named $process 'Pixel mode'
     Start-Sleep -Milliseconds 500
     $on = (Test-Named $process 'Ink Pen'), (Test-Named $process 'Pixel Pencil')
-    $tabs = Test-Named $process 'Airbrush'
+    # Marker is a gallery tab only. The Airbrush toolbar button stays visible.
+    $tabs = Test-Named $process 'Marker'
     $shot = Save-Screen 'pixel-mode-brushes'
     Send-Keys $process 'g'
     $fillEdge = Test-Named $process 'Antialias fill edge'
     Send-Keys $process '^z'
-    Send-Keys $process 'b'
-    # The pixel pencil stays chosen, so its tab is shown; the tabs are back.
-    $after = (Test-Named $process 'Airbrush'), (Test-Named $process 'Pixel Pencil')
+    Invoke-Named $process 'Pen'
+    $after = (Test-Named $process 'Marker'), (Test-Named $process 'Ink Pen')
     Get-AppProcess | ForEach-Object { Stop-Process -Id $_.Id -Force }
-    $detail = "before: ink $($before[0]), pixel $($before[1]); on: ink $($on[0]), pixel $($on[1]), tabs $tabs, fill edge choice $fillEdge; undone: tabs $($after[0]), pixel $($after[1]); $shot"
-    if (-not $before[0] -or $on[0] -or -not $on[1] -or $tabs -or $fillEdge -or -not $after[0]) {
+    $detail = "before: ink $($before[0]), pixel $($before[1]); on: ink $($on[0]), pixel $($on[1]), tabs $tabs, fill edge choice $fillEdge; undone: tabs $($after[0]), ink $($after[1]); $shot"
+    if (-not $before[0] -or $on[0] -or -not $on[1] -or $tabs -or $fillEdge -or -not $after[0] -or -not $after[1]) {
         throw $detail
     }
     $detail
@@ -1648,7 +1648,8 @@ Step 'An image brush tip from the layer' {
     Invoke-Named $process $words['brush-delete-confirm']
     $gone = -not (Test-Named $process 'Leaf')
     # The brush in use was the one deleted, so the panel follows the first
-    # built-in brush to its tab.
+    # built-in brush. My Brushes is in the Airbrush gallery.
+    Invoke-Named $process $words['brush-airbrush']
     Invoke-Named $process $words['brush-mine']
     $empty = Test-Named $process $words['brush-mine-empty']
     $deletedShot = Save-Screen 'tip-deleted'
@@ -1672,7 +1673,7 @@ Step 'A pixel brush has no fade' {
     $process = Start-App
     $words = Read-Words 'en'
     $field = $words['stroke-fade-name']
-    Send-Keys $process 'b'
+    Invoke-Named $process $words['brush-pen']
     Set-Field $process 'Brush size' '24'
     Set-Field $process $words['canvas-zoom-percent'] '100'
     Start-Sleep -Milliseconds 500
@@ -2424,8 +2425,8 @@ Step 'Canvas size by dragging the frame' {
 # fell behind the pointer when each sample was drawn on its own.
 Step 'A wide brush keeps up with the pointer' {
     $words = Read-Words 'en'
-    $results = foreach ($pair in @(@($null, 'Ink Pen', 0.5), @('Airbrush', 'Soft Airbrush', 0))) {
-        $tab, $brush, $ahead = $pair
+    $results = foreach ($pair in @(@('Pen', 'Ink Pen', 0.5), @('Airbrush', 'Soft Airbrush', 0))) {
+        $tool, $brush, $ahead = $pair
         Remove-Item -Recurse -Force (Join-Path $env:TEMP 'gui-recovery') -ErrorAction SilentlyContinue
         Remove-Item -Force (Join-Path $env:TEMP 'gui-settings.json') -ErrorAction SilentlyContinue
         # What the Sandbox was busy with while this step ran, and the app's
@@ -2471,11 +2472,7 @@ Step 'A wide brush keeps up with the pointer' {
             Get-AppProcess | ForEach-Object { Stop-Process -Id $_.Id -Force }
             throw "${brush}: the paper is $w x $h after $resized ms, not 4096 px square; $canvasShot"
         }
-        Send-Keys $process 'b'
-        # The pen's tab is the one shown at first.
-        if ($tab) {
-            Invoke-Named $process $tab
-        }
+        Invoke-Named $process $tool
         Invoke-Named $process $brush
         Set-Field $process 'Brush size' '512'
         $size = Get-Value $process 'Brush size'

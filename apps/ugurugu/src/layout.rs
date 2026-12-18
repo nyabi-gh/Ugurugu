@@ -7,22 +7,22 @@
 
 use crate::shortcuts::Action;
 use serde_json::{Map, Value, json};
-use ugu_session::Tool;
 
-pub type ToolRail = [(Tool, Action, &'static str); 12];
+pub type ToolRail = [(Action, &'static str); 13];
 pub const TOOL_RAIL: ToolRail = [
-    (Tool::Pen, Action::Brush, "tool-brush"),
-    (Tool::Blend, Action::Blend, "tool-blend-rail"),
-    (Tool::Eraser, Action::Eraser, "tool-eraser"),
-    (Tool::Select, Action::Select, "tool-select"),
-    (Tool::Wand, Action::Wand, "tool-wand"),
-    (Tool::Fill, Action::Fill, "tool-fill"),
-    (Tool::Gradient, Action::Gradient, "tool-gradient-rail"),
-    (Tool::Text, Action::Text, "tool-text-rail"),
-    (Tool::Shape, Action::Shape, "tool-shape-rail"),
-    (Tool::Symmetry, Action::SymmetryRuler, "tool-symmetry-rail"),
-    (Tool::Move, Action::MoveLayer, "tool-move-rail"),
-    (Tool::Eyedropper, Action::Eyedropper, "tool-eyedropper-rail"),
+    (Action::Pen, "brush-pen"),
+    (Action::Brush, "brush-airbrush"),
+    (Action::Blend, "tool-blend-rail"),
+    (Action::Eraser, "tool-eraser"),
+    (Action::Select, "tool-select"),
+    (Action::Wand, "tool-wand"),
+    (Action::Fill, "tool-fill"),
+    (Action::Gradient, "tool-gradient-rail"),
+    (Action::Text, "tool-text-rail"),
+    (Action::Shape, "tool-shape-rail"),
+    (Action::SymmetryRuler, "tool-symmetry-rail"),
+    (Action::MoveLayer, "tool-move-rail"),
+    (Action::Eyedropper, "tool-eyedropper-rail"),
 ];
 
 /// The saturation and value field inside the colour panel's hue ring, as
@@ -455,7 +455,7 @@ impl Layout {
                 "opacity": self.onion.opacity,
             },
             "colorField": self.color_field.key(),
-            "toolOrder": self.tool_order.map(|(_,action,_)| action.id()),
+            "toolOrder": self.tool_order.map(|(action,_)| action.id()),
         })
     }
 }
@@ -567,7 +567,15 @@ fn read(value: &Value) -> Option<Layout> {
     let mut tool_order = TOOL_RAIL;
     if let Some(order) = object.get("toolOrder").and_then(Value::as_array) {
         // Each tool occurs once, even for duplicate IDs or settings from an older release.
-        tool_order.sort_by_key(|(_, action, _)| {
+        // Older layouts have one drawing button. Split it in place, retaining
+        // every other tool's position relative to that pair.
+        let split = !order.iter().any(|id| id == Action::Pen.id());
+        tool_order.sort_by_key(|&(action, _)| {
+            let action = if split && action == Action::Pen {
+                Action::Brush
+            } else {
+                action
+            };
             order
                 .iter()
                 .position(|id| id == action.id())
@@ -679,8 +687,9 @@ mod tests {
         let saved = Layout::parse(&json).to_json();
         let order = saved["toolOrder"].as_array().expect("saved tool order");
         assert_eq!(order[0], Action::Eraser.id());
-        assert_eq!(order[1], Action::Brush.id());
-        assert_eq!(order[2], Action::Blend.id());
+        assert_eq!(order[1], Action::Pen.id());
+        assert_eq!(order[2], Action::Brush.id());
+        assert_eq!(order[3], Action::Blend.id());
         assert_eq!(
             order
                 .iter()
@@ -707,6 +716,7 @@ mod tests {
         layout.animation_bar = false;
         layout.animation_tools = true;
         layout.color_field = ColorField::Triangle;
+        layout.tool_order.swap(1, 3);
         layout.tool_order.rotate_left(3);
         let text = layout.to_json().to_string();
         let read = Layout::parse(&serde_json::from_str(&text).unwrap());

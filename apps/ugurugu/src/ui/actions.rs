@@ -638,10 +638,21 @@ pub fn can_add_cel(canvas: &Canvas) -> bool {
         .is_some_and(|folder| !session.document().locked(folder))
 }
 
+/// Pen and Airbrush share the stroke engine but have distinct tool buttons.
+pub(super) fn tool_selected(action: Action, canvas: &Canvas) -> bool {
+    match action {
+        A::Pen | A::Brush => {
+            canvas.tool() == Tool::Pen
+                && super::brushes::airbrush_group(canvas) == (action == A::Brush)
+        }
+        _ => tool(action) == Some(canvas.tool()),
+    }
+}
+
 /// Whether a menu shows it as on, for those that turn something on.
 fn checked(action: Action, canvas: &Canvas, layout: &Layout) -> Option<bool> {
-    if let Some(tool) = tool(action) {
-        return Some(canvas.tool() == tool);
+    if tool(action).is_some() {
+        return Some(tool_selected(action, canvas));
     }
     if let Some(panel) = panel(action) {
         return Some(is_open(layout, panel));
@@ -754,7 +765,8 @@ pub fn glyph(action: Action) -> Option<Glyph> {
         A::NextKey => Glyph::KeyNext,
         A::AnimationFolder => Glyph::AnimationFolder,
         A::NewCel => Glyph::NewCel,
-        A::Brush => Glyph::Brush,
+        A::Pen => Glyph::Pen,
+        A::Brush => Glyph::Airbrush,
         A::Blend => Glyph::Blend,
         A::Eraser => Glyph::Eraser,
         A::Select => Glyph::Lasso,
@@ -857,6 +869,23 @@ fn gap_shown(entries: &[Entry], entry: &Entry, layout: &Layout) -> bool {
         .any(|each| matches!(each, Do(action) if shown(*action, layout)))
 }
 
+pub(super) fn choose_tool(
+    action: Action,
+    canvas: &mut Canvas,
+    keys: &Keymap,
+    presets: &mut super::brushes::Presets,
+) {
+    let tool = tool(action).expect("a tool action");
+    if canvas.choose_tool(tool) && tool == Tool::Pen && !canvas.session().pixel_mode() {
+        if action == A::Brush && keys.clip_studio() {
+            canvas.tools_mut().recall_airbrush();
+        } else {
+            canvas.tools_mut().recall_preset(false, action == A::Pen);
+        }
+        presets.follow_brush();
+    }
+}
+
 pub fn run(
     action: Action,
     canvas: &mut Canvas,
@@ -864,11 +893,8 @@ pub fn run(
     clipboard: &mut Clipboard,
     panels: &mut Panels,
 ) {
-    if let Some(tool) = tool(action) {
-        if canvas.choose_tool(tool) && tool == Tool::Pen {
-            let pixel = canvas.session().pixel_mode();
-            canvas.tools_mut().recall_preset(pixel, action == A::Pen);
-        }
+    if tool(action).is_some() {
+        choose_tool(action, canvas, &panels.keys, &mut panels.presets);
         return;
     }
     if let Some(layer) = layer_action(action) {
@@ -1010,14 +1036,18 @@ pub fn run(
         }
         A::MultipleReference => canvas.toggle_reference(),
         A::PreviousTool | A::NextTool => {
-            let tools = panels.layout.tool_order.map(|(tool, ..)| tool);
-            if let Some(i) = tools.iter().position(|&t| t == canvas.tool()) {
+            let tools = &panels.layout.tool_order;
+            if let Some(i) = tools.iter().position(|&(a, _)| tool_selected(a, canvas)) {
                 let step = if action == A::NextTool {
                     1
                 } else {
                     tools.len() - 1
                 };
-                canvas.choose_tool(tools[(i + step) % tools.len()]);
+                let mut next = (i + step) % tools.len();
+                if canvas.session().pixel_mode() && tools[next].0 == A::Brush {
+                    next = (next + step) % tools.len();
+                }
+                choose_tool(tools[next].0, canvas, &panels.keys, &mut panels.presets);
             }
         }
         A::Settings => panels.settings = Some(settings::Dialog::default()),

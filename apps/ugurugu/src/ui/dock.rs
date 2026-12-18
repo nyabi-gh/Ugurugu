@@ -1271,7 +1271,7 @@ mod tests {
             }
         }
 
-        fn frame(&mut self, events: Vec<Event>) {
+        fn frame(&mut self, events: Vec<Event>) -> egui::PlatformOutput {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 events,
@@ -1292,6 +1292,7 @@ mod tests {
             });
             // No GPU takes the font atlas here.
             output.textures_delta.clear();
+            output.platform_output
         }
 
         fn button(pos: Pos2, pressed: bool) -> Event {
@@ -1391,11 +1392,20 @@ mod tests {
     #[test]
     fn dragging_the_empty_layer_list_moves_the_panel_but_a_row_stays_put() {
         let mut window = Window::new();
-        let area = window.target(Place::Before(Panel::Layers));
+        window.ctx.enable_accesskit();
+        let tree = window.frame(Vec::new()).accesskit_update.unwrap();
+        let name = &window.canvas.session().document().layers[0].name;
+        let row = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name))
+            .and_then(|(_, node)| node.bounds())
+            .expect("first layer");
+        let middle = pos2((row.x0 + row.x1) as f32 / 2., (row.y0 + row.y1) as f32 / 2.);
         let to = pos2(840., 400.);
-        window.drag(pos2(area.center().x, area.top() + 28.), to);
+        window.drag(middle, to);
         assert!(window.panels.layout.floating.is_empty());
-        let blank = pos2(area.center().x, area.top() + 84.);
+        let blank = middle + vec2(0., row.height() as f32);
         window.drag(blank, to);
         assert_eq!(window.panels.layout.floating[0].group.front, Panel::Layers);
     }

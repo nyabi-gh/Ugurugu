@@ -14,7 +14,7 @@
 
 [우글거릴 대상 고르기](manual/ko/README.md#우글거릴-대상-고르기) · [정적 이미지 움직이기](manual/ko/README.md#정적-이미지-움직이기)
 
-[레이어 버튼 두 줄 배치](manual/ko/README.md#레이어-하단-버튼)
+[레이어 버튼 두 줄 배치](manual/ko/README.md#레이어-상단-버튼)
 
 [사용 설명서](manual/ko/README.md) · [단축키 대조](manual/ko/shortcuts.md) · [작업 공간 검증 기록](rust/evidence-log.md#3100-이후-작업-공간-검증)
 
@@ -25,7 +25,7 @@
 | 처음 만들기 | [움직이는 꽃](manual/ko/README.md#움직이는-꽃) · [튀는 공](manual/ko/README.md#튀는-공) · [눈 깜빡이기](manual/ko/README.md#눈-깜빡이기) |
 | 그리기와 변형 | [도구](manual/ko/README.md#그리기) · [선택 영역과 자유 변형](manual/ko/README.md#일부만-골라-변형하기) · [선화 안쪽 채우기](manual/ko/README.md#선화-아래에-색-넣기) · [그라데이션 적용 위치와 재편집](manual/ko/README.md#그라데이션과-필터) |
 | 보조 패널 | [작업 내역에서 단계 이동](manual/ko/README.md#작업-내역) · [서브 뷰에서 색 뽑기](manual/ko/README.md#서브-뷰) |
-| 레이어 패널 | [버튼 그림](manual/ko/README.md#레이어-하단-버튼) · [레이어 고르기](manual/ko/README.md#레이어를-고르는-방법) · [마스크](manual/ko/README.md#레이어-마스크) · [결합](manual/ko/README.md#레이어-결합) |
+| 레이어 패널 | [버튼 그림](manual/ko/README.md#레이어-상단-버튼) · [레이어 고르기](manual/ko/README.md#레이어를-고르는-방법) · [마스크](manual/ko/README.md#레이어-마스크) · [결합](manual/ko/README.md#레이어-결합) |
 | 단축키가 달라졌을 때 | [기본과 기존 배열 비교](manual/ko/README.md#단축키) · [정지 그림과 키프레임 이동](manual/ko/README.md#레이어-이동) · [문제 해결](manual/ko/README.md#문제-해결) |
 | 파일을 열고 다른 앱으로 보내기 | [저장과 복구](manual/ko/README.md#저장과-복구) · [정지 그림과 애니메이션 출력](manual/ko/README.md#내보내기) · [PSD 호환 범위](manual/ko/README.md#psd로-주고받기) |
 

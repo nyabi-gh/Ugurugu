@@ -30,6 +30,13 @@ const CATEGORIES: [Category; 6] = [
     Category::Pixel,
     Category::Mine,
 ];
+const PEN_TABS: &[Category] = &[Category::Pen, Category::Marker, Category::Pixel];
+const AIRBRUSH_TABS: &[Category] = &[Category::Airbrush, Category::Spray, Category::Mine];
+
+pub(super) fn airbrush_group(canvas: &Canvas) -> bool {
+    AIRBRUSH_TABS.contains(&canvas.brushes().pen.preset.category)
+}
+
 /// 2.2.13's previews in points, and the space above them in their cards.
 const BRUSH_PREVIEW: [f32; 2] = [116.0, 28.0];
 const ERASER_PREVIEW: [f32; 2] = [70.0, 36.0];
@@ -204,11 +211,23 @@ impl Presets {
             | Tool::Move
             | Tool::Symmetry
             | Tool::Blend => {
-                let shown = self.category.unwrap_or(current.category);
+                // Shapes can use any outline brush. The two drawing buttons
+                // each have their own gallery, even after a temporary switch.
+                let categories = if tool != Tool::Pen {
+                    &CATEGORIES[..]
+                } else if airbrush_group(canvas) {
+                    AIRBRUSH_TABS
+                } else {
+                    PEN_TABS
+                };
+                let shown = self
+                    .category
+                    .filter(|c| categories.contains(c))
+                    .unwrap_or(current.category);
                 // As many equal tabs a row as fit their names, so the tabs
                 // never widen the panel.
                 let gap = 2.0;
-                let widest = CATEGORIES
+                let widest = categories
                     .iter()
                     .map(|&category| {
                         let font = egui::TextStyle::Button.resolve(ui.style());
@@ -227,8 +246,8 @@ impl Presets {
                     + ui.spacing().button_padding.x * 2.0;
                 let available = ui.available_width();
                 let columns = (((available - gap) / (widest + gap)).floor() as usize)
-                    .clamp(1, CATEGORIES.len());
-                let tabs: Vec<_> = CATEGORIES
+                    .clamp(1, categories.len());
+                let tabs: Vec<_> = categories
                     .iter()
                     .map(|&category| (category, category_name(category)))
                     .collect();
@@ -684,7 +703,7 @@ mod tests {
         ctx.enable_accesskit();
         let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
         let mut presets = Presets {
-            category: Some(Category::Pen),
+            category: Some(Category::Spray),
             ..Presets::default()
         };
         let tip = ugu_io::import::from_rgba([2, 2], [0, 0, 0, 255].repeat(4), [512, 512]).unwrap();

@@ -509,6 +509,7 @@ mod tests {
             let keys = Keymap::new(&Shortcuts::in_set(set));
             for (title, action) in [
                 ("help-draw", A::Pen),
+                ("help-draw", A::Brush),
                 ("help-draw", A::Blend),
                 ("help-draw", A::Hand),
                 ("help-draw", A::RotateView),
