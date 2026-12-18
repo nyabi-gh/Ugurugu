@@ -721,25 +721,16 @@ impl RenderThread {
             }
             ToRender::Pointer(events) => {
                 let pixels_per_point = egui_winit::pixels_per_point(&self.egui_ctx, &self.window);
-                let canvas = &mut self.canvas;
                 // Use the live `ModifiersChanged` state rather than egui's
                 // previous-frame modifiers so chords pressed in the same frame
                 // as a pointer sample are never stale by one frame.
                 let modifiers = egui_modifiers(self.modifiers);
-                let (space, view) = self.egui_ctx.input(|input| {
-                    (
-                        input.key_down(egui::Key::Space),
-                        canvas.view_held(|key| input.key_down(key)),
-                    )
-                });
-                let typing = self.egui_ctx.text_edit_focused();
-                let held_view = if typing {
-                    None
-                } else if space {
-                    Some(crate::input::HeldView::Space)
-                } else {
-                    view.map(crate::input::HeldView::Key)
-                };
+                let held_view = ui::pointer_view(
+                    &self.egui_ctx,
+                    &mut self.canvas,
+                    &self.panels,
+                    &self.egui_state.egui_input().events,
+                );
                 self.canvas.set_modifiers(
                     modifiers.shift,
                     self.canvas

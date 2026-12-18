@@ -5,7 +5,7 @@
 
 use egui::{Ui, vec2};
 
-use super::{LayerAction, can, merge_refusal, run};
+use super::{LayerAction, can, merge_refusal};
 use crate::canvas::Canvas;
 use crate::i18n::tr;
 use crate::icons::Glyph;
@@ -117,7 +117,7 @@ impl Strip {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
+pub(super) fn show(ui: &mut Ui, canvas: &Canvas, keys: &Keymap) -> Option<LayerAction> {
     let mut chosen = None;
     ui.horizontal(|ui| {
         let mut strip = Strip::new(ui);
@@ -171,7 +171,5 @@ pub(super) fn show(ui: &mut Ui, canvas: &mut Canvas, keys: &Keymap) {
             }
         }
     });
-    if let Some(item) = chosen {
-        run(item, canvas);
-    }
+    chosen
 }

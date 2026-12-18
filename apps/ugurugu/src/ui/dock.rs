@@ -849,17 +849,26 @@ fn group_ui(
                     .selectable(false),
                 );
             }
-            widgets::right_row(ui, ("dock panel buttons", front), |ui| {
-                if let Holder::Area { side, first: true } = holder {
+            let close = |ui: &mut Ui| {
+                widgets::icon_button(ui, Glyph::Cancel, 12.0, tr("dock-close"), true).clicked()
+            };
+            let closing = if let Holder::Area { side, first: true } = holder {
+                widgets::right_row(ui, ("dock panel buttons", front), |ui| {
                     let arrow = if side == Side::Left { "‹" } else { "›" };
                     if small_button(ui, arrow, tr("dock-collapse-area")).clicked() {
                         panels.layout.area_mut(side).collapsed = true;
                     }
-                }
-                if widgets::icon_button(ui, Glyph::Cancel, 12.0, tr("dock-close"), true).clicked() {
-                    panels.layout.set_open(front, false);
-                }
-            });
+                    close(ui)
+                })
+            } else {
+                // A zero-width first measurement would expand a restored
+                // floating window by the width of its single close button.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), close)
+                    .inner
+            };
+            if closing {
+                panels.layout.set_open(front, false);
+            }
         })
         .response
         .rect;
@@ -1354,6 +1363,16 @@ mod tests {
                 w.frame(Vec::new());
                 assert_eq!(rect(&w), resized, "scale {scale}");
             }
+            let mut reopened = Window::new();
+            theme::apply(&reopened.ctx);
+            reopened.ctx.set_pixels_per_point(scale);
+            reopened.panels.layout = w.panels.layout.clone();
+            reopened.settle();
+            assert_eq!(
+                rect(&reopened).size(),
+                resized.size(),
+                "reopened at {scale}"
+            );
         }
     }
 

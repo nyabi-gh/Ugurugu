@@ -491,15 +491,6 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
     if tools.plain.pen.preset.id != previous {
         tools.remember_preset(tools.plain.pen.preset);
     }
-    // Older settings remember only the combined brush group below.
-    if let Some(preset) = top
-        .get("lastAirbrush")
-        .and_then(Value::as_str)
-        .and_then(brush::find)
-        && preset.category == brush::Category::Airbrush
-    {
-        tools.last_airbrush_preset = preset.id;
-    }
     if let Some(last) = top.get("lastPresets").and_then(Value::as_array) {
         for key in last {
             if let Some(id) = key.as_str().and_then(PresetId::parse)
@@ -508,6 +499,16 @@ pub(super) fn read(value: &Value, mut tools: Tools) -> Tools {
                 tools.remember_preset(*preset);
             }
         }
+    }
+    // Only infer the airbrush from the mixed group for older settings.
+    // Deleting a custom brush resets that group without changing the airbrush.
+    if let Some(preset) = top
+        .get("lastAirbrush")
+        .and_then(Value::as_str)
+        .and_then(brush::find)
+        && preset.category == brush::Category::Airbrush
+    {
+        tools.last_airbrush_preset = preset.id;
     }
     tools
 }
@@ -906,6 +907,26 @@ mod tests {
             invalid.last_airbrush_preset,
             Tools::default().last_airbrush_preset
         );
+    }
+
+    #[test]
+    fn deleting_a_custom_brush_keeps_the_last_airbrush_across_restarts() {
+        let mut tools = Tools::default();
+        let airbrush = *brush::find("hard-airbrush").unwrap();
+        tools.choose_preset(false, Tool::Pen, airbrush);
+        tools.plain.pen.width = 73.;
+        let asset = ugu_io::import::from_rgba([1, 1], vec![255; 4], [1, 1]).unwrap();
+        let mine = crate::canvas::brush_tip::brush_of(1, "Leaf".to_owned(), asset);
+        let preset = mine.preset;
+        tools.mine.push(mine);
+        tools.choose_preset(false, Tool::Pen, preset);
+        tools.delete_mine(preset.id);
+
+        let mut restored = parse(&to_json(&tools));
+        assert_eq!(restored.last_brush_preset, tools.last_brush_preset);
+        restored.recall_airbrush();
+        assert_eq!(restored.plain.pen.preset.id, airbrush.id);
+        assert_eq!(restored.plain.pen.width, 73.);
     }
 
     fn changed() -> Tools {

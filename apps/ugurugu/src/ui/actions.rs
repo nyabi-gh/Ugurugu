@@ -1152,6 +1152,82 @@ pub fn run(
     }
 }
 
+fn view_gesture(action: Action) -> Option<crate::input::Gesture> {
+    use crate::input::Gesture;
+    match action {
+        A::PickLayer => Some(Gesture::Layer),
+        A::Hand => Some(Gesture::Pan),
+        A::RotateView => Some(Gesture::Turn),
+        A::ZoomView => Some(Gesture::Zoom),
+        _ => None,
+    }
+}
+
+fn shortcuts_blocked(ctx: &egui::Context) -> bool {
+    ctx.text_edit_focused()
+        || was_typing(ctx)
+        || ctx.memory(|memory| memory.top_modal_layer().is_some())
+        || egui::Popup::is_any_open(ctx)
+}
+
+/// Pointer messages run before the next UI frame. Account for queued key
+/// changes without consuming the events or switching tools ahead of that frame.
+pub fn pointer_view(
+    ctx: &egui::Context,
+    canvas: &mut Canvas,
+    panels: &Panels,
+    pending: &[egui::Event],
+) -> Option<crate::input::HeldView> {
+    use crate::input::HeldView;
+    if panels.dialog_open || shortcuts_blocked(ctx) {
+        return None;
+    }
+    let (mut space, mut held) = ctx.input(|input| {
+        let gesture = canvas.view_held(|key| input.key_down(key));
+        (
+            input.key_down(egui::Key::Space),
+            canvas.view_key().zip(gesture),
+        )
+    });
+    for event in pending {
+        if matches!(event, egui::Event::WindowFocused(false)) {
+            space = false;
+            held = None;
+            continue;
+        }
+        let egui::Event::Key {
+            key,
+            pressed,
+            repeat,
+            modifiers,
+            ..
+        } = *event
+        else {
+            continue;
+        };
+        if key == egui::Key::Space {
+            space = pressed;
+        } else if !pressed {
+            if held.is_some_and(|(active, _)| active == key) {
+                held = None;
+            }
+        } else if !repeat
+            && !(key == egui::Key::F2 && modifiers.is_none() && super::layers::is_row_focused(ctx))
+            && let Some(gesture) = panels
+                .keys
+                .action(Chord::new(modifiers, key))
+                .and_then(view_gesture)
+        {
+            held = Some((key, gesture));
+        }
+    }
+    if space {
+        Some(HeldView::Space)
+    } else {
+        held.map(|(_, gesture)| HeldView::Key(gesture))
+    }
+}
+
 /// Runs the actions whose keys were pressed in this frame's input, and those
 /// of `typed`: the chords egui turns into clipboard events (Ctrl+C, X and V
 /// and their Insert and Delete forms), seen before egui. Text fields and
@@ -1187,15 +1263,7 @@ pub fn shortcuts(
         }
         // The IME test counts these.
         tracing::debug!("canvas {}", chord.text());
-        use crate::input::Gesture;
-        let held = match action {
-            A::PickLayer => Some(Gesture::Layer),
-            A::Hand => Some(Gesture::Pan),
-            A::RotateView => Some(Gesture::Turn),
-            A::ZoomView => Some(Gesture::Zoom),
-            _ => None,
-        };
-        if let Some(gesture) = held {
+        if let Some(gesture) = view_gesture(action) {
             canvas.hold_view(chord.key, gesture);
             continue;
         }
@@ -1224,18 +1292,17 @@ pub fn shortcuts(
             continue;
         }
         // Record plain single-key tool presses for CSP temporary tool hold.
+        let active_preset = |canvas: &Canvas| {
+            let tool = canvas.tool();
+            matches!(tool, Tool::Pen | Tool::Eraser | Tool::Shape)
+                .then(|| canvas.brushes().get(tool).preset)
+        };
         let prev_tool = canvas.tool();
-        let prev_preset = matches!(prev_tool, Tool::Pen | Tool::Eraser)
-            .then(|| canvas.brushes().get(prev_tool).preset);
+        let prev_preset = active_preset(canvas);
         let is_tool_switch = !(chord.ctrl || chord.alt || chord.shift) && tool(action).is_some();
         run(action, canvas, files, clipboard, panels);
-        if is_tool_switch {
-            let new_tool = canvas.tool();
-            let new_preset = matches!(new_tool, Tool::Pen | Tool::Eraser)
-                .then(|| canvas.brushes().get(new_tool).preset);
-            if new_tool != prev_tool || new_preset != prev_preset {
-                canvas.begin_tool_hold(chord.key, prev_tool, prev_preset, now);
-            }
+        if is_tool_switch && (canvas.tool() != prev_tool || active_preset(canvas) != prev_preset) {
+            canvas.begin_tool_hold(chord.key, prev_tool, prev_preset, now);
         }
     }
 
@@ -1341,10 +1408,7 @@ fn take_shortcuts(
     // Not `egui_wants_keyboard_input`, which also holds for a focused row or
     // button and would leave the shortcuts dead after clicking a layer. An
     // open menu closes on Escape, which would otherwise be the canvas's.
-    let blocked = ctx.text_edit_focused()
-        || was_typing(ctx)
-        || ctx.memory(|memory| memory.top_modal_layer().is_some())
-        || egui::Popup::is_any_open(ctx);
+    let blocked = shortcuts_blocked(ctx);
     // A whole chord can arrive within one frame, so each key is matched with
     // the modifiers it was pressed with, not the frame's last state.
     let focused = ctx.memory(|memory| memory.focused().is_some());

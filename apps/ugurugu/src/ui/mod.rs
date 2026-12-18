@@ -152,9 +152,9 @@ impl Panels {
     }
 }
 
-pub use actions::shortcuts;
 #[cfg(target_os = "macos")]
 pub use actions::{native_bar, run_native};
+pub use actions::{pointer_view, shortcuts};
 use dock::{areas as dock_areas, floating as dock_floating};
 pub use window::{Parts, Shown, window};
 

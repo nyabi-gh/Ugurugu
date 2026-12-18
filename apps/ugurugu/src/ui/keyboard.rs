@@ -1132,6 +1132,54 @@ fn clip_studio_b_recalls_the_airbrush_after_spray_and_custom_brush() {
     assert_eq!(current(&w), custom.id);
 }
 
+fn hold_airbrush(w: &mut Window, key: Key) {
+    let event = |pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: NONE,
+    };
+    w.frame(vec![event(true)]);
+    assert_eq!(
+        w.canvas.brushes().pen.preset.category,
+        ugu_core::brush::Category::Airbrush
+    );
+    w.canvas.release_tool_hold(
+        key,
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+    );
+    w.frame(vec![event(false)]);
+}
+
+#[test]
+fn temporary_airbrush_restores_the_shape_outline_brush() {
+    use ugu_session::Tool;
+    let mut w = Window::new();
+    let spray = *ugu_core::brush::find("dust-spray").unwrap();
+    w.canvas.choose_preset(Tool::Pen, spray);
+    w.canvas.brushes_mut().pen.width = 49.;
+    w.key(NONE, Key::U);
+    assert_eq!(w.canvas.tool(), Tool::Shape);
+    hold_airbrush(&mut w, Key::B);
+    assert_eq!(w.canvas.tool(), Tool::Shape);
+    assert_eq!(w.canvas.brushes().pen.preset.id, spray.id);
+    assert_eq!(w.canvas.brushes().pen.width, 49.);
+}
+
+#[test]
+fn temporary_airbrush_does_not_reset_the_fill_edge_setting() {
+    use ugu_session::Tool;
+    let mut w = Window::new();
+    let pixel = *ugu_core::brush::find("round-pixel-pencil").unwrap();
+    w.canvas.choose_preset(Tool::Pen, pixel);
+    w.canvas.tools_mut().fill.antialias = true;
+    w.key(NONE, Key::U);
+    hold_airbrush(&mut w, Key::B);
+    assert_eq!(w.canvas.brushes().pen.preset.id, pixel.id);
+    assert!(w.canvas.tools().fill.antialias);
+}
+
 #[test]
 fn remapped_airbrush_respects_temporary_holds_and_pixel_mode() {
     use crate::shortcuts::{Action, Chord, Keymap, Shortcuts};
@@ -1146,18 +1194,7 @@ fn remapped_airbrush_respects_temporary_holds_and_pixel_mode() {
     let original = brush(&w);
     w.key(NONE, Key::B);
     assert_eq!(brush(&w), original);
-    w.frame(vec![Event::Key {
-        key: Key::O,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: NONE,
-    }]);
-    assert_eq!(brush(&w).category, Category::Airbrush);
-    w.canvas.release_tool_hold(
-        Key::O,
-        std::time::Instant::now() + std::time::Duration::from_secs(1),
-    );
+    hold_airbrush(&mut w, Key::O);
     assert_eq!(brush(&w), original);
     w.canvas.edit(|s| s.set_pixel_mode(true)).unwrap();
     let pixel = brush(&w);
@@ -1407,6 +1444,52 @@ fn a_view_key_released_in_a_dialog_also_ends_its_hold() {
     assert!(w.dialog());
     w.frame(vec![h(false)]);
     assert_eq!(w.canvas.view_key(), None);
+}
+
+#[test]
+fn pointer_sees_view_key_changes_before_the_next_ui_frame() {
+    use crate::input::{Gesture, HeldView};
+    use crate::shortcuts::{Action, Chord, Keymap, Shortcuts};
+    let mut w = Window::new();
+    let key = |key, pressed| Event::Key {
+        key,
+        pressed,
+        physical_key: None,
+        modifiers: NONE,
+        repeat: false,
+    };
+    let view = |w: &mut Window, events: &[Event]| {
+        super::pointer_view(&w.ctx, &mut w.canvas, &w.panels, events)
+    };
+    let turn = Some(HeldView::Key(Gesture::Turn));
+    for (keycode, expected) in [(Key::Space, Some(HeldView::Space)), (Key::R, turn)] {
+        let press = key(keycode, true);
+        let release = key(keycode, false);
+        assert_eq!(view(&mut w, std::slice::from_ref(&press)), expected);
+        assert_eq!(
+            view(&mut w, &[press.clone(), Event::WindowFocused(false)]),
+            None
+        );
+        assert_eq!(view(&mut w, &[press.clone(), release.clone()]), None);
+        w.frame(vec![press]);
+        assert_eq!(view(&mut w, &[]), expected);
+        assert_eq!(view(&mut w, std::slice::from_ref(&release)), None);
+        w.frame(vec![release]);
+        assert_eq!(view(&mut w, &[]), None);
+    }
+    let mut shortcuts = Shortcuts::default();
+    shortcuts
+        .assign(Action::RotateView, Some(Chord::new(NONE, Key::O)))
+        .unwrap();
+    w.panels.keys = Keymap::new(&shortcuts);
+    assert_eq!(view(&mut w, &[key(Key::R, true)]), None);
+    assert_eq!(view(&mut w, &[key(Key::O, true)]), turn);
+    assert_eq!(
+        view(&mut w, &[key(Key::Space, true), key(Key::O, true)]),
+        Some(HeldView::Space)
+    );
+    w.panels.dialog_open = true;
+    assert_eq!(view(&mut w, &[key(Key::O, true)]), None);
 }
 
 #[test]

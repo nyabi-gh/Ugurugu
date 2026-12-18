@@ -389,6 +389,7 @@ struct HeldTool {
     pressed_at: Instant,
     previous_tool: Tool,
     previous_preset: Option<ugu_core::brush::Preset>,
+    pixel_mode: bool,
     used: bool,
     /// Key was released while a gesture was in progress; revert once it ends.
     pending_release: bool,
@@ -2216,6 +2217,7 @@ impl Canvas {
             pressed_at: now,
             previous_tool,
             previous_preset,
+            pixel_mode: self.tab.session.pixel_mode(),
             used: false,
             pending_release: false,
             revert_on_end: false,
@@ -2257,8 +2259,11 @@ impl Canvas {
     fn revert_held_tool(&mut self, held: HeldTool) {
         if self.choose_tool(held.previous_tool)
             && let Some(preset) = held.previous_preset
+            && self.tab.session.pixel_mode() == held.pixel_mode
         {
-            self.choose_preset(held.previous_tool, preset);
+            // A temporary switch must not reset fill antialiasing or change
+            // the preset history as a fresh selection would.
+            self.brushes_mut().choose(held.previous_tool, preset);
         }
     }
 

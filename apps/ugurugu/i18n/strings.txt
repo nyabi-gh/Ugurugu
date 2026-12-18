@@ -964,7 +964,7 @@ color-balance-name | Color balance %1 | 컬러 밸런스 %1 | カラーバラン
 gaussian-blur-name | Gaussian blur %1 | 가우시안 흐림 %1 | ガウスぼかし %1 | 高斯模糊 %1 | args=number
 shortcut-less-density | Decrease brush density | 브러시 농도 낮추기 | ブラシ濃度を下げる | 降低画笔浓度
 shortcut-more-density | Increase brush density | 브러시 농도 높이기 | ブラシ濃度を上げる | 提高画笔浓度
-tool-pen | &Pen | 펜(&P) | ペン(&P) | 蘸水笔(&P)
+tool-pen | &Pen | 펜(&P) | ペン(&P) | 钢笔(&P)
 tool-blend | &Blend | 색 혼합(&J) | 色混ぜ(&J) | 混色(&J)
 tool-blend-rail | Blend | 색 혼합 | 色混ぜ | 混色
 window-hide-panels | Hide panels | 팔레트 숨기기 | パレットを隠す | 隐藏面板

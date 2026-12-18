@@ -636,7 +636,10 @@ impl LayerDock {
             .scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
                 let toggles = self.header(ui, canvas, target);
-                commands::show(ui, canvas, keys);
+                if let Some(action) = commands::show(ui, canvas, keys) {
+                    self.finish_rename(canvas);
+                    run(action, canvas);
+                }
                 toggles
             })
             .inner;
@@ -724,6 +727,32 @@ impl LayerDock {
         if below != self.below {
             self.below = below;
             ui.ctx().request_repaint();
+        }
+    }
+
+    // The toolbar runs before the row receives its focus loss. Commit the
+    // name first so Undo reverses the toolbar command before the rename.
+    fn finish_rename(&mut self, canvas: &mut Canvas) {
+        let Some((id, text)) = self.renaming.take() else {
+            return;
+        };
+        let edited: String = text
+            .trim()
+            .chars()
+            .take(ugu_core::document::limits::LAYER_NAME_CHARS)
+            .collect();
+        if !edited.is_empty()
+            && canvas
+                .session()
+                .document()
+                .layer(id)
+                .is_some_and(|layer| layer.name != edited)
+        {
+            let result = canvas.edit(|session| {
+                session.update_layer(id, "Rename layer", |layer| layer.name = edited)
+            });
+            canvas.report(result);
+            tracing::info!("layer renamed");
         }
     }
 
@@ -1096,20 +1125,10 @@ impl LayerDock {
                 field.request_focus();
             }
             let cancel = ui.input(|input| input.key_pressed(egui::Key::Escape));
-            if field.lost_focus() || cancel {
-                let (id, text) = self.renaming.take().expect("renaming");
-                let edited: String = text
-                    .trim()
-                    .chars()
-                    .take(ugu_core::document::limits::LAYER_NAME_CHARS)
-                    .collect();
-                if !cancel && !edited.is_empty() && edited != row.name {
-                    let result = canvas.edit(|session| {
-                        session.update_layer(id, "Rename layer", |layer| layer.name = edited)
-                    });
-                    canvas.report(result);
-                    tracing::info!("layer renamed");
-                }
+            if cancel {
+                self.renaming = None;
+            } else if field.lost_focus() {
+                self.finish_rename(canvas);
             }
         } else {
             let mut x = text_left;
@@ -1246,7 +1265,8 @@ impl LayerDock {
             return None;
         }
         let pointer = ui.input(|input| input.pointer.interact_pos())?;
-        if !rect.contains(pointer) {
+        // Scrolled rows may extend underneath the controls above or below the list.
+        if !rect.intersect(ui.clip_rect()).contains(pointer) {
             return None;
         }
         let t = (pointer.y - rect.top()) / rect.height();
@@ -1352,7 +1372,10 @@ impl LayerDock {
                 }
             })
             .inner;
+        let value = percent.round() / 100.0;
+        *shown = value;
         if chosen != blend {
+            self.finish_rename(canvas);
             let result = canvas.edit(|session| {
                 session.update_layer(current, "Change layer blend mode", |layer| match &mut layer
                     .kind
@@ -1365,10 +1388,9 @@ impl LayerDock {
             canvas.report(result);
         }
 
-        let value = percent.round() / 100.0;
-        *shown = value;
         // One undo step when the drag ends, as 2.2.13 commits on release.
         if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && value != opacity {
+            self.finish_rename(canvas);
             let result = canvas.edit(|session| {
                 session.update_layer(current, "Layer opacity", |layer| match &mut layer.kind {
                     LayerKind::Paint(paint) => paint.opacity = value,
@@ -1436,6 +1458,9 @@ impl LayerDock {
                 ]
             })
             .inner;
+        if clip || mark || lock || alpha || color || outline {
+            self.finish_rename(canvas);
+        }
         if clip {
             toggle_clip(canvas);
         }
@@ -2472,6 +2497,166 @@ mod tests {
     }
 
     #[test]
+    fn dropping_on_the_layer_toolbar_does_not_move_a_layer_to_a_hidden_row() {
+        use egui::{Event, Modifiers, PointerButton, pos2};
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        for _ in 0..10 {
+            canvas.edit(|s| s.add_layer()).unwrap();
+        }
+        let mut dock = LayerDock::default();
+        let mut frame = |canvas: &mut Canvas, events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.allocate_ui(vec2(270., 320.), |ui| {
+                        dock.show(ui, canvas, &Keymap::default());
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        frame(&mut canvas, vec![]);
+        frame(
+            &mut canvas,
+            vec![
+                Event::PointerMoved(pos2(100., 195.)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0., -3. * ROW),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                },
+            ],
+        );
+        for _ in 0..40 {
+            frame(&mut canvas, vec![]);
+        }
+        let tree = frame(&mut canvas, vec![]);
+        let center = |name: &str| {
+            let r = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(name))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap();
+            pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.)
+        };
+        let order = |canvas: &Canvas| {
+            canvas
+                .session()
+                .document()
+                .layers
+                .iter()
+                .map(|l| l.id)
+                .collect::<Vec<_>>()
+        };
+        let before = order(&canvas);
+        let layers = &canvas.session().document().layers;
+        let from = center(&layers[6].name);
+        let above = center(&layers[7].name) - vec2(0., ROW * 0.25);
+        let mut drag = |canvas: &mut Canvas, to| {
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(canvas, vec![Event::PointerMoved(from), button(from, true)]);
+            frame(canvas, vec![Event::PointerMoved(from - vec2(0., 24.))]);
+            frame(canvas, vec![Event::PointerMoved(to)]);
+            frame(canvas, vec![button(to, false)]);
+            frame(canvas, vec![]);
+        };
+        for control in ["alpha-lock", "group-parent"] {
+            drag(&mut canvas, center(tr(control)));
+            assert_eq!(order(&canvas), before, "{control}");
+        }
+        drag(&mut canvas, above);
+        let mut expected = before.clone();
+        expected.swap(6, 7);
+        assert_eq!(order(&canvas), expected);
+        canvas.edit(|s| s.undo()).unwrap();
+        assert_eq!(order(&canvas), before);
+    }
+
+    #[test]
+    fn renaming_a_layer_commits_before_the_next_toolbar_action() {
+        for action in [
+            "layer-add",
+            "layer-delete",
+            "layer-add-group",
+            "layer-lock",
+            "alpha-lock",
+            "reference",
+            "clip",
+            "layer-mask-add",
+            "layer-merge",
+        ] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut canvas = Canvas::new(Document::new([16, 16]), |_| {});
+            canvas.edit(|s| s.add_layer()).unwrap();
+            let id = canvas.session().current_layer();
+            let name = canvas.session().document().layer(id).unwrap().name.clone();
+            let mut dock = LayerDock::default();
+            let mut frame = |canvas: &mut Canvas, events| {
+                let mut output = ctx.run_ui(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.allocate_ui(vec2(270., 400.), |ui| {
+                            dock.show(ui, canvas, &Keymap::default());
+                        });
+                    },
+                );
+                output.textures_delta.clear();
+                output.platform_output.accesskit_update.unwrap()
+            };
+            click(&mut canvas, &mut frame, &name);
+            let f2 = |pressed| egui::Event::Key {
+                key: egui::Key::F2,
+                pressed,
+                physical_key: None,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(&mut canvas, vec![f2(true), f2(false)]);
+            frame(&mut canvas, vec![]);
+            frame(&mut canvas, vec![]);
+            frame(&mut canvas, vec![egui::Event::Text("NEW".into())]);
+            click(&mut canvas, &mut frame, tr(action));
+            canvas.edit(|s| s.undo()).unwrap();
+            assert_eq!(
+                canvas.session().undo_label(),
+                Some("Rename layer"),
+                "{action}"
+            );
+            assert!(
+                canvas
+                    .session()
+                    .document()
+                    .layer(id)
+                    .unwrap()
+                    .name
+                    .contains("NEW"),
+                "{action}"
+            );
+            canvas.edit(|s| s.undo()).unwrap();
+            assert_eq!(canvas.session().document().layer(id).unwrap().name, name);
+            assert!(dock.renaming.is_none());
+        }
+    }
+
+    #[test]
     fn layer_lock_stays_in_place_when_selection_changes() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -2615,7 +2800,7 @@ mod tests {
     fn layer_buttons_stay_in_order_and_fit_the_strip_at_each_dock_width() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
-        let mut canvas = Canvas::new(Document::new([64, 64]), |_| {});
+        let canvas = Canvas::new(Document::new([64, 64]), |_| {});
         let keys = Keymap::default();
         for scale in [1., 1.25, 1.5, 2.] {
             ctx.set_pixels_per_point(scale);
@@ -2627,7 +2812,7 @@ mod tests {
                 let width = width as f32;
                 let mut output = ctx.run_ui(RawInput::default(), |ui| {
                     ui.allocate_ui(vec2(width, 100.), |ui| {
-                        commands::show(ui, &mut canvas, &keys);
+                        commands::show(ui, &canvas, &keys);
                     });
                 });
                 output.textures_delta.clear();
