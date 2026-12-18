@@ -134,9 +134,9 @@ impl Session {
     }
 
     /// Selects the area clicked at `position`, combined with the selection
-    /// as `combine` says; returns whether the selection changed. When the
-    /// area cannot be found, replacing clears the selection as a click with
-    /// the selection tool does, and the reason is returned.
+    /// as `combine` says. Replacing clears the selection if the area cannot
+    /// be found. Intersecting clears it for an empty area but preserves it
+    /// if the reference could not be read.
     pub fn wand(
         &mut self,
         tools: &Tools,
@@ -154,7 +154,7 @@ impl Session {
             position
         }) else {
             // Off the canvas, as a click with the selection tool.
-            return Ok(combine == Combine::Replace && self.history_mut()?.select("Deselect", None));
+            return self.combine_selection(combine, None, "Select area");
         };
         let area = self
             .area(seed, reference, &tools.fill)
@@ -165,28 +165,20 @@ impl Session {
         let area = match area {
             Ok(area) => area,
             Err(error) => {
-                if combine == Combine::Replace {
-                    self.history_mut()?.select("Deselect", None);
+                if combine == Combine::Replace || error == FillError::NothingThere {
+                    self.combine_selection(combine, None, "Select area")?;
                 }
                 return Err(error);
             }
         };
-        let label = match combine {
-            Combine::Replace => "Select area",
-            Combine::Add => "Add to selection",
-            Combine::Subtract => "Subtract from selection",
-            Combine::Intersect => "Intersect selection",
-        };
-        self.settle()?;
-        let next = Selection::combine(self.selection().map(Arc::as_ref), Some(area), combine);
-        Ok(self.history_mut()?.select(label, next))
+        self.combine_selection(combine, Some(area), "Select area")
     }
 
     /// Selects what `layer` shows on this frame, a paint layer's pixels of
     /// alpha 128 and over, combined with the selection as `combine` says;
     /// returns whether the selection changed. `reference` is the layer
     /// alone in its own pixels. A layer with nothing drawn selects nothing,
-    /// which replacing takes as clearing the selection.
+    /// clearing the selection when replacing or intersecting.
     pub fn select_drawn(
         &mut self,
         layer: LayerId,
@@ -203,19 +195,7 @@ impl Session {
                 None => Some(drawn),
             }
         });
-        let label = match combine {
-            Combine::Replace if drawn.is_some() => "Select layer",
-            Combine::Replace => "Deselect",
-            Combine::Add => "Add to selection",
-            Combine::Subtract => "Subtract from selection",
-            Combine::Intersect => "Intersect selection",
-        };
-        if drawn.is_none() && combine != Combine::Replace {
-            return Ok(false);
-        }
-        self.settle()?;
-        let next = Selection::combine(self.selection().map(Arc::as_ref), drawn, combine);
-        Ok(self.history_mut()?.select(label, next))
+        self.combine_selection(combine, drawn, "Select layer")
     }
 
     /// Fills the area clicked at `position` on the current layer with the

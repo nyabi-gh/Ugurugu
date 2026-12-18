@@ -1246,6 +1246,42 @@ fn default_layer_keys_select_without_reordering_and_toggle_clipping() {
 }
 
 #[test]
+fn a_released_view_key_does_not_return_with_a_command_chord() {
+    let mut w = Window::new();
+    w.canvas.edit(Session::select_all).unwrap();
+    w.key(NONE, Key::D);
+    // No pointer event between the release and the next key press.
+    w.frame(vec![Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }]);
+    assert!(w.canvas.session().selection().is_none());
+    assert_eq!(w.canvas.view_key(), None);
+}
+
+#[test]
+fn a_view_key_released_in_a_dialog_also_ends_its_hold() {
+    let mut w = Window::new();
+    let h = |pressed| Event::Key {
+        key: Key::H,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: NONE,
+    };
+    w.frame(vec![h(true)]);
+    assert_eq!(w.canvas.view_key(), Some(Key::H));
+    w.panels.history.confirm_clear = true;
+    w.frame(Vec::new());
+    assert!(w.dialog());
+    w.frame(vec![h(false)]);
+    assert_eq!(w.canvas.view_key(), None);
+}
+
+#[test]
 fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
     use crate::shortcuts::{KeySet, Keymap, Shortcuts};
     use ugu_session::Tool;
@@ -1380,6 +1416,65 @@ fn clear_colors_requires_confirmation() {
     w.frame(vec![]);
     w.click_named(tr("color-history-clear"));
     assert!(w.canvas.tools().colors.colors().is_empty());
+}
+
+fn window_with_selected_ink() -> Window {
+    let mut w = Window::new();
+    w.canvas
+        .edit(|s| {
+            s.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [5., 5.],
+                ugu_core::selection::Combine::Replace,
+            );
+            s.end_selection(&ugu_session::Tools::default(), [15., 15.])
+        })
+        .unwrap();
+    w.canvas.fill_selection();
+    w.canvas.set_tool(ugu_session::Tool::Move).unwrap();
+    w
+}
+
+#[test]
+fn move_arrows_follow_the_animation_setting_even_with_keys() {
+    let mut w = window_with_selected_ink();
+    w.canvas.toggle_key();
+    let before = w.canvas.session().revision();
+    w.key(NONE, Key::ArrowRight);
+    assert!(w.canvas.animation_tools());
+    assert_eq!(w.canvas.session().revision(), before);
+    w.canvas.allow_animation(false);
+    w.key(Modifiers::SHIFT, Key::ArrowRight);
+    assert_ne!(w.canvas.session().revision(), before);
+    assert_eq!(
+        w.canvas.session().selection().unwrap().mask().bounds,
+        [15, 5, 10, 10]
+    );
+    assert!(w.canvas.edit(Session::undo).unwrap());
+    assert_eq!(
+        w.canvas.session().selection().unwrap().mask().bounds,
+        [5, 5, 10, 10]
+    );
+}
+
+#[test]
+fn the_first_clear_colors_dialog_frame_blocks_move_arrows() {
+    let mut w = window_with_selected_ink();
+    w.panels.layout.animation_tools = false;
+    w.canvas.tools_mut().colors.record(Rgba8([12, 34, 56, 255]));
+    w.panels
+        .layout
+        .bring_to_front(crate::layout::Panel::ColorHistory);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.press_named(tr("color-history-clear"));
+    let before = w.canvas.session().revision();
+    w.key(NONE, Key::ArrowRight);
+    assert!(w.dialog());
+    assert_eq!(w.canvas.session().revision(), before);
+    w.key(NONE, Key::Escape);
+    w.key(NONE, Key::ArrowRight);
+    assert_ne!(w.canvas.session().revision(), before);
 }
 
 #[test]

@@ -116,8 +116,7 @@ impl Canvas {
 
     /// Whether the move tool's overlays and grips are active on the canvas.
     fn move_overlay_active(&self) -> bool {
-        self.animation_allowed
-            && self.animation_tools
+        self.moves_with_keys()
             && self.tools.tool == ugu_session::Tool::Move
             && self.sizing.is_none()
             && self.tab.session.pending().is_none()

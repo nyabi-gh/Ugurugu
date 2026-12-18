@@ -9,10 +9,11 @@ One message per line:
 
     key | English | 한국어 | 日本語 | 简体中文 [| access] [| args=name,name]
 
-Qt-style %1, %2 become Fluent variables named by `args`, and mnemonics (&F)
-are dropped, except that `access` keeps a Korean, Japanese or Chinese "(&F)" as "(F)"
-for the menu titles, which Alt and the letter open. Many translations came
-from the 2.2.13 Qt catalogues, which is why they are written this way.
+Qt-style %1, %2 become Fluent variables named by `args`. Use %% for a literal
+percent sign. Mnemonics (&F) are dropped, except that `access` keeps a Korean,
+Japanese or Chinese "(&F)" as "(F)" for menu titles opened with Alt and the
+letter. Many translations came from the 2.2.13 Qt catalogues, which is why
+they are written this way.
 
 Then writes apps/ugurugu/i18n/en.ftl, ko.ftl, ja.ftl and zh-Hans.ftl."""
 
@@ -26,19 +27,31 @@ OUT = os.path.join(ROOT, "apps", "ugurugu", "i18n")
 
 def plain(text, args, access=False):
     text = re.sub(r"\(&(\w)\)", r"(\1)" if access else "", text).replace("&&", "\0").replace("&", "").replace("\0", "&")
-    for index, name in enumerate(args, 1):
-        token = f"%{index}"
-        if token not in text:
+    names = {f"%{index}": name for index, name in enumerate(args, 1)}
+    seen = set()
+
+    def replace(match):
+        token = match.group()
+        if token == "%%":
+            return "%"
+        if token not in names:
+            raise ValueError(f"unnamed Qt argument {token} in {text!r}")
+        name = names[token]
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
+            raise ValueError(f"invalid Fluent variable {name!r}")
+        seen.add(token)
+        return "\x01" + name + "\x02"
+
+    result = re.sub(r"%%|%\d+", replace, text)
+    for token, name in names.items():
+        if token not in seen:
             raise ValueError(f"missing argument {token} ({name}) in {text!r}")
-        text = text.replace(token, "\x01" + name + "\x02")
-    if "%" in re.sub(r"%%", "", text) and re.search(r"%\d", text):
-        raise ValueError(f"unnamed Qt argument in {text!r}")
-    return text
+    return result
 
 
 def value(text):
     """A Fluent value: braces and leading or trailing spaces quoted."""
-    parts = [part for part in re.split(r"(\x01\w+\x02)", text) if part]
+    parts = [part for part in re.split(r"(\x01[\w-]+\x02)", text) if part]
     out = []
     for index, part in enumerate(parts):
         if part.startswith("\x01"):

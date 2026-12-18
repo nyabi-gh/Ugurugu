@@ -194,6 +194,7 @@ pub struct Blending {
 }
 
 pub struct Split {
+    canvas: [u32; 2],
     pub(crate) alpha_locked: bool,
     on_mask: bool,
     pub layer: LayerId,
@@ -301,6 +302,7 @@ impl Split {
             ))),
         );
         Some(Self {
+            canvas: document.canvas,
             alpha_locked: false,
             on_mask: false,
             layer,
@@ -453,7 +455,10 @@ impl Split {
         let Some(mask) = layer.mask.as_ref().filter(|mask| mask.enabled) else {
             return true;
         };
-        if !point[0].is_finite() || !point[1].is_finite() || point[0] < 0.0 || point[1] < 0.0 {
+        let [width, height] = self.canvas;
+        if !(0.0..f64::from(width)).contains(&point[0])
+            || !(0.0..f64::from(height)).contains(&point[1])
+        {
             return false;
         }
         let [x, y] = point.map(|v| v.floor() as u32);
@@ -1165,6 +1170,7 @@ impl DocumentRenderer {
                 .map(|_| OnceLock::new())
                 .collect();
             let split = Split {
+                canvas: document.canvas,
                 moved,
                 layer,
                 cycle,
@@ -1234,6 +1240,7 @@ impl DocumentRenderer {
         });
         let painted = (0..sources.len()).map(|_| OnceLock::new()).collect();
         Some(Split {
+            canvas: document.canvas,
             moved,
             layer,
             cycle,
@@ -1276,12 +1283,21 @@ pub fn composite(split: &Split, live: &[&LiveStroke], rect: PixelRect, out: &mut
     } else {
         1
     };
-    // Only the strokes that reach `rect` are asked for its pixels: the
-    // symmetry ruler's are mostly far apart.
+    // Strokes are in layer coordinates. Account for neighbouring pixels
+    // read by blurs before mapping the output rectangle back to the layer.
+    let samples = if live.is_empty() {
+        None
+    } else {
+        let area = composite::expanded(&split.puts, rect, split.canvas, 1);
+        match &split.moved {
+            Some(moved) => moved.source_rect(area, split.canvas),
+            None => Some(area),
+        }
+    };
     let paintings: Vec<_> = live
         .iter()
         .map(|live| live.painting())
-        .filter(|painting| painting.reaches(rect))
+        .filter(|painting| samples.is_some_and(|area| painting.reaches(area)))
         .collect();
     match split.edited {
         // With an outline, the strokes being drawn are in its surface.
@@ -3474,6 +3490,34 @@ mod tests {
     }
 
     #[test]
+    fn mask_hits_stop_at_the_canvas_even_with_reduced_sources() {
+        use ugu_core::document::LayerMask;
+        let mut doc = history().document().clone();
+        let id = doc.layers[0].id;
+        for inverted in [true, false] {
+            let mut mask = LayerMask::reveal_all(doc.canvas);
+            mask.inverted = inverted;
+            doc.layers[0].mask = Some(mask);
+            for budget in [usize::MAX, 0] {
+                let mut renderer = DocumentRenderer::new(0);
+                renderer.set_surface_budget(budget);
+                let split = renderer
+                    .split(&doc, id, 0, None, &mut canvas(&doc))
+                    .unwrap();
+                assert_eq!(split.layers.is_none(), budget == 0);
+                let hit = |p| split.mask_allows(&doc.layers[0], p);
+                assert_eq!(hit([119.5, 79.5]), !inverted);
+                for point in [[-1., 0.], [120., 0.], [0., 80.]] {
+                    assert!(
+                        !hit(point),
+                        "{point:?}, inverted={inverted}, budget={budget}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn editing_a_reveal_all_mask_preserves_a_pass_through_group() {
         use ugu_core::document::LayerMask;
         let mut history = history();
@@ -4218,6 +4262,45 @@ mod tests {
             let most = max_difference(&shown, &full);
             assert!(most <= 2, "differs by {most}");
         }
+    }
+
+    #[test]
+    fn nearby_live_strokes_keep_both_blur_halos_in_partial_updates() {
+        let mut doc = Document::new([120, 80]);
+        doc.wobble = Wobble::classic(0.);
+        let first = doc.layers[0].id;
+        let mut history = History::new(doc, false);
+        history
+            .edit("Blur", |doc| {
+                command::add_filter_layer(
+                    doc,
+                    None,
+                    doc.layers.len(),
+                    "Blur".into(),
+                    ugu_core::filter::Effect::GaussianBlur { radius: 60 },
+                )
+                .1
+            })
+            .unwrap();
+        let doc = history.document();
+        let (split, mut pieces) = split(&history, first, 0);
+        // Their filtered footprints overlap, but each update misses
+        // the other stroke's unfiltered pixels.
+        let strokes = [35., 59.].map(|x| {
+            let mut line = stroke([x, 12.], [x, 64.], [0, 0, 0, 255], 4);
+            line.width = 4.;
+            let pen = Pen::new(&line, layer_wobble(doc, first), doc.frames);
+            let mut live = LiveStroke::new([120, 80], pen, 0, line.color.0, false, None, None);
+            let changed = live.update(&line.points).unwrap();
+            (live, split.shown(changed, doc.canvas).unwrap())
+        });
+        let live = [&strokes[0].0, &strokes[1].0];
+        let mut full = canvas(doc);
+        composite(&split, &live, whole(doc), &mut full);
+        for (_, rect) in &strokes {
+            composite(&split, &live, *rect, &mut pieces);
+        }
+        assert_eq!(max_difference(&pieces, &full), 0);
     }
 
     #[test]

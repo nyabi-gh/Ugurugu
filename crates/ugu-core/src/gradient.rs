@@ -135,6 +135,8 @@ impl GradientFill {
             }
             (_, spread) => {
                 let places = self.gradient.band_places(self.quantize);
+                let first = places[0];
+                let last = places[places.len() - 1];
                 // The differences passed on to this row and the two below,
                 // with two cells of margin each side.
                 let mut owed = [
@@ -144,7 +146,14 @@ impl GradientFill {
                 ];
                 for y in 0..height {
                     for x in 0..width {
-                        let wanted = i64::from(place(x, y)) + owed[0][x + 2];
+                        let at = place(x, y);
+                        // Outside the end stops the colour is constant. There
+                        // is no quantization error to carry into the ramp.
+                        if at < first || at > last {
+                            pixels[y * width + x] = to_bytes(self.gradient.at(at));
+                            continue;
+                        }
+                        let wanted = i64::from(at) + owed[0][x + 2];
                         let band = nearest(&places, wanted);
                         pixels[y * width + x] = to_bytes(bands[band]);
                         let error = wanted - i64::from(places[band]);
@@ -352,6 +361,26 @@ mod tests {
             );
             // Spread out, not in one block.
             assert!(whites(&pixels[..32 * 4]) > 0, "{spread:?}");
+        }
+    }
+
+    #[test]
+    fn flat_margins_do_not_shift_per_segment_diffusion() {
+        // Cropping off the 225 flat rows before the first band must
+        // leave the same pattern in the transition.
+        for spread in [Spread::FloydSteinberg, Spread::Atkinson] {
+            for (from, to) in [(200, 300), (300, 200)] {
+                let mut line = fill(Shape::Linear, [0, from], [0, to]);
+                line.gradient.stops[0].at = UNIT / 4;
+                line.gradient.stops[1].at = 3 * UNIT / 4;
+                line.quantize = Quantize::PerSegment(1);
+                line.spread = spread;
+                let full = line.pixels([512, 300], 1, 1);
+                line.from[1] -= 225 * SUBPIXEL;
+                line.to[1] -= 225 * SUBPIXEL;
+                let cropped = line.pixels([512, 75], 1, 1);
+                assert!(full[225 * 512..] == cropped, "{spread:?} from {from}");
+            }
         }
     }
 

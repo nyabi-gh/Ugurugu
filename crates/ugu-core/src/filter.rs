@@ -518,7 +518,7 @@ impl Effect {
             }
             Self::ColorBalance(cb) => Kernel::ColorBalance(*cb),
             Self::GaussianBlur { radius } => {
-                let shrunk_tenths = (*radius / shrink.max(1) as u16).max(1);
+                let shrunk_tenths = (u32::from(*radius) / shrink.max(1)).max(1) as u16;
                 Kernel::Blur {
                     radius: shrunk_tenths,
                     weights: gaussian_weights(shrunk_tenths),
@@ -1434,7 +1434,7 @@ mod tests {
     fn shrunk_blur_kernel_matches_effect_kernel_at_shrink() {
         for radius in [10, 25, 40, 120, 400] {
             let full = Effect::GaussianBlur { radius }.kernel(1);
-            for shrink in [2, 4, 8] {
+            for shrink in [0, 1, 2, 4, 8, 65535, 65536, 65537, u32::MAX] {
                 assert_eq!(
                     full.shrunk(shrink),
                     Effect::GaussianBlur { radius }.kernel(shrink),

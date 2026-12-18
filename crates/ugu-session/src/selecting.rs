@@ -195,17 +195,28 @@ impl Session {
             };
             return Ok(matches!(outcome, Outcome::Committed(_)));
         }
-        let label = match (lasso.combine, &shape) {
-            (Combine::Replace, None) => "Deselect",
-            (_, None) => return Ok(false),
-            (Combine::Replace, Some(_)) => "Select area",
-            (Combine::Add, Some(_)) => "Add to selection",
-            (Combine::Intersect, Some(_)) => "Intersect selection",
-            (Combine::Subtract, Some(_)) => "Subtract from selection",
+        self.combine_selection(lasso.combine, shape, "Select area")
+    }
+
+    /// An empty area clears a replacement or intersection, but changes
+    /// nothing when added or subtracted.
+    pub(crate) fn combine_selection(
+        &mut self,
+        combine: Combine,
+        shape: Option<Selection>,
+        replace_label: &str,
+    ) -> Result<bool, FillError> {
+        let label = match combine {
+            Combine::Replace if shape.is_none() => "Deselect",
+            Combine::Replace => replace_label,
+            Combine::Add | Combine::Subtract if shape.is_none() => return Ok(false),
+            Combine::Add => "Add to selection",
+            Combine::Subtract => "Subtract from selection",
+            Combine::Intersect => "Intersect selection",
         };
-        self.settle()?;
-        let next = Selection::combine(self.selection().map(Arc::as_ref), shape, lasso.combine);
-        Ok(self.history_mut()?.select(label, next))
+        let history = self.history_mut()?;
+        let next = Selection::combine(history.selection().map(Arc::as_ref), shape, combine);
+        Ok(history.select(label, next))
     }
 
     /// Drops the shape being dragged, leaving the selection as it was.

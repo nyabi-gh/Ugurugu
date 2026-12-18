@@ -68,6 +68,7 @@ can see them in the tracked file list.
 
 ```powershell
 python -X utf8 tools/check_docs.py
+python -X utf8 -m unittest tools.test_strings_to_ftl
 python -X utf8 tools/strings_to_ftl.py
 git status --short -- apps/ugurugu/i18n
 node --test .github/scripts/update-download-badge.test.js

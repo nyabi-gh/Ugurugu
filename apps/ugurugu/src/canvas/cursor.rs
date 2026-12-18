@@ -31,6 +31,11 @@ impl Canvas {
         self.hover_eraser = eraser;
     }
 
+    // An inverted pen erases before the colour and layer pick gestures.
+    fn hover_picks(&self) -> bool {
+        !self.hover_eraser && (self.picks() || self.picks_layer_with_modifiers())
+    }
+
     /// The brush cursor for the pointer at `pointer` (client physical
     /// pixels), at the stroke's last point while one is drawn, or where a
     /// drag sizing the brush began, showing the size it sets; `None` when a
@@ -40,7 +45,7 @@ impl Canvas {
             return None;
         }
         let (position, eraser_end) = match self.interaction {
-            Interaction::Idle if !self.picks() => (pointer, self.hover_eraser),
+            Interaction::Idle if !self.hover_picks() => (pointer, self.hover_eraser),
             Interaction::Drawing { .. } | Interaction::Blending { .. } | Interaction::Selecting => {
                 (self.drawn_at?, self.hover_eraser)
             }
@@ -49,7 +54,9 @@ impl Canvas {
         };
         let tool = self.tools.tool;
         let sizing_brush = matches!(self.interaction, Interaction::BrushSizing { .. });
-        if self.tab.session.pending().is_some() && !sizing_brush || tool == Tool::Text {
+        if (self.tab.session.pending().is_some() && !sizing_brush)
+            || (tool == Tool::Text && !eraser_end)
+        {
             return None;
         }
         let eraser = eraser_end || tool == Tool::Eraser;
@@ -111,18 +118,15 @@ impl Canvas {
         if !self.joins()
             || !matches!(self.interaction, Interaction::Idle)
             || self.sizing.is_some()
-            || self.picks()
+            || self.hover_picks()
             || self.tab.session.pending().is_some()
         {
             return None;
         }
         // The tools whose press `apply` makes a stroke.
-        let strokes = match self.tools.tool {
-            Tool::Pen | Tool::Eraser => true,
-            Tool::Blend => self.hover_eraser || self.blend_available(),
-            Tool::Shape => self.hover_eraser,
-            _ => false,
-        };
+        let strokes = self.hover_eraser
+            || matches!(self.tools.tool, Tool::Pen | Tool::Eraser)
+            || (self.tools.tool == Tool::Blend && self.blend_available());
         let end = self.tab.session.stroke_end().filter(|_| strokes)?;
         Some([self.to_client(end), pointer])
     }

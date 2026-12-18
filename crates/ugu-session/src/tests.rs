@@ -1571,6 +1571,41 @@ fn intersect_and_reselect_follow_undo_and_redo() {
 }
 
 #[test]
+fn intersecting_with_empty_pixels_clears_the_selection_in_one_step() {
+    let mut s = session();
+    let t = Tools::default();
+    let layer = s.current_layer();
+    let empty = vec![[0; 4]; 200 * 100];
+    s.select_all().unwrap();
+    let all = s.selection().cloned();
+    // A missing reference is a read failure, not an empty shape.
+    assert_eq!(
+        s.wand(&t, [10., 10.], Combine::Intersect, None),
+        Err(FillError::NoReference)
+    );
+    assert_eq!(s.selection(), all.as_ref());
+    let mut check_empty = |select: &dyn Fn(&mut Session, Combine) -> bool| {
+        for mode in [Combine::Add, Combine::Subtract, Combine::Intersect] {
+            assert_eq!(select(&mut s, mode), mode == Combine::Intersect, "{mode:?}");
+        }
+        assert!(s.selection().is_none());
+        assert!(s.undo().unwrap());
+        assert_eq!(s.selection(), all.as_ref());
+        assert!(s.redo().unwrap());
+        assert!(s.selection().is_none());
+        s.undo().unwrap();
+    };
+    check_empty(&|s, mode| s.wand(&t, [-1., -1.], mode, Some(&empty)).unwrap());
+    check_empty(&|s, mode| drag(s, ShapeKind::Rectangle, [-10., -10.], [-1., -1.], mode));
+    check_empty(&|s, mode| s.select_drawn(layer, mode, Some(&empty)).unwrap());
+    assert_eq!(
+        s.wand(&t, [41., 50.], Combine::Intersect, Some(&boxed())),
+        Err(FillError::NothingThere)
+    );
+    assert!(s.selection().is_none());
+}
+
+#[test]
 fn shapes_replace_add_and_subtract_one_undo_step_each() {
     let mut session = session();
     assert!(drag(
@@ -5227,6 +5262,29 @@ fn a_joined_line_takes_the_pressure_of_the_press() {
     let points = &strokes_on(&session, layer)[1].points;
     assert_line(points, [20.0, 20.0], [60.0, 20.0]);
     assert!(points.iter().all(|point| point.pressure == 0.6));
+}
+
+#[test]
+fn orienting_the_canvas_drops_the_pose_preview_and_join_anchor() {
+    use ugu_core::ops::Orientation;
+    for turn in [Orientation::RotateCw90, Orientation::FlipHorizontal] {
+        let mut s = session();
+        let tools = Tools::default();
+        draw(&mut s, &tools, 10., 160.);
+        let layer = s.current_layer();
+        s.drag_pose(layer, moved_by(5.));
+        s.orient_canvas(turn).unwrap();
+        assert_eq!(s.stroke_end(), None);
+        assert!(s.posing().is_none());
+        assert_eq!(s.document().canvas, turn.new_size([200, 100]));
+        s.begin_joined_stroke(&tools, at(30., 75., 0.)).unwrap();
+        assert_eq!(s.live().unwrap().points.len(), 1);
+        s.cancel_stroke();
+        s.undo().unwrap();
+        assert_eq!(s.document().canvas, [200, 100]);
+        s.redo().unwrap();
+        assert_eq!(s.document().canvas, turn.new_size([200, 100]));
+    }
 }
 
 #[test]

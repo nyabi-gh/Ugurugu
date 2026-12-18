@@ -1128,12 +1128,15 @@ pub fn shortcuts(
     for shortcut in take_shortcuts(ctx, &panels.keys, &panels.layout, typed, canvas) {
         let (chord, action) = match shortcut {
             Shortcut::Press(chord, action) => (chord, action),
-            Shortcut::Release(key) => {
-                canvas.release_tool_hold(key, now);
-                continue;
-            }
-            Shortcut::ClearHold(key) => {
-                canvas.drop_tool_hold(key);
+            Shortcut::Release(key) | Shortcut::ClearHold(key) => {
+                if canvas.view_key() == Some(key) {
+                    canvas.clear_view_key();
+                }
+                if matches!(shortcut, Shortcut::Release(_)) {
+                    canvas.release_tool_hold(key, now);
+                } else {
+                    canvas.drop_tool_hold(key);
+                }
                 continue;
             }
         };
@@ -1197,8 +1200,9 @@ pub fn shortcuts(
     // Arrow keys nudge the current layer by 1px (Shift = 10px) in still-image
     // Move tool mode when no text field, modal, menu, or focused widget holds focus.
     if !files.asking()
+        && !panels.history.confirm_clear
         && canvas.tool() == Tool::Move
-        && !canvas.animation_tools()
+        && !canvas.moves_with_keys()
         && canvas.session().pending().is_none()
         && !ctx.text_edit_focused()
         && !was_typing(ctx)

@@ -1692,24 +1692,22 @@ impl Canvas {
                 self.interaction = Interaction::PickingLayer(mode);
                 self.request_layer_pick(sample.position, mode);
             }
-            CanvasInput::Begin(Gesture::Draw, _, sample)
-                if self.command_modifier && self.modifiers == (true, false) =>
-            {
-                self.sample_count += 1;
-                self.interaction = Interaction::PickingLayer(Combine::Replace);
-                self.request_layer_pick(sample.position, Combine::Replace);
-            }
             CanvasInput::Begin(Gesture::Draw, _, sample) if self.picks() => {
                 self.sample_count += 1;
                 self.begin_pick(sample.position);
             }
             CanvasInput::Begin(Gesture::Draw, kind, sample) if self.tools.tool == Tool::Move => {
                 self.sample_count += 1;
-                if self.animation_tools && self.animation_allowed {
+                if self.moves_with_keys() {
                     self.begin_pose_drag(sample.position, kind);
                 } else {
                     self.begin_still_move_drag(sample.position);
                 }
+            }
+            CanvasInput::Begin(Gesture::Draw, _, sample) if self.picks_layer_with_modifiers() => {
+                self.sample_count += 1;
+                self.interaction = Interaction::PickingLayer(Combine::Replace);
+                self.request_layer_pick(sample.position, Combine::Replace);
             }
             // Ctrl+Click action (Move Layer / Pick Layer / None).
             CanvasInput::Begin(Gesture::Draw, kind, sample)
@@ -1722,7 +1720,7 @@ impl Canvas {
                     crate::settings::CtrlClickAction::MoveLayer => {
                         if self.clip_studio && self.tools.tool == Tool::Wand {
                             self.interaction = Interaction::WandPress(sample.position);
-                        } else if self.animation_tools && self.animation_allowed {
+                        } else if self.moves_with_keys() {
                             self.begin_pose_drag(sample.position, kind);
                         } else {
                             self.begin_still_move_drag(sample.position);
@@ -2090,6 +2088,10 @@ impl Canvas {
         self.animation_tools
     }
 
+    pub fn moves_with_keys(&self) -> bool {
+        self.animation_tools() && self.animation_allowed
+    }
+
     pub fn set_modifier_actions(
         &mut self,
         right_click: crate::settings::RightClickAction,
@@ -2297,6 +2299,10 @@ impl Canvas {
     /// the last one lifted: with Shift, as in Photoshop.
     fn joins(&self) -> bool {
         self.modifiers.0
+    }
+
+    fn picks_layer_with_modifiers(&self) -> bool {
+        self.command_modifier && self.modifiers == (true, false)
     }
 
     /// The legacy set replaces when both modifiers are down.
@@ -6209,6 +6215,29 @@ mod tests {
             cut_fading_cel(0, [255, 0, 0, 100], true);
         }
 
+        #[test]
+        fn adding_a_key_to_a_dragged_paste_keeps_the_preview() {
+            // The paste has a key at zero. Add the next key before
+            // pressing Enter to commit its new position.
+            let (mut c, rx) = edge_with(true, |s| s.set_frame(1).unwrap());
+            let id = c.session().current_layer();
+            assert!(c.session().key_here(id).is_none());
+            move_eight(&mut c);
+            let expected = c.display().clone();
+            assert_eq!(expected.sample(100, 60).a, 255);
+            c.toggle_key();
+            settle(&mut c, &rx);
+            assert!(c.session().pending().is_none());
+            assert!(c.session().key_here(id).is_some());
+            check(c.session().document(), 1, &expected);
+            check(&reopen(c.session().document()), 1, &expected);
+            assert!(c.edit(Session::undo).unwrap());
+            assert!(c.session().key_here(id).is_none());
+            check(c.session().document(), 1, &expected);
+            assert!(c.edit(Session::redo).unwrap());
+            check(c.session().document(), 1, &expected);
+        }
+
         fn near_edge() -> (Canvas, std::sync::mpsc::Receiver<Rendered>) {
             edge_with(true, |_| {})
         }
@@ -7836,6 +7865,47 @@ mod tests {
     }
 
     #[test]
+    fn inset_gradient_stops_keep_the_transition_in_place_from_preview_to_export() {
+        use ugu_core::filter::{Quantize, UNIT};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut c = Canvas::new(Document::new([512, 512]), move |r| {
+            let _ = tx.send(r);
+        });
+        c.set_area([0, 0, 512, 512]);
+        c.set_tool(Tool::Gradient).unwrap();
+        settle(&mut c, &rx);
+        let settings = &mut c.tools_mut().gradient;
+        settings.gradient.stops[0].at = UNIT / 4;
+        settings.gradient.stops[1].at = UNIT * 3 / 4;
+        settings.quantize = Quantize::PerSegment(1);
+        settings.spread = ugu_core::gradient::Spread::FloydSteinberg;
+        let [x, y] = c.to_client([256., 200.]);
+        let [u, v] = c.to_client([256., 300.]);
+        c.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        c.apply(CanvasInput::Extend(press(u, v)));
+        c.take_upload();
+        let preview = c.display().clone();
+        let halfway = (0..512).find(|&row| {
+            (0..512)
+                .filter(|&col| preview.sample(col, row).r == 255)
+                .count()
+                >= 256
+        });
+        assert_eq!(halfway, Some(249));
+        c.apply(CanvasInput::End(press(u, v)));
+        settle(&mut c, &rx);
+        assert_eq!(max_difference(&preview, c.display()), 0);
+        assert_eq!(
+            max_difference(&preview, &full_render_for(&c, Purpose::Export)),
+            0
+        );
+    }
+
+    #[test]
     fn a_dragged_gradient_shows_as_it_goes_and_ends_as_the_export_draws_it() {
         let (to_test, renders) = std::sync::mpsc::channel();
         let mut canvas = super::Canvas::new(Document::new([120, 90]), move |rendered| {
@@ -8599,11 +8669,15 @@ mod tests {
     }
 
     fn full_render(canvas: &super::Canvas) -> Pixmap {
+        full_render_for(canvas, Purpose::Display)
+    }
+
+    fn full_render_for(canvas: &super::Canvas, purpose: Purpose) -> Pixmap {
         let document = canvas.session().document();
         let [width, height] = document.canvas.map(|edge| edge as u16);
         let mut full = Pixmap::new(width, height);
         let frame = canvas.session().frame();
-        let plan = RenderPlan::new(document, Purpose::Display, frame).without_wobble();
+        let plan = RenderPlan::new(document, purpose, frame).without_wobble();
         assert!(
             ugu_render::document::DocumentRenderer::new(0)
                 .render_plan(document, &plan, frame, None, &mut full)
@@ -8670,6 +8744,97 @@ mod tests {
         assert_eq!(canvas.join_guide(pointer), None);
         canvas.set_hover_eraser(true);
         assert!(canvas.join_guide(pointer).is_some());
+    }
+
+    #[test]
+    fn the_join_guide_follows_layer_picking_and_the_pen_eraser_end() {
+        let (mut c, rx) = animated_canvas();
+        stroke_through(&mut c, &[[20., 40.], [60., 40.]]);
+        settle(&mut c, &rx);
+        let pointer = c.to_client([70., 40.]);
+        c.set_modifiers(true, false);
+        c.set_command(true);
+        assert!(c.join_guide(pointer).is_none());
+        assert!(c.brush_cursor(pointer).is_none());
+        c.set_command(false);
+        for tool in [
+            Tool::Fill,
+            Tool::Select,
+            Tool::Wand,
+            Tool::Move,
+            Tool::Eyedropper,
+            Tool::Text,
+        ] {
+            c.set_tool(tool).unwrap();
+            c.set_hover_eraser(false);
+            assert!(c.join_guide(pointer).is_none(), "{tool:?}");
+            c.set_hover_eraser(true);
+            assert!(c.join_guide(pointer).is_some(), "{tool:?}");
+            assert!(
+                matches!(
+                    c.brush_cursor(pointer),
+                    Some(BrushCursor::Circle { eraser: true, .. })
+                ),
+                "{tool:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_stroke_far_from_its_layer_coordinates_matches_a_full_refresh() {
+        let (mut c, rx) = animated_canvas();
+        c.set_pose(ugu_core::keys::Pose {
+            offset: [60., 0.],
+            ..ugu_core::keys::Pose::REST
+        });
+        settle(&mut c, &rx);
+        check_live_stroke(&mut c, &rx, [75., 40.], [95., 40.]);
+    }
+
+    #[test]
+    fn blurred_mirror_strokes_match_a_full_refresh_and_export() {
+        let (mut c, rx) = animated_canvas();
+        c.edit(|s| {
+            let paint = s.current_layer();
+            s.add_filter_layer(ugu_core::filter::Effect::GaussianBlur { radius: 60 })
+                .unwrap();
+            s.select_layer(paint).unwrap();
+        });
+        c.set_symmetry(ugu_session::Symmetry {
+            on: true,
+            ..c.symmetry()
+        });
+        c.brushes_mut().pen.width = 4.;
+        settle(&mut c, &rx);
+        check_live_stroke(&mut c, &rx, [48., 12.], [48., 64.]);
+    }
+
+    fn check_live_stroke(
+        c: &mut Canvas,
+        rx: &std::sync::mpsc::Receiver<Rendered>,
+        from: [f64; 2],
+        to: [f64; 2],
+    ) {
+        let before = c.display().clone();
+        let [x, y] = c.to_client(from);
+        let [u, v] = c.to_client(to);
+        c.apply(CanvasInput::Begin(
+            Gesture::Draw,
+            PointerKind::Mouse,
+            press(x, y),
+        ));
+        c.apply(CanvasInput::Extend(press(u, v)));
+        c.take_upload();
+        let live = c.display().clone();
+        c.recomposite_screen([0, 0, 120, 90]);
+        assert!(max_difference(&before, c.display()) > 0);
+        assert_eq!(max_difference(&live, c.display()), 0);
+        c.apply(CanvasInput::End(press(u, v)));
+        settle(c, rx);
+        assert_eq!(
+            max_difference(c.display(), &full_render_for(c, Purpose::Export)),
+            0
+        );
     }
 
     #[test]
@@ -9060,6 +9225,39 @@ mod tests {
 
         let full = full_render(&canvas);
         assert_eq!(canvas.display().data_as_u8_slice(), full.data_as_u8_slice());
+    }
+
+    #[test]
+    fn command_shift_keeps_move_and_eyedropper_gestures() {
+        let (mut c, rx) = animated_canvas();
+        let ink = c.session().current_layer();
+        stroke_through(&mut c, &[[30., 40.], [60., 40.]]);
+        c.edit(Session::add_layer).unwrap();
+        c.edit(|s| s.toggle_layer_selected(ink)).unwrap();
+        settle(&mut c, &rx);
+        let [x, y] = c.to_client([45., 40.]);
+        c.set_command(true);
+        c.set_modifiers(true, false);
+        let begin = || CanvasInput::Begin(Gesture::Draw, PointerKind::Mouse, press(x, y));
+        c.set_tool(Tool::Eyedropper).unwrap();
+        c.apply(begin());
+        assert!(matches!(c.interaction, Interaction::Picking(_)));
+        c.apply(CanvasInput::End(press(x, y)));
+        assert_eq!(c.session().selected_layers().len(), 2);
+
+        c.set_tool(Tool::Move).unwrap();
+        c.apply(begin());
+        assert!(c.posing_on_canvas());
+        assert_eq!(c.session().selected_layers().len(), 2);
+        let [u, v] = c.to_client([55., 42.]);
+        c.apply(CanvasInput::End(press(u, v)));
+        assert_eq!(c.session().key_here(ink).unwrap().pose.offset, [10., 0.]);
+        c.allow_animation(false);
+        c.edit(|s| s.select_layer(ink)).unwrap();
+        settle(&mut c, &rx);
+        c.apply(begin());
+        assert!(matches!(c.interaction, Interaction::StillMoving { .. }));
+        c.apply(CanvasInput::Cancel);
     }
 
     #[test]

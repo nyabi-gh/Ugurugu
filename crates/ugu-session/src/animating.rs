@@ -152,6 +152,8 @@ impl Session {
     pub fn toggle_key(&mut self, id: LayerId, pivot: [f64; 2]) -> Result<Outcome, EditError> {
         self.posing.clear();
         self.unlocked(id)?;
+        // Committing a floating paste can change the pose held by the layer.
+        self.settle()?;
         let cycle = self.cycle();
         if self.key_here(id).is_some() {
             return self.update_layer(id, "Remove key", |layer| {

@@ -592,6 +592,7 @@ impl LayerDock {
         self.layer_color = None;
         self.color_picking = None;
         self.effect = None;
+        self.filter_editor = None;
         self.dragging = None;
         self.thumbnails.clear();
         self.single_below = 0.;
@@ -1924,6 +1925,27 @@ mod tests {
             assert_eq!(effect_of(&canvas, canvas.session().current_layer()), effect);
             assert_eq!(canvas.session().undo_label(), Some("Add filter layer"));
         }
+    }
+
+    #[test]
+    fn switching_documents_discards_the_filter_editor_even_if_layer_ids_repeat() {
+        let ctx = egui::Context::default();
+        let mut dock = LayerDock::default();
+        let mut c = Canvas::new(Document::new([64, 64]), |_| {});
+        c.edit(|s| s.add_filter_layer(Effect::new_gradient_map()))
+            .unwrap();
+        let id = c.session().current_layer();
+        ctx.run_ui(RawInput::default(), |ui| {
+            dock.filter_controls(ui, &mut c, id)
+        })
+        .textures_delta
+        .clear();
+        assert!(dock.filter_editor.is_some());
+        let from = c.generation();
+        c.open_tab(c.session().document().clone(), true).unwrap();
+        c.edit(|s| s.select_layer(id)).unwrap();
+        dock.switch_document(from, c.generation());
+        assert!(dock.filter_editor.is_none());
     }
 
     #[test]

@@ -1264,14 +1264,20 @@ impl Session {
         })
     }
 
+    /// Drop previews and the Shift anchor in the old canvas coordinates.
+    fn clear_canvas_gestures(&mut self) {
+        self.drop_live();
+        self.posing.clear();
+        self.lasso = None;
+        self.stroke_end = None;
+    }
+
     /// Lossless document-wide flip or 90-degree rotation.
     pub fn orient_canvas(
         &mut self,
         orientation: ugu_core::ops::Orientation,
     ) -> Result<Outcome, EditError> {
-        self.settle()?;
-        self.drop_live();
-        self.lasso = None;
+        self.clear_canvas_gestures();
         let label = match orientation {
             ugu_core::ops::Orientation::FlipHorizontal => "Flip canvas horizontally",
             ugu_core::ops::Orientation::FlipVertical => "Flip canvas vertically",
@@ -1724,10 +1730,7 @@ impl Session {
         if offset == [0, 0] && size == self.document().canvas {
             return Ok(Outcome::NoChange);
         }
-        self.drop_live();
-        self.posing.clear();
-        self.lasso = None;
-        self.stroke_end = None;
+        self.clear_canvas_gestures();
         self.history_mut()?.group("Canvas size", |group| {
             group.apply(|document| command::crop_canvas(document, offset, size))?;
             let moved = group
@@ -1747,10 +1750,7 @@ impl Session {
         if size == self.document().canvas {
             return Ok(Outcome::NoChange);
         }
-        self.drop_live();
-        self.posing.clear();
-        self.lasso = None;
-        self.stroke_end = None;
+        self.clear_canvas_gestures();
         let sampling = if self.pixel_mode() {
             Sampling::Nearest
         } else {

@@ -105,6 +105,7 @@ jobs:
       - name: Check the Fluent files against strings.txt
         shell: bash
         run: |
+          python3 -X utf8 -m unittest tools.test_strings_to_ftl
           python3 -X utf8 tools/strings_to_ftl.py
           if [[ -n "$(git status --porcelain -- apps/ugurugu/i18n)" ]]; then
             git status --short -- apps/ugurugu/i18n

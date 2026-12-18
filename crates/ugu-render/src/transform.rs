@@ -67,9 +67,18 @@ impl Moved {
     /// The pixels a rectangle of the layer's (left, top, right, bottom)
     /// reaches once moved, within `size`.
     pub fn reach(&self, rect: PixelRect, size: [u32; 2]) -> Option<PixelRect> {
+        Self::mapped_rect(self.forward, rect, size)
+    }
+
+    /// The layer pixels sampled to draw a rectangle of the shown image.
+    pub(crate) fn source_rect(&self, rect: PixelRect, size: [u32; 2]) -> Option<PixelRect> {
+        Self::mapped_rect(self.inverse, rect, size)
+    }
+
+    fn mapped_rect(transform: Affine, rect: PixelRect, size: [u32; 2]) -> Option<PixelRect> {
         let [left, top, right, bottom] = rect.map(f64::from);
         let corners = [[left, top], [right, top], [left, bottom], [right, bottom]]
-            .map(|corner| self.forward.apply(corner));
+            .map(|corner| transform.apply(corner));
         let fold = |axis: usize, pick: fn(f64, f64) -> f64, start: f64| {
             corners.iter().map(|corner| corner[axis]).fold(start, pick)
         };
