@@ -10,6 +10,21 @@
 
 CELSYS의 [도구 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_shortcuts/도구_단축키.htm), [메뉴 단축키](https://help.clip-studio.com/ko-kr/manual_kr/780_shortcuts/메뉴_단축키.htm), [옵션](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Optional_Shortcuts.htm), [조작 중 수식키](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Shortcuts_usable_during_operation.htm)를 [기본 키와 별칭](../../../apps/ugurugu/src/shortcuts.rs), [명령 처리](../../../apps/ugurugu/src/ui/actions.rs)와 대조했다. 개인 설정이 없는 Windows 기준이다. macOS의 탭 전환은 양쪽 모두 Control을 쓰며 일반 명령은 ⌘와 ⌥를 사용한다. 실제 CLIP STUDIO PAINT 설치본과 각 키보드 배열에서의 입력은 시험하지 않았다.
 
+## 자주 쓰는 그리기 단축키
+
+| 작업 | 기본 조작 | 결과 |
+| --- | --- | --- |
+| 화면 이동 | Space를 누른 채 드래그 | 그림을 건드리지 않고 화면을 옮긴다. |
+| 캔버스 화면 회전 | R을 누른 채 좌우로 드래그 | 화면만 돌린다. 저장하거나 내보낼 때는 원래 각도를 유지한다. |
+| 색 추출 | 브러시 사용 중 Alt+클릭(macOS는 Option+클릭) | 클릭한 곳에서 색을 찍고 같은 브러시로 계속 그린다. |
+| 브러시 크기 | `[` / `]` | 왼쪽 대괄호로 줄이고 오른쪽 대괄호로 키운다. |
+| 투명색 전환 | C | 현재 브러시 모양 그대로 지운다. 다시 누르면 그리기색으로 돌아간다. |
+| 그리기색 전환 | X | 메인색과 보조색을 맞바꾼다. |
+| 지우개 | E | 짧게 누르면 지우개로 전환한다. 누른 채 지우고 떼면 직전 도구로 돌아간다. |
+| 선택 영역 안 지우기 | Delete | 선택한 부분만 지우고 선택은 유지한다. |
+
+개발 빌드에서는 **설정 → 단축키**와 **F1 도움말**에서 `Space`나 `Alt`로도 위 조작을 찾을 수 있다. 손 도구와 스포이드의 키를 바꿔도 Space+드래그와 Alt+클릭은 그대로 쓸 수 있다.
+
 ## 먼저 알아둘 차이
 
 | 조작 | CLIP STUDIO PAINT | Ugurugu에서의 결과 |

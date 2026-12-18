@@ -1331,6 +1331,32 @@ mod tests {
     }
 
     #[test]
+    fn floating_navigator_keeps_its_height_after_a_resize() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let mut w = Window::new();
+            theme::apply(&w.ctx);
+            w.ctx.set_pixels_per_point(scale);
+            let panel = Panel::Navigator;
+            w.panels.layout.move_to(panel, Place::Float([200., 4.]));
+            w.panels.layout.set_open(panel, true);
+            w.panels.layout.floating[0].size = [318., w.size.y];
+            w.settle();
+            let id = Id::new(("floating", panel, w.panels.docks.generation));
+            let rect = |w: &Window| w.ctx.memory(|m| m.area_rect(id)).unwrap();
+            let from = rect(&w).max - vec2(3., 3.);
+            w.drag(from, pos2(from.x + 10., 270.));
+            w.frame(vec![Event::PointerMoved(pos2(980., 400.))]);
+            let resized = rect(&w);
+            assert!(resized.height() < 320., "scale {scale}: {resized:?}");
+            // Move away from the handle and let other parts of the app repaint.
+            for _ in 0..100 {
+                w.frame(Vec::new());
+                assert_eq!(rect(&w), resized, "scale {scale}");
+            }
+        }
+    }
+
+    #[test]
     fn dragging_a_title_or_empty_header_space_moves_the_panel() {
         for offset in [36., 165.] {
             let mut window = Window::new();

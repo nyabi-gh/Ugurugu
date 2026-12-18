@@ -1803,11 +1803,6 @@ impl Canvas {
             CanvasInput::Extend(sample) => {
                 self.sample_count += 1;
                 match &mut self.interaction {
-                    Interaction::Panning { last } => {
-                        self.tab.offset[0] += sample.position[0] - last[0];
-                        self.tab.offset[1] += sample.position[1] - last[1];
-                        *last = sample.position;
-                    }
                     Interaction::Drawing { shape: true, .. } => self.drag_shape(&sample),
                     Interaction::Drawing { .. } | Interaction::Blending { .. } => {
                         self.extend_stroke(&sample)
@@ -1830,7 +1825,9 @@ impl Canvas {
                     Interaction::MovingText { .. } => self.drag_text(sample.position),
                     Interaction::Picking(_) => self.pick(sample.position),
                     Interaction::Gradient { .. } => self.drag_gradient(sample.position),
-                    Interaction::Turning { .. } | Interaction::Zooming { .. } => {
+                    Interaction::Panning { .. }
+                    | Interaction::Turning { .. }
+                    | Interaction::Zooming { .. } => {
                         self.drag_view(sample.position);
                     }
                     Interaction::Pinching { .. } | Interaction::Idle => {}
@@ -1939,7 +1936,7 @@ impl Canvas {
                             self.end_gradient(from, to, destination, preview);
                         }
                     }
-                    view @ Interaction::Turning { .. } => {
+                    view @ (Interaction::Panning { .. } | Interaction::Turning { .. }) => {
                         self.interaction = view;
                         self.drag_view(sample.position);
                         self.interaction = Interaction::Idle;
@@ -1948,9 +1945,7 @@ impl Canvas {
                         self.interaction = view;
                         self.end_zoom_drag(sample.position);
                     }
-                    Interaction::Panning { .. }
-                    | Interaction::Pinching { .. }
-                    | Interaction::Idle => {}
+                    Interaction::Pinching { .. } | Interaction::Idle => {}
                 }
             }
             CanvasInput::Cancel => {

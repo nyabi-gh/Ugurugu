@@ -3,7 +3,7 @@
 
 //! The colour dock, after 2.2.13's `ColorWheel` and `ColorPairSwatch`: a
 //! hue ring around a saturation and value square or triangle, and the
-//! current colour over the previous one. Unlike
+//! main colour over the sub colour. Unlike
 //! 2.2.13, whose wheel takes only the pointer, the colour's `#AARRGGBB` can
 //! be typed, so that a colour can be chosen from the keyboard.
 
@@ -465,7 +465,7 @@ impl ColorDock {
         }
         ui.add_space(theme::space::S);
         ui.horizontal(|ui| {
-            // The current colour over the previous one; the rear one swaps.
+            // The main colour over the sub colour. The rear one swaps.
             let (pair, _) = ui.allocate_exact_size(egui::vec2(68.0, 58.0), Sense::hover());
             let back =
                 Rect::from_min_size(pair.min + egui::vec2(24.0, 22.0), egui::vec2(40.0, 34.0));
@@ -473,14 +473,13 @@ impl ColorDock {
             let sub_color = canvas.tools().sub_color;
             // The rear swatch's corner under the current one is not its own:
             // a press there is on the current colour.
-            let mut back_response =
-                ui.interact(back, ui.id().with("previous colour"), Sense::click());
+            let mut back_response = ui.interact(back, ui.id().with("sub colour"), Sense::click());
             let under_front = |at: Option<Pos2>| at.is_some_and(|at| front.contains(at));
             if !under_front(back_response.hover_pos()) {
                 back_response = back_response.on_hover_text(tr("color-pair-tip"));
             }
             back_response.widget_info(|| {
-                let names = [("current", hex(picked)), ("previous", hex(sub_color))];
+                let names = [("main", hex(picked)), ("sub", hex(sub_color))];
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
                     true,
@@ -967,11 +966,7 @@ mod tests {
         for events in click(rear) {
             frame(&mut canvas, events);
         }
-        assert_ne!(
-            canvas.tools().color,
-            color,
-            "the previous colour was clicked"
-        );
+        assert_ne!(canvas.tools().color, color, "the sub colour was clicked");
     }
 
     #[test]

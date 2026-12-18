@@ -15,8 +15,11 @@ use crate::{theme, widgets};
 
 /// The picture is not made lower than this.
 const PICTURE_LEAST: f32 = 80.0;
-/// The zoom, angle, and quick-action rows under the picture.
-const ROWS: f32 = 3.0 * theme::CONTROL_HEIGHT + 3.0 * theme::space::S;
+const BEFORE_ZOOM: f32 = theme::space::S;
+const BEFORE_ACTIONS: f32 = theme::space::XS;
+/// Each row has egui's item spacing above it. Reserve the two extra gaps
+/// too, or the floating window grows to fit them on every frame.
+const ROWS: f32 = 3.0 * (theme::CONTROL_HEIGHT + theme::space::S) + BEFORE_ZOOM + BEFORE_ACTIONS;
 
 #[derive(Default)]
 pub struct Navigator {
@@ -48,10 +51,10 @@ pub fn show(ui: &mut Ui, canvas: &mut Canvas, navigator: &mut Navigator, room: O
         |room| (room - ROWS).max(PICTURE_LEAST),
     );
     picture(ui, canvas, navigator, vec2(width, height));
-    ui.add_space(theme::space::S);
+    ui.add_space(BEFORE_ZOOM);
     ui.horizontal(|ui| super::zoom_controls(ui, canvas, (width - 80.0).max(40.0)));
     ui.horizontal(|ui| turn_controls(ui, canvas, (width - 72.0).max(40.0)));
-    ui.add_space(theme::space::XS);
+    ui.add_space(BEFORE_ACTIONS);
     ui.horizontal(|ui| {
         use crate::icons::Glyph;
         let mirror = canvas.is_mirrored();

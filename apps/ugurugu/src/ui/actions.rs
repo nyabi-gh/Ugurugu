@@ -688,6 +688,18 @@ pub fn label(action: Action, canvas: &Canvas) -> &'static str {
     tr(action.label())
 }
 
+/// The canvas gestures are independent of the editable tool keys.
+pub(super) fn shortcut_hint(action: Action) -> Option<&'static str> {
+    Some(tr(match action {
+        A::Hand => "shortcut-pan-gesture",
+        A::Eyedropper => "shortcut-pick-gesture",
+        A::RotateView => "shortcut-rotate-drag",
+        A::TransparentColor => "shortcut-erase-brush",
+        A::DeleteSelected => "shortcut-clear-selection",
+        _ => return None,
+    }))
+}
+
 fn tip(action: Action) -> Option<&'static str> {
     Some(tr(match action {
         A::Copy => "edit-copy-tip",

@@ -1317,6 +1317,22 @@ fn clip_studio_keys_hold_the_hand_and_choose_its_tools() {
     window.frame(vec![h(false)]);
     assert!(!held(&mut window));
 
+    let r = |pressed| Event::Key {
+        key: Key::R,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: NONE,
+    };
+    window.frame(vec![r(true)]);
+    assert_eq!(
+        window.canvas.view_held(|key| key == Key::R),
+        Some(crate::input::Gesture::Turn)
+    );
+    window.frame(vec![r(false)]);
+    assert_eq!(window.canvas.view_key(), None);
+    window.key(NONE, Key::E);
+    assert_eq!(window.canvas.tool(), Tool::Eraser);
     window.key(NONE, Key::M);
     assert_eq!(window.canvas.tool(), Tool::Select);
     window.key(NONE, Key::P);
@@ -1433,6 +1449,50 @@ fn window_with_selected_ink() -> Window {
     w.canvas.fill_selection();
     w.canvas.set_tool(ugu_session::Tool::Move).unwrap();
     w
+}
+
+#[test]
+fn clip_studio_delete_clears_only_selected_pixels_and_undo_restores_them() {
+    use ugu_render::document::{DocumentRenderer, Purpose};
+    let mut w = Window::new();
+    let mut doc = ugu_core::document::Document::new([32, 24]);
+    doc.background = Rgba8([0; 4]);
+    w.canvas = Canvas::new(doc, |_| {});
+    w.key(Modifiers::COMMAND, Key::A);
+    w.canvas.fill_selection();
+    w.key(Modifiers::COMMAND, Key::D);
+    let painted = w.canvas.session().revision();
+    w.key(NONE, Key::Delete);
+    assert_eq!(w.canvas.session().revision(), painted);
+    w.canvas
+        .edit(|s| {
+            s.begin_selection(
+                ugu_session::ShapeKind::Rectangle,
+                [4., 4.],
+                ugu_core::selection::Combine::Replace,
+            );
+            s.end_selection(&ugu_session::Tools::default(), [16., 16.])
+        })
+        .unwrap();
+    let coverage = |w: &Window| {
+        let mut pixels = vello_cpu::Pixmap::new(32, 24);
+        let session = w.canvas.session();
+        DocumentRenderer::new(0).render(
+            session.document(),
+            session.frame(),
+            Purpose::Export,
+            &mut pixels,
+        );
+        [pixels.sample(10, 10).a, pixels.sample(22, 10).a]
+    };
+    assert_eq!(coverage(&w), [255, 255]);
+    w.key(NONE, Key::Delete);
+    assert_eq!(coverage(&w), [0, 255]);
+    assert!(w.canvas.session().selection().is_some());
+    w.key(Modifiers::COMMAND, Key::Z);
+    assert_eq!(coverage(&w), [255, 255]);
+    w.key(Modifiers::COMMAND, Key::Y);
+    assert_eq!(coverage(&w), [0, 255]);
 }
 
 #[test]

@@ -364,8 +364,8 @@ color-dock | Color | 색상 | 色 | 颜色
 color-current | Current color | 현재 색상 | 現在の色 | 当前颜色
 color-field-square | HSV Square | HSV 사각 필드 | HSV四角フィールド | HSV 方形
 color-field-triangle | HSV Triangle | HSV 삼각 필드 | HSV三角フィールド | HSV 三角形
-color-pair | Current color %1, previous color %2 | 현재 색상 %1, 이전 색상 %2 | 現在の色 %1、前の色 %2 | 当前颜色 %1，上一个颜色 %2 | args=current,previous
-color-pair-tip | Current and previous color. Click the rear swatch to swap. | 현재 색상과 이전 색상입니다. 뒤쪽 색상 칸을 누르면 서로 바뀝니다. | 現在の色と前の色です。後ろの色をクリックすると入れ替わります。 | 当前颜色和上一个颜色。点击后面的色块可互换。
+color-pair | Main color %1, sub color %2 | 메인색 %1, 보조색 %2 | メインカラー %1、サブカラー %2 | 主色 %1，副色 %2 | args=main,sub
+color-pair-tip | Click the rear swatch to swap the main and sub colors. | 뒤쪽 색상 칸을 누르면 메인색과 보조색이 바뀝니다. | 奥の色をクリックするとメインカラーとサブカラーが入れ替わります。 | 点击后面的色块可交换主色和副色。
 color-history | Color history | 색상 기록 | カラー履歴 | 颜色历史
 color-history-confirm | Clear all recently used colors? This cannot be undone. | 최근 사용한 색을 모두 지울까요? 이 작업은 되돌릴 수 없습니다. | 最近使った色をすべて消去しますか？この操作は取り消せません。 | 确定清除所有最近使用的颜色吗？此操作无法撤销。
 color-history-clear | Clear history | 기록 지우기 | 履歴を消去 | 清除颜色历史
@@ -448,9 +448,9 @@ layer-merge | Merge with layer below | 아래 레이어와 병합 | 下のレイ
 layer-delete | Delete layer | 레이어 삭제 | レイヤーを削除 | 删除图层
 layer-lock-unlock | Lock or unlock layer | 레이어 잠금 또는 풀기 | レイヤーのロック・解除 | 锁定或解锁图层
 layer-show-hide | Show or hide layer | 레이어 표시 또는 숨기기 | レイヤーの表示・非表示 | 显示或隐藏图层
-brush-smaller | Smaller brush | 브러시 작게 | ブラシを小さく | 缩小画笔
-brush-larger | Larger brush | 브러시 크게 | ブラシを大きく | 放大画笔
-color-swap | Swap current and previous color | 현재 색상과 이전 색상 바꾸기 | 現在の色と前の色を入れ替え | 交换当前颜色和上一个颜色
+brush-smaller | Smaller brush | 브러시 크기 줄이기 | ブラシを小さく | 缩小画笔
+brush-larger | Larger brush | 브러시 크기 키우기 | ブラシを大きく | 放大画笔
+color-swap | Swap main and sub colors | 그리기색 전환(메인색·보조색) | メインカラーとサブカラーを切り替え | 切换主色和副色
 color-transparent | Transparent color | 투명색 | 透明色 | 透明色
 color-transparent-tip | Draw with the transparent color: the brush and the shape tool erase in their own shapes. Choosing a color ends it. | 투명색으로 그립니다. 브러시와 도형 도구가 제 모양대로 지웁니다. 색상을 고르면 끝납니다. | 透明色で描きます。ブラシと図形ツールがそれぞれの形で消します。色を選ぶと終わります。 | 用透明色绘制：画笔和形状工具按各自的形状擦除。选择颜色后结束。
 pattern-button | Pattern: %1 | 패턴: %1 | パターン: %1 | 图案：%1 | args=name
@@ -725,7 +725,12 @@ shortcut-more-opacity | Increase brush opacity | 브러시 불투명도 높이�
 shortcut-prev-tool | Previous tool | 이전 도구 | 前のツール | 上一个工具
 shortcut-next-tool | Next tool | 다음 도구 | 次のツール | 下一个工具
 shortcut-reference | Refer to multiple layers | 여러 레이어 참조 | 複数のレイヤーを参照 | 参照多个图层
-shortcut-rotate | Rotate canvas while held | 누른 채 화면 회전 | 押している間キャンバスを回転 | 按住旋转画布
+shortcut-rotate | Rotate canvas view | 캔버스 회전(화면만) | キャンバスの表示を回転 | 旋转画布视图
+shortcut-pan-gesture | Space+drag also pans the canvas. | 화면 이동은 Space+드래그로도 가능합니다. | Space+ドラッグでもキャンバスを移動できます。 | 也可按住 Space 拖动来平移画布。
+shortcut-pick-gesture | Alt+click with a brush to sample a color (Option on Mac). | 브러시 사용 중 색 추출은 Alt+클릭, Mac에서는 Option+클릭으로 합니다. | ブラシで Alt+クリックすると色を取得できます。Mac では Option を押します。 | 使用画笔时用 Alt+点击吸色。Mac 上请用 Option。
+shortcut-rotate-drag | Hold the key and drag horizontally to rotate the view. | 키를 누른 채 좌우로 끌면 화면만 회전합니다. | キーを押しながら左右にドラッグすると表示だけが回転します。 | 按住此键左右拖动即可旋转视图。
+shortcut-erase-brush | Erase with the current brush. Press again to draw in color. | 현재 브러시로 지웁니다. 다시 누르면 그리기색으로 돌아갑니다. | 今のブラシのまま消せます。もう一度押すと描画色に戻ります。 | 用当前画笔擦除。再按一次恢复绘图色。
+shortcut-clear-selection | Clear the pixels inside the selection and keep the selection. | 선택 영역 안의 그림만 지우고 선택은 유지합니다. | 選択範囲を残して内側の絵だけを消します。 | 清除选区内的图像并保留选区。
 shortcut-zoom | Zoom canvas while held | 누른 채 화면 확대·축소 | 押している間キャンバスを拡大・縮小 | 按住缩放画布
 settings-shortcuts | Shortcuts | 단축키 | ショートカット | 快捷键
 settings-shortcuts-hint | Click a field and press the new keys. | 입력란을 클릭하고 새 단축키를 누르세요. | 欄をクリックして新しいキーを押します。 | 点击输入框后按下新快捷键。

@@ -154,10 +154,15 @@ impl Canvas {
         };
     }
 
-    /// Follows a turning or zooming drag to `position`.
+    /// Follow the view drag through its final pointer sample on release.
     pub(super) fn drag_view(&mut self, position: [f64; 2]) {
         let logical = f64::from(self.pixels_per_point);
         match &mut self.interaction {
+            Interaction::Panning { last } => {
+                self.tab.offset[0] += position[0] - last[0];
+                self.tab.offset[1] += position[1] - last[1];
+                *last = position;
+            }
             Interaction::Turning { start, angle } => {
                 let (start, angle) = (*start, *angle);
                 self.turn_to(angle + (position[0] - start) / logical * DRAG_DEGREES);
@@ -375,6 +380,39 @@ mod tests {
         let [ox, oy] = canvas.to_client([0.0, 0.0]);
         let [x, y] = canvas.to_client([10.0, 0.0]);
         assert!((x - ox).abs() < 1e-9 && y > oy);
+    }
+
+    #[test]
+    fn pan_and_rotation_include_the_release_position_without_editing_the_document() {
+        for intermediate in [false, true] {
+            let mut c = canvas();
+            let revision = c.session().revision();
+            let start = [120., 130.];
+            let end = [170., 105.];
+            let under = c.to_document(start);
+            for gesture in [Gesture::Pan, Gesture::Turn] {
+                c.apply(CanvasInput::Begin(
+                    gesture,
+                    PointerKind::Mouse,
+                    sample(start),
+                ));
+                if intermediate {
+                    c.apply(CanvasInput::Extend(sample([150., 110.])));
+                }
+                c.apply(CanvasInput::End(sample(end)));
+                if gesture == Gesture::Pan {
+                    assert!(
+                        close(c.to_client(under), end),
+                        "pan ended at {:?}",
+                        c.to_client(under)
+                    );
+                } else {
+                    assert_eq!(c.angle(), 25.);
+                }
+                assert_eq!(c.session().revision(), revision);
+                assert!(!c.dragging());
+            }
+        }
     }
 
     #[test]

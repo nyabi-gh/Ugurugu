@@ -948,6 +948,8 @@ fn shortcuts(ui: &mut egui::Ui, dialog: &mut Dialog, canvas: &Canvas, settings: 
                         .to_lowercase()
                         .contains(&query)
                     || keys.bindings(action).to_lowercase().contains(&query)
+                    || actions::shortcut_hint(action)
+                        .is_some_and(|hint| hint.to_lowercase().contains(&query))
             })
             .peekable();
         if shown.peek().is_none() {
@@ -1002,18 +1004,19 @@ fn shortcut_row(
     } else {
         (Glyph::Cancel, tr("settings-shortcut-clear"))
     };
-    let (field, clear) = widgets::setting_row(ui, first, name, None, |ui| {
-        let clear = widgets::icon_button_tip(
-            ui,
-            glyph,
-            12.0,
-            &format!("{name}: {tip}"),
-            tip,
-            key.is_some() || restore.is_some(),
-        );
-        let field = key_field(ui, &text, capturing, key.is_some());
-        (field, clear)
-    });
+    let (field, clear) =
+        widgets::setting_row(ui, first, name, actions::shortcut_hint(action), |ui| {
+            let clear = widgets::icon_button_tip(
+                ui,
+                glyph,
+                12.0,
+                &format!("{name}: {tip}"),
+                tip,
+                key.is_some() || restore.is_some(),
+            );
+            let field = key_field(ui, &text, capturing, key.is_some());
+            (field, clear)
+        });
     field.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}: {text}"))
     });
@@ -1220,6 +1223,36 @@ mod tests {
             assert!(item.rect.expand(3.0).bottom() < next.rect.top());
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn fixed_canvas_gestures_find_their_tools_even_after_rebinding() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let canvas = Canvas::new(Files::new_canvas(), |_| {});
+        let mut dialog = Dialog::shortcuts();
+        let mut settings = Settings::default();
+        settings.shortcuts.choose_set(KeySet::ClipStudio);
+        settings.shortcuts.assign(Action::Hand, None).unwrap();
+        settings.shortcuts.assign(Action::Eyedropper, None).unwrap();
+        for (query, action) in [("Space", Action::Hand), ("Alt", Action::Eyedropper)] {
+            dialog.search = query.to_owned();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(CONTENT.x);
+                shortcuts(ui, &mut dialog, &canvas, &mut settings);
+                assert!(ui.min_size().x <= CONTENT.x + 1.);
+            });
+            out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.label()
+                        .is_some_and(|name| name.starts_with(actions::label(action, &canvas)))
+                }),
+                "{query}"
+            );
+        }
     }
 
     #[test]

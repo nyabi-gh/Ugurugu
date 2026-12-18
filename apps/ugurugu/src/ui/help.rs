@@ -55,6 +55,10 @@ const TOPICS: &[Topic] = &[
         ],
         &[
             A::ToolSettings,
+            A::Hand,
+            A::RotateView,
+            A::SmallerBrush,
+            A::LargerBrush,
             A::LessDensity,
             A::MoreDensity,
             A::LessOpacity,
@@ -87,6 +91,7 @@ const TOPICS: &[Topic] = &[
             A::Select,
             A::Wand,
             A::MultipleReference,
+            A::DeleteSelected,
             A::ClearOutside,
             A::Fill,
             A::FillSelection,
@@ -285,7 +290,11 @@ fn shortcut(keys: &Keymap, action: A) -> String {
     } else {
         &bindings
     };
-    format!("{}   {shown}", tr(action.label()))
+    let name = tr(action.label());
+    match super::actions::shortcut_hint(action) {
+        Some(hint) => format!("{name}   {shown}  ·  {hint}"),
+        None => format!("{name}   {shown}"),
+    }
 }
 
 fn paragraph(id: &'static str) -> String {
@@ -451,10 +460,11 @@ impl Guide {
                                 show_shortcuts(ui, title, group, keys, filter);
                             }
                         } else {
-                            let commands =
-                                topic.actions.iter().copied().filter(|&action| {
-                                    !show_all || !keys.bindings(action).is_empty()
-                                });
+                            let commands = topic.actions.iter().copied().filter(|&action| {
+                                !show_all
+                                    || !keys.bindings(action).is_empty()
+                                    || matches!(action, A::Hand | A::Eyedropper)
+                            });
                             show_shortcuts(ui, tr("settings-shortcuts"), commands, keys, filter);
                         }
                     });
@@ -500,6 +510,15 @@ mod tests {
             for (title, action) in [
                 ("help-draw", A::Pen),
                 ("help-draw", A::Blend),
+                ("help-draw", A::Hand),
+                ("help-draw", A::RotateView),
+                ("help-draw", A::Eyedropper),
+                ("help-draw", A::SmallerBrush),
+                ("help-draw", A::LargerBrush),
+                ("help-draw", A::TransparentColor),
+                ("help-draw", A::SwapColors),
+                ("help-draw", A::Eraser),
+                ("help-selection", A::DeleteSelected),
                 ("help-selection", A::FreeTransform),
                 ("help-masks-and-merges", A::AddLayerMask),
                 ("help-masks-and-merges", A::MergeVisible),
