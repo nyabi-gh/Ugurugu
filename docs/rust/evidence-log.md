@@ -2,6 +2,18 @@
 
 지난 출시, 뒤에 바뀐 시제품·중간 상태, PR·Windows Sandbox 확인 기록을 [evidence.md](evidence.md)에서 나눴다. 원래 `## N.` 절 번호는 그대로다. 여기서 말하는 공통 환경과 측정 방법은 evidence.md에 있다. 전체 문서의 길잡이는 [문서 안내](../README.md)다.
 
+## 3.11.2 출시 확인
+
+2026-12-18 [PR #330](https://github.com/nyabi-gh/Ugurugu/pull/330)을 fast-forward로 병합했다. `main`에서 검사한 [`cb03fef7`](https://github.com/nyabi-gh/Ugurugu/commit/cb03fef7333a27b6bbc40d31de9f3df94296dc11)에 [v3.11.2](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.2) 태그를 붙였다. [변경 사항](../../release-notes/3.11.2.en.md)
+
+| 단계 | 확인 결과 |
+| --- | --- |
+| 로컬 macOS arm64 | 작업자 8개, Metal 필수로 창을 열지 않는 시험과 문서 시험을 실행했다. 디버그와 릴리스에서 각각 1,510개 통과, 20개 기본 제외. 네이티브 파일 대화상자와 실물 펜 조작은 로컬에서 확인하지 않았다. 릴리스 빌드와 태그 대상 커밋에서 새 Cargo 홈으로 실행한 `cargo deny --locked check advisories`가 통과했다. |
+| [PR 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/50284323666)와 [main 검사](https://github.com/nyabi-gh/Ugurugu/actions/runs/50285537527) | Windows·macOS·Linux 시험과 패키지 검사를 포함해 각각 11개 작업이 통과했다. |
+| [배포](https://github.com/nyabi-gh/Ugurugu/actions/runs/50286734045) | 소스 확인, 세 플랫폼의 패키지 제작과 검사, GitHub 게시까지 5개 작업이 통과했다. macOS 앱과 디스크 이미지의 서명·공증을 포함한다. |
+| 다운로드 | GitHub 최신 릴리스가 3.11.2였고 한국어·영어·일본어 README의 설치 링크 9개가 모두 공개 주소와 일치했다. Windows x64 설치 파일, macOS arm64 DMG, Linux x64 AppImage를 공개 주소에서 내려받아 각각 바이트 수와 SHA-256을 GitHub 메타데이터와 대조했다. |
+| [자동 업데이트](https://github.com/nyabi-gh/Ugurugu/releases/tag/updates) | `releases.win-x64.json`, `releases.osx-arm64.json`, `releases.linux-x64.json`의 3.11.2 전체 패키지 파일명·바이트 수·SHA-256이 GitHub 메타데이터와 일치했다. 세 패키지를 공개 주소에서 내려받아 크기와 SHA-256도 확인했다. 실기기에서 이전 버전을 업데이트하는 과정은 확인하지 않았다. |
+
 ## 3.11.1 출시 확인
 
 2026-12-17 [PR #324](https://github.com/nyabi-gh/Ugurugu/pull/324)를 GitHub에서 리베이스 병합하고, PR과 파일 내용이 같은 [`bfdae973`](https://github.com/nyabi-gh/Ugurugu/commit/bfdae9733641e09815d5d94302b645bf503eb208)에 [v3.11.1](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.1) 태그를 붙였다. [변경 사항](../../release-notes/3.11.1.en.md)
