@@ -1099,6 +1099,7 @@ pub fn run(
         A::ResetLayout => panels.set_layout(Layout {
             animation_tools: panels.layout.animation_tools,
             tool_order: panels.layout.tool_order,
+            single_column: panels.layout.single_column,
             onion: panels.layout.onion,
             color_field: panels.layout.color_field,
             ..Layout::default()

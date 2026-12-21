@@ -55,6 +55,8 @@ If Ugurugu finds unsaved work at startup, choose **Recover**, review the project
 
 [3.11.2 manual in Korean](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.2/docs/manual/ko/README.md)
 
+**Development builds** show the left toolbar in two columns by default. Click the **« Tools** header to switch to one column. Ugurugu remembers the column count and tool order when you reopen the app.
+
 In 3.11.2, Pen and Airbrush have separate toolbar buttons. By default, P selects Pen and B selects Airbrush. Layer properties and editing commands now sit in two rows above the layer list.
 
 Keep a copy for older versions. Image wobble requires 3.11.0 or later. Projects with layer masks or Free Transform won’t open in 3.9.2.

@@ -142,13 +142,17 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
             }
         });
     if !panels.layout.panels_hidden {
+        let single = panels.layout.single_column;
         egui::Panel::left("tool rail")
             .resizable(false)
-            .exact_size(48.0)
-            .frame(bar(theme::chrome(), 4, 8))
+            .exact_size(if single { 48. } else { super::rail::WIDTH })
+            .frame(bar(theme::chrome(), 4, 4))
             .show(ui, |ui| {
+                if super::rail::header(ui, single) {
+                    panels.layout.single_column = !single;
+                }
                 egui::ScrollArea::vertical()
-                    .id_salt("tool rail scroll")
+                    .id_salt(("tool rail scroll", single))
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         super::rail::show(
@@ -156,6 +160,7 @@ pub fn window(ui: &mut egui::Ui, parts: Parts<'_>) -> Shown {
                             canvas,
                             &panels.keys,
                             &mut panels.layout.tool_order,
+                            single,
                             &mut panels.presets,
                             panels.native_menu.then_some(&mut panels.layers),
                         )
@@ -556,6 +561,27 @@ mod tests {
     }
 
     #[test]
+    fn tools_fill_two_columns_in_saved_order_in_a_short_window() {
+        let mut shown = Shown::new();
+        shown.panels.layout.tool_order.swap(0, 12);
+        let output = shown.frames([1152., 576.]);
+        let tools = shown
+            .panels
+            .layout
+            .tool_order
+            .map(|(_, key)| bounds(&output, crate::i18n::tr(key)).expect(key));
+        for (i, rect) in tools.iter().enumerate() {
+            assert_eq!(rect.x0, tools[i % 2].x0);
+            assert_eq!(rect.y0, tools[i / 2 * 2].y0);
+            assert!(rect.y1 < 576. && rect.x1 <= f64::from(crate::ui::rail::WIDTH));
+            if i >= 2 {
+                assert!(rect.y0 > tools[i - 2].y1);
+            }
+        }
+        assert!(tools[0].x1 < tools[1].x0);
+    }
+
+    #[test]
     fn with_the_menus_in_the_os_undo_and_redo_sit_at_the_foot_of_the_rail() {
         use crate::i18n::tr;
         let mut shown = Shown::new();
@@ -576,7 +602,10 @@ mod tests {
             redo.y1 >= f64::from(status.top()) - 24.0,
             "at the foot: {redo:?}"
         );
-        assert!(undo.x1 <= 48.0, "in the rail: {undo:?}");
+        assert!(
+            undo.x1 <= f64::from(crate::ui::rail::WIDTH),
+            "in the rail: {undo:?}"
+        );
     }
 
     #[cfg(target_os = "macos")]

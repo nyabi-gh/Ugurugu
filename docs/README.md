@@ -2,6 +2,10 @@
 
 [한국어](../README.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [빌드와 검사](../BUILDING.md#checks) · [기여 방법](../CONTRIBUTING.md) · [보안 제보](../SECURITY.md)
 
+## 개발 빌드
+
+왼쪽 [도구 막대의 열 수와 순서](manual/ko/README.md#도구-순서-바꾸기)를 바꾸고 [키보드로 도구를 선택](manual/ko/shortcuts.md#도구-막대와-키보드)할 수 있습니다. [검증 기록](rust/evidence.md#172-도구-막대의-열-전환과-순서-변경-2026-12-21) · [다음 버전 변경 사항 초안](../release-notes/3.11.3.en.md)
+
 ## 3.11.2
 
 [설치 파일](https://github.com/nyabi-gh/Ugurugu/releases/tag/v3.11.2) · [사용 설명서](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.2/docs/manual/ko/README.md) · [단축키](https://github.com/nyabi-gh/Ugurugu/blob/v3.11.2/docs/manual/ko/shortcuts.md) · [변경 사항](../release-notes/3.11.2.en.md) · [출시 확인](rust/evidence-log.md#3112-출시-확인)

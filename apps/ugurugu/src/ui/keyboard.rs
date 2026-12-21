@@ -2102,3 +2102,34 @@ fn rename_precedes_row_actions_and_both_undo_buttons() {
         }
     }
 }
+
+#[test]
+fn tool_header_switches_columns_above_the_icons() {
+    let mut w = Window::new();
+    w.panels.native_menu = true;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // The preset picker also has a Pen. Only measure the rail buttons.
+    let rail = |w: &Window, key| {
+        w.tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some(tr(key)))
+            .filter_map(|(_, node)| node.bounds())
+            .find(|rect| rect.x1 <= f64::from(super::rail::WIDTH))
+            .unwrap_or_else(|| panic!("missing rail button {key}"))
+    };
+    let pen = rail(&w, "brush-pen");
+    let air = rail(&w, "brush-airbrush");
+    assert!(control_bounds(&w, tr("tools-one-column")).y1 < pen.y0);
+    assert_eq!(pen.y0, air.y0);
+    w.click_named(tr("tools-one-column"));
+    let first = rail(&w, "brush-pen");
+    let second = rail(&w, "brush-airbrush");
+    assert!(first.y1 < second.y0);
+    assert_eq!(first.x0, second.x0);
+    w.click_named(tr("tools-two-columns"));
+    assert_eq!(rail(&w, "brush-airbrush"), air);
+}

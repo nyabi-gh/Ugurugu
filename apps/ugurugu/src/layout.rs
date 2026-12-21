@@ -178,6 +178,7 @@ pub struct Layout {
     pub onion: crate::canvas::OnionSettings,
     pub color_field: ColorField,
     pub tool_order: ToolRail,
+    pub single_column: bool,
     /// Transient `Tab` panel hide toggle (not persisted to settings).
     pub panels_hidden: bool,
 }
@@ -218,6 +219,7 @@ impl Default for Layout {
             onion: crate::canvas::OnionSettings::DEFAULT,
             color_field: ColorField::default(),
             tool_order: TOOL_RAIL,
+            single_column: false,
             panels_hidden: false,
         }
     }
@@ -455,6 +457,7 @@ impl Layout {
                 "opacity": self.onion.opacity,
             },
             "colorField": self.color_field.key(),
+            "singleColumn": self.single_column,
             "toolOrder": self.tool_order.map(|(action,_)| action.id()),
         })
     }
@@ -584,6 +587,10 @@ fn read(value: &Value) -> Option<Layout> {
     }
     let mut layout = Layout {
         tool_order,
+        single_column: object
+            .get("singleColumn")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         left,
         right,
         floating,
@@ -718,6 +725,7 @@ mod tests {
         layout.color_field = ColorField::Triangle;
         layout.tool_order.swap(1, 3);
         layout.tool_order.rotate_left(3);
+        layout.single_column = true;
         let text = layout.to_json().to_string();
         let read = Layout::parse(&serde_json::from_str(&text).unwrap());
         assert_eq!(read, layout);

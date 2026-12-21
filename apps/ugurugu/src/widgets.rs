@@ -17,6 +17,8 @@ fn ui_enabled(ui: &Ui) -> bool {
     ui.is_enabled() || ui.is_sizing_pass()
 }
 
+pub const TOOL_SIZE: f32 = 34.;
+
 /// A tool rail button: the glyph alone, filled with the accent while it is
 /// the current tool; `name` and `shortcut` show on hover.
 pub fn tool_button(
@@ -26,7 +28,7 @@ pub fn tool_button(
     shortcut: &str,
     checked: bool,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOOL_SIZE), Sense::click_and_drag());
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, checked, name));
     let (fill, ink) = if checked {
