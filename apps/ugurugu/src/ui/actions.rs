@@ -256,7 +256,7 @@ pub fn native_bar(canvas: &Canvas, panels: &Panels, modal: bool) -> ugu_platform
             title: label(action, canvas).to_owned(),
             enabled: !modal
                 && !panels.history.confirm_clear
-                && enabled(action, canvas, &panels.layout),
+                && enabled_in_bar(action, canvas, panels),
             checked: checked(action, canvas, &panels.layout) == Some(true),
             key: panels.keys.key(action).map(Chord::menu_key),
             edit: edit_role(action),
@@ -359,6 +359,16 @@ fn without_stray_gaps(entries: Vec<ugu_platform::menu::Entry>) -> Vec<ugu_platfo
     kept
 }
 
+/// Whether the macOS menu bar can run it now: a layer name being typed is
+/// entered first, and is then what there is to undo.
+#[cfg(target_os = "macos")]
+fn enabled_in_bar(action: Action, canvas: &Canvas, panels: &Panels) -> bool {
+    match action {
+        A::Undo | A::Redo if panels.layers.pending_rename(canvas).is_some() => action == A::Undo,
+        _ => enabled(action, canvas, &panels.layout),
+    }
+}
+
 /// Runs what was chosen in the macOS menu bar, unless it can no longer run:
 /// the bar holds what the last frame could do.
 #[cfg(target_os = "macos")]
@@ -376,9 +386,11 @@ pub fn run_native(
     if !modal
         && !files.asking()
         && !panels.history.confirm_clear
-        && enabled(action, canvas, &panels.layout)
+        && enabled_in_bar(action, canvas, panels)
     {
         tracing::debug!("menu bar {}", action.id());
+        // The system's menu leaves the focus in the name being typed.
+        panels.layers.finish_rename(canvas);
         run(action, canvas, files, clipboard, panels);
     }
 }

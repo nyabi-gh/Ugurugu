@@ -239,8 +239,7 @@ enum Interaction {
 /// Samples received while waiting for a layer pick's frame to render.
 struct LayerPick {
     key: Key,
-    mode: Combine,
-    points: Vec<[f64; 2]>,
+    points: Vec<([f64; 2], Combine)>,
 }
 
 /// One open document and how it is shown: what each of the window's tabs
@@ -1594,8 +1593,8 @@ impl Canvas {
             self.tab.layer_pick = Some(pick);
             return;
         }
-        for point in pick.points {
-            self.pick_layer_at(point, pick.mode);
+        for (point, mode) in pick.points {
+            self.pick_layer_at(point, mode);
         }
     }
 
@@ -1605,11 +1604,10 @@ impl Canvas {
             if self.tab.failed_split != Some(key) {
                 let pending = self.tab.layer_pick.get_or_insert_with(|| LayerPick {
                     key,
-                    mode,
                     points: Vec::new(),
                 });
-                if pending.points.last() != Some(&point) {
-                    pending.points.push(point);
+                if pending.points.last() != Some(&(point, mode)) {
+                    pending.points.push((point, mode));
                 }
             }
             return;
@@ -1632,13 +1630,26 @@ impl Canvas {
         }
     }
 
+    /// How a click or drag with the layer key held changes which layers are
+    /// selected.
+    fn layer_pick_mode(&self) -> Combine {
+        match self.modifiers {
+            (true, false) => Combine::Add,
+            (false, true) => Combine::Subtract,
+            _ => Combine::Replace,
+        }
+    }
+
     pub fn apply(&mut self, input: CanvasInput) {
         let finishing = matches!(
             input,
             CanvasInput::End(_) | CanvasInput::Cancel | CanvasInput::PinchEnd
         );
-        if matches!(input, CanvasInput::Begin(..)) {
-            self.tab.layer_pick = None;
+        if let CanvasInput::Begin(gesture, ..) = &input {
+            // Adding or removing layers builds on the picks still waiting.
+            if *gesture != Gesture::Layer || self.layer_pick_mode() == Combine::Replace {
+                self.tab.layer_pick = None;
+            }
             if let Some(held) = self.held_tool.as_mut() {
                 held.used = true;
             }
@@ -1719,11 +1730,7 @@ impl Canvas {
                 self.begin_stroke(kind, &sample);
             }
             CanvasInput::Begin(Gesture::Layer, _, sample) => {
-                let mode = match self.modifiers {
-                    (true, false) => Combine::Add,
-                    (false, true) => Combine::Subtract,
-                    _ => Combine::Replace,
-                };
+                let mode = self.layer_pick_mode();
                 self.interaction = Interaction::PickingLayer(mode);
                 self.request_layer_pick(sample.position, mode);
             }
@@ -9988,6 +9995,82 @@ mod tests {
                 matches!(ops.last(), Some(Op::Erase { .. })),
                 "tool {tool:?} should commit Op::Erase"
             );
+        }
+    }
+
+    #[test]
+    fn quick_layer_clicks_all_count_even_while_waiting_for_the_frame() {
+        for waiting in [false, true] {
+            let (mut c, renders) = animated_canvas();
+            let mut ids = Vec::new();
+            for x in [15., 55., 95.] {
+                ids.push(c.session().current_layer());
+                stroke_through(&mut c, &[[x - 5., 40.], [x + 5., 40.]]);
+                c.edit(Session::add_layer).unwrap();
+            }
+            let start = c.session().current_layer();
+            settle(&mut c, &renders);
+            let click = |c: &mut super::Canvas, x: f64, modifiers: (bool, bool)| {
+                let [x, y] = c.to_client([x, 40.]);
+                c.set_modifiers(modifiers.0, modifiers.1);
+                c.apply(CanvasInput::Begin(
+                    Gesture::Layer,
+                    PointerKind::Mouse,
+                    press(x, y),
+                ));
+                c.apply(CanvasInput::End(press(x, y)));
+            };
+            let forget = |c: &mut super::Canvas| {
+                if waiting {
+                    c.tab.split = None;
+                }
+            };
+            let (none, add, subtract) = ((false, false), (true, false), (false, true));
+
+            forget(&mut c);
+            for x in [15., 55., 95.] {
+                click(&mut c, x, add);
+            }
+            // Each click keeps the mode it was made with.
+            click(&mut c, 55., subtract);
+            assert_eq!(c.tab.layer_pick.is_some(), waiting);
+            settle(&mut c, &renders);
+            c.sync();
+            assert_eq!(
+                c.session().selected_layers(),
+                &[start, ids[0], ids[2]],
+                "waiting={waiting}"
+            );
+
+            // A plain click starts over; one that adds builds on it.
+            forget(&mut c);
+            click(&mut c, 95., add);
+            click(&mut c, 15., none);
+            click(&mut c, 55., add);
+            settle(&mut c, &renders);
+            c.sync();
+            assert_eq!(
+                c.session().selected_layers(),
+                &[ids[0], ids[1]],
+                "waiting={waiting}"
+            );
+
+            // Any other gesture still drops what was waiting.
+            if waiting {
+                forget(&mut c);
+                click(&mut c, 95., add);
+                c.set_modifiers(false, false);
+                let [x, y] = c.to_client([60., 70.]);
+                c.apply(CanvasInput::Begin(
+                    Gesture::Pan,
+                    PointerKind::Mouse,
+                    press(x, y),
+                ));
+                c.apply(CanvasInput::End(press(x, y)));
+                settle(&mut c, &renders);
+                c.sync();
+                assert_eq!(c.session().selected_layers(), &[ids[0], ids[1]]);
+            }
         }
     }
 

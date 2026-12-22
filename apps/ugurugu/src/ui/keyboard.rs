@@ -2086,6 +2086,111 @@ fn rename_then_click(which: &str, batch: bool) {
     assert_eq!(w.canvas.session().undo_label(), Some(action));
 }
 
+/// A layer list with "NEW" typed into the layer's name but not yet entered,
+/// in a document that can be undone when `edited`.
+#[cfg(target_os = "macos")]
+fn typing_a_layer_name(edited: bool) -> (Window, String) {
+    let mut w = Window::new();
+    w.panels.native_menu = true;
+    w.canvas = Canvas::new(ugu_core::document::Document::new([32, 32]), |_| {});
+    if edited {
+        w.canvas.edit(Session::select_all).unwrap();
+        w.canvas.fill_selection();
+    }
+    let name = w.canvas.session().document().layers[0].name.clone();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let row = control_bounds(&w, &name);
+    click_at(
+        &mut w,
+        Pos2::new(row.x0 as f32 + 117., ((row.y0 + row.y1) * 0.5) as f32),
+        NONE,
+        false,
+    );
+    w.key(NONE, Key::F2);
+    w.frame(vec![]);
+    w.frame(vec![Event::Text("NEW".into())]);
+    assert!(w.ctx.text_edit_focused());
+    (w, name)
+}
+
+#[cfg(target_os = "macos")]
+fn choose_native(w: &mut Window, action: crate::shortcuts::Action, modal: bool) {
+    super::run_native(
+        action.index() as u32,
+        modal,
+        &mut w.canvas,
+        &mut w.files,
+        &mut w.clipboard,
+        &mut w.panels,
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_rename_precedes_what_the_system_menu_bar_runs() {
+    use crate::shortcuts::Action;
+    let name = |w: &Window| w.canvas.session().document().layers[0].name.clone();
+    let offered = |w: &Window, action: Action| {
+        super::native_bar(&w.canvas, &w.panels, false)
+            .menus
+            .into_iter()
+            .flat_map(|menu| menu.entries)
+            .find_map(|entry| match entry {
+                ugu_platform::menu::Entry::Action(item) if item.id == action.index() as u32 => {
+                    Some(item.enabled)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+
+    for edited in [false, true] {
+        let (mut w, before) = typing_a_layer_name(edited);
+        assert!(offered(&w, Action::Undo), "edited={edited}");
+        choose_native(&mut w, Action::Undo, false);
+        w.frame(vec![]);
+        assert!(!w.ctx.text_edit_focused());
+        assert_eq!(name(&w), before);
+        assert_eq!(w.canvas.session().redo_label(), Some("Rename layer"));
+        assert_eq!(w.canvas.session().undo_label().is_some(), edited);
+        choose_native(&mut w, Action::Redo, false);
+        assert!(name(&w).contains("NEW"));
+    }
+
+    let (mut w, _) = typing_a_layer_name(true);
+    choose_native(&mut w, Action::AddLayer, false);
+    w.frame(vec![]);
+    assert!(name(&w).contains("NEW"));
+    assert_eq!(w.canvas.session().undo_label(), Some("Add layer"));
+    w.canvas.edit(Session::undo).unwrap();
+    assert_eq!(w.canvas.session().undo_label(), Some("Rename layer"));
+
+    // The new name clears what could be redone.
+    let (mut w, _) = typing_a_layer_name(true);
+    w.canvas.edit(Session::undo).unwrap();
+    assert!(!offered(&w, Action::Redo));
+    choose_native(&mut w, Action::Redo, false);
+    assert_eq!(w.canvas.session().undo_label(), Some("Select all"));
+
+    // Another tab's list starts over, so the name is kept before it shows.
+    let (mut w, _) = typing_a_layer_name(true);
+    let other = ugu_core::document::Document::new([32, 32]);
+    assert!(w.canvas.open_tab(other, false).unwrap());
+    assert!(w.canvas.show_tab(0));
+    choose_native(&mut w, Action::NextTab, false);
+    w.frame(vec![]);
+    assert_eq!(w.canvas.tab_position(), 1);
+    assert!(w.canvas.show_tab(0));
+    assert!(name(&w).contains("NEW"));
+
+    // A dialog in front keeps the menu bar, and so the name, as they are.
+    let (mut w, before) = typing_a_layer_name(true);
+    choose_native(&mut w, Action::AddLayer, true);
+    assert_eq!(name(&w), before);
+    assert_eq!(w.canvas.session().document().layers.len(), 1);
+}
+
 #[test]
 fn rename_precedes_row_actions_and_both_undo_buttons() {
     for batch in [false, true] {
