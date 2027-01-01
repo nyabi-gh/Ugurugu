@@ -11,8 +11,7 @@ on:
     types:
       - published
   schedule:
-    # Hourly, as scheduled runs are sometimes dropped.
-    - cron: '17 * * * *'
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
