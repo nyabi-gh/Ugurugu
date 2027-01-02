@@ -4426,6 +4426,7 @@ dependencies = [
 name = "ugurugu"
 version = "3.11.2"
 dependencies = [
+ "base64",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -4434,6 +4435,7 @@ dependencies = [
  "image",
  "png",
  "pollster",
+ "ring",
  "serde_json",
  "skrifa",
  "tracing",

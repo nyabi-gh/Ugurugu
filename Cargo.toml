@@ -73,6 +73,9 @@ vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "
 velopack = { version = "=1.2.161", default-features = false, features = ["public-utils"] }
 # The version and features Velopack uses, for downloading its packages.
 ureq = "=3.4.2"
+# The versions ureq uses, for checking the packages' signatures.
+base64 = "=0.23.1"
+ring = "=0.17.14"
 # ugu-render adds each OS's one backend (`gpu::BACKEND`).
 wayland-backend = { version = "=0.3.17", default-features = false, features = ["client_system", "dlopen"] }
 wayland-client = { version = "=0.31.15", default-features = false }

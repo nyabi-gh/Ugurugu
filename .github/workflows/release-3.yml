@@ -298,6 +298,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
+    environment: update-signing
     needs: [verify, windows, macos, linux]
     if: success() && startsWith(github.ref, 'refs/tags/')
     # One at a time across tags: they share the `updates` release.
@@ -316,6 +317,11 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Sign the packages listed for all three channels
+        env:
+          UGURUGU_UPDATE_SIGNING_KEY: ${{ secrets.UGURUGU_UPDATE_SIGNING_KEY }}
+        run: node .github/scripts/sign-updates.js artifacts
 
       - name: Locate release notes
         id: notes
@@ -340,9 +346,9 @@ jobs:
           fi
           published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/updates" \
             --jq '.assets[] | select(.state == "uploaded") | "\(.name) \(.digest)"')
-          packages=(artifacts/*-full.nupkg)
-          if [[ ${#packages[@]} -eq 0 ]]; then
-            echo "No update package was built"
+          packages=(artifacts/*-full.nupkg artifacts/*-full.nupkg.sig)
+          if [[ ${#packages[@]} -ne 6 ]]; then
+            echo "Expected three packages and their signatures"
             exit 1
           fi
           # A rerun finds its own package there already and goes on.
@@ -359,7 +365,7 @@ jobs:
             fi
           done
           if [[ ${#new[@]} -gt 0 ]]; then
-            gh release upload updates "${new[@]}" --clobber
+            gh release upload updates "${new[@]}"
           fi
           # Each build's lists name its own version alone, so an older tag
           # run again would offer that version as the latest.
@@ -381,7 +387,7 @@ jobs:
           lists=()
           for file in artifacts/*; do
             case "$(basename "$file")" in
-              *-full.nupkg | *Setup.exe | *-macOS-arm64.dmg | *.AppImage | releases.*.json) ;;
+              *-full.nupkg | *-full.nupkg.sig | *Setup.exe | *-macOS-arm64.dmg | *.AppImage | releases.*.json) ;;
               *) lists+=("$file") ;;
             esac
           done

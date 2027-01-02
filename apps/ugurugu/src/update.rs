@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ring::signature::{ED25519, UnparsedPublicKey};
 use velopack::bundle::Manifest;
 use velopack::sources::{FileSource, HttpSource, UpdateSource};
 use velopack::{
@@ -28,10 +31,10 @@ use velopack::{
 
 use crate::i18n::{args, tr, tr_with};
 
-/// The update packages and their list, kept on one GitHub release of their
-/// own so that each version's release holds only its installer. Downloads
-/// from there are counted with the rest (`.github/scripts`).
+/// Keep the same release as installed 3.x clients. Each full package now has
+/// a detached signature alongside it.
 const FEED: &str = "https://github.com/nyabi-gh/Ugurugu/releases/download/updates";
+const PUBLIC_KEY: &str = include_str!("update-key.txt");
 const START_DELAY: Duration = Duration::from_secs(2);
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long a request of the check may take: the list of releases is a few
@@ -71,8 +74,8 @@ pub struct Updates {
     events: Arc<dyn Fn(Event) + Send + Sync>,
 }
 
-/// The updates release, or the folder of packages `UGURUGU_UPDATE_FEED`
-/// names, to try an update before it is published.
+/// The published updates, or the folder of packages `UGURUGU_UPDATE_FEED`
+/// names, to try an update before it is signed and published.
 fn manager() -> Result<UpdateManager, velopack::Error> {
     match std::env::var_os("UGURUGU_UPDATE_FEED") {
         Some(folder) => UpdateManager::new(FileSource::new(folder), None, None),
@@ -86,8 +89,12 @@ fn manager() -> Result<UpdateManager, velopack::Error> {
 /// never got a whole package in time, while with none a stalled connection
 /// would hold Velopack's update lock until the app ends. A request that
 /// brings nothing in its time ends the download.
+///
+/// The list it gives holds only packages signed with `key`. Velopack then
+/// compares what it downloads with the signed hash.
 struct Packages {
     url: String,
+    key: String,
     list: HttpSource,
     stall: Duration,
 }
@@ -96,10 +103,53 @@ impl Packages {
     fn new(url: &str, stall: Duration) -> Self {
         Self {
             url: url.trim_end_matches('/').to_owned(),
+            key: PUBLIC_KEY.to_owned(),
             list: feed(url, CHECK_TIMEOUT),
             stall,
         }
     }
+
+    fn signature(&self, asset: &VelopackAsset) -> Result<String, velopack::Error> {
+        let url = format!("{}/{}.sig", self.url, asset.FileName);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(CHECK_TIMEOUT))
+            .https_only(url.starts_with("https:"))
+            .build()
+            .into();
+        let mut response = agent.get(&url).call()?;
+        Ok(response
+            .body_mut()
+            .with_config()
+            .limit(1024)
+            .read_to_string()?)
+    }
+}
+
+/// Whether `signature` is `key`'s over what the list says of `asset`. The
+/// version is part of it, so an old package cannot come back as a new one.
+fn is_signed(channel: &str, asset: &VelopackAsset, signature: &str, key: &str) -> bool {
+    let hash = asset.SHA256.to_ascii_lowercase();
+    // Velopack skips an empty hash, and a line break could move a field.
+    if hash.len() != 64
+        || [channel, &asset.Version, &asset.FileName, &hash]
+            .iter()
+            .any(|field| field.contains(['\n', '\r']))
+    {
+        return false;
+    }
+    let text = format!(
+        "Ugurugu update v1\nchannel: {channel}\nversion: {}\nfile: {}\nsha256: {hash}\n",
+        asset.Version, asset.FileName
+    );
+    let (Ok(key), Ok(signature)) = (
+        STANDARD.decode(key.trim()),
+        STANDARD.decode(signature.trim()),
+    ) else {
+        return false;
+    };
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(text.as_bytes(), &signature)
+        .is_ok()
 }
 
 impl UpdateSource for Packages {
@@ -109,7 +159,26 @@ impl UpdateSource for Packages {
         app: &Manifest,
         staged_user_id: &str,
     ) -> Result<VelopackAssetFeed, velopack::Error> {
-        self.list.get_release_feed(channel, app, staged_user_id)
+        let feed = self.list.get_release_feed(channel, app, staged_user_id)?;
+        for asset in &feed.Assets {
+            // What a delta makes of the installed package is not checked
+            // against the signed hash, and none are published.
+            if asset.PackageId != "Ugurugu3"
+                || !asset.Type.eq_ignore_ascii_case("full")
+                || !asset
+                    .Version
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b == b'.')
+                || asset.FileName != format!("Ugurugu3-{}-{channel}-full.nupkg", asset.Version)
+                || !is_signed(channel, asset, &self.signature(asset)?, &self.key)
+            {
+                return Err(velopack::Error::Other(format!(
+                    "the update {} is not signed by Ugurugu's key",
+                    asset.FileName
+                )));
+            }
+        }
+        Ok(feed)
     }
 
     fn download_release_entry(
@@ -816,6 +885,70 @@ mod tests {
         });
         let ended = receiver.recv_timeout(Duration::from_secs(10));
         assert!(matches!(ended, Ok(Err(_))), "{ended:?}");
+    }
+
+    /// The list a source gives for `asset` when `signature` is beside it.
+    fn listed(
+        asset: &VelopackAsset,
+        signature: String,
+        key: &str,
+    ) -> Result<VelopackAssetFeed, velopack::Error> {
+        let list = serde_json::to_string(&VelopackAssetFeed {
+            Assets: vec![asset.clone()],
+        })
+        .unwrap();
+        let url = serve(move |number| {
+            let body = if number == 0 { &list } else { &signature };
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let mut packages = Packages::new(&url, Duration::from_secs(5));
+        packages.key = key.to_owned();
+        packages.get_release_feed("win-x64", &Manifest::default(), "")
+    }
+
+    #[test]
+    fn only_an_update_signed_as_listed_is_offered() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let key = STANDARD.encode(pair.public_key());
+        let sign = |text: &str| STANDARD.encode(pair.sign(text.as_bytes()));
+        let hash = "ab".repeat(32);
+        let asset = VelopackAsset {
+            PackageId: "Ugurugu3".to_owned(),
+            Version: "3.12.0".to_owned(),
+            Type: "Full".to_owned(),
+            FileName: "Ugurugu3-3.12.0-win-x64-full.nupkg".to_owned(),
+            SHA256: hash.to_ascii_uppercase(),
+            ..Default::default()
+        };
+        // This wire format is shared with .github/scripts/sign-updates.js.
+        let signature = sign(&format!(
+            "Ugurugu update v1\nchannel: win-x64\nversion: 3.12.0\n\
+             file: Ugurugu3-3.12.0-win-x64-full.nupkg\nsha256: {hash}\n"
+        ));
+        let feed = listed(&asset, format!("{signature}\n"), &key).unwrap();
+        assert_eq!(feed.Assets[0].Version, "3.12.0");
+
+        let refused = |change: fn(&mut VelopackAsset)| {
+            let mut changed = asset.clone();
+            change(&mut changed);
+            listed(&changed, signature.clone(), &key).is_err()
+        };
+        assert!(refused(|asset| asset.Version = "3.13.0".to_owned()));
+        assert!(refused(|asset| asset.FileName = "Other.nupkg".to_owned()));
+        assert!(refused(|asset| asset.SHA256 = "cd".repeat(32)));
+        assert!(refused(|asset| asset.SHA256.clear()));
+        assert!(refused(|asset| asset.Type = "Delta".to_owned()));
+        assert!(refused(|asset| asset.PackageId = "Other".to_owned()));
+        assert!(refused(|asset| asset.FileName = "../bad.nupkg".to_owned()));
+        assert!(listed(&asset, signature.clone(), PUBLIC_KEY).is_err());
+        assert!(listed(&asset, String::new(), &key).is_err());
+        assert!(!is_signed("osx-arm64", &asset, &signature, &key));
+        assert!(is_signed("win-x64", &asset, &signature, &key));
     }
 
     #[test]

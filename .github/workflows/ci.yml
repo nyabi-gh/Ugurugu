@@ -115,6 +115,9 @@ jobs:
       - name: Test download badge aggregation
         run: node --test .github/scripts/update-download-badge.test.js
 
+      - name: Test update signing
+        run: node --test .github/scripts/sign-updates.test.js
+
       # The same checks release-3.yml makes on a tag, found before tagging.
       - name: Check release metadata
         shell: bash
