@@ -26,7 +26,7 @@ links to the current manual and release notes.
   dependency check: `cargo install cargo-deny --version 0.18.9 --locked`
 - To make the installer: the [.NET 10 SDK](https://dotnet.microsoft.com/download),
   which installs `vpk`, and cargo-about (see Package)
-- [Node.js](https://nodejs.org/) for the download badge test
+- [Node.js](https://nodejs.org/) for the download badge and update signing tests
 
 ### Build and run
 
@@ -57,7 +57,7 @@ successful run on that branch. Without a comparison base, all checks run.
 
 | What changed | What runs |
 | --- | --- |
-| Only paths on the static list, including the READMEs, `docs/` and `release-notes/` | License headers, document links, translations, download badge tests and release metadata |
+| Only paths on the static list, including the READMEs, `docs/` and `release-notes/` | License headers, document links, translations, download badge and signing tests, and release metadata |
 | In-app help, `strings.txt`, generated Fluent files or any path outside the list | All of the above plus formatting, dependencies, Rust tests and package trials |
 
 #### Documentation and translations
@@ -71,7 +71,7 @@ python -X utf8 tools/check_docs.py
 python -X utf8 -m unittest tools.test_strings_to_ftl
 python -X utf8 tools/strings_to_ftl.py
 git status --short -- apps/ugurugu/i18n
-node --test .github/scripts/update-download-badge.test.js
+node --test .github/scripts/update-download-badge.test.js .github/scripts/sign-updates.test.js
 git diff --check
 git diff --cached --check
 ```
@@ -249,11 +249,22 @@ try {
 }
 ```
 
+The publish job uses the GitHub environment `update-signing`, restricted to
+`v3.*` tags. Its `UGURUGU_UPDATE_SIGNING_KEY` secret is a base64-encoded
+Ed25519 private key in PKCS #8 DER format. Keep a separate backup. The
+[signing script](.github/scripts/sign-updates.js) checks the key against
+the [public key in the app](apps/ugurugu/src/update-key.txt), checks the
+three package lists against the built packages and signs the channel,
+version, file name and SHA-256 of each. The job uploads packages and
+`.nupkg.sig` files before changing the lists. The app checks the signature
+before offering an update and Velopack checks the downloaded bytes.
+Changing the key requires a transition release signed with the old key.
+
 After publication, check that the [latest release](https://github.com/nyabi-gh/Ugurugu/releases/latest)
 is the intended tag and that the three installer links in each README match its assets.
 On the [updates release](https://github.com/nyabi-gh/Ugurugu/releases/tag/updates),
 check that each platform’s `releases.*.json` lists the new version and points
-to an uploaded package. Compare its `FileName`, `Size` and `SHA256` with the
+to an uploaded package with its matching `.nupkg.sig`. Compare its `FileName`, `Size` and `SHA256` with the
 GitHub asset name, byte count and SHA-256 digest. Record the commit, CI runs
 and publication checks in
 [the release log](docs/rust/evidence-log.md).
